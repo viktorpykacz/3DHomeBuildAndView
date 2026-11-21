@@ -734,6 +734,24 @@
             line-height: 1.2;
         }
 
+        /* CAD Progress Bar & Spinner */
+        .cad-progress-spinner {
+            width: 14px;
+            height: 14px;
+            border: 2px solid rgba(100, 181, 246, 0.25);
+            border-top-color: #64b5f6;
+            border-radius: 50%;
+            animation: spin 0.8s linear infinite;
+            display: inline-block;
+        }
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+        @keyframes shimmer {
+            0% { transform: translateX(-100%); }
+            100% { transform: translateX(200%); }
+        }
+
         /* ==========================================================================
            BOTTOM-LEFT HUD: COMPASS, CAMERA NAVIGATION & QUICK SHORTCUTS
            ========================================================================== */
@@ -1085,6 +1103,7 @@
                 <button id="btn-redo" class="qat-btn" disabled title="Ponów cofniętą operację (Ctrl+Y)">↪</button>
                 <div class="qat-divider"></div>
                 <button id="btn-toggle-cam-qat" class="qat-btn" title="Widok 3D Orbit / 2D Płaski rzut z góry">🎥</button>
+                <button id="btn-open-logs" class="qat-btn" title="Otwórz folder z logami zdarzeń i błędów (logs)">📋</button>
             </div>
             <div class="qat-center">
                 <span class="cad-project-title">Projekt_BIM_Dom [Kondygnacja: <strong id="qat-floor-name">Parter (0.0m)</strong>]</span>
@@ -1857,6 +1876,42 @@
             <div class="cad-modal-footer">
                 <button id="btn-cancel-custom-furn" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
                 <button id="btn-submit-custom-furn" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">✅ Utwórz i Wstaw</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- CAD Analysis Progress Modal Dialog -->
+    <div id="cad-progress-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
+        <div class="cad-modal-box" style="max-width: 480px; width: 90%; padding: 0; border: 1px solid #3c4b64; box-shadow: 0 20px 50px rgba(0,0,0,0.85); background: #181d26;">
+            <div class="cad-modal-header" style="background: #14171f; border-bottom: 1px solid #2a3444; padding: 12px 18px; display: flex; justify-content: space-between; align-items: center;">
+                <div class="cad-modal-title" style="font-size: 13px; font-weight: 700; color: #64b5f6; display: flex; align-items: center; gap: 8px;">
+                    <span id="cad-progress-spinner" class="cad-progress-spinner"></span>
+                    <span id="cad-progress-title">Analiza Wektorowa Rzutu CAD (Auto-BIM)</span>
+                </div>
+                <button id="btn-close-cad-progress" class="cad-modal-close" title="Zamknij (Esc)">✕</button>
+            </div>
+            <div class="cad-modal-body" style="padding: 22px 20px; display: flex; flex-direction: column; gap: 14px;">
+                <div style="display: flex; justify-content: space-between; align-items: flex-end; gap: 12px;">
+                    <div style="display: flex; flex-direction: column; gap: 4px; overflow: hidden;">
+                        <span id="cad-progress-filename" style="font-size: 13px; font-weight: 600; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">rzut.pdf</span>
+                        <span id="cad-progress-phase" style="font-size: 11px; color: #64b5f6; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;">Inicjalizacja...</span>
+                    </div>
+                    <span id="cad-progress-percent" style="font-size: 24px; font-weight: 800; color: #40c057; font-family: Consolas, monospace; line-height: 1;">0%</span>
+                </div>
+                
+                <!-- Progress Track -->
+                <div style="position: relative; width: 100%; height: 10px; background: #0f1218; border-radius: 5px; overflow: hidden; border: 1px solid #263040;">
+                    <div id="cad-progress-bar-fill" style="position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: linear-gradient(90deg, #1971c2, #22b8cf, #40c057); border-radius: 4px; transition: width 0.2s ease-out;">
+                        <div style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.3) 50%, rgba(255,255,255,0) 100%); animation: shimmer 1.5s infinite;"></div>
+                    </div>
+                </div>
+
+                <div id="cad-progress-detail" style="font-size: 11px; color: #8b949e; line-height: 1.4; min-height: 28px;">
+                    Odczytywanie nagłówków pliku PDF i struktury arkusza...
+                </div>
+            </div>
+            <div id="cad-progress-footer" class="cad-modal-footer" style="display: none; padding: 10px 18px;">
+                <button id="btn-close-progress-modal" class="cad-btn" style="padding: 5px 14px;">Zamknij</button>
             </div>
         </div>
     </div>

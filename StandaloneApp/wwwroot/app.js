@@ -1,6 +1,36 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
 
+function logToHost(level, source, message) {
+    try {
+        if (window.chrome && window.chrome.webview) {
+            window.chrome.webview.postMessage({
+                type: 'LOG_EVENT',
+                level: String(level || 'INFO'),
+                source: String(source || 'JS'),
+                message: String(message || '')
+            });
+        }
+    } catch {
+        // Nie pozwól, aby logger przerwał działanie aplikacji
+    }
+}
+
+window.addEventListener('error', event => {
+    const stack = event.error && event.error.stack ? `\n${event.error.stack}` : '';
+    const msg = `${event.message} (${event.filename || 'app.js'}:${event.lineno}:${event.colno})${stack}`;
+    console.error('Błąd globalny JS:', event.error || event.message);
+    logToHost('ERROR', 'JS', msg);
+    if (typeof setTelemetry === 'function') {
+        setTelemetry(`Błąd JS [${event.lineno}]: ${event.message}`, true);
+    }
+});
+window.addEventListener('unhandledrejection', event => {
+    const reason = event.reason && event.reason.stack ? event.reason.stack : String(event.reason);
+    console.error('Unhandled Promise Rejection:', event.reason);
+    logToHost('ERROR', 'JS', `Unhandled Promise Rejection: ${reason}`);
+});
+
 // ============================================================================
 // 1. BIM DOMAIN MODEL & COMMAND HISTORY MANAGER (Undo/Redo Ctrl+Z / Ctrl+Y)
 // ============================================================================
@@ -3864,13 +3894,129 @@ function requestOpenBlueprint() {
 document.getElementById('btn-load-blueprint').addEventListener('click', requestOpenBlueprint);
 document.getElementById('btn-load-blueprint-wallmenu')?.addEventListener('click', requestOpenBlueprint);
 
+// ============================================================================
+// CAD PARSE PROGRESS MODAL HANDLERS
+// ============================================================================
+function showCadProgressModal(fileName, isPdf) {
+    const dialog = document.getElementById('cad-progress-dialog');
+    if (!dialog) return;
+    dialog.style.display = 'flex';
+    dialog.classList.add('show');
+
+    const fnEl = document.getElementById('cad-progress-filename');
+    const phaseEl = document.getElementById('cad-progress-phase');
+    const pctEl = document.getElementById('cad-progress-percent');
+    const barEl = document.getElementById('cad-progress-bar-fill');
+    const detailEl = document.getElementById('cad-progress-detail');
+    const spinnerEl = document.getElementById('cad-progress-spinner');
+    const footerEl = document.getElementById('cad-progress-footer');
+    const titleEl = document.getElementById('cad-progress-title');
+
+    if (fnEl) fnEl.textContent = fileName || 'Plik rzutu';
+    if (phaseEl) {
+        phaseEl.textContent = isPdf ? 'Wczytywanie rzutu PDF CAD...' : 'Wczytywanie obrazu...';
+        phaseEl.style.color = '#64b5f6';
+    }
+    if (pctEl) {
+        pctEl.textContent = '0%';
+        pctEl.style.color = '#40c057';
+    }
+    if (barEl) {
+        barEl.style.background = 'linear-gradient(90deg, #1971c2, #22b8cf, #40c057)';
+        barEl.style.width = '0%';
+    }
+    if (detailEl) {
+        detailEl.textContent = 'Inicjalizacja modułu analizy wektorowej...';
+        detailEl.style.color = '#8b949e';
+    }
+    if (spinnerEl) spinnerEl.style.display = 'inline-block';
+    if (footerEl) footerEl.style.display = 'none';
+    if (titleEl) titleEl.textContent = isPdf ? 'Analiza Wektorowa Rzutu CAD (Auto-BIM)' : 'Wczytywanie Rzutu';
+}
+
+function updateCadProgressModal(percent, phase, detail) {
+    const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
+    const phaseEl = document.getElementById('cad-progress-phase');
+    const pctEl = document.getElementById('cad-progress-percent');
+    const barEl = document.getElementById('cad-progress-bar-fill');
+    const detailEl = document.getElementById('cad-progress-detail');
+
+    if (phaseEl && phase) phaseEl.textContent = phase;
+    if (pctEl) pctEl.textContent = `${pct}%`;
+    if (barEl) barEl.style.width = `${pct}%`;
+    if (detailEl && detail) detailEl.textContent = detail;
+}
+
+function hideCadProgressModal() {
+    const dialog = document.getElementById('cad-progress-dialog');
+    if (dialog) {
+        dialog.classList.remove('show');
+        dialog.style.display = 'none';
+    }
+}
+
+function showCadProgressError(errorMessage) {
+    const dialog = document.getElementById('cad-progress-dialog');
+    if (dialog) {
+        dialog.style.display = 'flex';
+        dialog.classList.add('show');
+    }
+    const phaseEl = document.getElementById('cad-progress-phase');
+    const pctEl = document.getElementById('cad-progress-percent');
+    const barEl = document.getElementById('cad-progress-bar-fill');
+    const detailEl = document.getElementById('cad-progress-detail');
+    const spinnerEl = document.getElementById('cad-progress-spinner');
+    const footerEl = document.getElementById('cad-progress-footer');
+
+    if (phaseEl) {
+        phaseEl.textContent = 'Błąd przetwarzania rzutu';
+        phaseEl.style.color = '#ff6b6b';
+    }
+    if (pctEl) {
+        pctEl.textContent = 'BŁĄD';
+        pctEl.style.color = '#ff6b6b';
+    }
+    if (barEl) {
+        barEl.style.background = '#fa5252';
+        barEl.style.width = '100%';
+    }
+    if (detailEl) {
+        detailEl.textContent = errorMessage || 'Wystąpił nieoczekiwany błąd podczas przetwarzania pliku.';
+        detailEl.style.color = '#ff8787';
+    }
+    if (spinnerEl) spinnerEl.style.display = 'none';
+    if (footerEl) footerEl.style.display = 'flex';
+
+    setTelemetry(`❌ Błąd analizy rzutu: ${errorMessage}`, true);
+}
+
+let isBlueprintParsingActive = false;
+
+document.getElementById('btn-close-cad-progress')?.addEventListener('click', () => {
+    isBlueprintParsingActive = false;
+    hideCadProgressModal();
+});
+document.getElementById('btn-close-progress-modal')?.addEventListener('click', () => {
+    isBlueprintParsingActive = false;
+    hideCadProgressModal();
+});
+document.getElementById('btn-open-logs')?.addEventListener('click', () => {
+    closeAllDropdownMenus();
+    postToHost({ type: 'OPEN_LOGS_FOLDER' });
+});
+
 document.getElementById('inp-blueprint-file-fallback')?.addEventListener('change', e => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const isPdf = file.name.toLowerCase().endsWith('.pdf');
+    if (isPdf) {
+        isBlueprintParsingActive = true;
+        showCadProgressModal(file.name, true);
+    }
     const reader = new FileReader();
     reader.onload = evt => {
         const dataUrl = evt.target.result;
-        if (file.name.toLowerCase().endsWith('.pdf')) {
+        if (isPdf) {
             postToHost({ type: 'PARSE_BLUEPRINT_PDF_DATA', fileName: file.name, dataUrl });
         } else {
             const img = new Image();
@@ -3898,17 +4044,35 @@ document.getElementById('btn-import-glb-furnmenu')?.addEventListener('click', ()
 });
 
 if (window.chrome && window.chrome.webview) {
-    window.chrome.webview.addEventListener('message', event => {
+    window.chrome.webview.addEventListener('message', async event => {
         const msg = event.data;
         if (!msg || !msg.type) return;
 
-        if (msg.type === 'PROJECT_SAVED') {
+        if (msg.type === 'BLUEPRINT_PARSE_STARTED') {
+            isBlueprintParsingActive = true;
+            logToHost('INFO', 'JS', `Rozpoczęto wczytywanie rzutu: ${msg.fileName} (isPdf=${msg.isPdf})`);
+            showCadProgressModal(msg.fileName, msg.isPdf);
+        } else if (msg.type === 'BLUEPRINT_PARSE_PROGRESS') {
+            if (!isBlueprintParsingActive) return;
+            updateCadProgressModal(msg.percent, msg.phase, msg.detail);
+        } else if (msg.type === 'BLUEPRINT_PARSE_ERROR') {
+            isBlueprintParsingActive = false;
+            logToHost('ERROR', 'JS', `Otrzymano BLUEPRINT_PARSE_ERROR: ${msg.message}`);
+            showCadProgressError(msg.message);
+        } else if (msg.type === 'HOST_ERROR') {
+            isBlueprintParsingActive = false;
+            logToHost('ERROR', 'JS', `Otrzymano HOST_ERROR: ${msg.message}`);
+            setTelemetry(`Błąd hosta: ${msg.message}`, true);
+            showCadProgressError(msg.message);
+        } else if (msg.type === 'PROJECT_SAVED') {
             setTelemetry(`Zapisano projekt BIM do pliku: ${msg.filePath}`);
         } else if (msg.type === 'PROJECT_LOADED') {
             projectData = JSON.parse(msg.payload);
             rebuildEntireScene();
             setTelemetry(`Wczytano projekt BIM: ${msg.filePath}`);
         } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED') {
+            isBlueprintParsingActive = false;
+            hideCadProgressModal();
             const img = new Image();
             img.onload = () => {
                 const fl = getActiveFloor();
@@ -3921,10 +4085,38 @@ if (window.chrome && window.chrome.webview) {
             };
             img.src = msg.dataUrl;
         } else if (msg.type === 'BLUEPRINT_PDF_CAD_PARSED') {
-            currentPdfCadData = msg.pdfData;
-            currentPdfSvgDataUrl = msg.dataUrl;
-            currentPdfFileName = msg.fileName;
-            openAutoBimModal();
+            isBlueprintParsingActive = false;
+            const tStart = performance.now();
+            logToHost('INFO', 'JS', `Odebrano BLUEPRINT_PDF_CAD_PARSED dla '${msg.fileName}' (payloadUrl=${msg.payloadUrl || 'inline'})`);
+            try {
+                if (msg.payloadUrl) {
+                    updateCadProgressModal(100, 'Pobieranie geometrii CAD...', 'Ładowanie modelu wektorowego do widoku Auto-BIM...');
+                    const response = await fetch(msg.payloadUrl, { cache: 'no-store' });
+                    if (!response.ok) {
+                        throw new Error(`HTTP ${response.status} podczas pobierania geometrii CAD`);
+                    }
+                    const payload = await response.json();
+                    currentPdfCadData = payload.pdfData;
+                    currentPdfSvgDataUrl = payload.dataUrl;
+                    currentPdfFileName = payload.fileName || msg.fileName;
+                } else {
+                    currentPdfCadData = msg.pdfData;
+                    currentPdfSvgDataUrl = msg.dataUrl;
+                    currentPdfFileName = msg.fileName;
+                }
+
+                const layersCount = (currentPdfCadData?.layers || currentPdfCadData?.Layers || []).length;
+                logToHost('INFO', 'JS', `Załadowano payload Auto-BIM w ${(performance.now() - tStart).toFixed(0)} ms (warstw: ${layersCount}). Otwieranie okna Auto-BIM...`);
+
+                hideCadProgressModal();
+                openAutoBimModal();
+                logToHost('INFO', 'JS', `Otwarto okno Auto-BIM pomyślnie w ${(performance.now() - tStart).toFixed(0)} ms.`);
+            } catch (err) {
+                const errText = err && err.stack ? `${err.message}\n${err.stack}` : String(err);
+                console.error('Błąd otwarcia widoku Auto-BIM:', err);
+                logToHost('ERROR', 'JS', `Błąd podczas otwierania Auto-BIM: ${errText}`);
+                showCadProgressError(`Błąd otwarcia widoku Auto-BIM: ${err.message || err}`);
+            }
         } else if (msg.type === 'GLTF_MODEL_LOADED') {
             const binary = Uint8Array.from(atob(msg.base64Data), c => c.charCodeAt(0));
             gltfLoader.parse(binary.buffer, '', gltf => {
@@ -4842,7 +5034,13 @@ function updateBimPreview() {
     const cyBldg = currentPdfCadData.buildingCenterY ?? currentPdfCadData.BuildingCenterY ?? ((t.bldgMinY + t.bldgMaxY) * 0.5);
     const sFactor = currentBimScaleFactor || currentPdfCadData.scaleFactor || currentPdfCadData.ScaleFactor || (1 / 236.2205);
 
-    const bimData = extractWallsFromCadLayer(wallLayer, winLayer, doorLayer, sFactor, cxBldg, cyBldg, wallHeight, forcedThick);
+    let bimData = { walls: [], columns: [] };
+    try {
+        bimData = extractWallsFromCadLayer(wallLayer, winLayer, doorLayer, sFactor, cxBldg, cyBldg, wallHeight, forcedThick);
+    } catch (err) {
+        console.error('Błąd w extractWallsFromCadLayer:', err);
+        logToHost('ERROR', 'JS', `Błąd w extractWallsFromCadLayer: ${err && err.stack ? err.stack : err}`);
+    }
     currentGeneratedBimWalls = bimData.walls || [];
     currentGeneratedBimColumns = bimData.columns || [];
 
@@ -5005,7 +5203,7 @@ function extractWallsFromCadLayer(wallLayer, winLayer, doorLayer, scale, cx, cy,
     for (let i = 0; i < sortedHy.length; i++) {
         const y1 = sortedHy[i];
         const list1 = hClusters.get(y1);
-        for (let j = i + 1; j < Math.Min ? Math.min(i + 8, sortedHy.length) : Math.min(i + 8, sortedHy.length); j++) {
+        for (let j = i + 1; j < Math.min(i + 8, sortedHy.length); j++) {
             const y2 = sortedHy[j];
             const diff = y2 - y1;
             const thickM = diff * scale;

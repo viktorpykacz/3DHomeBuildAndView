@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace HomeBuilderStandalone
@@ -37,6 +39,7 @@ namespace HomeBuilderStandalone
         public double Y1 { get; set; }
         public double X2 { get; set; }
         public double Y2 { get; set; }
+        [JsonIgnore]
         public double Length => Math.Sqrt((X2 - X1) * (X2 - X1) + (Y2 - Y1) * (Y2 - Y1));
     }
 
@@ -90,6 +93,7 @@ namespace HomeBuilderStandalone
         public List<CadLayerInfo> Layers { get; set; } = new();
         public List<DetectedWall> Walls { get; set; } = new();
         public List<DetectedColumn> Columns { get; set; } = new();
+        [JsonIgnore]
         public string BlueprintSvg { get; set; } = "";
         public double BoundsMinX { get; set; }
         public double BoundsMaxX { get; set; }
@@ -119,12 +123,15 @@ namespace HomeBuilderStandalone
             @"(drzw|door|tuer|gate|bram|stolarka.*drzw|a-door)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        public static CadPdfResult ParsePdf(byte[] pdfBytes, string fileName, double targetWallHeight = 2.75)
+        public static CadPdfResult ParsePdf(byte[] pdfBytes, string fileName, double targetWallHeight = 2.75, Action<int, string, string>? onProgress = null)
         {
+            var sw = Stopwatch.StartNew();
             var result = new CadPdfResult { FileName = fileName };
+            AppLogger.Info("PDF", $"Rozpoczęcie analizy pliku '{fileName}' ({pdfBytes.Length / 1024.0:F1} KB).");
 
             try
             {
+                onProgress?.Invoke(5, "Inicjalizacja", "Odczytywanie nagłówków pliku PDF i struktury arkusza...");
                 string rawPdf = Encoding.Latin1.GetString(pdfBytes);
 
                 // 1. MediaBox
@@ -143,6 +150,7 @@ namespace HomeBuilderStandalone
                 }
 
                 // 2. Discover OCG Layers
+                onProgress?.Invoke(15, "Wykrywanie warstw CAD", "Skanowanie słowników warstw OCG i właściwości arkusza...");
                 var ocgMap = new Dictionary<string, string>(); // refId -> LayerName
                 var ocgTagMap = new Dictionary<string, string>(); // ocX -> LayerName
                 var ocgMatches = Regex.Matches(rawPdf, @"(\d+)\s+0\s+obj\s*<<\s*/Type\s*/OCG\s+/Name\s*\((.*?)\).*?>>", RegexOptions.Singleline);
@@ -171,9 +179,11 @@ namespace HomeBuilderStandalone
                 // 3. Decompress all streams
                 var streamMatches = Regex.Matches(rawPdf, @"<<.*?>>\s*stream\r?\n(.*?)\r?\nendstream", RegexOptions.Singleline);
                 var fullContentBuilder = new StringBuilder();
+                int totalStreams = streamMatches.Count;
 
-                foreach (Match sm in streamMatches)
+                for (int sIdx = 0; sIdx < totalStreams; sIdx++)
                 {
+                    Match sm = streamMatches[sIdx];
                     int startIdx = sm.Groups[1].Index;
                     int length = sm.Groups[1].Length;
                     byte[] streamBytes = new byte[length];
@@ -184,6 +194,12 @@ namespace HomeBuilderStandalone
                     {
                         fullContentBuilder.Append(Encoding.Latin1.GetString(decompressed));
                         fullContentBuilder.Append('\n');
+                    }
+
+                    if (sIdx % 2 == 0 || sIdx == totalStreams - 1)
+                    {
+                        int pct = 20 + (int)(20.0 * (sIdx + 1) / Math.Max(1, totalStreams));
+                        onProgress?.Invoke(pct, "Dekompresja strumieni", $"Dekompresja strumieni CAD ({sIdx + 1}/{totalStreams})...");
                     }
                 }
 
@@ -205,8 +221,11 @@ namespace HomeBuilderStandalone
                 }
 
                 var bdcMatches = Regex.Matches(fullContent, @"/OC\s+/([^\s]+)\s+BDC(.*?)EMC", RegexOptions.Singleline);
-                foreach (Match bm in bdcMatches)
+                int totalBdc = bdcMatches.Count;
+
+                for (int bIdx = 0; bIdx < totalBdc; bIdx++)
                 {
+                    Match bm = bdcMatches[bIdx];
                     string tag = bm.Groups[1].Value;
                     string body = bm.Groups[2].Value;
 
@@ -226,6 +245,12 @@ namespace HomeBuilderStandalone
 
                     ParsePathSegments(body, layerInfo);
                     ParseTextStrings(body, layerInfo);
+
+                    if (bIdx % 40 == 0 || bIdx == totalBdc - 1)
+                    {
+                        int pct = 42 + (int)(18.0 * (bIdx + 1) / Math.Max(1, totalBdc));
+                        onProgress?.Invoke(pct, "Parsowanie geometrii", $"Analiza wektorów CAD (obiekt {bIdx + 1}/{totalBdc})...");
+                    }
                 }
 
                 result.Layers = layerDataMap.Values
@@ -240,17 +265,26 @@ namespace HomeBuilderStandalone
                     return result;
                 }
 
-                // 5. Overall geometry bounds
+                // 5. Overall geometry bounds & sanitize empty-segment layer bounds
                 double bMinX = double.MaxValue, bMaxX = double.MinValue;
                 double bMinY = double.MaxValue, bMaxY = double.MinValue;
+                int totalSegments = 0;
                 foreach (var l in result.Layers)
                 {
-                    if (l.SegmentCount > 0)
+                    if (l.SegmentCount > 0 && double.IsFinite(l.MinX) && double.IsFinite(l.MaxX) && double.IsFinite(l.MinY) && double.IsFinite(l.MaxY))
                     {
                         bMinX = Math.Min(bMinX, l.MinX);
                         bMaxX = Math.Max(bMaxX, l.MaxX);
                         bMinY = Math.Min(bMinY, l.MinY);
                         bMaxY = Math.Max(bMaxY, l.MaxY);
+                        totalSegments += l.SegmentCount;
+                    }
+                    else
+                    {
+                        l.MinX = 0;
+                        l.MaxX = 0;
+                        l.MinY = 0;
+                        l.MaxY = 0;
                     }
                 }
                 result.BoundsMinX = bMinX < double.MaxValue ? bMinX : 0;
@@ -259,6 +293,7 @@ namespace HomeBuilderStandalone
                 result.BoundsMaxY = bMaxY > double.MinValue ? bMaxY : 1000;
 
                 // 6. Universal Layer Classification (Zero Hardcoding)
+                onProgress?.Invoke(65, "Klasyfikacja warstw architektonicznych", "Statystyczna i semantyczna identyfikacja warstw ścian, stolarki i słupów...");
                 ClassifyLayersUniversally(result);
 
                 // Compute Building Bounds from Recommended Wall Layer
@@ -281,19 +316,27 @@ namespace HomeBuilderStandalone
                 result.SheetCenterY = (result.BoundsMinY + result.BoundsMaxY) * 0.5;
 
                 // 7. Calculate Metric Scale Factor (Units to Meters)
+                onProgress?.Invoke(75, "Kalkulacja skali metrycznej", "Wykrywanie skali rysunku oraz granic budynku...");
                 DetermineScaleFactor(result, fullContent);
 
                 // 8. Generate Blueprint SVG
+                onProgress?.Invoke(85, "Generowanie podglądu SVG", "Tworzenie wektorowego podkładu rzutu...");
                 result.BlueprintSvg = GenerateSvg(result);
 
                 // 9. Reconstruct Centerlines for Walls and Extract Openings
+                onProgress?.Invoke(92, "Rekonstrukcja murów Auto-BIM", "Wielointerwałowe parowanie osi i wstawianie stolarki...");
                 ReconstructBimGeometry(result, targetWallHeight);
 
+                onProgress?.Invoke(100, "Zakończono analizę rzutu", "Przekazywanie modelu do widoku Auto-BIM...");
                 result.Success = true;
+                sw.Stop();
+                AppLogger.Info("PDF", $"Zakończono analizę '{fileName}' w {sw.ElapsedMilliseconds} ms | Warstw: {result.Layers.Count}, Segmentów: {totalSegments}, SVG: {result.BlueprintSvg.Length / 1024.0:F1} KB, Skala: {result.DetectedScale}, Ściany: {result.Walls.Count}, Słupy: {result.Columns.Count}.");
                 return result;
             }
             catch (Exception ex)
             {
+                sw.Stop();
+                AppLogger.Error("PDF", $"Błąd podczas parsowania '{fileName}' po {sw.ElapsedMilliseconds} ms", ex);
                 result.Success = false;
                 result.ErrorMessage = $"Błąd przetwarzania wektorowego PDF: {ex.Message}";
                 return result;
