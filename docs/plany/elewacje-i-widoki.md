@@ -1,6 +1,6 @@
 # Plan: elewacje i widoki 3D na wydruku
 
-Status: w toku od 2026-12-17.
+Status: zrobione 2026-12-17.
 
 **Cel:** w oknie drukowania dochodzą dwa rodzaje arkuszy: elewacje 2D domu w skali, jak na rysunku architektonicznym, i widoki 3D z wyrenderowanej sceny.
 
@@ -23,10 +23,17 @@ Status: w toku od 2026-12-17.
 
 | Stan | Zadanie | Wykonawca | Pliki |
 |---|---|---|---|
-| [ ] A | Moduł `elevation.js`: nazwy stron świata, cztery linie elewacji wokół domu, cztery kamery narożne dopasowane do domu | Gemini (`agy/elew-a`) | `wwwroot/elevation.js`, `tests/elevation.test.mjs` |
-| [ ] B | `drawing.js`: element `image` w metrach i arkusz z obrazami bez skali (siatka 2×2, podpisy, „bez skali” w tabelce) | Gemini (`agy/elew-b`) | `wwwroot/drawing.js`, `tests/drawing.test.mjs` |
-| [ ] C | Elewacje w `app.js`: krawędzie, obraz kolorów, teren, rzędne, wymiar wysokości, cztery pozycje w oknie drukowania | Claude | `app.js` |
-| [ ] D | Widoki 3D w `app.js`: render czterech kamer, arkusz, sprawdzanie zmieszczenia pomija ten arkusz | Claude | `app.js` |
-| [ ] E | Sprawdzenie na projekcie testowym (podgląd i PDF), dokumentacja | Claude | `docs/`, `CLAUDE.md`, `README.md` |
+| [x] A | Moduł `elevation.js`: nazwy stron świata, cztery linie elewacji wokół domu, cztery kamery narożne dopasowane do domu | Gemini (`agy/elew-a`) | `wwwroot/elevation.js`, `tests/elevation.test.mjs` |
+| [x] B | `drawing.js`: element `image` w metrach i arkusz z obrazami bez skali (siatka 2×2, podpisy, „bez skali” w tabelce) | Gemini (`agy/elew-b`) | `wwwroot/drawing.js`, `tests/drawing.test.mjs` |
+| [x] C | Elewacje w `app.js`: krawędzie, obraz kolorów, teren, rzędne, wymiar wysokości, cztery pozycje w oknie drukowania | Claude | `app.js` |
+| [x] D | Widoki 3D w `app.js`: render czterech kamer, arkusz, sprawdzanie zmieszczenia pomija ten arkusz | Claude | `app.js` |
+| [x] E | Sprawdzenie na projekcie testowym (podgląd i PDF), dokumentacja | Claude | `docs/`, `CLAUDE.md`, `README.md` |
 
 Gotowe, gdy okno drukowania oferuje oba arkusze, podgląd i PDF są poprawne na projekcie testowym, a `node --test "tests/*.test.mjs"` przechodzi.
+
+## Wynik
+- Okno drukowania ma cztery pozycje „Elewacja …” i „Widoki 3D”, gdy dom ma ściany. Na projekcie testowym podgląd i PDF (trzy strony: elewacja przednia, prawa, widoki) są poprawne: dach z oknami dachowymi, balkon z balustradą, drzwi w kolorze, rzędne parteru, piętra, okapu i kalenic, wymiar wysokości 8,86 m.
+- Pierwsze otwarcie elewacji liczy wszystkie cztery naraz (około 1,7 s na domu testowym), widoki 3D około 1 s; potem są w pamięci do zamknięcia okna.
+- Gemini zrobił `elevation.js` (4 testy) i obrazy w `drawing.js` (5 nowych testów); oba przyjęte bez poprawek. Razem 383 testy przechodzą.
+- Nie sprawdzone w aplikacji: elewacja na terenie ze spadkiem i nazwy stron świata (projekt testowy nie ma ustawionej północy); nazwy sprawdzają testy.
+- Okna zapisu w programie nie klikano: PDF zrobiono przez `Page.printToPDF` z tego samego `#print-root`, którego używa `PrintToPdfAsync`.

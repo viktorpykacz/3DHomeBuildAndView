@@ -40,8 +40,9 @@ import {
     sectionLevels, sectionSpan, spreadLabels, straightEnd, toSection
 } from './section.js';
 import {
-    FORMATS, SCALES, buildSheet, chainItems, chainPad, depthMap, fitsSheet, furnitureItems, itemBounds, openingItems, outerChains, suggestSheets, visibleEdges, wallPolygons
+    FORMATS, SCALES, buildSheet, chainItems, chainPad, depthMap, fitsSheet, furnitureItems, isPictureSheet, itemBounds, openingItems, outerChains, suggestSheets, visibleEdges, wallPolygons
 } from './drawing.js';
+import { cornerViews, elevationSides } from './elevation.js';
 import {
     COLORS, DEFAULT_FINISHES, MATERIALS, PLACE_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, sideSpans, splitFace
 } from './materials.js';
@@ -6324,21 +6325,34 @@ function collectSunModel() {
     return { panes, blockers };
 }
 
-/** Wykonuje read(), gdy na scenie są wszystkie piętra i dach, po czym przywraca poprzedni widok. */
-function withWholeHouse(read, isPlain = false) {
-    const { showRoofMesh } = projectData, wereAllFloorsShown = showAllFloorsInCad;
+/**
+ * Wykonuje read(), gdy na scenie są wszystkie piętra i dach, po czym przywraca poprzedni widok.
+ * isOutside: scena jak w widoku 3D z zewnątrz, bez zaznaczenia, z trawą i słońcem (elewacje i widoki na wydruku).
+ */
+function withWholeHouse(read, isPlain = false, isOutside = false) {
+    const { showRoofMesh } = projectData, wereAllFloorsShown = showAllFloorsInCad, modes = [is2DOrthoMode, isWallElevation2DMode, isWalkthroughFPP], selected = selectedItem;
     projectData.showRoofMesh = true;
     showAllFloorsInCad = true;
     isPlainScene = isPlain;
+    if (isOutside) {
+        is2DOrthoMode = isWallElevation2DMode = isWalkthroughFPP = false;
+        selectedItem = null;
+    }
     try {
         rebuildEntireScene();
+        if (isOutside) applyTimeOfDay(projectData.timeOfDayHours);
         buildingGroup.updateMatrixWorld(true);
         return read();
     } finally {
         projectData.showRoofMesh = showRoofMesh;
         showAllFloorsInCad = wereAllFloorsShown;
         isPlainScene = false;
+        if (isOutside) {
+            [is2DOrthoMode, isWallElevation2DMode, isWalkthroughFPP] = modes;
+            selectedItem = selected;
+        }
         rebuildEntireScene();
+        if (isOutside) applyTimeOfDay(projectData.timeOfDayHours);
     }
 }
 
@@ -7631,27 +7645,225 @@ function sectionDrawing(section) {
         items.push({ type: 'area', polygons: fills.map(f => [[f.u0, -f.b0], [f.u1, -f.b1], [f.u1, -f.t1], [f.u0, -f.t0]]), fill, color: fill, width: 0.05 });
         items.push({ type: 'lines', lines: outline.map(([p, q]) => [[p.u, -p.y], [q.u, -q.y]]), width: 0.25 });
     }
-    let labelWidth = 0;
+    const notes = printedNotes(items);
+    addSectionNotes(section, frame, cuts, notes);
+    if (printState.dimensions) items.push(...storedDimensions(section));
+    return { title: `Przekrój ${section.name}–${section.name}`, items, pad: { left: 5, right: notes.labelWidth + 3, top: 5, bottom: 5 } };
+}
+
+/** Opisy przekroju lub elewacji na arkuszu (y w górę zamienia się na y w dół kartki). labelWidth to miejsce w mm na opisy poziomów z prawej. */
+function printedNotes(items) {
     const notes = {
+        labelWidth: 0,
         gap: Math.max(0.32, 0.0031 * printState.scale),
         text: (text, { u, y, align = 0, width = null }) => {
-            if (align) labelWidth = Math.max(labelWidth, text.length * 1.3);
+            if (align) notes.labelWidth = Math.max(notes.labelWidth, text.length * 1.3);
             items.push({ type: 'text', x: u, y: -y, rows: [text], size: 2.3, anchor: align ? 'start' : 'middle', shift: [align ? 1 : 0, 0], maxWidth: width });
         },
         lines: (segments, color, { dashed = false } = {}) => items.push({ type: 'lines', lines: segments.map(s => s.map(p => [p.u, -p.y])), width: 0.13, color: hexColor(color), dash: dashed ? [1.2, 0.8] : null }),
         dimension: (a, b) => items.push({ type: 'dimension', a: [a.u, -a.y], b: [b.u, -b.y], offset: 0 })
     };
-    addSectionNotes(section, frame, cuts, notes);
-    if (printState.dimensions) items.push(...storedDimensions(section));
-    return { title: `Przekrój ${section.name}–${section.name}`, items, pad: { left: 5, right: labelWidth + 3, top: 5, bottom: 5 } };
+    return notes;
 }
 
-/** Rysunki, które można wydrukować: rzut każdego piętra, instalacje tam, gdzie są, i przekroje. */
+// ---- Elewacje i widoki 3D ----
+// Elewacja to przekrój, którego płaszczyzna stoi przed domem: krawędzie liczy depthMap jak w przekroju,
+// a kolory wykończeń rysuje karta graficzna kamerą ortogonalną z płaskimi materiałami.
+
+const ELEVATION_KINDS = new Set(Object.keys(CUT_COLORS).filter(kind => kind !== 'FURNITURE')); // dom bez mebli, ogrodu i instalacji
+const ELEVATION_PX = 120; // pikseli na metr w obrazie kolorów
+const VIEW_FOV = 35, VIEW_ASPECT = 1.4, VIEW_WIDTH = 1680; // widoki 3D
+
+/** Prostokąt domu na rzucie albo null, gdy nie ma ścian. */
+function houseBox() {
+    if (!projectData.floors.some(f => f.walls.length)) return null;
+    const points = housePoints(), xs = points.map(p => p.x), zs = points.map(p => p.z);
+    return { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+}
+
+/** Siatki brył domu widoczne z zewnątrz: visit(mesh). */
+function eachHouseMesh(visit) {
+    const walk = (object, kind) => {
+        if (object === roofPlanGroup || object.userData.isPlanMark || object.userData.isCut || !object.visible || object.layers.mask === 0) return;
+        kind = object.userData.kind || kind;
+        if (object.isMesh && ELEVATION_KINDS.has(kind) && object.material.visible !== false && object.geometry.attributes.position) visit(object);
+        object.children.forEach(child => walk(child, kind));
+    };
+    walk(buildingGroup, null);
+}
+
+/** Klatka z głównego renderera w podanym rozmiarze. Cel renderowania pominąłby mapowanie tonów, więc obraz bierze się z płótna zaraz po rysowaniu. */
+function renderToImage(camera, width, height, type = 'image/png', quality = undefined) {
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, height, false);
+    try {
+        limitLamps();
+        renderer.render(scene, camera);
+        return canvas.toDataURL(type, quality);
+    } finally {
+        renderSize = '';
+        applyRenderSize();
+        wakeRenderer();
+    }
+}
+
+/** Krawędzie i obraz kolorów czterech elewacji. Dom jest liczony raz dla wszystkich, bo każda przebudowa sceny trwa. */
+function measureElevations(sides) {
+    if (printSections.has('elevations')) return printSections.get('elevations');
+    const meshes = [];
+    withWholeHouse(() => eachHouseMesh(mesh => {
+        const { attributes: { position }, index } = mesh.geometry, world = new Float32Array(position.count * 3), v = new THREE.Vector3();
+        for (let i = 0; i < position.count; i++) v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).toArray(world, i * 3);
+        const order = index ? Array.from({ length: index.count }, (_, i) => index.getX(i)) : null;
+        const lines = new THREE.EdgesGeometry(mesh.geometry, 20), ends = lines.attributes.position, edges = new Float32Array(ends.count * 3);
+        for (let i = 0; i < ends.count; i++) v.fromBufferAttribute(ends, i).applyMatrix4(mesh.matrixWorld).toArray(edges, i * 3);
+        lines.dispose();
+        meshes.push({ world, order, count: index ? index.count : position.count, edges });
+    }), true, true);
+
+    const measured = new Map();
+    for (const side of sides) {
+        const frame = sectionFrame(side.section), triangles = [], found = new Map();
+        const flat = (array, i) => { const p = toSection(frame, { x: array[i * 3], y: array[i * 3 + 1], z: array[i * 3 + 2] }); return [p.u, p.y, p.depth]; };
+        for (const { world, order, count, edges } of meshes) {
+            const points = Array.from({ length: world.length / 3 }, (_, i) => flat(world, i));
+            for (let i = 0; i < count; i++) triangles.push(...points[order ? order[i] : i]);
+            for (let i = 0; i < edges.length / 3; i += 2) {
+                const pair = [flat(edges, i), flat(edges, i + 1)];
+                found.set(pair.map(p => p.slice(0, 2).map(c => c.toFixed(3)).join()).sort().join(' ') + pair[0][2].toFixed(2), pair);
+            }
+        }
+        if (!triangles.length) continue;
+        const box = { u0: Infinity, u1: -Infinity, y0: Infinity, y1: -Infinity };
+        for (let i = 0; i < triangles.length; i += 3) {
+            box.u0 = Math.min(box.u0, triangles[i]); box.u1 = Math.max(box.u1, triangles[i]);
+            box.y0 = Math.min(box.y0, triangles[i + 1]); box.y1 = Math.max(box.y1, triangles[i + 1]);
+        }
+        const lines = visibleEdges([...found.values()], depthMap(triangles, { u0: box.u0 - 0.1, u1: box.u1 + 0.1, y0: box.y0 - 0.1, y1: box.y1 + 0.1 }));
+        measured.set(side.id, { frame, box, lines });
+    }
+    withWholeHouse(() => { for (const side of sides) if (measured.has(side.id)) measured.get(side.id).image = elevationImage(measured.get(side.id)); }, false, true);
+    printSections.set('elevations', measured);
+    return measured;
+}
+
+/** Dom w płaskich kolorach wykończeń, widziany prostopadle do elewacji; obraz obejmuje dokładnie box. */
+function elevationImage({ frame, box: { u0, u1, y0, y1 } }) {
+    const ppm = Math.min(ELEVATION_PX, 4096 / Math.max(u1 - u0, y1 - y0)), middle = fromSection(frame, { u: (u0 + u1) / 2, depth: -1 }), y = (y0 + y1) / 2;
+    const camera = new THREE.OrthographicCamera(-(u1 - u0) / 2, (u1 - u0) / 2, (y1 - y0) / 2, -(y1 - y0) / 2, 0.01, 500);
+    camera.position.set(middle.x, y, middle.z);
+    camera.lookAt(middle.x + frame.look.x, y, middle.z + frame.look.z);
+    camera.updateMatrixWorld();
+
+    const flat = new Map(), glass = new THREE.MeshBasicMaterial({ color: 0xcfdde6, side: THREE.DoubleSide, toneMapped: false });
+    const flatOf = material => {
+        if (material === MAT.windowGlass) return glass;
+        if (!flat.has(material)) flat.set(material, new THREE.MeshBasicMaterial({ color: material.color ? material.color.clone() : 0xdddddd, map: material.map || null, side: THREE.DoubleSide, toneMapped: false }));
+        return flat.get(material);
+    };
+    const shown = new Set(), changed = [], hidden = scene.children.filter(c => c !== buildingGroup && c.visible), background = scene.background.clone();
+    eachHouseMesh(mesh => shown.add(mesh));
+    buildingGroup.traverse(o => {
+        if (!o.material) return;
+        changed.push([o, o.material, o.visible]);
+        if (shown.has(o)) o.material = Array.isArray(o.material) ? o.material.map(flatOf) : flatOf(o.material);
+        else o.visible = false;
+    });
+    hidden.forEach(c => { c.visible = false; });
+    scene.background.setHex(0xffffff);
+    try {
+        return renderToImage(camera, Math.max(1, Math.round((u1 - u0) * ppm)), Math.max(1, Math.round((y1 - y0) * ppm)));
+    } finally {
+        changed.forEach(([o, material, visible]) => { o.material = material; o.visible = visible; });
+        hidden.forEach(c => { c.visible = true; });
+        scene.background.copy(background);
+        [glass, ...flat.values()].forEach(m => m.dispose());
+    }
+}
+
+/** Poziom terenu przy ścianie najbliższej patrzącemu, w miejscu u elewacji. */
+function elevationGround(frame) {
+    const fronts = houseOnGround().map(r => {
+        const points = [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]].map(([x, z]) => toSection(frame, { x, z }));
+        return { u0: Math.min(...points.map(p => p.u)), u1: Math.max(...points.map(p => p.u)), depth: Math.min(...points.map(p => p.depth)) };
+    });
+    const depthAt = u => {
+        const covering = fronts.filter(f => u >= f.u0 && u <= f.u1);
+        if (covering.length) return Math.min(...covering.map(f => f.depth));
+        const nearest = fronts.reduce((best, f) => { const d = Math.max(f.u0 - u, u - f.u1); return !best || d < best.d ? { d, f } : best; }, null);
+        return nearest ? nearest.f.depth : 0;
+    };
+    return u => { const p = fromSection(frame, { u, depth: depthAt(u) - 0.05 }); return terrainAt(p.x, p.z); };
+}
+
+function elevationDrawing(side) {
+    const measured = measureElevations(elevationSides(houseBox(), projectData.north ?? null)).get(side.id), items = [], ink = '#1b1f27';
+    if (!measured) return { title: side.title, items, pad: { left: 5, right: 5, top: 5, bottom: 5 } };
+    const { frame, box, lines, image } = measured, groundAt = elevationGround(frame);
+    items.push({ type: 'image', x: box.u0, y: -box.y1, width: box.u1 - box.u0, height: box.y1 - box.y0, href: image, opacity: 0.55 });
+    items.push({ type: 'lines', lines: lines.map(line => line.map(([u, y]) => [u, -y])), width: 0.15, color: ink });
+
+    // Grunt zasłania to, co jest pod linią terenu, i ma kreski jak w przekroju
+    const from = box.u0 - 0.8, to = box.u1 + 0.8, n = Math.max(1, Math.ceil((to - from) / 0.25));
+    const ground = Array.from({ length: n + 1 }, (_, i) => from + (to - from) * i / n).map(u => [u, -groundAt(u)]);
+    const bottom = -Math.min(box.y0, ...ground.map(p => -p[1])) + 0.15;
+    items.push({ type: 'area', polygons: [[...ground, [to, bottom], [from, bottom]]], fill: '#fff' });
+    items.push({ type: 'lines', lines: [ground], width: 0.5, color: ink });
+    items.push({ type: 'lines', lines: groundHatch([[from, to]], 0).map(([p, q]) => { const h = groundAt(q.u); return [[p.u, -(p.y + h)], [q.u, -h]]; }), width: 0.13, color: '#868e96' });
+
+    const notes = printedNotes(items);
+    addSectionLevels(side.section, notes);
+    const left = box.u0 - 1.1;
+    items.push({ type: 'dimension', a: [left, -groundAt(box.u0)], b: [left, -box.y1], offset: 0 });
+    return { title: side.title, items, pad: { left: 6, right: notes.labelWidth + 3, top: 5, bottom: 5 } };
+}
+
+/** Cztery widoki z narożników z całym domem, terenem i ogrodem, w słońcu z bieżącej daty i godziny. */
+function measureViews() {
+    if (printSections.has('views')) return printSections.get('views');
+    const views = withWholeHouse(() => {
+        const box = new THREE.Box3();
+        eachHouseMesh(mesh => box.expandByObject(mesh));
+        if (box.isEmpty()) return [];
+        const extras = [raisedBlueprintMesh, groundBlueprintMesh, gridHelper].filter(o => o?.visible), background = scene.background.clone();
+        extras.forEach(o => { o.visible = false; });
+        if (!sky.layers.mask) scene.background.setHex(0xdfe8f0); // bez trawy i nieba tło jest jasne jak na rysunku
+        try {
+            return cornerViews({ x0: box.min.x, x1: box.max.x, z0: box.min.z, z1: box.max.z }, { y0: box.min.y, y1: box.max.y, north: projectData.north ?? null, fov: VIEW_FOV, aspect: VIEW_ASPECT }).map(view => {
+                const camera = new THREE.PerspectiveCamera(view.fov, view.aspect, 0.1, 600);
+                camera.position.set(view.position.x, view.position.y, view.position.z);
+                camera.lookAt(view.target.x, view.target.y, view.target.z);
+                camera.updateMatrixWorld();
+                renderer.shadowMap.needsUpdate = true;
+                return { title: view.title, aspect: view.aspect, href: renderToImage(camera, VIEW_WIDTH, Math.round(VIEW_WIDTH / view.aspect), 'image/jpeg', 0.92) };
+            });
+        } finally {
+            extras.forEach(o => { o.visible = true; });
+            scene.background.copy(background);
+        }
+    }, false, true);
+    printSections.set('views', views);
+    return views;
+}
+
+function viewsDrawing() {
+    const [, month, day] = sunDate().split('-');
+    return {
+        title: `Widoki domu, słońce ${day}.${month} godz. ${formatHour(projectData.timeOfDayHours)}`, items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 },
+        pictures: measureViews().map(v => ({ href: v.href, aspect: v.aspect, caption: v.title }))
+    };
+}
+
+/** Rysunki, które można wydrukować: rzut każdego piętra, instalacje tam, gdzie są, przekroje, cztery elewacje i widoki 3D. */
 const printChoices = () => [
     ...(hasSite() ? [{ id: 'site', name: 'Otoczenie domu', file: 'otoczenie', make: siteDrawing }] : []),
     ...projectData.floors.map((f, i) => ({ id: `plan:${f.id}`, name: `Rzut: ${f.name}`, file: f.name, make: () => planDrawing(i) })),
     ...projectData.floors.map((f, i) => ({ id: `mep:${f.id}`, name: `Instalacje: ${f.name}`, file: `${f.name} instalacje`, hasPoints: floorPoints(f).length + (f.floorHeating || []).length > 0, make: () => mepDrawing(i) })).filter(c => c.hasPoints),
-    ...allSections().map(s => ({ id: `section:${s.id}`, name: `Przekrój ${s.name}–${s.name}`, file: `przekrój ${s.name}`, make: () => sectionDrawing(s) }))
+    ...allSections().map(s => ({ id: `section:${s.id}`, name: `Przekrój ${s.name}–${s.name}`, file: `przekrój ${s.name}`, make: () => sectionDrawing(s) })),
+    ...(houseBox() ? [
+        ...elevationSides(houseBox(), projectData.north ?? null).map(side => ({ id: `elevation:${side.id}`, name: side.title, file: side.file, make: () => elevationDrawing(side) })),
+        { id: 'views', name: 'Widoki 3D', file: 'widoki 3D', make: viewsDrawing }
+    ] : [])
 ];
 
 const printSheet = (drawing, id) => buildSheet(drawing, {
@@ -7693,7 +7905,8 @@ function renderPrintDialog() {
     const shown = drawings.find(c => c.id === printState.shown), printed = drawings.filter(c => sheets.has(c.id));
     printElement('box-print-preview').innerHTML = printSheet(shown.drawing, 'podglad').svg;
 
-    const measured = printed.map(c => ({ name: c.name, bounds: itemBounds(c.drawing.items), pad: c.drawing.pad, hasLegend: !!c.drawing.legend?.length }));
+    // Arkusz z obrazami nie ma skali, więc zawsze się mieści
+    const measured = printed.filter(c => !isPictureSheet(c.drawing)).map(c => ({ name: c.name, bounds: itemBounds(c.drawing.items), pad: c.drawing.pad, hasLegend: !!c.drawing.legend?.length }));
     const tooBig = measured.filter(m => !fitsSheet(m, printState)), status = printElement('box-print-fit');
     status.replaceChildren();
     status.classList.toggle('error', tooBig.length > 0);
