@@ -3,7 +3,7 @@
 //   [--model gemini-4-carbon-high] [--poprawki 1] [--limit 30m] [--min-limit 15]
 // node tools/zlec-gemini.mjs --zadanie 5a --sprzataj   (po odbiorze)
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, basename } from 'node:path';
 
@@ -24,8 +24,9 @@ if (!root) fail('to nie jest repozytorium git');
 // Po odbiorze: --sprzataj usuwa worktree i gałąź. Piaskownica agy zostawia w nich blokadę usuwania (ACL), stąd icacls.
 if (args.sprzataj) {
     const wt = join(homedir(), '.agy-worktrees', basename(root), args.zadanie), meta = join(root, '.git', 'worktrees', args.zadanie);
-    for (const d of [wt, meta]) if (existsSync(d)) run('icacls', [d, '/reset', '/T', '/C', '/Q']);
+    for (const d of [wt, meta]) if (existsSync(d)) { run('icacls', [d, '/reset', '/T', '/C', '/Q']); run('attrib', ['-R', join(d, '*'), '/S', '/D']); }
     console.log(git(root, 'worktree', 'remove', '--force', wt).out.trim() || 'worktree usunięty');
+    if (existsSync(meta)) rmSync(meta, { recursive: true, force: true });
     git(root, 'worktree', 'prune');
     console.log(git(root, 'branch', '-D', `agy/${args.zadanie}`).out.trim());
     process.exit(0);
