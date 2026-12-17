@@ -110,3 +110,35 @@ test('słupy zadaszenia omijają ścianę domu', () => {
     assert.equal(coverPosts({ x0: 2, z0: 10, x1: 6, z1: 13 }, house).length, 4);
     assert.equal(coverPosts({ x0: 2, z0: 10, x1: 8, z1: 13 }, house).length, 6);
 });
+
+test('na spadku taras liczy stopnie od terenu u ich stóp, a wysokości zostają względem wspólnego terenu', () => {
+    // Dom stoi na -0,3, a przed stopniami teren opada do -0,6
+    const t = terrace(rect(0, 8, 4, 11), [2], { level: 0 }), groundOf = a => a.id === 't' ? -0.6 : -0.3;
+    const [item] = outdoorLayout([t], house, -0.3, groundOf);
+    assert.equal(item.parts.length, 4, 'cztery podniesienia na 60 cm: taras i trzy stopnie');
+    near(surfaceHeight(item.parts[0], [2, 9]), 0.3, 1e-9); // wierzch tarasu: ±0,00 nad terenem przy domu
+    near(raisedAt([item], 2, 9), 0.3);
+    const lowest = item.parts.at(-1);
+    near(surfaceHeight(lowest, lowest.pieces[0][0]), 0.15 - 0.3, 1e-9); // najniższy stopień 15 cm nad terenem u stóp
+    assert.equal(describeRaised(t, -0.6).text, '60 cm nad terenem, 4 stopnie po 15 cm');
+});
+
+test('bez rozróżnienia terenu układ jest taki sam jak wcześniej', () => {
+    const t = terrace(rect(0, 8, 4, 11), [2], { level: 0 });
+    assert.deepEqual(outdoorLayout([t], house, -0.45), outdoorLayout([t], house, -0.45, () => -0.45));
+});
+
+test('pochylnia na spadku kończy się na terenie u dołu', () => {
+    const r = ramp([0, 9], [0, 13], 1.2, { level: 0 }), [item] = outdoorLayout([r], [], -0.2, () => -0.5);
+    near(surfaceHeight(item.parts[0], [0, 9]), 0.2, 1e-9);   // góra: ±0,00 względem terenu przy domu (-0,2)
+    near(surfaceHeight(item.parts[0], [0, 13]), -0.3, 1e-9); // dół: teren u dołu (-0,5)
+    near(rampSlope(r, -0.5), 0.5 / 4);
+});
+
+test('balustrada na spadku stoi na tarasie, a nie na terenie przy domu', () => {
+    const t = terrace(rect(0, 8, 4, 11), [], { level: 0 }), layout = outdoorLayout([t], house, -0.2, () => -0.8);
+    const runs = railRuns(layout[0], layout, house, -0.2);
+    assert.ok(runs.length > 0, '80 cm nad terenem pod tarasem wymaga balustrady');
+    for (const r of runs) { near(r.ya, 0.2, 1e-9); near(r.yb, 0.2, 1e-9); }
+    assert.equal(railRuns(...(l => [l[0], l, house, -0.2])(outdoorLayout([t], house, -0.2))).length, 0, 'bez spadku 20 cm nie wymaga');
+});

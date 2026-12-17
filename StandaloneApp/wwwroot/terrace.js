@@ -104,13 +104,20 @@ function withoutOverlap(pieces, covers) {
 /** Krawędzie części bez styków między jej własnymi kawałkami. */
 export const boundary = part => part.pieces.flatMap((piece, i) => closedEdges(piece).flatMap(e => outsideSpans(e, part.pieces.filter((_, j) => j !== i), 0.002)));
 
-/** Wysokość powierzchni części w punkcie. */
-export const surfaceHeight = ({ y, slope }, [x, z]) => slope ? Math.max(0, y - slope.drop * Math.max(0, (x - slope.from[0]) * slope.dir[0] + (z - slope.from[1]) * slope.dir[1])) : y;
+/** Wysokość powierzchni części w punkcie, względem wspólnego terenu układu (base: o ile teren pod polem leży wyżej). */
+export const surfaceHeight = ({ y, slope, base = 0 }, [x, z]) => base + (slope ? Math.max(0, y - slope.drop * Math.max(0, (x - slope.from[0]) * slope.dir[0] + (z - slope.from[1]) * slope.dir[1])) : y);
 
-/** Układ wszystkich nawierzchni: podniesione leżą nad płaskimi, zadaszenia nie są nawierzchnią. */
-export function outdoorLayout(areas, house = [], ground = 0) {
-    const real = areas.filter(a => a.kind !== 'COVER'), isHigh = a => a.kind === 'RAMP' || isRaised(a, ground);
-    return pavingLayout([...real.filter(a => !isHigh(a)), ...real.filter(isHigh)], house, (a, h) => outdoorShape(a, h, ground));
+/**
+ * Układ wszystkich nawierzchni: podniesione leżą nad płaskimi, zadaszenia nie są nawierzchnią.
+ * groundOf(area) to teren, od którego liczy się dane pole (na spadku: teren u stóp stopni albo na dole pochylni).
+ * Wysokości części są potem względem ground: różnicę niesie ich base.
+ */
+export function outdoorLayout(areas, house = [], ground = 0, groundOf = () => ground) {
+    const real = areas.filter(a => a.kind !== 'COVER'), isHigh = a => a.kind === 'RAMP' || isRaised(a, groundOf(a));
+    return pavingLayout([...real.filter(a => !isHigh(a)), ...real.filter(isHigh)], house, (a, h) => {
+        const own = groundOf(a), shape = outdoorShape(a, h, own), base = own - ground;
+        return shape.parts && Math.abs(base) > 1e-9 ? { ...shape, parts: shape.parts.map(part => ({ ...part, base })) } : shape;
+    });
 }
 
 /** Wysokość nawierzchni podniesionej w punkcie; null, gdy jest tu zwykły teren. */
@@ -133,13 +140,20 @@ export const hasRail = (area, ground) => area.rail ? area.rail !== 'NONE' : rais
  * Przy stopniach balustrada schodzi razem z nimi po wolnych bokach.
  */
 export function railRuns(item, layout, house = [], ground = 0) {
+    const base = item.parts?.[0]?.base || 0, runs = railRunsOwn(item, layout, house, ground + base, base);
+    return base ? runs.map(r => ({ ...r, ya: r.ya + base, yb: r.yb + base })) : runs;
+}
+
+/** Odcinki balustrady w układzie terenu pod polem; base to jego wysokość nad wspólnym terenem układu. */
+function railRunsOwn(item, layout, house, ground, base) {
     const { area } = item;
     if (item.error || !item.parts || !hasRail(area, ground)) return [];
     const walls = house.map(rectPolygon), height = raisedBy(area, ground), shift = (p, n, k) => [p[0] + n[0] * k, p[1] + n[1] * k];
     const neighbours = layout.filter(l => l !== item && l.parts).flatMap(l => l.parts).flatMap(part => {
-        if (!part.slope) return part.y > height - RULES.railFrom ? part.pieces : [];
+        const top = part.y + (part.base || 0) - base; // wysokość sąsiada liczona od terenu pod tym polem
+        if (!part.slope) return top > height - RULES.railFrom ? part.pieces : [];
         // Z pochylni liczy się tylko górna część, z której nie ma skąd spaść
-        const reach = (part.y - height + RULES.railFrom) / (part.slope.drop || 1), { from, dir } = part.slope;
+        const reach = (top - height + RULES.railFrom) / (part.slope.drop || 1), { from, dir } = part.slope;
         if (reach <= 0) return [];
         const far = p => (p[0] - from[0]) * dir[0] + (p[1] - from[1]) * dir[1], limit = p => { const d = far(p); return d <= reach ? p : [p[0] - dir[0] * (d - reach), p[1] - dir[1] * (d - reach)]; };
         return part.pieces.map(p => p.map(limit)).filter(p => area2(p) > 1e-3);

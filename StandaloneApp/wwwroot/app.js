@@ -1148,7 +1148,27 @@ const fenceAreas = () => pavingAreas().filter(isFence).map(a => pavingOverride?.
 const pavingFinish = area => readFinish(area.finish, pavingPlace(area)) || DEFAULT_FINISHES[pavingPlace(area)];
 const isPavingKind = kind => kind === 'PAVING' || kind === 'TERRACE' || kind === 'PLOT';
 const isPlotArea = area => PLOT_KINDS.includes(area.kind);
-const isHighPaving = area => isRaised(area, groundLevel(projectData));
+const isHighPaving = area => isRaised(area, areaGround(area));
+
+/**
+ * Teren, od którego liczy się taras albo pochylnia. Na płaskim to poziom przy domu.
+ * Na spadku: pochylnia schodzi do terenu na swoim dole, stopnie do najniższego terenu przed bokami ze stopniami,
+ * a taras bez stopni do najniższego terenu pod narożnikami (od tego zależy balustrada).
+ */
+function areaGround(area) {
+    const ground = groundLevel(projectData);
+    if (!terrain() || !area?.points?.length || (area.kind !== 'RAMP' && (area.kind !== 'AREA' || area.level === undefined))) return ground;
+    const ring = area.points.map(p => [p.x, p.z]), level = h => Math.round(h * 1000) / 1000;
+    if (area.kind === 'RAMP') return level(terrainAt(...(ring[1] || ring[0])));
+    const signed = ring.reduce((s, p, i) => { const q = ring[(i + 1) % ring.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) > 0 ? 1 : -1;
+    const feet = area.points.flatMap((p, i) => {
+        if (!p.steps) return [];
+        const a = ring[i], b = ring[(i + 1) % ring.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+        const out = [-(b[1] - a[1]) / l * signed, (b[0] - a[0]) / l * signed]; // na zewnątrz pola
+        return [0.25, 0.5, 0.75].map(t => [a[0] + (b[0] - a[0]) * t + out[0], a[1] + (b[1] - a[1]) * t + out[1]]); // metr przed bokiem
+    });
+    return level(Math.min(...(feet.length ? feet : ring).map(([x, z]) => terrainAt(x, z))));
+}
 const pavingName = area => area.kind === 'AREA' && isHighPaving(area) ? 'Taras' : PAVING_NAMES[area.kind];
 /** Ustawienia, z których powstaje następne pole tego samego rodzaju. */
 const pavingDefaults = area => newPaving[area ? (area.kind === 'AREA' && area.level !== undefined ? 'TERRACE' : area.kind) : pavingMode === 'RECT' ? 'AREA' : pavingMode];
@@ -1161,8 +1181,8 @@ const houseOnGround = () => { const floor = projectData.floors[currentPlinth().i
 function getPavingLayout() {
     const areas = pavingAreas().filter(a => !isPlotArea(a) && !isFence(a)).map(a => pavingOverride?.id === a.id ? pavingOverride : a);
     if (!areas.length) return [];
-    const house = houseOnGround(), ground = groundLevel(projectData), key = JSON.stringify([areas, house, ground]);
-    if (pavingCache.key !== key) pavingCache = { key, layout: outdoorLayout(areas, house, ground) };
+    const house = houseOnGround(), ground = groundLevel(projectData), key = JSON.stringify([areas, house, ground, projectData.outdoor?.levels]);
+    if (pavingCache.key !== key) pavingCache = { key, layout: outdoorLayout(areas, house, ground, areaGround) };
     return pavingCache.layout;
 }
 
@@ -1174,7 +1194,7 @@ function pavingShape(area) {
         const ring = area.points.map(p => [p.x, p.z]), edges = ring.slice(1).map((q, i) => [ring[i], q]);
         return { pieces: [], edges, ends: [], error: edges.some(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.3) ? 'Odcinek żywopłotu jest krótszy niż 30 cm' : null };
     }
-    if (area.kind !== 'COVER') return outdoorShape(area, houseOnGround(), groundLevel(projectData));
+    if (area.kind !== 'COVER') return outdoorShape(area, houseOnGround(), areaGround(area));
     const r = coverRect(area), ring = rectLine(r), edges = ring.map((p, i) => [p, ring[(i + 1) % 4]]);
     return Math.min(r.x1 - r.x0, r.z1 - r.z0) < 0.5 ? { pieces: [], edges: [], ends: [], error: 'Zadaszenie jest za małe' } : { pieces: [ring], edges, ends: [] };
 }
@@ -1553,7 +1573,7 @@ function previewPavingAtDoor(clientX, clientY) {
     group.position.y = groundLevel(projectData);
     group.add(pavingLines(raisedEdges(pavingShape(area)), 0x4dabf7));
     previewGroup.add(group);
-    showFloatingBadge(clientX, clientY, describeRaised(area, groundLevel(projectData)).text);
+    showFloatingBadge(clientX, clientY, describeRaised(area, areaGround(area)).text);
 }
 
 /** Wysokość nad terenem, na której leżą rysowane punkty: taras rysuje się na jego wierzchu, a zadaszenie na tym, co jest pod kursorem. */
@@ -1633,7 +1653,7 @@ function addPaving(area) {
         setTelemetry(area.kind === 'PLOT' ? `Działka: ${formatArea(pavingItem(area.id).size)} | Kliknij jasny punkt na boku, który leży przy drodze. Długości wpiszesz w oknie „Działka”.` : 'Narysowano linię zabudowy.');
         return;
     }
-    const item = pavingItem(area.id), { text, warnings } = describeRaised(area, groundLevel(projectData));
+    const item = pavingItem(area.id), { text, warnings } = describeRaised(area, areaGround(area));
     const notes = [`${pavingName(area)}: ${formatArea(item?.size || 0)}`, text, ...warnings, area.kind === 'AREA' && text && 'Stopnie: kliknij jasny punkt na boku'].filter(Boolean);
     setTelemetry(item?.size ? notes.join(' | ') : 'Całe pole leży pod domem albo pod innymi nawierzchniami, więc go nie widać.', !item?.size);
 }
@@ -1728,7 +1748,7 @@ function updatePavingDrag(clientX, clientY, shiftHeld) {
     const item = pavingItem(area.id), r = area.kind === 'COVER' && coverRect(pavingOverride);
     refreshPaving();
     const size = r ? `${meters(r.x1 - r.x0)} × ${meters(r.z1 - r.z0)}` : neighbours.map(q => meters(dist2D(q, p))).join(' | ');
-    showFloatingBadge(clientX, clientY, item.error || `${size} | ${area.kind === 'RAMP' ? describeRaised(pavingOverride, groundLevel(projectData)).text : area.kind === 'LIMIT' ? 'linia zabudowy' : isFence(area) ? fenceSummary(pavingOverride) : formatArea(item.size)}`);
+    showFloatingBadge(clientX, clientY, item.error || `${size} | ${area.kind === 'RAMP' ? describeRaised(pavingOverride, areaGround(pavingOverride)).text : area.kind === 'LIMIT' ? 'linia zabudowy' : isFence(area) ? fenceSummary(pavingOverride) : formatArea(item.size)}`);
 }
 
 function finishPavingDrag() {
@@ -1752,14 +1772,14 @@ function finishPavingDrag() {
 /** Stopnie wzdłuż boku tarasu od punktu index do następnego. */
 function toggleSteps(index) {
     const area = selectedPaving(), hasSteps = !area.points[index].steps, ground = groundLevel(projectData);
-    if (hasSteps && stepsFor(raisedBy(area, ground)).count < 2) {
+    if (hasSteps && stepsFor(raisedBy(area, areaGround(area))).count < 2) {
         refreshPaving();
         setTelemetry('Taras nie jest wyższy niż jeden stopień (15 cm), więc stopnie nie są potrzebne.', true);
         return;
     }
     const points = area.points.map(({ steps, ...p }, i) => ((i === index ? hasSteps : steps) ? { ...p, steps: true } : p));
     if (!changePaving(hasSteps ? 'Dodaj stopnie' : 'Usuń stopnie', { points })) return;
-    const { text, warnings } = describeRaised(selectedPaving(), ground);
+    const { text, warnings } = describeRaised(selectedPaving(), areaGround(selectedPaving()));
     setTelemetry([hasSteps ? 'Dodano stopnie' : 'Usunięto stopnie', text, ...warnings].join(' | '));
 }
 
@@ -1842,7 +1862,7 @@ function syncPavingUI() {
     if (value.width !== undefined) document.getElementById('inp-paving-width').value = value.width.toFixed(2);
     if (!isHigh) document.getElementById('inp-paving-round').value = (value.round || 0).toFixed(2);
     document.getElementById('chk-paving-kerb').checked = !!value.kerb;
-    const { text, warnings } = area && isPlot ? { text: '', warnings: plotProblems().slice(0, 2) } : area ? describeRaised(area, ground) : { text: '', warnings: [] }, rail = item?.parts ? railLength(railRuns(item, getPavingLayout(), houseOnGround(), ground)) : 0;
+    const { text, warnings } = area && isPlot ? { text: '', warnings: plotProblems().slice(0, 2) } : area ? describeRaised(area, areaGround(area)) : { text: '', warnings: [] }, rail = item?.parts ? railLength(railRuns(item, getPavingLayout(), houseOnGround(), ground)) : 0;
     document.getElementById('lbl-paving-size').textContent = item ? [!['LIMIT', 'FENCE'].includes(kind) && formatArea(item.size), kind === 'FENCE' && fenceSummary(area), text, item.kerbLength && `krawężnik ${meters(item.kerbLength)}`, rail && `balustrada ${meters(rail)}`].filter(Boolean).join(', ') : '';
     document.getElementById('lbl-paving-warning').textContent = warnings.join('. ');
     show('btn-paving-top', !!area && !['STRIP', 'COVER', 'FENCE', ...PLOT_KINDS].includes(kind) && pavingAreas().filter(a => !isPlotArea(a)).at(-1) !== area);
@@ -2620,7 +2640,7 @@ function printedTerraces() {
         const { area, parts } = item, isRamp = area.kind === 'RAMP', lines = raisedEdges(item).map(e => e.map(([x, z]) => [x, z]));
         const outer = parts[0].pieces.reduce((best, p) => !best || piecesArea([p]) > piecesArea([best]) ? p : best, null), place = outer && labelPlace(outer, 0.9);
         const rails = railRuns(item, layout, houseOnGround(), ground).map(r => [r.a, r.b]);
-        const rows = isRamp ? [describeRaised(area, ground).text] : [`${pavingName(area)} ${formatLevel(area.level)}`, formatArea(piecesArea(parts[0].pieces))];
+        const rows = isRamp ? [describeRaised(area, areaGround(area)).text] : [`${pavingName(area)} ${formatLevel(area.level)}`, formatArea(piecesArea(parts[0].pieces))];
         return [
             { type: 'area', polygons: item.pieces, fill: '#f4f2ee', color: '#f4f2ee', width: 0.05 }, { type: 'lines', lines, width: 0.18, color: ink },
             ...(rails.length ? [{ type: 'lines', lines: rails, width: 0.3, color: ink }] : []), ...(isRamp ? [{ type: 'lines', lines: rampArrow(area), width: 0.13, color: ink }] : []),
