@@ -61,7 +61,7 @@ const checks = () => {
         const r = run('node', ['--input-type=module', '--check'], { input: readFileSync(join(wt, f), 'utf8') });
         return r.code ? `${f}: ${r.out.split('\n').slice(0, 4).join(' ')}` : null;
     }).filter(Boolean);
-    const t = run('node', ['--test', 'tests/*.test.mjs'], { cwd: wt, timeout: 10 * 60000 }).out;
+    const t = run('node', ['--test', '--test-reporter=tap', 'tests/*.test.mjs'], { cwd: wt, timeout: 10 * 60000 }).out;
     const num = k => +(t.match(new RegExp(`^# ${k} (\\d+)`, 'm'))?.[1] ?? NaN);
     const failed = [...t.matchAll(/^not ok \d+ - (.*)$/gm)].map(m => m[1]).slice(0, 15);
     return { changed, outside: changed.filter(f => !isAllowed(f)), syntax, pass: num('pass'), fail: num('fail'), failed, tail: t.split('\n').filter(l => /not ok|Error|expected|actual|at .*test\.mjs/.test(l)).slice(0, 40).join('\n') };
