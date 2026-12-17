@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    MEP_LAYERS, MEP_TYPES, cornerDistance, defaultSize, facePosition, hatch, heatingField, mepReport, nearestFace, openingUnder, reattachPoints, symbolBox, symbolLines, symbolShifts
+    MEP_LAYERS, MEP_TYPES, MOUNTS, cornerDistance, defaultSize, facePosition, groundParts, hatch, heatingField, lightHeight, mepReport, nearestFace, openingUnder, reattachPoints, symbolBox, symbolLines, symbolShifts
 } from '../StandaloneApp/wwwroot/mep.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} zamiast ${b}`);
@@ -99,4 +99,106 @@ test('zestawienie: pokoje, pustka, sumy i kolejność', () => {
     const [first, water] = report.rooms[0].items;
     assert.deepEqual([first.height, first.place], ['30 cm', '100 cm od lewego narożnika']);
     assert.equal(water.place, 'podłoga, 100 cm i 50 cm od ścian');
+});
+
+const GROUND_TYPES = ['GARDEN_LIGHT', 'DRIVE_LIGHT', 'SOCKET_POST', 'GARDEN_TAP', 'HOT_TUB_SUPPLY', 'SAUNA_SUPPLY', 'GATE_SUPPLY', 'EV_CHARGER'];
+
+test('rodzaje zewnętrzne na terenie mają outdoor, GROUND i symbole w kwadracie ±0.21', () => {
+    assert.equal(MOUNTS.GROUND, 'teren');
+    assert.equal(MEP_TYPES.SOCKET_OUTDOOR.outdoor, true);
+    assert.deepEqual(Object.keys(MEP_TYPES).slice(-GROUND_TYPES.length), GROUND_TYPES);
+    for (const id of GROUND_TYPES) {
+        const type = MEP_TYPES[id];
+        assert.equal(type.outdoor, true, id);
+        assert.ok(type.mounts.includes('GROUND'), id);
+        const lines = symbolLines(id, 'GROUND');
+        assert.ok(Array.isArray(lines) && lines.length >= 2, id);
+        for (const poly of lines) {
+            assert.ok(Array.isArray(poly) && poly.length >= 2, id);
+            for (const [u, v] of poly) {
+                assert.ok(Number.isFinite(u) && Number.isFinite(v), id);
+                assert.ok(Math.abs(u) <= 0.21 && Math.abs(v) <= 0.21, `${id}: [${u}, ${v}]`);
+            }
+        }
+    }
+});
+
+test('defaultSize zwraca kopię groundSize, wallSize albo size zależnie od montażu', () => {
+    const evGround = defaultSize('EV_CHARGER', 'GROUND');
+    const evWall = defaultSize('EV_CHARGER', 'WALL');
+    const tapWall = defaultSize('GARDEN_TAP', 'WALL');
+    const tapGround = defaultSize('GARDEN_TAP', 'GROUND');
+    assert.deepEqual(evGround, MEP_TYPES.EV_CHARGER.groundSize);
+    assert.deepEqual(evWall, MEP_TYPES.EV_CHARGER.size);
+    assert.deepEqual(tapWall, MEP_TYPES.GARDEN_TAP.wallSize);
+    assert.deepEqual(tapGround, MEP_TYPES.GARDEN_TAP.size);
+    evGround.d = 99;
+    evWall.w = 99;
+    tapWall.w = 99;
+    tapGround.d = 99;
+    assert.equal(MEP_TYPES.EV_CHARGER.groundSize.d, 1.4);
+    assert.equal(MEP_TYPES.EV_CHARGER.size.w, 0.3);
+    assert.equal(MEP_TYPES.GARDEN_TAP.wallSize.w, 0.08);
+    assert.equal(MEP_TYPES.GARDEN_TAP.size.d, 0.7);
+});
+
+test('groundParts zwraca 1–6 poprawnych brył w obrysie z dozwolonymi materiałami', () => {
+    const allowedMats = new Set(['body', 'metal', 'glow', 'white', 'red']);
+    const allowedShapes = new Set(['box', 'tube']);
+    for (const id of GROUND_TYPES) {
+        const size = defaultSize(id, 'GROUND');
+        const parts = groundParts(id, size);
+        assert.ok(Array.isArray(parts) && parts.length >= 1 && parts.length <= 6, id);
+        for (const p of parts) {
+            assert.ok(allowedShapes.has(p.shape), `${id}: ${p.shape}`);
+            assert.ok(allowedMats.has(p.mat), `${id}: ${p.mat}`);
+            assert.ok([p.w, p.h, p.d].every(v => Number.isFinite(v) && v > 0), id);
+            assert.ok([p.x, p.y, p.z].every(Number.isFinite), id);
+            assert.ok(p.x - p.w / 2 >= -size.w / 2 - 0.01 && p.x + p.w / 2 <= size.w / 2 + 0.01, `${id} x`);
+            assert.ok(p.z - p.d / 2 >= -size.h / 2 - 0.01 && p.z + p.d / 2 <= size.h / 2 + 0.01, `${id} z`);
+            assert.ok(p.y >= -0.01 && p.y + p.h <= size.d + 0.01, `${id} y`);
+        }
+        const top = Math.max(...parts.map(p => p.y + p.h));
+        assert.ok(Math.abs(top - size.d) <= 0.05, `${id} top=${top}`);
+        if (MEP_TYPES[id].isLamp) assert.ok(parts.some(p => p.mat === 'glow'), `${id} glow`);
+    }
+    assert.equal(groundParts('SOCKET_230', defaultSize('SOCKET_230', 'WALL')), null);
+    assert.equal(groundParts('SOCKET_OUTDOOR', defaultSize('SOCKET_OUTDOOR', 'WALL')), null);
+});
+
+test('lightHeight podaje wysokość źródła światła tylko dla lamp na terenie', () => {
+    const hGarden = lightHeight('GARDEN_LIGHT', defaultSize('GARDEN_LIGHT', 'GROUND'));
+    const hDrive = lightHeight('DRIVE_LIGHT', defaultSize('DRIVE_LIGHT', 'GROUND'));
+    assert.equal(typeof hGarden, 'number');
+    assert.equal(typeof hDrive, 'number');
+    near(hGarden, 0.55);
+    near(hDrive, 0.07);
+    assert.equal(lightHeight('SOCKET_POST', defaultSize('SOCKET_POST', 'GROUND')), null);
+    assert.equal(lightHeight('CEILING_LIGHT', defaultSize('CEILING_LIGHT', 'CEILING')), null);
+});
+
+test('mepReport tworzy grupę Na zewnątrz na końcu kondygnacji i liczy odległość od domu', () => {
+    const room = { name: 'Salon', outline: box(0, 0, 10, 8) };
+    const report = mepReport([{
+        name: 'Parter',
+        rooms: [room],
+        points: [
+            { category: 'GARDEN_LIGHT', mount: 'GROUND', x: 13, z: 4 },
+            { category: 'SOCKET_OUTDOOR', mount: 'WALL', x: 10, z: 2, elev: 0.5, normal: { x: 1, z: 0 } },
+            { category: 'SOCKET_230', mount: 'WALL', x: 2, z: 0.1, elev: 0.3, normal: { x: 0, z: 1 } }
+        ]
+    }]);
+    const outside = report.rooms.at(-1);
+    assert.equal(outside.room, 'Na zewnątrz');
+    assert.equal(outside.outdoor, true);
+    assert.deepEqual(outside.items.map(it => it.category), ['SOCKET_OUTDOOR', 'GARDEN_LIGHT']);
+    const lamp = outside.items.find(it => it.category === 'GARDEN_LIGHT');
+    assert.equal(lamp.place, 'teren, 300 cm od domu');
+    assert.equal(lamp.height, '0 cm');
+    const lampCount = report.counts.find(c => c.category === 'GARDEN_LIGHT');
+    assert.ok(lampCount);
+    assert.equal(lampCount.total, 1);
+
+    const noRooms = mepReport([{ name: 'Działka', rooms: [], points: [{ category: 'GARDEN_LIGHT', mount: 'GROUND', x: 5, z: 5 }] }]);
+    assert.equal(noRooms.rooms[0].items[0].place, 'teren');
 });

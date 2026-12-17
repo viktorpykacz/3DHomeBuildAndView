@@ -152,7 +152,7 @@ Zadania:
 | [x] 7c | Bramy i furtki wstawiane w płot, otwierane w spacerze, płot zatrzymuje człowieka | Claude | `app.js` |
 | [x] 7d | Wydruk, zestawienie, sprawdzenie na domu testowym, dokumentacja | Claude | `app.js`, `docs/`, `CLAUDE.md` |
 
-## Etap 8. Instalacje na zewnątrz
+## Etap 8. Instalacje na zewnątrz (zrobione)
 - Punkty z istniejącego katalogu także na terenie: lampy ogrodowe i najazdowe, gniazda, kran, zasilanie jacuzzi, sauny, bramy i ładowarki samochodu.
 - Lampy świecą w nocy z tym samym ograniczeniem liczby co w domu.
 - Osobna pozycja „Na zewnątrz” w zestawieniu. To pomaga zaplanować przepusty i kable, zanim powstaną fundamenty.
@@ -163,9 +163,11 @@ Zadania:
 
 | | Zadanie | Wykonawca | Pliki |
 |---|---|---|---|
-| [~] 8a | Rodzaje punktów na terenie (lampy, gniazdo, kran, zasilania, ładowarka), bryły, symbole, grupa „Na zewnątrz” w zestawieniu (gałąź `agy/8a`) | Gemini | `wwwroot/mep.js`, `tests/mep.test.mjs` |
-| [ ] 8b | Wstawianie na terenie (kondygnacja stojąca na terenie, wysokość z terenu i tarasu), bryły i światło lamp nocą, rzut instalacji | Claude | `app.js`, `index.html` |
-| [ ] 8c | Sprawdzenie: zasilanie jacuzzi, sauny i bramy na rzucie i w zestawieniu, dokumentacja | Claude | `docs/`, `CLAUDE.md` |
+| [x] 8a | Rodzaje punktów na terenie (lampy, gniazdo, kran, zasilania, ładowarka), bryły, symbole, grupa „Na zewnątrz” w zestawieniu | Gemini | `wwwroot/mep.js`, `tests/mep.test.mjs` |
+| [x] 8b | Wstawianie na terenie (kondygnacja stojąca na terenie, wysokość z terenu i tarasu), bryły i światło lamp nocą, rzut instalacji | Claude | `app.js`, `index.html` |
+| [x] 8c | Sprawdzenie: zasilanie jacuzzi, sauny i bramy na rzucie i w zestawieniu, dokumentacja | Claude | `docs/`, `CLAUDE.md` |
+
+Przeniesione do etapu 9: długości kabli i przepustów oraz samoczynne zasilanie przy jacuzzi, saunie i bramie (na razie wstawiane ręcznie).
 
 ## Etap 9. Wydruk i sprawdzenie całości
 - **Arkusz „Otoczenie domu”** w skali 1:100 i 1:200: obrys domu, nawierzchnie, taras, rośliny, płot, wymiary i legenda z powierzchniami.

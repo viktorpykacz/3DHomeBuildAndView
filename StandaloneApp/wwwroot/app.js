@@ -5,6 +5,7 @@ import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.
 import { FURNITURE, FURNITURE_GROUPS, furnitureParts } from './furniture.js';
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
 import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade } from './plants.js';
+import { groundParts, lightHeight } from './mep.js';
 import { FENCE_TYPES, GATE_TYPES, fenceLayout, fenceParts, gateLeaves, fenceSymbol, fenceReport } from './fence.js';
 import {
     STOREY_GAP, alignToFloor, balconyDirection, createFloor, floorFootprint, guessFloorFromFileName,
@@ -5143,6 +5144,10 @@ const isMepItem = item => ['MEP', 'CEILING_LIGHT'].includes(item?.type);
 function floorPoints(floor) {
     const full = mep => {
         const type = typeOf(mep.category), size = mep.size || defaultSize(mep.category, mep.mount);
+        if (mep.mount === 'GROUND') { // stoi na terenie albo tarasie, więc idzie za zmianą ich poziomu
+            const elev = gardenBase(mep.worldPos.x, mep.worldPos.z) - floor.elevationY;
+            return { ...mep, elev, worldPos: { ...mep.worldPos, y: elev }, size };
+        }
         return { ...mep, elev: mep.elev ?? mep.worldPos.y, size: type.fullHeight ? { ...size, d: floor.defaultHeight } : size };
     };
     return [
@@ -5179,6 +5184,7 @@ function createMepFixture(mep, floorIdx, isSelected = false) {
     if (mount === 'WALL' && type.fromBottom) solid.position.y = h / 2;
     group.add(solid);
     mepSolids.push(solid);
+    if (mount === 'GROUND') return groundFixture(mep, floorIdx, group, solid, isSelected);
 
     const add = (geometry, mat, x = 0, y = 0, z = 0) => {
         const mesh = new THREE.Mesh(geometry, mat);
@@ -5232,6 +5238,36 @@ function createMepFixture(mep, floorIdx, isSelected = false) {
         );
         edges.position.z = d / 2;
         solid.add(edges);
+    }
+    return group;
+}
+
+/** Punkt na terenie: słupek, skrzynka albo lampa stojąca pionowo, z bryłami z mep.js. */
+function groundFixture(mep, floorIdx, group, solid, isSelected) {
+    const { category, size } = mep, type = typeOf(category);
+    group.rotation.set(0, 0, 0);
+    const bulbMat = type.isLamp ? MAT.mepEmissiveOn.clone() : null;
+    if (bulbMat) bulbMat.userData = {}; // własny materiał lampy, zwalniany razem z nią
+    const materials = { body: FURNITURE_MATERIALS.dark, metal: FURNITURE_MATERIALS.inox, white: MAT.mepWhite, red: MAT.mepRed400, glow: bulbMat || MAT.mepWhite };
+    for (const p of groundParts(category, size) || []) {
+        const mesh = new THREE.Mesh(p.shape === 'tube' ? UNIT_TUBE : UNIT_BOX, materials[p.mat] || materials.body);
+        mesh.scale.set(p.w, p.h, p.d);
+        mesh.position.set(p.x, p.y + p.h / 2, p.z);
+        mesh.castShadow = p.mat !== 'glow';
+        solid.add(mesh);
+    }
+    if (isSelected) {
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size.w + 0.02, size.d + 0.02, size.h + 0.02)), new THREE.LineBasicMaterial({ color: 0x4dabf7 }));
+        edges.position.y = size.d / 2;
+        solid.add(edges);
+    }
+    if (type.isLamp) {
+        const light = new THREE.PointLight(0xffe8b5, 0, 8, 1);
+        light.position.y = lightHeight(category, size) ?? size.d;
+        group.add(light);
+        const ref = { light, bulbMat, power: 2, floorIdx, id: mep.id, on: true };
+        setLamp(ref, !lampsOff.has(mep.id));
+        lampRefs.set(mep.id, ref);
     }
     return group;
 }
@@ -5457,6 +5493,17 @@ function computeMepSnap(clientX, clientY) {
     const pt = getFloorIntersectionXZ(clientX, clientY);
     const snap = { point, size, wall: null, problem: '', warning: '', label: '', guides: [] };
 
+    if (mount === 'GROUND') {
+        const ground = getFloorIntersectionXZ(clientX, clientY, groundLevel(projectData));
+        if (!ground) return null;
+        const x = Math.round(ground.x / 0.05) * 0.05, z = Math.round(ground.z / 0.05) * 0.05, elev = gardenBase(x, z) - floor.elevationY;
+        Object.assign(point, { elev, worldPos: { x, y: elev, z }, normal: { x: 0, y: 1, z: 0 } });
+        if (houseOnGround().some(r => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1)) snap.problem = 'to jest w obrysie domu, w środku wybierz podłogę';
+        else if (projectData.activeFloorIndex !== Math.max(0, currentPlinth().index)) snap.problem = 'punkty na terenie wstawia się na kondygnacji, która stoi na terenie';
+        const house = houseOnGround(), away = house.length ? Math.min(...house.map(r => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1)))) : null;
+        snap.label = away === null ? MOUNTS.GROUND : `teren, ${meters(away)} od domu`;
+        return snap;
+    }
     if (mount !== 'WALL') {
         if (!pt) return null;
         const x = Math.round(pt.x / 0.05) * 0.05, z = Math.round(pt.z / 0.05) * 0.05;
@@ -5505,7 +5552,7 @@ function previewMep(clientX, clientY) {
     holder.add(box);
     holder.position.set(worldPos.x, floor.elevationY + worldPos.y, worldPos.z);
     if (mount === 'WALL') holder.rotation.y = Math.atan2(normal.x, normal.z);
-    else holder.rotation.x = mount === 'FLOOR' ? -Math.PI / 2 : Math.PI / 2;
+    else holder.rotation.x = ['FLOOR', 'GROUND'].includes(mount) ? -Math.PI / 2 : Math.PI / 2;
     previewGroup.add(holder);
     if (is2DOrthoMode) {
         const symbol = createMepSymbol({ ...snap.point, size: snap.size }, 0, false);
@@ -5684,7 +5731,14 @@ function syncMepOptions() {
     else hint.textContent = isEditing ? 'Klawisz M: przesuń | Del: usuń' : `Wskaż miejsce: ${MOUNTS[mountSelect.value]} | Klawisz V: widok 2D ściany`;
 }
 
+/** Punkty na terenie należą do kondygnacji, która stoi na terenie. */
+function toGroundStorey() {
+    const index = Math.max(0, currentPlinth().index);
+    if (mountSelect.value === 'GROUND' && projectData.activeFloorIndex !== index) switchFloor(index);
+}
+
 mountSelect.addEventListener('change', () => {
+    toGroundStorey();
     const size = defaultSize(activeMepCategory, mountSelect.value);
     mepInputs.w.value = size.w.toFixed(2);
     mepInputs.h.value = size.h.toFixed(2);
@@ -5712,6 +5766,7 @@ for (const [field, min, max] of [['elev', 0, 6], ['w', 0.1, 4], ['h', 0.1, 3]]) 
 function chooseMepType(category, elev = null) {
     selectedItem = null;
     setMepType(category, null, elev);
+    toGroundStorey();
     showMepLayer(typeOf(category).layer);
     selectTool(typeOf(category).isField ? 'DRAW_HEATING' : 'PLACE_MEP');
     rebuildEntireScene();

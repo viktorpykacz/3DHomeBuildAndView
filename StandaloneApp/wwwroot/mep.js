@@ -10,18 +10,18 @@ export const MEP_LAYERS = {
     VENT: { name: 'Wentylacja', color: 0x0c8599, icon: 'x-fan' }
 };
 
-export const MOUNTS = { WALL: 'ściana', CEILING: 'sufit', FLOOR: 'podłoga' };
+export const MOUNTS = { WALL: 'ściana', CEILING: 'sufit', FLOOR: 'podłoga', GROUND: 'teren' };
 
 const small = { w: 0.082, h: 0.082, d: 0.02 }, pipe = { w: 0.06, h: 0.06, d: 0.04 };
 /**
  * mounts: gdzie można postawić, pierwsze jest domyślne. elev: wysokość na ścianie (m), środek punktu,
  * a przy fromBottom dolna krawędź. size: szerokość, wysokość i grubość na ścianie;
- * na podłodze i suficie h to głębokość, a d wysokość. Element z resizable ma wymiary ustawiane przez użytkownika.
+ * na podłodze, suficie i terenie h to głębokość, a d wysokość. Element z resizable ma wymiary ustawiane przez użytkownika.
  */
 export const MEP_TYPES = {
     SOCKET_230: { name: 'Gniazdo 230 V', layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: small },
     SOCKET_230_DOUBLE: { name: 'Gniazdo podwójne 230 V', layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: { w: 0.153, h: 0.082, d: 0.02 } },
-    SOCKET_OUTDOOR: { name: 'Gniazdo zewnętrzne', layer: 'POWER', mounts: ['WALL'], elev: 0.5, size: { w: 0.09, h: 0.1, d: 0.06 } },
+    SOCKET_OUTDOOR: { name: 'Gniazdo zewnętrzne', layer: 'POWER', mounts: ['WALL'], elev: 0.5, size: { w: 0.09, h: 0.1, d: 0.06 }, outdoor: true },
     SOCKET_FLOOR: { name: 'Gniazdo podłogowe', layer: 'POWER', mounts: ['FLOOR'], size: { w: 0.12, h: 0.12, d: 0.008 } },
     SOCKET_400: { name: 'Gniazdo siłowe 400 V', layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: { w: 0.095, h: 0.095, d: 0.04 }, color: 0xe03131 },
     SWITCH_SINGLE: { name: 'Włącznik', layer: 'POWER', mounts: ['WALL'], elev: 1.1, size: small, keys: 1 },
@@ -45,12 +45,23 @@ export const MEP_TYPES = {
     HEAT_SOURCE: { name: 'Pompa ciepła lub kocioł', layer: 'HEATING', mounts: ['FLOOR', 'WALL'], elev: 1.1, fromBottom: true, size: { w: 0.6, h: 0.65, d: 1.8 }, wallSize: { w: 0.45, h: 0.75, d: 0.35 }, resizable: true },
     VENT_SUPPLY: { name: 'Nawiew', layer: 'VENT', mounts: ['CEILING', 'WALL', 'FLOOR'], elev: 2.4, size: { w: 0.16, h: 0.16, d: 0.03 }, round: true },
     VENT_EXHAUST: { name: 'Wywiew', layer: 'VENT', mounts: ['CEILING', 'WALL'], elev: 2.4, size: { w: 0.16, h: 0.16, d: 0.03 }, round: true },
-    RECUPERATOR: { name: 'Rekuperator', layer: 'VENT', mounts: ['WALL', 'FLOOR', 'CEILING'], elev: 1.3, fromBottom: true, size: { w: 0.75, h: 0.85, d: 0.55 }, resizable: true }
+    RECUPERATOR: { name: 'Rekuperator', layer: 'VENT', mounts: ['WALL', 'FLOOR', 'CEILING'], elev: 1.3, fromBottom: true, size: { w: 0.75, h: 0.85, d: 0.55 }, resizable: true },
+    GARDEN_LIGHT: { name: 'Lampa ogrodowa', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.15, h: 0.15, d: 0.6 }, isLamp: true, outdoor: true },
+    DRIVE_LIGHT: { name: 'Oprawa najazdowa', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.12, h: 0.12, d: 0.02 }, isLamp: true, outdoor: true },
+    SOCKET_POST: { name: 'Słupek z gniazdem', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.12, h: 0.12, d: 0.5 }, outdoor: true },
+    GARDEN_TAP: { name: 'Kran ogrodowy', layer: 'WATER', mounts: ['GROUND', 'WALL'], elev: 0.5, size: { w: 0.12, h: 0.12, d: 0.7 }, wallSize: { w: 0.08, h: 0.1, d: 0.12 }, outdoor: true },
+    HOT_TUB_SUPPLY: { name: 'Zasilanie jacuzzi', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.2, h: 0.12, d: 0.4 }, color: 0xe03131, outdoor: true },
+    SAUNA_SUPPLY: { name: 'Zasilanie sauny 400 V', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.2, h: 0.12, d: 0.4 }, color: 0xe03131, outdoor: true },
+    GATE_SUPPLY: { name: 'Zasilanie napędu bramy', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.2, h: 0.12, d: 0.4 }, outdoor: true },
+    EV_CHARGER: { name: 'Ładowarka samochodu', layer: 'POWER', mounts: ['WALL', 'GROUND'], elev: 1.0, fromBottom: true, size: { w: 0.3, h: 0.4, d: 0.15 }, groundSize: { w: 0.3, h: 0.25, d: 1.4 }, outdoor: true }
 };
 
 export const typeOf = category => MEP_TYPES[category] || { name: category, layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: small };
 export const colorOf = category => typeOf(category).color ?? MEP_LAYERS[typeOf(category).layer].color;
-export const defaultSize = (category, mount) => ({ ...((mount === 'WALL' && typeOf(category).wallSize) || typeOf(category).size) });
+export const defaultSize = (category, mount) => {
+    const t = typeOf(category);
+    return { ...((mount === 'WALL' && t.wallSize) || (mount === 'GROUND' && t.groundSize) || t.size) };
+};
 
 // ---- Położenie na ścianie ----
 
@@ -155,13 +166,21 @@ const SYMBOLS = {
     HEAT_SOURCE: ({ w, h }) => [box(-w / 2, -h / 2, w / 2, h / 2), arc(0, 0, Math.min(w, h) * 0.32), [[-w * 0.12, -h * 0.12], [0, h * 0.18], [w * 0.12, -h * 0.12], [-w * 0.12, -h * 0.12]]],
     VENT_SUPPLY: () => [arc(0, 0, 0.12), ...arrow(0, 0, 0.1, 0), ...arrow(0, 0, -0.1, 0), ...arrow(0, 0, 0, 0.1), ...arrow(0, 0, 0, -0.1)],
     VENT_EXHAUST: () => [arc(0, 0, 0.12), ...arrow(0.12, 0, -0.1, 0), ...arrow(-0.12, 0, 0.1, 0), [[0, 0.12], [0, -0.12]]],
-    RECUPERATOR: ({ w, h }) => [box(-w / 2, -h / 2, w / 2, h / 2), [[-w / 2, -h / 2], [w / 2, h / 2]], [[-w / 2, h / 2], [w / 2, -h / 2]]]
+    RECUPERATOR: ({ w, h }) => [box(-w / 2, -h / 2, w / 2, h / 2), [[-w / 2, -h / 2], [w / 2, h / 2]], [[-w / 2, h / 2], [w / 2, -h / 2]]],
+    GARDEN_LIGHT: () => [arc(0, 0, 0.11), ...cross(0, 0, 0.11), [[0, -0.11], [0, -0.18]]],
+    DRIVE_LIGHT: () => [box(-0.13, -0.13, 0.13, 0.13), arc(0, 0, 0.09), ...cross(0, 0, 0.09)],
+    SOCKET_POST: () => [box(-0.13, -0.13, 0.13, 0.13), arc(0, 0.05, 0.08, 180, 360), [[0, -0.13], [0, -0.03]]],
+    GARDEN_TAP: () => [arc(0, -0.03, 0.08), [[0, 0.05], [0, 0.11]], [[-0.045, 0.11], [0.045, 0.11], [0, 0.17], [-0.045, 0.11]]],
+    HOT_TUB_SUPPLY: () => [box(-0.16, -0.12, 0.16, 0.12), [[-0.05, 0.08], [-0.11, 0.01], [-0.04, 0.01], [-0.1, -0.08]], [[0.01, -0.02], [0.04, 0.03], [0.07, -0.02], [0.1, 0.03], [0.13, -0.02]]],
+    SAUNA_SUPPLY: () => [box(-0.16, -0.12, 0.16, 0.12), [[-0.05, 0.08], [-0.11, 0.01], [-0.04, 0.01], [-0.1, -0.08]], ...[0.03, 0.07, 0.11].map(x => [[x, -0.06], [x, 0.06]])],
+    GATE_SUPPLY: () => [box(-0.16, -0.12, 0.16, 0.12), [[-0.05, 0.08], [-0.11, 0.01], [-0.04, 0.01], [-0.1, -0.08]], ...[-0.035, 0.035].map(y => [[0.02, y], [0.12, y]])],
+    EV_CHARGER: () => [box(-0.13, -0.14, 0.13, 0.14), [[-0.03, 0.05], [-0.03, 0.1]], [[0.03, 0.05], [0.03, 0.1]], [[-0.06, 0.05], [0.06, 0.05]], [[0, 0.05], [0, -0.03], [0.06, -0.09], [-0.05, -0.09]]]
 };
-const CENTRED = ['WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST'];
+const CENTRED = ['WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST', 'GARDEN_TAP', 'EV_CHARGER'];
 
 /**
  * Symbol jako łamane [[u, v], ...] w metrach: u wzdłuż ściany, v od niej w głąb pokoju.
- * Na podłodze i suficie środek symbolu leży w punkcie.
+ * Na podłodze, suficie i terenie środek symbolu leży w punkcie.
  */
 export function symbolLines(category, mount = 'WALL', size = defaultSize(category, mount)) {
     const depth = mount === 'WALL' ? size.d : size.h;
@@ -197,6 +216,66 @@ export function symbolShifts(points) {
         placed.push({ nx: normal.x, nz: normal.z, v, u0: u + b.u0, u1: u + b.u1, v0: shift + b.v0, v1: shift + b.v1 });
         return shift;
     });
+}
+
+// ---- Bryły punktów na terenie ----
+
+const partBox = (mat, x, y, z, w, h, d) => ({ shape: 'box', mat, x, y, z, w, h, d });
+const partTube = (mat, x, y, z, w, h, d = w) => ({ shape: 'tube', mat, x, y, z, w, h, d });
+
+const supplyParts = (sx, sy, sz, labelMat) => [
+    partBox('metal', 0, 0, 0, sx * 0.45, sy * 0.25, sz * 0.45),
+    partBox('body', 0, sy * 0.25, -sz * 0.03, sx, sy * 0.75, sz * 0.88),
+    partBox(labelMat, 0, sy * 0.52, sz * 0.43, sx * 0.42, sy * 0.24, sz * 0.04)
+];
+
+const GROUND_MODELS = {
+    GARDEN_LIGHT: (sx, sy, sz) => [
+        partTube('body', 0, 0, 0, sx, sy * 0.04, sz),
+        partTube('body', 0, sy * 0.04, 0, sx * 0.55, sy * 0.72, sz * 0.55),
+        partTube('glow', 0, sy * 0.76, 0, sx * 0.85, sy * 0.19, sz * 0.85),
+        partTube('body', 0, sy * 0.95, 0, sx * 0.92, sy * 0.05, sz * 0.92)
+    ],
+    DRIVE_LIGHT: (sx, sy, sz) => [
+        partTube('metal', 0, 0, 0, sx, sy * 0.8, sz),
+        partTube('glow', 0, sy * 0.8, 0, sx * 0.72, sy * 0.2, sz * 0.72)
+    ],
+    SOCKET_POST: (sx, sy, sz) => [
+        partBox('body', 0, 0, 0, sx, sy * 0.05, sz),
+        partBox('body', 0, sy * 0.05, -sz * 0.04, sx * 0.85, sy * 0.95, sz * 0.84),
+        partBox('white', 0, sy * 0.55, sz * 0.42, sx * 0.58, sy * 0.2, sz * 0.08)
+    ],
+    GARDEN_TAP: (sx, sy, sz) => [
+        partTube('metal', 0, 0, -sz * 0.15, sx * 0.65, sy * 0.04, sz * 0.65),
+        partTube('metal', 0, sy * 0.04, -sz * 0.15, sx * 0.34, sy * 0.96, sz * 0.34),
+        partBox('metal', 0, sy * 0.76, sz * 0.16, sx * 0.18, sy * 0.045, sz * 0.46),
+        partTube('metal', 0, sy * 0.69, sz * 0.34, sx * 0.16, sy * 0.07, sz * 0.16),
+        partBox('metal', 0, sy * 0.805, sz * 0.12, sx * 0.46, sy * 0.03, sz * 0.12)
+    ],
+    HOT_TUB_SUPPLY: (sx, sy, sz) => supplyParts(sx, sy, sz, 'red'),
+    SAUNA_SUPPLY: (sx, sy, sz) => supplyParts(sx, sy, sz, 'red'),
+    GATE_SUPPLY: (sx, sy, sz) => supplyParts(sx, sy, sz, 'white'),
+    EV_CHARGER: (sx, sy, sz) => [
+        partBox('metal', 0, 0, -sz * 0.05, sx * 0.9, sy * 0.03, sz * 0.85),
+        partBox('body', 0, sy * 0.03, -sz * 0.08, sx * 0.82, sy * 0.97, sz * 0.64),
+        partBox('white', 0, sy * 0.62, sz * 0.27, sx * 0.62, sy * 0.28, sz * 0.06),
+        partBox('metal', 0, sy * 0.44, sz * 0.32, sx * 0.24, sy * 0.06, sz * 0.16),
+        partBox('body', 0, sy * 0.42, sz * 0.43, sx * 0.32, sy * 0.12, sz * 0.06)
+    ]
+};
+
+/** Bryły punktu na terenie w układzie lokalnym (x wzdłuż w, z wzdłuż h, y od 0 do d) albo null. */
+export function groundParts(category, size = defaultSize(category, 'GROUND')) {
+    if (!Object.hasOwn(GROUND_MODELS, category)) return null;
+    const { w: sx, h: sz, d: sy } = size || defaultSize(category, 'GROUND');
+    return GROUND_MODELS[category](sx, sy, sz);
+}
+
+/** Wysokość źródła światła nad terenem dla lamp ogrodowych albo null. */
+export function lightHeight(category, size = defaultSize(category, 'GROUND')) {
+    if (category === 'GARDEN_LIGHT') return size.d - 0.05;
+    if (category === 'DRIVE_LIGHT') return size.d + 0.05;
+    return null;
 }
 
 // ---- Ogrzewanie podłogowe ----
@@ -271,9 +350,23 @@ function wallDistances({ x, z }, outline) {
 
 const cm = v => `${Math.round(v * 100)} cm`;
 
+/** Odległość punktu od najbliższej krawędzi obrysów pokoi kondygnacji albo null, gdy brak pokoi. */
+function houseDistance({ x, z }, rooms = []) {
+    let best = Infinity;
+    for (const { outline = [] } of rooms) {
+        for (let i = 0; i < outline.length; i++) {
+            const [ax, az] = outline[i], [bx, bz] = outline[(i + 1) % outline.length];
+            const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+            const t = l2 > 0 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+            best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
+        }
+    }
+    return Number.isFinite(best) ? best : null;
+}
+
 /**
  * floors: { name, rooms: [{ name, outline }], voids, points: [{ id, category, mount, x, z, elev, normal, size, wall }], fields: [{ room, area }] }.
- * Wynik: { counts: [{ category, name, perFloor, total, unit }], rooms: [{ floorIdx, floor, room, items: [{ name, height, place }] }] }.
+ * Wynik: { counts: [{ category, name, perFloor, total, unit }], rooms: [{ floorIdx, floor, room, outdoor?, items: [{ name, height, place }] }] }.
  */
 export function mepReport(floors) {
     const roomAt = (i, x, z) => {
@@ -284,38 +377,49 @@ export function mepReport(floors) {
         return isVoid ? roomAt(i - 1, x, z) || room : room;
     };
     const counts = new Map(), rooms = new Map();
-    const add = (i, category, room, item, amount, unit) => {
+    const add = (i, category, room, item, amount, unit, outdoor = false) => {
         if (!counts.has(category)) counts.set(category, { category, name: typeOf(category).name, perFloor: floors.map(() => 0), total: 0, unit });
         const row = counts.get(category);
         row.perFloor[i] += amount;
         row.total += amount;
-        const key = `${i}|${room ? room.name + room.outline[0] : ''}`;
-        if (!rooms.has(key)) rooms.set(key, { floorIdx: i, floor: floors[i].name, room: room?.name || 'Poza pokojami', items: [] });
+        const key = outdoor ? `${i}|out` : room ? `${i}|room:${room.name}:${room.outline[0]}` : `${i}|none`;
+        if (!rooms.has(key)) {
+            const group = { floorIdx: i, floor: floors[i].name, room: outdoor ? 'Na zewnątrz' : room?.name || 'Poza pokojami', items: [] };
+            if (outdoor) group.outdoor = true;
+            rooms.set(key, group);
+        }
         rooms.get(key).items.push({ category, name: typeOf(category).name, ...item });
     };
     floors.forEach((floor, i) => {
         for (const p of floor.points) {
-            const n = p.mount === 'WALL' ? p.normal : { x: 0, z: 0 }, room = roomAt(i, p.x + n.x * 0.1, p.z + n.z * 0.1);
+            const onGround = p.mount === 'GROUND';
+            const n = p.mount === 'WALL' && p.normal ? p.normal : { x: 0, z: 0 };
+            const room = onGround ? null : roomAt(i, p.x + n.x * 0.1, p.z + n.z * 0.1);
+            const { resizable, fromBottom, outdoor: isOutdoorType, elev: defElev } = typeOf(p.category);
+            const outdoor = onGround || (p.mount === 'WALL' && Boolean(isOutdoorType) && !room);
             let place = MOUNTS[p.mount];
-            if (p.mount === 'WALL') {
-                const corner = cornerDistance(p, room?.outline);
+            if (onGround) {
+                const dist = houseDistance(p, floor.rooms);
+                if (dist !== null) place = `teren, ${cm(dist)} od domu`;
+            } else if (p.mount === 'WALL') {
+                const corner = p.normal && cornerDistance(p, room?.outline);
                 if (corner) place = `${cm(corner.distance)} od ${corner.side} narożnika`;
             } else if (room) {
                 const [a, b] = wallDistances(p, room.outline);
                 if (a !== null && b !== null) place += `, ${cm(a)} i ${cm(b)} od ścian`;
             }
-            const { resizable, fromBottom } = typeOf(p.category);
-            const height = p.mount === 'FLOOR' ? '0 cm' : `${cm(p.elev)}${fromBottom && p.mount === 'WALL' ? ' (dół)' : ''}`;
+            const height = p.mount === 'FLOOR' || onGround ? '0 cm' : `${cm(p.elev ?? defElev ?? 0)}${fromBottom && p.mount === 'WALL' ? ' (dół)' : ''}`;
             const size = resizable && p.size ? `${Math.round(p.size.w * 100)} × ${Math.round(p.size.h * 100)} cm` : '';
-            add(i, p.category, room, { height, place, size }, 1, 'szt.');
+            add(i, p.category, room, { height, place, size }, 1, 'szt.', outdoor);
         }
         for (const f of floor.fields || []) add(i, 'FLOOR_HEATING', f.room, { height: '0 cm', place: 'podłoga', size: `${f.area.toFixed(2).replace('.', ',')} m²` }, f.area, 'm²');
     });
     const order = Object.keys(MEP_TYPES), rank = x => { const i = order.indexOf(x.category); return i < 0 ? order.length : i; };
+    const groupRank = r => r.outdoor ? 2 : r.room === 'Poza pokojami' ? 1 : 0;
     return {
         counts: [...counts.values()].sort((a, b) => rank(a) - rank(b)),
         rooms: [...rooms.values()].map(r => ({ ...r, items: r.items.sort((a, b) => rank(a) - rank(b)) }))
-            .sort((a, b) => a.floorIdx - b.floorIdx || (a.room === 'Poza pokojami') - (b.room === 'Poza pokojami') || a.room.localeCompare(b.room, 'pl', { numeric: true }))
+            .sort((a, b) => a.floorIdx - b.floorIdx || groupRank(a) - groupRank(b) || a.room.localeCompare(b.room, 'pl', { numeric: true }))
     };
 }
 
