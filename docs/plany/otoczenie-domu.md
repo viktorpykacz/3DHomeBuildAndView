@@ -143,6 +143,15 @@ Zadania:
 
 Gotowe, gdy: dom jest ogrodzony, brama i furtka otwierają się w spacerze, a długości zgadzają się z wymiarami na rzucie.
 
+Zadania:
+
+| | Zadanie | Wykonawca | Pliki |
+|---|---|---|---|
+| [~] 7a | Układ płotu (odcinki, słupki, otwory bram), bryły, skrzydła bram, symbole, zestawienie (gałąź `agy/7a`) | Gemini | `wwwroot/fence.js`, `tests/fence.test.mjs` |
+| [ ] 7b | Płot w danych (`outdoor.areas`, rodzaj `FENCE`), rysowanie łamaną, płot po granicy działki, ustawienia na pasku opcji | Claude | `app.js`, `index.html` |
+| [ ] 7c | Bramy i furtki wstawiane w płot, otwierane w spacerze, płot zatrzymuje człowieka | Claude | `app.js` |
+| [ ] 7d | Wydruk, zestawienie, sprawdzenie na domu testowym, dokumentacja | Claude | `app.js`, `docs/`, `CLAUDE.md` |
+
 ## Etap 8. Instalacje na zewnątrz
 - Punkty z istniejącego katalogu także na terenie: lampy ogrodowe i najazdowe, gniazda, kran, zasilanie jacuzzi, sauny, bramy i ładowarki samochodu.
 - Lampy świecą w nocy z tym samym ograniczeniem liczby co w domu.
