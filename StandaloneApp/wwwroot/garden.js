@@ -123,29 +123,53 @@ const MODELS = {
     jacuzzi_sunk: (w, h, d) => jacuzzi(w, h, d, -h + 0.1),
 
     sauna_barrel: (w, h, d) => {
-        const bands = 7, bandT = 0.012, doorT = 0.02, bodyD = d - doorT;
+        const bands = 15, bandT = 0.012, endT = 0.05, doorOut = 0.01, staveD = d - doorOut - 2 * endT;
         const ryOut = (h - 0.08) / 2, cy = 0.08 + ryOut, rxOut = w / 2;
-        const rx = rxOut - bandT, ry = ryOut - bandT;
+        const rx = rxOut - bandT, ry = ryOut - bandT, bandH = (2 * ry) / bands;
+        const staveZ = endT + staveD / 2, frontZ = d - doorOut - endT / 2;
+        const doorW = Math.min(0.68, w * 0.40), dy = cy - ry + bandH, doorH = Math.min(1.62, bandH * 12);
+        const frame = 0.05, doorT = endT + doorOut, doorZ = d - doorT / 2;
+        const ring = i => {
+            const u = -1 + (2 * i + 1) / bands;
+            return { y0: cy - ry + i * bandH, bw: 2 * rx * Math.sqrt(1 - u * u) };
+        };
         const staves = Array.from({ length: bands }, (_, i) => {
-            const u = -1 + (2 * i + 1) / bands, k = Math.sqrt(1 - u * u);
-            return box('wood', 0, cy - ry + (2 * ry * i) / bands, bodyD / 2, 2 * rx * k, (2 * ry) / bands, bodyD);
+            const { y0, bw } = ring(i);
+            return box('wood', 0, y0, staveZ, bw, bandH, staveD);
         });
-        const hoops = [0.22, bodyD / 2, bodyD - 0.22].flatMap(hz => Array.from({ length: bands }, (_, i) => {
+        const backWall = Array.from({ length: bands }, (_, i) => {
+            const { y0, bw } = ring(i);
+            return box('front', 0, y0, endT / 2, bw, bandH, endT);
+        });
+        const frontWall = Array.from({ length: bands }, (_, i) => {
+            const { y0, bw } = ring(i), y1 = y0 + bandH;
+            if (y1 <= dy + 1e-6 || y0 >= dy + doorH - 1e-6) return [box('front', 0, y0, frontZ, bw, bandH, endT)];
+            const sideW = (bw - doorW) / 2;
+            const sides = sideW > 0.002 ? [-1, 1].map(sx => box('front', sx * (doorW / 2 + sideW / 2), y0, frontZ, sideW, bandH, endT)) : [];
+            const topH = y1 - (dy + doorH);
+            const lintel = topH > 0.002 ? [box('front', 0, dy + doorH, frontZ, Math.min(bw, doorW), topH, endT)] : [];
+            return [...sides, ...lintel];
+        }).flat();
+        const hoopZs = [Math.min(0.22, d * 0.14), (d - doorOut) / 2, d - doorOut - Math.min(0.22, d * 0.14)];
+        const hoops = hoopZs.flatMap(hz => Array.from({ length: bands }, (_, i) => {
             const u = -1 + (2 * i + 1) / bands, k = Math.sqrt(1 - u * u);
             return box('metal', 0, cy - ryOut + (2 * ryOut * i) / bands, hz, 2 * rxOut * k, (2 * ryOut) / bands, 0.05);
         }));
-        const doorW = Math.min(0.68, w * 0.40), doorH = Math.min(1.52, h * 0.72), frame = 0.05, dy = 0.18;
+        const legOff = Math.min(0.30, d * 0.18);
         return [
-            box('wood', 0, 0, 0.30, w * 0.86, 0.14, 0.14),
-            box('wood', 0, 0, bodyD - 0.30, w * 0.86, 0.14, 0.14),
+            box('wood', 0, 0, legOff, w * 0.86, 0.14, 0.14),
+            box('wood', 0, 0, d - doorOut - legOff, w * 0.86, 0.14, 0.14),
+            ...backWall,
             ...staves,
+            ...frontWall,
             ...hoops,
-            box('dark', -doorW / 2 + frame / 2, dy, d - doorT / 2, frame, doorH, doorT),
-            box('dark', doorW / 2 - frame / 2, dy, d - doorT / 2, frame, doorH, doorT),
-            box('dark', 0, dy + doorH - frame, d - doorT / 2, doorW - 2 * frame, frame, doorT),
-            box('glass', 0, dy, d - doorT / 2, doorW - 2 * frame, doorH - frame, 0.012),
+            box('dark', -doorW / 2 + frame / 2, dy, doorZ, frame, doorH, doorT),
+            box('dark', doorW / 2 - frame / 2, dy, doorZ, frame, doorH, doorT),
+            box('dark', 0, dy + doorH - frame, doorZ, doorW - 2 * frame, frame, doorT),
+            box('dark', 0, dy, doorZ, doorW - 2 * frame, frame * 0.6, doorT),
+            box('glass', 0, dy + frame * 0.6, frontZ, doorW - 2 * frame, doorH - frame * 1.6, 0.014),
             box('wood', doorW * 0.28, dy + doorH * 0.48, d - 0.004, 0.03, 0.16, 0.008),
-            tube('inox', 0, h - 0.26, 0.18, 0.055, 0.26)
+            tube('inox', 0, h - 0.26, Math.min(0.22, d * 0.14), 0.055, 0.26)
         ];
     },
 
@@ -419,4 +443,232 @@ export function serviceZone(id, size) {
     void size;
     const s = GARDEN[id]?.service;
     return s ? { ...s } : null;
+}
+
+// ---- Symbole na rzut ----
+
+const rect = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1], [x0, z0]];
+
+const ellipse = (cx, cz, rx, rz = rx, n = 20) => {
+    const pts = Array.from({ length: n }, (_, i) => {
+        const a = (2 * Math.PI * i) / n;
+        return [cx + rx * Math.cos(a), cz + rz * Math.sin(a)];
+    });
+    return [...pts, pts[0]];
+};
+
+const roundRect = (x0, z0, x1, z1, r, cornerSteps = 4) => {
+    const cr = Math.min(r, (x1 - x0) * 0.45, (z1 - z0) * 0.45);
+    const corners = [
+        [x1 - cr, z1 - cr, 0],
+        [x0 + cr, z1 - cr, Math.PI / 2],
+        [x0 + cr, z0 + cr, Math.PI],
+        [x1 - cr, z0 + cr, 1.5 * Math.PI]
+    ];
+    const pts = corners.flatMap(([cx, cz, a0]) => Array.from({ length: cornerSteps + 1 }, (_, i) => {
+        const a = a0 + (Math.PI / 2) * (i / cornerSteps);
+        return [cx + cr * Math.cos(a), cz + cr * Math.sin(a)];
+    }));
+    return [...pts, pts[0]];
+};
+
+function jacuzziSymbol(w, d) {
+    const rim = Math.min(0.15, w * 0.10, d * 0.10);
+    const x1 = w / 2 - rim, z0 = rim, z1 = d - rim;
+    const s = Math.min(0.38, (w - 2 * rim) * 0.28, (d - 2 * rim) * 0.28);
+    const seats = [-1, 1].flatMap(sx => [
+        [[sx * x1, z0 + s], [sx * (x1 - s), z0 + s], [sx * (x1 - s), z0]],
+        [[sx * x1, z1 - s], [sx * (x1 - s), z1 - s], [sx * (x1 - s), z1]]
+    ]);
+    return [rect(-w / 2, 0, w / 2, d), rect(-x1, z0, x1, z1), ...seats];
+}
+
+const SYMBOLS = {
+    jacuzzi_stand: (w, d) => jacuzziSymbol(w, d),
+    jacuzzi_sunk: (w, d) => jacuzziSymbol(w, d),
+
+    sauna_barrel: (w, d) => {
+        const off = Math.min(0.22, d * 0.15), doorW = Math.min(0.68, w * 0.40), out = Math.min(0.25, d * 0.15);
+        return [
+            rect(-w / 2, 0, w / 2, d),
+            ...[off, d / 2, d - off].map(hz => [[-w / 2, hz], [w / 2, hz]]),
+            [[-doorW / 2, d], [-doorW / 2 + Math.min(doorW * 0.75, out * 1.2), d + out]]
+        ];
+    },
+
+    sauna_cabin: (w, d) => {
+        const t = Math.min(0.09, w * 0.06, d * 0.06), inW = w - 2 * t;
+        const gx0 = -w / 2 + t + inW * 0.28, gx1 = w / 2 - t;
+        const ps = Math.min(0.32, inW * 0.22, (d - 2 * t) * 0.22), gap = Math.min(0.04, t * 0.5);
+        const px0 = -w / 2 + t + gap, pz1 = d - t - gap;
+        const benchD = Math.min(0.45, (d - 2 * t) * 0.34);
+        const dx0 = (gx0 + gx1) / 2, out = Math.min(0.22, d * 0.14);
+        return [
+            rect(-w / 2, 0, w / 2, d),
+            [[gx0, d], [gx0, d - t], [-w / 2 + t, d - t], [-w / 2 + t, t], [w / 2 - t, t], [w / 2 - t, d - t], [gx1, d - t], [gx1, d]],
+            [[gx0, d - t * 0.35], [gx1, d - t * 0.35]],
+            [[gx0, d - t * 0.65], [gx1, d - t * 0.65]],
+            [[dx0, d], [Math.min(gx1, dx0 + out), d + out]],
+            rect(px0, pz1 - ps, px0 + ps, pz1),
+            ellipse(px0 + ps / 2, pz1 - ps / 2, ps * 0.30, ps * 0.30, 16),
+            [[-w / 2 + t, t + benchD], [w / 2 - t, t + benchD]]
+        ];
+    },
+
+    lounge_set: (w, d) => {
+        const seatD = Math.min(0.72, d * 0.34, w * 0.28);
+        const chairW = Math.min(0.82, d * 0.52, d - seatD - Math.min(0.12, d * 0.08));
+        const sofaW = w * 0.74, backT = Math.min(0.12, seatD * 0.22);
+        const tableW = Math.max(w * 0.16, Math.min(0.85, w - 2 * seatD - Math.min(0.24, w * 0.12)));
+        const tableD = Math.min(0.60, chairW * 0.76), tableZ = d - chairW / 2;
+        return [
+            rect(-sofaW / 2, 0, sofaW / 2, seatD),
+            [[-sofaW / 2, backT], [sofaW / 2, backT]],
+            rect(-w / 2, d - chairW, -w / 2 + seatD, d),
+            [[-w / 2 + backT, d - chairW], [-w / 2 + backT, d]],
+            rect(w / 2 - seatD, d - chairW, w / 2, d),
+            [[w / 2 - backT, d - chairW], [w / 2 - backT, d]],
+            rect(-tableW / 2, tableZ - tableD / 2, tableW / 2, tableZ + tableD / 2)
+        ];
+    },
+
+    garden_table: (w, d) => {
+        const tableW = w * 0.52, chairD = Math.min(0.44, w * 0.21);
+        const pad = Math.min(0.08, d * 0.05), slotH = (d - 2 * pad) / 3, chairW = Math.min(0.46, slotH * 0.84);
+        const chairs = [-1, 1].flatMap(sx => [0, 1, 2].map(i => {
+            const cz = pad + slotH * (i + 0.5), xA = sx * (w / 2), xB = sx * (w / 2 - chairD);
+            return rect(Math.min(xA, xB), cz - chairW / 2, Math.max(xA, xB), cz + chairW / 2);
+        }));
+        return [rect(-tableW / 2, 0, tableW / 2, d), ...chairs];
+    },
+
+    lounger: (w, d) => {
+        const backD = d * 0.34;
+        return [
+            rect(-w / 2, 0, w / 2, d),
+            [[-w / 2, backD], [w / 2, backD]],
+            rect(-w * 0.28, d * 0.05, w * 0.28, backD * 0.55)
+        ];
+    },
+
+    parasol: (w, d) => [
+        ellipse(0, d / 2, w / 2, d / 2, 16),
+        ...Array.from({ length: 8 }, (_, i) => {
+            const a = (i * Math.PI) / 4;
+            return [[0, d / 2], [(w / 2) * Math.cos(a), d / 2 + (d / 2) * Math.sin(a)]];
+        })
+    ],
+
+    fire_pit: (w, d) => [
+        ellipse(0, d / 2, w / 2, d / 2, 20),
+        ellipse(0, d / 2, w * 0.32, d * 0.32, 20)
+    ],
+
+    swing: (w, d) => {
+        const beamD = Math.min(0.10, d * 0.08), seatW = Math.min(0.42, w * 0.20), seatD = Math.min(0.26, d * 0.22);
+        return [
+            rect(-w / 2, 0, w / 2, d),
+            rect(-w / 2, d / 2 - beamD / 2, w / 2, d / 2 + beamD / 2),
+            ...[-1, 1].map(sx => rect(sx * w * 0.22 - seatW / 2, d / 2 - seatD / 2, sx * w * 0.22 + seatW / 2, d / 2 + seatD / 2))
+        ];
+    },
+
+    sandbox: (w, d) => {
+        const seatW = Math.min(0.14, w * 0.14, d * 0.14), inX = w / 2 - seatW;
+        const c = Math.min(0.22, inX * 0.36, (d - 2 * seatW) * 0.18);
+        return [
+            rect(-w / 2, 0, w / 2, d),
+            rect(-inX, seatW, inX, d - seatW),
+            [[-inX, seatW + c], [-inX + c, seatW]],
+            [[inX, seatW + c], [inX - c, seatW]],
+            [[-inX, d - seatW - c], [-inX + c, d - seatW]],
+            [[inX, d - seatW - c], [inX - c, d - seatW]]
+        ];
+    },
+
+    grill: (w, d) => {
+        const bodyW = w * 0.56, r = Math.min(0.09, bodyW * 0.13, d * 0.15);
+        return [
+            rect(-w / 2, 0, w / 2, d),
+            [[-bodyW / 2, 0], [-bodyW / 2, d]],
+            [[bodyW / 2, 0], [bodyW / 2, d]],
+            ...[-1, 1].flatMap(sx => [-1, 1].map(sz => ellipse(sx * bodyW * 0.23, d * (0.5 + sz * 0.22), r, r, 16)))
+        ];
+    },
+
+    outdoor_kitchen: (w, d) => {
+        const hobX = -w * 0.22, hobW = Math.min(0.72, w * 0.34), hobD = d * 0.68;
+        const r = Math.min(0.09, hobW * 0.15, hobD * 0.16);
+        const sinkX = w * 0.24, sinkW = Math.min(0.48, w * 0.22), sinkD = d * 0.56;
+        return [
+            rect(-w / 2, 0, w / 2, d),
+            rect(hobX - hobW / 2, (d - hobD) / 2, hobX + hobW / 2, (d + hobD) / 2),
+            ...[-1, 1].flatMap(sx => [-1, 1].map(sz => ellipse(hobX + sx * hobW * 0.24, d * 0.5 + sz * hobD * 0.23, r, r, 16))),
+            rect(sinkX - sinkW / 2, d * 0.24, sinkX + sinkW / 2, d * 0.24 + sinkD),
+            [[sinkX, d * 0.12], [sinkX, d * 0.32]]
+        ];
+    },
+
+    gazebo: (w, d) => {
+        const post = Math.min(0.14, w * 0.07, d * 0.07), off = Math.min(0.06, w * 0.03, d * 0.03);
+        const px = w / 2 - off - post / 2, z0 = off + post / 2, z1 = d - off - post / 2;
+        return [
+            rect(-w / 2, 0, w / 2, d),
+            [[-w / 2, 0], [w / 2, d]],
+            [[-w / 2, d], [w / 2, 0]],
+            ...[-1, 1].flatMap(sx => [z0, z1].map(cz => rect(sx * px - post / 2, cz - post / 2, sx * px + post / 2, cz + post / 2)))
+        ];
+    },
+
+    carport: (w, d) => {
+        const post = Math.min(0.12, w * 0.06, d * 0.05), off = Math.min(0.08, w * 0.04);
+        const px = w / 2 - off - post / 2, zEnd = Math.min(0.25, d * 0.10);
+        return [
+            rect(-w / 2, 0, w / 2, d),
+            [[-w / 2, 0], [w / 2, d]],
+            [[-w / 2, d], [w / 2, 0]],
+            ...[-1, 1].flatMap(sx => [zEnd, d / 2, d - zEnd].map(cz => rect(sx * px - post / 2, cz - post / 2, sx * px + post / 2, cz + post / 2)))
+        ];
+    },
+
+    tool_shed: (w, d) => {
+        const off = Math.min(0.05, w * 0.04, d * 0.04), post = Math.min(0.10, w * 0.07, d * 0.07);
+        const px = w / 2 - off - post / 2, z0 = off + post / 2, z1 = d - off - post / 2;
+        return [
+            rect(-w / 2, 0, w / 2, d),
+            [[-w / 2, 0], [w / 2, d]],
+            [[-w / 2, d], [w / 2, 0]],
+            rect(-w / 2 + off, off, w / 2 - off, d - off),
+            ...[-1, 1].flatMap(sx => [z0, z1].map(cz => rect(sx * px - post / 2, cz - post / 2, sx * px + post / 2, cz + post / 2)))
+        ];
+    },
+
+    trash_bins: (w, d) => {
+        const gap = Math.min(0.08, w * 0.04), binW = (w - 2 * gap) / 3;
+        return [0, 1, 2].map(i => {
+            const x0 = -w / 2 + i * (binW + gap);
+            return rect(x0, 0, x0 + binW, d);
+        });
+    },
+
+    car: (w, d) => {
+        const mirrorW = Math.min(0.045, w * 0.03), bx = w / 2 - mirrorW;
+        const r = Math.min(0.28, bx * 0.34, d * 0.12), cw = bx * 0.84, rw = bx * 0.74;
+        return [
+            roundRect(-bx, 0, bx, d, r),
+            [[-cw, d * 0.69], [0, d * 0.72], [cw, d * 0.69], [rw, d * 0.57], [-rw, d * 0.57], [-cw, d * 0.69]],
+            [[-rw, d * 0.24], [rw, d * 0.24], [cw, d * 0.15], [0, d * 0.13], [-cw, d * 0.15], [-rw, d * 0.24]],
+            [[-rw, d * 0.24], [-rw, d * 0.57]],
+            [[rw, d * 0.24], [rw, d * 0.57]],
+            ...[-1, 1].map(sx => [[sx * bx, d * 0.68], [sx * (w / 2), d * 0.66], [sx * (w / 2), d * 0.62], [sx * bx, d * 0.63]])
+        ];
+    }
+};
+
+/** Symbol rzutu jako tablica łamanych [[x, z], ...] w metrach albo null dla nieznanego id. */
+export function gardenSymbol(id, size) {
+    const def = GARDEN[id];
+    if (!def || !SYMBOLS[id]) return null;
+    const { x: w, z: d } = size || def.size;
+    return SYMBOLS[id](w, d);
 }

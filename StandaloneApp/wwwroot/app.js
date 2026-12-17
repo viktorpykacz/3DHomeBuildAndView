@@ -3,7 +3,7 @@ import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, furnitureParts } from './furniture.js';
-import { GARDEN, GARDEN_GROUPS, gardenParts, serviceZone } from './garden.js';
+import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
 import {
     STOREY_GAP, alignToFloor, balconyDirection, createFloor, floorFootprint, guessFloorFromFileName,
     nextFloorElevation, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
@@ -6631,6 +6631,14 @@ function printedOpening(wall, op, miter, floor) {
 function printedFurniture(floor, color) {
     const v = new THREE.Vector3();
     return (floor.furnitures || []).flatMap(furn => {
+        // Wyposażenie ogrodu ma własny symbol, czytelniejszy niż obrysy jego brył
+        const symbol = isGardenAsset(furn.assetId) && gardenSymbol(furn.assetId, gardenSize(furn));
+        if (symbol) {
+            const sin = Math.sin(furn.rotY || 0), cos = Math.cos(furn.rotY || 0);
+            const lines = symbol.map(line => line.map(([x, z]) => [furn.pos.x + x * cos + z * sin, furn.pos.z - x * sin + z * cos]));
+            const isClosed = l => l.length > 3 && Math.hypot(l[0][0] - l.at(-1)[0], l[0][1] - l.at(-1)[1]) < 1e-6;
+            return [{ type: 'area', polygons: lines.filter(isClosed), fill: '#fff', color, width: 0.1 }, { type: 'lines', lines: lines.filter(l => !isClosed(l)), width: 0.08, color }];
+        }
         const model = createFurniture3DInstance(furn, floor.elevationY), parts = [];
         model.position.set(furn.pos.x, furn.pos.y, furn.pos.z);
         model.rotation.y = furn.rotY || 0;
