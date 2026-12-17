@@ -1,6 +1,7 @@
 // Zlecenie zadania dla Antigravity CLI (agy, Gemini) w osobnym git worktree. Zasady: docs/orkiestracja.md
 // node tools/zlec-gemini.mjs --zadanie 5a --opis tools/zlecenia/5a.md --pliki "a.js,tests/a.test.mjs"
 //   [--model gemini-4-carbon-high] [--poprawki 1] [--limit 30m] [--min-limit 15]
+// node tools/zlec-gemini.mjs --zadanie 5a --sprzataj   (po odbiorze)
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -9,7 +10,7 @@ import { join, basename } from 'node:path';
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, all) =>
     a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1]?.startsWith('--') || all[i + 1] === undefined ? 'tak' : all[i + 1]]] : acc, []));
 const fail = msg => { console.error('BŁĄD: ' + msg); process.exit(1); };
-for (const k of ['zadanie', 'opis', 'pliki']) if (!args[k]) fail(`brak --${k}`);
+for (const k of args.sprzataj ? ['zadanie'] : ['zadanie', 'opis', 'pliki']) if (!args[k]) fail(`brak --${k}`);
 if (!/^[\w.-]+$/.test(args.zadanie)) fail('nazwa zadania: tylko litery, cyfry, kropka, myślnik');
 
 const run = (cmd, argv, opts = {}) => {
@@ -19,6 +20,16 @@ const run = (cmd, argv, opts = {}) => {
 const git = (cwd, ...a) => run('git', ['-c', 'safe.directory=*', '-C', cwd, ...a]);
 const root = git('.', 'rev-parse', '--show-toplevel').out.trim();
 if (!root) fail('to nie jest repozytorium git');
+
+// Po odbiorze: --sprzataj usuwa worktree i gałąź. Piaskownica agy zostawia w nich blokadę usuwania (ACL), stąd icacls.
+if (args.sprzataj) {
+    const wt = join(homedir(), '.agy-worktrees', basename(root), args.zadanie), meta = join(root, '.git', 'worktrees', args.zadanie);
+    for (const d of [wt, meta]) if (existsSync(d)) run('icacls', [d, '/reset', '/T', '/C', '/Q']);
+    console.log(git(root, 'worktree', 'remove', '--force', wt).out.trim() || 'worktree usunięty');
+    git(root, 'worktree', 'prune');
+    console.log(git(root, 'branch', '-D', `agy/${args.zadanie}`).out.trim());
+    process.exit(0);
+}
 
 const model = args.model || 'gemini-4-carbon-high', minLimit = +(args['min-limit'] || 15), retries = +(args.poprawki ?? 1);
 const allowed = args.pliki.split(',').map(s => s.trim()).filter(Boolean);

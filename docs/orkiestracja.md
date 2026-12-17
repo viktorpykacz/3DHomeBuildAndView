@@ -31,7 +31,7 @@ Plan etapu w `docs/plany/` jest jedynym miejscem, w którym zapisuje się stan z
 
 `node tools/zlec-gemini.mjs --zadanie 5a --opis tools/zlecenia/5a.md --pliki "StandaloneApp/wwwroot/garden.js,tests/garden.test.mjs"`
 
-Skrypt sprawdza limit Gemini (`agy usage`) i odmawia poniżej 15%. Do opisu dopisuje wspólne zasady z `tools/agy/zasady-zlecenia.md`. Uruchamia `agy` bez okna, w trybie edycji, w piaskownicy i bez `--dangerously-skip-permissions`. Potem sprawdza listę plików, składnię i testy; jeśli testy padną, oddaje wykonawcy ich wynik (domyślnie raz). Na koniec robi commit na gałęzi i wypisuje krótki raport, a pełny zapis rozmowy zostaje w pliku obok worktree.
+Skrypt sprawdza limit Gemini (`agy usage`) i odmawia poniżej 15%. Do opisu dopisuje wspólne zasady z `tools/agy/zasady-zlecenia.md`. Uruchamia `agy` bez okna, w trybie edycji, w piaskownicy i bez `--dangerously-skip-permissions`. Potem sprawdza listę plików, składnię i testy; jeśli testy padną, oddaje wykonawcy ich wynik (domyślnie raz). Na koniec robi commit na gałęzi i wypisuje krótki raport, a pełny zapis rozmowy zostaje w pliku obok worktree. Po odbiorze `--zadanie <id> --sprzataj` usuwa worktree i gałąź (piaskownica `agy` zostawia na nich blokadę usuwania, którą skrypt zdejmuje).
 
 Opis zlecenia (`tools/zlecenia/<zadanie>.md`) zawiera:
 - cel w jednym zdaniu i miejsce w planie etapu,
