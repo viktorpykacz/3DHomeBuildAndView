@@ -96,7 +96,7 @@ Ustalone: rzut parteru od architekta jest aktualny (potwierdzone 2026-12-16), wi
 
 Do decyzji: rzut podaje podłogę garażu i kotłowni na −0,15, a koniec podjazdu na −0,25 (spadek 2,5%). Program ma jedną wysokość podłogi na kondygnacji, więc pochylnia zaczyna się na poziomie parteru. Osobny poziom podłogi pomieszczenia nie wszedł do tego etapu.
 
-## Etap 5. Jacuzzi, sauna i wyposażenie
+## Etap 5. Jacuzzi, sauna i wyposażenie (zrobione)
 - **Katalog** jak meble, w prawdziwych wymiarach, które można zmienić: jacuzzi (stojące i zagłębione w tarasie), sauna ogrodowa (beczka i domek), meble tarasowe, leżaki, parasol, grill i kuchnia ogrodowa, altana, wiata na samochód, domek narzędziowy, palenisko, huśtawka, piaskownica, śmietniki.
 - Dopisany samochód, żeby sprawdzić, czy mieści się na podjeździe i w garażu.
 - **Wolne miejsce:** po zaznaczeniu jacuzzi lub sauny widać pas potrzebny do obsługi.
@@ -112,7 +112,7 @@ Zadania (stan i wykonawca według `docs/orkiestracja.md`):
 | [x] 5b | Wyposażenie w danych, wstawianie z katalogu na teren i taras, przesuwanie, obrót, rozmiar, zapis. Zamiast osobnej listy `outdoor.items[]` rzeczy są meblami kondygnacji stojącej na terenie, a wysokość liczy `gardenBase` przy każdym rysowaniu | Claude | `app.js`, `index.html` |
 | [x] 5c | Pas obsługi po zaznaczeniu, zatrzymywanie w spacerze, cień w godzinach słońca, przekroje (meble są w nich już wcześniej) | Claude | `app.js` |
 | [x] 5d | Symbole na rzucie i wydruku (linie w metrach, jak `symbolLines` w `mep.js`) | Gemini | `wwwroot/garden.js`, `tests/garden.test.mjs` |
-| [ ] 5e | Sprawdzenie na domu testowym, dokumentacja | Claude | `docs/`, `CLAUDE.md` |
+| [x] 5e | Sprawdzenie na domu testowym, dokumentacja | Claude | `docs/`, `CLAUDE.md` |
 
 5d zaczyna się po przyjęciu 5a (te same pliki), 5c po 5b. Przy 5d poprawić też model sauny-beczki: z bliska wygląda jak stos desek, bo okrąg jest złożony z poziomych prostopadłościanów; bryły nie mogą być obrócone, więc lepiej więcej cieńszych pasów (około 14) i wyraźne ściany czołowe.
 

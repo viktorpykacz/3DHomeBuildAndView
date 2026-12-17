@@ -23,6 +23,7 @@
 - `StandaloneApp/wwwroot/outdoor.js`: Level of the terrain, plinth, grass around a basement, ground line of a section (tested in `tests/`).
 - `StandaloneApp/wwwroot/paving.js`: Shapes of paved and green areas, paths and the strip around the house, cutting out the house and overlaps, kerbs (tested in `tests/`).
 - `StandaloneApp/wwwroot/terrace.js`: Terraces, outdoor steps, garage ramps, rails and covers, with limits from the building regulations (tested in `tests/`).
+- `StandaloneApp/wwwroot/garden.js`: Garden equipment catalogue (hot tubs, saunas, garden furniture, car), their models from boxes, service strips and plan symbols (tested in `tests/`).
 - `StandaloneApp/wwwroot/plot.js`: Plot boundaries, distances to them, building line, share of built-up and green area, and their recognition from a PDF plan (tested in `tests/`).
 - `StandaloneApp/wwwroot/materials.js`: Catalogue of finishes with real pattern sizes, splitting wall faces, totals per material (tested in `tests/`).
 - `StandaloneApp/wwwroot/drawing.js`: Printing in scale: sheets, plan symbols, outer dimensions, hidden-line removal, SVG in millimetres (tested in `tests/`).
