@@ -4524,6 +4524,7 @@ let activeTool = 'SELECT';
 let activeCatalogId = 'cabinet_base_60';
 let activeMepCategory = 'SOCKET_230';
 let freeFurnitureYaw = 0;
+let hoverPointer = null; // ostatnie położenie kursora nad widokiem, do odświeżenia podglądu bez ruchu myszy
 
 let wallChainStart = null;
 let slabOpeningStart = null;
@@ -4760,6 +4761,7 @@ window.addEventListener('mousemove', e => {
         return;
     }
 
+    hoverPointer = { x: e.clientX, y: e.clientY };
     handleToolHoverPreview(e.clientX, e.clientY, e.shiftKey);
 });
 
@@ -5231,7 +5233,7 @@ function computeCabinetSnapping(clientX, clientY, customFurn = null) {
     const x = Math.round(pt.x / 0.05) * 0.05, z = Math.round(pt.z / 0.05) * 0.05;
     return {
         pos: new THREE.Vector3(x, isGardenAsset(assetId) ? gardenBase(x, z) : mountY, z),
-        rotY: (customFurn && customFurn.rotY !== undefined) ? customFurn.rotY : freeFurnitureYaw,
+        rotY: freeFurnitureYaw, // przy przesuwaniu zaczyna od zapisanego kąta mebla, R go zmienia
         wallId: null,
         edgeSnapped: false
     };
@@ -10995,6 +10997,8 @@ window.addEventListener('keydown', e => {
     if (e.key.toLowerCase() === 'r') {
         if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'FURNITURE') {
             freeFurnitureYaw = (freeFurnitureYaw + Math.PI / 4) % (Math.PI * 2);
+            movingObject.currentSnap = null; // kliknięcie bez ruchu myszy też weźmie nowy kąt
+            if (hoverPointer) handleToolHoverPreview(hoverPointer.x, hoverPointer.y, false);
             setTelemetry(`Obrót mebla o 45° (${Math.round((freeFurnitureYaw * 180 / Math.PI) % 360)}°)`);
             return;
         }
