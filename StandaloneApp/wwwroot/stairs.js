@@ -1,0 +1,207 @@
+// Schody: stopnie, wysokość pod stopami i odczyt z rzutu CAD.
+// Czyste funkcje bez DOM i Three.js (testy: tests/stairs.test.mjs).
+//
+// Schody: { id, x0, z0, x1, z1, shape: 'STRAIGHT' | 'U', entry: 'N' | 'S' | 'E' | 'W', turn: 'LEFT' | 'RIGHT',
+//           winders, turnDepth, risers, open }
+// entry to bok prostokąta, od którego się wchodzi (N = mniejsze z). Bieg 'U' wraca na ten sam bok,
+// turn mówi, w którą stronę się skręca. winders to liczba stopni zabiegowych, 0 oznacza spocznik.
+
+const STAIR_LAYER = /(schod|stair|trepp|escal)/i;
+const OUTDOOR = /(zewn|taras|extern|exterior|outdoor|au(ss|ß)en)/i;
+const MIN_WIDTH = 0.6, MAX_WIDTH = 2.5;    // m, szerokość biegu
+const MIN_GOING = 0.2, MAX_GOING = 0.36;   // m, głębokość stopnia
+const MIN_STRAIGHT_TREADS = 10;            // krótszy pojedynczy bieg to schody przecięte na rzucie
+
+const isPlanX = entry => entry === 'W' || entry === 'E';
+
+/** Wymiary prostokąta widziane przez wchodzącego: szerokość i głębokość. */
+export function stairSize(s) {
+    const dx = s.x1 - s.x0, dz = s.z1 - s.z0;
+    return isPlanX(s.entry) ? { width: dz, depth: dx } : { width: dx, depth: dz };
+}
+
+/** Punkt lokalny (u od lewej do prawej, v w głąb) w układzie budynku. */
+function toWorld(s, u, v) {
+    if (s.entry === 'N') return { x: s.x1 - u, z: s.z0 + v };
+    if (s.entry === 'S') return { x: s.x0 + u, z: s.z1 - v };
+    if (s.entry === 'W') return { x: s.x0 + v, z: s.z0 + u };
+    return { x: s.x1 - v, z: s.z1 - u };
+}
+
+export const defaultRisers = height => Math.max(2, Math.round(height / 0.175));
+
+/** Liczba stopni zabiegowych, przy której oba biegi wychodzą równe. */
+export const defaultWinders = risers => risers % 2 === 0 ? 5 : 6;
+
+/** Podział na biegi: { first, second, going } (dla schodów prostych second = 0). */
+export function stairLayout(s) {
+    const { width, depth } = stairSize(s);
+    const treads = s.risers - 1;
+    if (s.shape !== 'U') return { first: treads, second: 0, going: depth / treads };
+    const turnDepth = Math.min(s.turnDepth || width / 2, depth * 0.8);
+    const straight = Math.max(2, treads - (s.winders || 1));
+    const first = Math.ceil(straight / 2);
+    return { first, second: straight - first, going: (depth - turnDepth) / first };
+}
+
+/** Stopnie od dołu: [{ polygon: [{x, z}], y }], y to wysokość nad podłogą. Ostatnie podniesienie to już strop. */
+export function stairTreads(s, height) {
+    const { width, depth } = stairSize(s);
+    const { first, second, going } = stairLayout(s);
+    const local = [];
+    const rect = (u0, v0, u1, v1) => local.push([{ u: u0, v: v0 }, { u: u1, v: v0 }, { u: u1, v: v1 }, { u: u0, v: v1 }]);
+    if (s.shape !== 'U') {
+        for (let i = 0; i < first; i++) rect(0, i * going, width, (i + 1) * going);
+    } else {
+        // Opis dla skrętu w lewo: pierwszy bieg po prawej
+        const mid = width / 2, start = first * going, far = depth - start;
+        for (let i = 0; i < first; i++) rect(mid, i * going, width, (i + 1) * going);
+        if (!s.winders) {
+            rect(0, start, width, depth);
+        } else {
+            const corner = Math.atan2(far, mid);
+            const onEdge = a => {
+                const t = Math.min(mid / Math.max(1e-9, Math.abs(Math.cos(a))), far / Math.max(1e-9, Math.sin(a)));
+                return { u: mid + Math.cos(a) * t, v: start + Math.sin(a) * t };
+            };
+            for (let i = 0; i < s.winders; i++) {
+                const a0 = Math.PI * i / s.winders, a1 = Math.PI * (i + 1) / s.winders;
+                const corners = [corner, Math.PI - corner].filter(a => a > a0 + 1e-6 && a < a1 - 1e-6).map(onEdge);
+                local.push([{ u: mid, v: start }, onEdge(a0), ...corners, onEdge(a1)]);
+            }
+        }
+        for (let i = 0; i < second; i++) rect(0, start - (i + 1) * going, mid, start - i * going);
+    }
+    const rise = height / (local.length + 1);
+    return local.map((polygon, i) => ({
+        polygon: polygon.map(p => toWorld(s, s.shape === 'U' && s.turn === 'RIGHT' ? width - p.u : p.u, p.v)),
+        y: rise * (i + 1)
+    }));
+}
+
+function contains(polygon, x, z) {
+    let hit = false;
+    polygon.forEach((p, i) => {
+        const q = polygon[(i + 1) % polygon.length];
+        if ((p.z > z) !== (q.z > z) && x < p.x + (z - p.z) * (q.x - p.x) / (q.z - p.z)) hit = !hit;
+    });
+    return hit;
+}
+
+/** Wysokość stopnia pod punktem albo null. */
+export function treadHeightAt(treads, x, z) {
+    const tread = treads.find(t => contains(t.polygon, x, z));
+    return tread ? tread.y : null;
+}
+
+/** Schody z prostokąta narysowanego dwoma kliknięciami: pierwsze wskazuje bok, od którego się wchodzi. */
+export function stairFromCorners(a, b, shape) {
+    const rect = { x0: Math.min(a.x, b.x), z0: Math.min(a.z, b.z), x1: Math.max(a.x, b.x), z1: Math.max(a.z, b.z) };
+    const alongX = rect.x1 - rect.x0 > rect.z1 - rect.z0;
+    const entry = alongX ? (a.x <= b.x ? 'W' : 'E') : (a.z <= b.z ? 'N' : 'S');
+    return { ...rect, shape, entry };
+}
+
+/** Równe stopnie: grupy równoległych linii tej samej długości w stałych odstępach. u wzdłuż linii, v w poprzek. */
+function findFlights(segs) {
+    const groups = [];
+    for (const s of segs) {
+        if (Math.abs(s.v2 - s.v1) > 0.011) continue;
+        const a = Math.min(s.u1, s.u2), b = Math.max(s.u1, s.u2);
+        if (b - a < MIN_WIDTH || b - a > MAX_WIDTH) continue;
+        let g = groups.find(x => Math.abs(x.a - a) < 0.03 && Math.abs(x.b - b) < 0.03);
+        if (!g) groups.push(g = { a, b, vs: [] });
+        g.vs.push(s.v1);
+    }
+    const flights = [];
+    for (const g of groups) {
+        const vs = g.vs.sort((p, q) => p - q).filter((v, i, all) => i === 0 || v - all[i - 1] > 0.02);
+        let run = [];
+        const flush = () => {
+            if (run.length >= 4) flights.push({ a: g.a, b: g.b, from: run[0], to: run[run.length - 1], treads: run.length - 1 });
+        };
+        for (const v of vs) {
+            const step = v - run[run.length - 1], going = run[1] - run[0];
+            if (run.length && (step < MIN_GOING || step > MAX_GOING || (run.length > 1 && Math.abs(step - going) > 0.02))) {
+                flush();
+                run = step >= MIN_GOING && step <= MAX_GOING ? [run[run.length - 1]] : [];
+            }
+            run.push(v);
+        }
+        flush();
+    }
+    return flights;
+}
+
+/**
+ * Odczytuje schody z warstwy schodów wewnętrznych.
+ * @returns {{stairs: Array, partial: boolean}} partial: widać tylko przecięty bieg, kompletne schody są na rzucie wyższego piętra
+ */
+export function recognizeStairs({ layers = [], scale, cx, cy }) {
+    const segs = layers
+        .filter(l => STAIR_LAYER.test(l.name || l.Name || '') && !OUTDOOR.test(l.name || l.Name || ''))
+        .flatMap(l => l.segments || l.Segments || [])
+        .map(s => ({
+            x1: ((s.x1 ?? s.X1) - cx) * scale, z1: -((s.y1 ?? s.Y1) - cy) * scale,
+            x2: ((s.x2 ?? s.X2) - cx) * scale, z2: -((s.y2 ?? s.Y2) - cy) * scale
+        }));
+    const stairs = [];
+    let partial = false;
+
+    for (const alongZ of [true, false]) { // kierunek wchodzenia
+        const local = segs.map(s => alongZ
+            ? { u1: s.x1, v1: s.z1, u2: s.x2, v2: s.z2 }
+            : { u1: s.z1, v1: s.x1, u2: s.z2, v2: s.x2 });
+        const slanted = local.filter(s => Math.abs(s.u2 - s.u1) > 0.03 && Math.abs(s.v2 - s.v1) > 0.03);
+        // Grot strzałki: ukośna linia kończąca się na osi biegu przy jego krawędzi
+        const hasTip = (flight, v) => slanted.some(s => Math.hypot(s.u2 - s.u1, s.v2 - s.v1) > 0.1 &&
+            [[s.u1, s.v1], [s.u2, s.v2]].some(([u, w]) => Math.abs(u - (flight.a + flight.b) / 2) < 0.05 && Math.abs(w - v) < 0.05));
+        const flights = findFlights(local).sort((p, q) => p.a - q.a);
+        const used = new Set();
+        const add = (u0, u1, v0, v1, entryAtLow, props) => {
+            const rect = alongZ ? { x0: u0, x1: u1, z0: v0, z1: v1 } : { z0: u0, z1: u1, x0: v0, x1: v1 };
+            for (const k of Object.keys(rect)) rect[k] = Math.round(rect[k] * 1000) / 1000;
+            stairs.push({ ...rect, entry: alongZ ? (entryAtLow ? 'N' : 'S') : (entryAtLow ? 'W' : 'E'), ...props });
+        };
+
+        flights.forEach((f, i) => {
+            if (used.has(f)) return;
+            const pair = flights.slice(i + 1).find(g => !used.has(g) && g.a >= f.b - 0.05 && g.a - f.b < 0.3 &&
+                Math.abs((g.b - g.a) - (f.b - f.a)) < 0.1 && Math.min(f.to, g.to) - Math.max(f.from, g.from) > 0.5 * (f.to - f.from));
+            if (!pair) return;
+            used.add(f).add(pair);
+            const low = Math.min(f.from, pair.from), high = Math.max(f.to, pair.to);
+            const reach = local.filter(s => Math.min(s.u1, s.u2) > f.a - 0.05 && Math.max(s.u1, s.u2) < pair.b + 0.05).flatMap(s => [s.v1, s.v2]);
+            const beyondLow = low - Math.min(...reach.filter(v => v > low - MAX_WIDTH));
+            const beyondHigh = Math.max(...reach.filter(v => v < high + MAX_WIDTH)) - high;
+            if (Math.max(beyondLow, beyondHigh) < MIN_WIDTH * 0.8) { partial = true; return; } // bez nawrotu to dwa osobne biegi
+            const entryAtLow = beyondHigh >= beyondLow;
+            const turnAt = entryAtLow ? high : low, turnDepth = Math.max(beyondLow, beyondHigh);
+
+            const mid = (f.b + pair.a) / 2;
+            const rays = new Set(slanted.flatMap(s => {
+                const ends = [[s.u1, s.v1, s.u2, s.v2], [s.u2, s.v2, s.u1, s.v1]];
+                return ends.filter(([u, v, u2, v2]) => Math.hypot(u - mid, v - turnAt) < 0.15 && Math.hypot(u2 - u, v2 - v) > 0.5)
+                    .map(([u, v, u2, v2]) => Math.round(Math.atan2(v2 - v, u2 - u) / 0.09));
+            }));
+            const winders = rays.size >= 2 ? rays.size + 1 : 0;
+            const open = entryAtLow ? low : high;
+            const tipF = hasTip(f, open), tipP = hasTip(pair, open);
+            // f ma mniejsze u. Wchodzący od N i od E widzi u rosnące w lewo
+            const firstIsF = tipP && !tipF;
+            const growsLeft = alongZ ? entryAtLow : !entryAtLow;
+            const firstOnLeft = firstIsF !== growsLeft;
+            add(f.a, pair.b, entryAtLow ? low : low - turnDepth, entryAtLow ? high + turnDepth : high, entryAtLow, {
+                shape: 'U', turn: firstOnLeft ? 'RIGHT' : 'LEFT', winders, turnDepth: Math.round(turnDepth * 1000) / 1000,
+                risers: f.treads + pair.treads + (winders || 1) + 1, uncertain: tipF === tipP
+            });
+        });
+        for (const f of flights) {
+            if (used.has(f)) continue;
+            if (f.treads < MIN_STRAIGHT_TREADS) { partial = true; continue; }
+            const up = hasTip(f, f.to), down = hasTip(f, f.from);
+            add(f.a, f.b, f.from, f.to, up || !down, { shape: 'STRAIGHT', turn: 'LEFT', winders: 0, risers: f.treads + 1, uncertain: up === down });
+        }
+    }
+    return { stairs, partial: partial && !stairs.length };
+}

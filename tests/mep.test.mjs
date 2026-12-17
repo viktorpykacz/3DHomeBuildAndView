@@ -1,0 +1,102 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    MEP_LAYERS, MEP_TYPES, cornerDistance, defaultSize, facePosition, hatch, heatingField, mepReport, nearestFace, openingUnder, reattachPoints, symbolBox, symbolLines, symbolShifts
+} from '../StandaloneApp/wwwroot/mep.js';
+
+const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} zamiast ${b}`);
+const wall = (x1, z1, x2, z2, extra = {}) => ({ id: `${x1},${z1}`, start: { x: x1, z: z1 }, end: { x: x2, z: z2 }, thickness: 0.2, openings: [], mep: [], ...extra });
+const box = (x0, z0, x1, z1) => [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+
+test('każdy rodzaj ma warstwę, miejsce, wymiary i symbol', () => {
+    for (const [id, type] of Object.entries(MEP_TYPES)) {
+        assert.ok(MEP_LAYERS[type.layer], id);
+        if (!type.isField) assert.ok(type.size.w > 0 && type.size.h > 0 && type.size.d > 0, id);
+        if (type.mounts.includes('WALL')) assert.ok(type.elev >= 0, id);
+        for (const mount of type.mounts) {
+            const b = symbolBox(symbolLines(id, mount));
+            assert.ok([b.u0, b.u1, b.v0, b.v1].every(Number.isFinite) && b.u1 > b.u0, id);
+            if (mount === 'WALL') assert.ok(b.v0 >= -1e-9, `${id} wchodzi w ścianę`);
+        }
+    }
+});
+
+test('punkt leży na licu po stronie kursora, także gdy kursor jest w środku ściany', () => {
+    const w = wall(0, 0, 4, 0);
+    near(facePosition(w, { x: 1, z: 0.03 }).z, 0.105);
+    near(facePosition(w, { x: 1, z: -0.03 }).z, -0.105);
+    near(facePosition(w, { x: 9, z: 1 }).along, 4);
+    near(facePosition(w, { x: 1, z: 0.03 }, { x: 0, z: -1 }).z, -0.105);
+});
+
+test('na planie wybiera najbliższe lico, a z daleka żadnego', () => {
+    const walls = [wall(0, 0, 4, 0), wall(4, 0, 4, 3)];
+    assert.equal(nearestFace(walls, { x: 2, z: 0.3 }).wall, walls[0]);
+    assert.equal(nearestFace(walls, { x: 3.8, z: 1.5 }).wall, walls[1]);
+    assert.equal(nearestFace(walls, { x: 2, z: 1.5 }), null);
+});
+
+test('punkt w świetle okna jest wykryty, a grzejnik pod nim nie', () => {
+    const w = wall(0, 0, 4, 0, { openings: [{ dist: 2, width: 1.2, sill: 0.85, height: 1.4 }] });
+    const size = defaultSize('SOCKET_230', 'WALL');
+    assert.ok(openingUnder(w, 2, 1.1, size));
+    assert.equal(openingUnder(w, 2, 0.3, size), null);
+    assert.equal(openingUnder(w, 3, 1.1, size), null);
+    assert.equal(openingUnder(w, 2, 0.12, defaultSize('RADIATOR', 'WALL'), true), null);
+});
+
+test('ponowny import przenosi punkty na nowe ściany, a pozostałych nie gubi', () => {
+    const mep = (id, x, z, nx, nz) => ({ id, category: 'SOCKET_230', elev: 0.3, worldPos: { x, y: 0.3, z }, normal: { x: nx, y: 0, z: nz } });
+    const old = [wall(0, 0, 4, 0, { mep: [mep('a', 1, 0.105, 0, 1)] }), wall(2, 0, 2, 3, { mep: [mep('b', 2.105, 2, 1, 0)] })];
+    const fresh = [wall(0, 0.05, 4, 0.05, { thickness: 0.3 })];
+    const loose = reattachPoints(old, fresh);
+    assert.equal(fresh[0].mep.length, 1);
+    near(fresh[0].mep[0].worldPos.z, 0.205);
+    near(fresh[0].mep[0].worldPos.x, 1);
+    assert.deepEqual(loose.map(p => [p.id, p.mount]), [['b', 'WALL']]);
+    assert.equal(old[0].mep.length, 1);
+});
+
+test('symbole jeden nad drugim odsuwają się od ściany, a po dwóch stronach nie', () => {
+    const b = symbolBox(symbolLines('SOCKET_230')), p = (x, z, nz) => ({ x, z, normal: { x: 0, z: nz }, box: b });
+    const [a, above, beside, behind] = symbolShifts([p(1, 0.1, 1), p(1.05, 0.1, 1), p(2, 0.1, 1), p(1, -0.1, -1)]);
+    assert.deepEqual([a, beside, behind], [0, 0, 0]);
+    assert.ok(above >= b.v1);
+    assert.deepEqual(symbolShifts([{ x: 0, z: 0, normal: null, box: b }, { x: 0, z: 0, normal: null, box: b }]), [0, 0]);
+});
+
+test('pole podłogówki kończy się na ścianach pokoju, także w kształcie L', () => {
+    const room = { name: 'Salon', outline: [[0, 0], [4, 0], [4, 2], [2, 2], [2, 4], [0, 4]] }, other = { name: 'Hol', outline: box(4.1, 0, 6, 4) };
+    const all = heatingField({ x0: -1, z0: -1, x1: 4.5, z1: 5 }, [room, other]);
+    assert.equal(all.room.name, 'Salon');
+    near(all.area, 12);
+    near(heatingField({ x0: 0.5, z0: 0.5, x1: 1.5, z1: 2.5 }, [room]).area, 2);
+    assert.equal(heatingField({ x0: 10, z0: 10, x1: 12, z1: 12 }, [room, other]), null);
+    const length = hatch(all.outline, 0.25).reduce((s, [p, q]) => s + Math.hypot(q[0] - p[0], q[1] - p[1]), 0);
+    near(length * 0.25, 12, 0.3);
+});
+
+test('odległość liczy się od narożnika pokoju, patrząc na ścianę', () => {
+    const outline = [[0.1, 0.1], [2, 0.1], [4.9, 0.1], [4.9, 3.9], [0.1, 3.9]]; // punkt w środku boku nie jest narożnikiem
+    const north = cornerDistance({ x: 1.1, z: 0.105, normal: { x: 0, z: 1 } }, outline);
+    assert.equal(north.side, 'lewego');
+    near(north.distance, 1);
+    const south = cornerDistance({ x: 1.1, z: 3.895, normal: { x: 0, z: -1 } }, outline);
+    assert.equal(south.side, 'prawego');
+    near(south.distance, 1);
+    near(cornerDistance({ x: 1, z: -0.105, normal: { x: 0, z: -1 }, wall: wall(0, 0, 4, 0) }).distance, 1);
+});
+
+test('zestawienie: pokoje, pustka, sumy i kolejność', () => {
+    const salon = { name: 'Salon', outline: box(0.1, 0.1, 4.9, 3.9) }, gallery = { name: 'Galeria', outline: box(0.1, 0.1, 2.4, 3.9) };
+    const socket = (x, z, nz) => ({ category: 'SOCKET_230', mount: 'WALL', x, z, elev: 0.3, normal: { x: 0, z: nz } });
+    const report = mepReport([
+        { name: 'Parter', rooms: [salon], points: [{ category: 'WATER_COLD', mount: 'FLOOR', x: 1.1, z: 0.6, elev: 0 }, socket(1.1, 0.105, 1), socket(1, -0.105, -1)], fields: [{ room: salon, area: 12.5 }] },
+        { name: 'Piętro', rooms: [gallery], voids: [{ x0: 2.5, z0: 0.1, x1: 4.9, z1: 3.9 }], points: [socket(4, 0.105, 1)] }
+    ]);
+    assert.deepEqual(report.counts.map(c => [c.category, c.perFloor, c.unit]), [['SOCKET_230', [2, 1], 'szt.'], ['WATER_COLD', [1, 0], 'szt.'], ['FLOOR_HEATING', [12.5, 0], 'm²']]);
+    assert.deepEqual(report.rooms.map(r => [r.floor, r.room, r.items.length]), [['Parter', 'Salon', 3], ['Parter', 'Poza pokojami', 1], ['Piętro', 'Salon', 1]]);
+    const [first, water] = report.rooms[0].items;
+    assert.deepEqual([first.height, first.place], ['30 cm', '100 cm od lewego narożnika']);
+    assert.equal(water.place, 'podłoga, 100 cm i 50 cm od ścian');
+});

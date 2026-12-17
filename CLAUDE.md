@@ -1,33 +1,128 @@
-# CLAUDE.md — Instructions for Claude Code / Anthropic AI
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Project Overview
-**3DHomeBuildAndView** is a desktop CAD/BIM application for Windows built with .NET 9 WPF and an embedded Chromium WebView2 browser hosting a 3D Three.js CAD engine.
+**3DHomeBuildAndView** is a Windows desktop CAD/BIM application: a thin .NET 9 WPF host with an embedded WebView2 browser running a Three.js CAD engine. Almost all application logic lives in `StandaloneApp/wwwroot/app.js`; recognition of PDF plans is in `bim-recognition.js`, of furniture on them in `furniture-recognition.js`, rooms in `rooms.js`, storey geometry in `floors.js`, roofs in `roof.js`, stairs in `stairs.js`, walkthrough collisions in `walk.js`, areas and counts in `stats.js`, undo/autosave snapshots in `project-snapshot.js`, render resolution in `render-quality.js`, measuring and dimension lines in `measure.js`, the position of the sun in `sun.js`, kinds of installation points and their plan symbols in `mep.js`, cutting solids and room heights for the vertical section in `section.js`, sheets for printing (SVG in scale) in `drawing.js`, the catalogue of materials and splitting wall faces in `materials.js`, ground level and plinth in `outdoor.js`, paving around the house in `paving.js`, terraces, outdoor steps, ramps and covers in `terrace.js`, the plot, distances to its boundaries and the building line in `plot.js`. Project files, backups and autosave on disk are in `ProjectStore.cs`.
 
-## Common Commands
+`Assets/_Project/` and `Packages/` are a separate Unity prototype kept as an algorithmic reference. They are not in the `.sln` and not used by the desktop app. `SYSTEM_DESIGN_DOCUMENT.md` describes that Unity design, **not** the WPF/Three.js app.
 
-### Build & Run
-- **Build Release:** `dotnet build StandaloneApp/HomeBuilderStandalone.csproj -c Release`
-- **Build Debug:** `dotnet build StandaloneApp/HomeBuilderStandalone.csproj -c Debug`
-- **Run Standalone App:** `dotnet run --project StandaloneApp/HomeBuilderStandalone.csproj -c Release`
-- **Run via batch script:** `.\Uruchom_3DHomeBuildAndView.bat`
-- **Validate JS Syntax:** `node -c StandaloneApp/wwwroot/app.js`
+## Commands
+Run from the repository root:
 
-### Process Management
-When rebuilding, the running executable may lock the binary in `bin/`. Kill it first:
+- **Build:** `dotnet build StandaloneApp/HomeBuilderStandalone.csproj -c Release`
+- **Run:** `dotnet run --project StandaloneApp/HomeBuilderStandalone.csproj -c Release`
+- **Build and run (kills a running instance first):** `.\Uruchom_3DHomeBuildAndView.bat`
+- **Validate JS syntax (after every `app.js` change):** `Get-Content -Raw StandaloneApp/wwwroot/app.js | node --input-type=module --check` (plain `node -c` reports success on broken modules)
+- **Test plan recognition and building geometry (after every `bim-recognition.js`, `furniture-recognition.js`, `furniture.js`, `floors.js`, `roof.js`, `stairs.js`, `walk.js`, `rooms.js`, `stats.js`, `project-snapshot.js`, `render-quality.js`, `measure.js`, `sun.js`, `mep.js`, `section.js`, `drawing.js`, `materials.js`, `outdoor.js`, `paving.js`, `terrace.js`, `plot.js`, `PdfCadParser.cs` or `PdfFontMap.cs` change):** `node --test "tests/*.test.mjs"`, one test: add `--test-name-pattern="brama"`. The real-drawing tests read the last `RZUT PARTERU.pdf` and `RZUT PODDASZA.pdf` imports from the app cache and are skipped without them, so re-import after parser changes.
+
+There is no linter or npm/bundler step, and only plan recognition, the furniture models and the geometry modules (storeys, roofs, stairs) have tests. Verify other changes by running the app.
+
+A running instance locks the binaries in `bin/`. Close it before building:
 ```powershell
 Stop-Process -Name "3DHomeBuildAndView" -Force -ErrorAction SilentlyContinue
 ```
 
-## Architecture & Codebase Map
-- **`StandaloneApp/MainWindow.xaml` / `.xaml.cs`**: WPF host window, initializes WebView2 and bidirectional async JSON message bridge (`PostWebMessageAsJson`).
-- **`StandaloneApp/PdfCadParser.cs`**: Vector PDF parser and Auto-BIM geometric reconstructor (layer classification, parallel corridor pairing, scale detection).
-- **`StandaloneApp/wwwroot/index.html`**: UI layout (Revit-style ribbon, options bar, Auto-BIM modal, compass HUD).
-- **`StandaloneApp/wwwroot/app.js`**: Core 3D engine (Three.js r128), wall geometry mesh generator, openings, sectional garage doors, columns, MEP points, FPP navigation, undo/redo history.
-- **`Assets/_Project/`**: Unity procedural geometry assets and topological graph algorithms.
+## Development Loop & Debugging
+- When run from `bin/<Config>/net9.0-windows/`, the host serves `StandaloneApp/wwwroot` **from source** (see `devWwwrootPath` in `MainWindow.xaml.cs`) with the HTTP cache disabled. JS/HTML edits need only an app restart; C# edits need a rebuild.
+- F12 opens DevTools.
+- To test next to the user's own instance, build `-c Debug` and set `HOMEBUILD_DATA_DIR` (cache, backups, autosave) and `WEBVIEW2_USER_DATA_FOLDER` to separate folders.
+- C# and JS share one log: `logs/app_YYYY-MM-DD.log` next to the executable (fallback `%LocalAppData%\3DHomeBuildAndView\logs`), kept for 7 days. Use `AppLogger` in C# and `logToHost(level, source, message)` in JS; uncaught errors on both sides land there.
 
-## Code Conventions
-- **Language Stack:** C# 13 / .NET 9 for desktop backend; Vanilla ES6+ JavaScript and Three.js for frontend (no React/Vue runtime).
-- **Coordinate System:** 3D World (Y=up, X=width, Z=depth). Horizontal walls align with X ($Z_1 = Z_2$), Vertical walls align with Z ($X_1 = X_2$).
-- **CAD Layer Independence:** Never hardcode CAD layer names in `PdfCadParser.cs` or `app.js`. Use geometric heuristics and statistical scoring.
-- **Git Hygiene:** Never track or commit `bin/` or `obj/` directories.
-- **Language:** Maintain Polish UI labels and Polish documentation matching user specifications.
+## Architecture
+
+### Host ↔ JS bridge
+Messages are JSON objects with a `type` field. Adding one means editing both ends: the `switch` in `OnWebMessageReceived` (`MainWindow.xaml.cs`) and `postToHost` / the `chrome.webview` `message` listener in `app.js`.
+
+- **JS → C#:** `LOG_EVENT`, `OPEN_LOGS_FOLDER`, `SAVE_PROJECT_JSON`, `LOAD_PROJECT_JSON`, `PROJECT_STATE`, `APP_READY`, `AUTOSAVE_PROJECT`, `AUTOSAVE_CLEAR`, `RECOVER_AUTOSAVE`, `DISCARD_AUTOSAVE`, `LIST_BACKUPS`, `OPEN_BACKUP`, `CLOSE_PROMPT_SHOWN`, `CLOSE_WINDOW`, `EXPORT_CSV`, `PRINT_PDF`, `OPEN_BLUEPRINT_IMAGE`, `PARSE_BLUEPRINT_PDF_DATA`, `IMPORT_GLTF_MODEL`
+- **C# → JS:** `PROJECT_SAVED`, `PROJECT_SAVE_CANCELLED`, `CSV_EXPORTED`, `PDF_SAVED`, `CLOSE_REQUESTED`, `PROJECT_LOADED`, `PROJECT_AUTOSAVED`, `RECOVERY_FOUND`, `PROJECT_RECOVERED`, `BACKUPS_LISTED`, `BLUEPRINT_PARSE_STARTED` / `_PROGRESS` / `_ERROR`, `BLUEPRINT_IMAGE_LOADED`, `BLUEPRINT_PDF_CAD_PARSED`, `GLTF_MODEL_LOADED`, `HOST_ERROR`
+
+Always send through `SendToWebView`, which queues on the Dispatcher to preserve FIFO order. The parsed PDF payload is not sent inline: it is written to `%LocalAppData%\3DHomeBuildAndView\cache` and JS fetches it through the `https://cadcache.app/` virtual host.
+
+### State and rendering (`app.js`)
+- `projectData` is the single source of truth and exactly what gets saved to the project JSON: `floors[]` → `walls[]` (each with `openings[]` and `mep[]`), `columns`, `furnitures`, `ceilingLights`, `mepPoints`, `mepLinks`, `floorHeating`, `slabOpenings`, `stairs`, `balconies`, `blueprint`; and `roofs[]`, which belong to the building and use absolute levels.
+- `floors[]` is always sorted by `elevationY` (call `sortFloors` after changing an elevation; a basement becomes index 0). Never assume two storeys or a fixed elevation. The storey list in the ribbon and in the dialog is redrawn from `projectData` by `syncFloorUI` on every rebuild.
+- A slab follows the wall outline (`floorFootprint`: everything that cannot be reached from outside without crossing a wall) minus `slabHoles`: its own `slabOpenings` plus the stairs of the storey below, whose holes are never stored; if the walls are not closed it falls back to their bounding box.
+- There is no incremental scene update. Mutate `projectData`, then `rebuildEntireScene()` recreates all meshes and the picking arrays. Never keep references to scene meshes across a rebuild.
+- Rendering is on demand: `animate` draws only for 1.5 s after an input event, a host message or `wakeRenderer()`. Anything that changes the picture later than that (timers, loaders, animations) must call `wakeRenderer()`. Shadow maps are not updated automatically: call `invalidateShadows()` when something that casts a shadow, or the sun, changes outside a rebuild.
+- During a rebuild identical geometry is reused (`boxGeometry`, `reuseGeometry`), because uploading hundreds of new buffers takes half a second. Never modify a geometry after passing it on. Geometries and materials kept between rebuilds carry `userData.shared`; everything else is disposed after the next frame.
+- Do not use `transmission` on materials: it draws the whole scene a second time in every frame.
+- The window is per-monitor DPI aware (`app.manifest`); the size of the picture is set only by `applyRenderSize`. Quality and the frame counter are stored in `localStorage`, not in the project.
+- Wrap user-visible edits in `executeWithUndo(description, mutatorFn)`: it snapshots the whole `projectData` as JSON before and after (through `snapshots.pack`, which keeps underlay images once and leaves references, because they are over 99% of the file), and rebuilds the scene. Edits made outside it are not undoable and must call `markDirty()` themselves.
+- Replacing the whole project goes through `resetHistory()` (undo and stored images) and `replaceProject()`.
+- Autosave runs 15 s after an unsaved change into `autozapis/<session>/` in the data folder, with underlay images in separate files sent once. A session folder whose lock file is not held is left over from a crash and is offered for recovery on `APP_READY`. `markClean` deletes the autosave. A crashed renderer is reloaded in a new session.
+- `ProjectStore.Save` writes to a temporary file and swaps it in, after copying the overwritten version to `kopie/` (last 10 per file).
+- Unsaved changes: `markDirty` / `markClean` compare revision numbers; only a confirmed `PROJECT_SAVED` clears the mark. Anything that replaces the project must first `await confirmLosingChanges(action)`. View settings (active storey, time of day, roof visibility) do not count as changes. Closing the window with unsaved changes is cancelled in C# until JS answers with `CLOSE_WINDOW`.
+- `projectData.name` follows the file name after saving and loading; undo leaves it alone.
+- Interaction is driven by `activeTool` (`SELECT`, `DRAW_WALL`, `PLACE_*`, `LINK_MEP`, `DRAW_HEATING`, `DRAW_SECTION`, `DRAW_PAVING`, `MOVE_OBJECT`, `CALIBRATE`, `MEASURE`, `DRAW_DIMENSION`, `ROOM_SIZE`, `PAINT`). A new tool touches `selectTool`, `handleToolHoverPreview` (preview), `handleLeftClickToolAction` (commit), `updateActiveToolSummary` (options bar visibility) and the ribbon button in `index.html`.
+- Measuring snaps on screen (`snapToGeometry`, tolerance in pixels) to the points and edges from `measureGeometry()`, which is collected lazily and dropped on rebuild. Wall meshes have no vertex where one wall ends on the side of another, so those corners come from `wallCorners`; points inside a wall are rejected. The measuring tape and room size are never stored.
+- `floor.dimensions[]` (`{ id, a, b, offset }`) are drawn only in the plan view. Their points are fixed and do not follow walls; the length is always measured, never typed.
+- `projectData.sections[]` (`{ id, name, a, b, dimensions[] }`) are cutting lines: `a` is on the left, `b` on the right of the drawing. The plane is infinite, the line is only drawn over the whole house. Dimensions of a section have points `{ u, y }` in its own system (`sectionFrame`); always go through `flatDimension`, `toDimensionPoint` and `dimensionOwner()`.
+- The section view is a wall elevation (`isWallElevation2DMode`) with `viewedSectionId`; check it with `isSectionView()`. It shows every storey and roof, has its own light, and the camera stands on the cutting plane (`near = 0`), so nothing in front is drawn. Fills are never stored: `cutHouse` cuts the meshes whose owner has a `kind` listed in `CUT_COLORS`, so a new kind of solid must be added there (and to `STRUCTURE` if it limits headroom). `refreshSection` redraws only the section.
+- Printing: `planDrawing`, `mepDrawing` and `sectionDrawing` in `app.js` collect items in metres (`[x, y]`, y down the sheet); `buildSheet` in `drawing.js` turns them into an SVG whose unit is one millimetre of paper. Line widths, letters and `offsetMm` are in millimetres and do not scale. Preview and PDF use the same SVG. `savePdf` puts the sheets into `#print-root`, the only element visible under `@media print`, and C# calls `PrintToPdfAsync` with margins 0 and scale 1.
+- Plan drawings are built from the data, so a new kind of element or opening has to be added to `printedFloor` / `printedOpening` too; a door must open on the same side as its 3D model. The section drawing reads the scene inside `withWholeHouse`; edges behind the cut come from `depthMap` + `visibleEdges`, and its captions from `addSectionNotes`, shared with the section view.
+- A finish is `{ id, color, size?, turn? }` from `MATERIALS` in `materials.js`; always read it through `readFinish(finish, place)`, which drops unknown or unsuitable ones. House defaults are in `projectData.finishes`, exceptions next to the element: `floor.finishes` (`facade`, `rooms[]` found by a point inside the room), `wall.finishes[]` (one side within one room, found by `at`), `wall.fields[]` (rectangles on a face), and `finish` of an opening, roof, roof window or dormer (`roofFinish`, `fields`). Missing means the default, so older projects need no conversion.
+- `finishMaterial(finish)` returns a cached material whose texture UVs are in metres everywhere; give painted solids metric UVs (`metricBox`, `groupedMesh`). `toneLift` brightens dark colours, because tone mapping would turn graphite black.
+- `wallPaint(floorIdx, wall)` decides what each side of a wall faces (room, facade, void of the storey below) and `paintedWall` splits the faces accordingly; nothing of this is stored. The printed section rebuilds the scene with `isPlainScene`, so these splits do not become lines.
+- `getMaterialReport()` sums the same wall pieces and room outlines that are drawn. Its floors and roofs must equal `getBuildingStats`; walls may differ by strips at corners.
+- `projectData.outdoor.ground` is the level of the (flat) terrain relative to ±0,00, at most 1.5 m below; missing means 0 and nothing changes for older projects. Read it through `groundLevel(projectData)`, never assume y = 0 outside. `currentPlinth()` gives the storey standing on the terrain and the plinth height; its solid has kind `PLINTH`. Facades of storeys below it (`isInGround`) use the plinth finish and are left out of the facade area.
+- `grass` and `sky` live outside the building group and survive rebuilds; `placeGround` sets their height and cuts the grass over a basement, `updateViewDependentVisibility` switches them (never in the plan, elevations and sections). `showGrass` is a view setting; without it grass follows whether the terrain is set. In the walkthrough `groundHeightAt` returns nothing inside the plinth or basement and `followGround` stops steps higher than `MAX_STEP`.
+- `projectData.outdoor.areas[]` holds paving from bottom to top: `AREA` (`points`, `round`), `PATH` (`points`, `width`, `round`) and `STRIP` (`width`, follows the walls, always at the bottom), each with `finish` and `kerb`. Only these inputs are stored. Visible shapes, areas and kerb lengths come from `getPavingLayout()` (`pavingLayout` cuts out the house and everything lying above, so each square metre counts once); check new shapes with `areaShape(area).error`.
+- `buildPaving` redraws only the paving (`refreshPaving`), which is what dragging a corner uses together with `pavingOverride`. In the plan paving shows only on the storey standing on the terrain (`isPavingShown`), raised above the underlay. `showOutdoor` is a view setting. Materials with `isGreen` count as green, the rest of the place `paving` as hard surface.
+- `outdoor.areas[]` also holds the raised things from `terrace.js`: an `AREA` with `level` (relative to ±0,00, like the ground) is a terrace, with `points[i].steps` for steps along side i → i+1, `tread` and `rail` (missing = automatic); `RAMP` (`points` top → bottom, `width`, `level`); `COVER` (two corners, `roof`, `height`). Number of steps, slope, rails and posts are never stored. Limits from the building regulations are only in `RULES`.
+- Go through `outdoorLayout` / `getPavingLayout()`; items of raised areas carry `parts` with heights **relative to the terrain**. Raised areas always lie above flat ones. Their solids are in `terraceGroup` (kind `TERRACE`), which is also visible in sections; `raisedHeight` carries the person in the walkthrough, `outdoorSolids` stop them. Covers are not paving and have no area in the totals, but they shade windows in `collectSunModel`. `printedTerraces` are always on the printed plan, `printedPaving` only on request.
+- `outdoor.areas[]` also holds the plot: `PLOT` (`points[i].road`: side i → i+1 adjoins a road, `limits` in percent) and `LIMIT` (building line, an open polyline). They are not paving: `getPavingLayout()` leaves them out, check with `isPlotArea`. The house always stays at the origin, so moving or turning it on the plot (`moveHouseOnPlot`) moves the plot the other way and corrects `north`.
+- Distances are never stored: `getPlotReport()` runs `plotDistances` over `plotElements()` after every `buildPaving`. A new kind of solid that has to keep its distance must be added to `plotElements`. Thresholds are only in `PLOT_RULES`. `plotMarks` (distances, corner letters) exist only in the plan; `showPlotDistances` is not saved.
+- `recognizePlot` joins the dashes of the boundary layer (`PLOT_LAYER`) into a closed outline around the walls and the thick dashes into the building line. A re-import replaces the plot but keeps `limits` and, with the same number of sides, the road sides.
+- `projectData.place` (`{ lat, lon }`) and `north` (degrees clockwise from the top of the plan, −Z) are missing until the user sets them; read them through `sunPlace()` and `sunNorth()`. `sunDate` is a view setting like the hour: saved, but not a change and not undoable. Hours are Polish clock time.
+- Sunlit hours of rooms (`getSunHours`) are never stored: `collectSunModel` rebuilds the scene once with every storey and the roof, then rays go from samples on the window panes to the sun. Window frames, doors and furniture do not count as shade. Glass (`MAT.windowGlass`) must never cast a shadow.
+- Kinds of installation points (name, layer, allowed mounts, default height and size, plan symbol) are defined only in `MEP_TYPES` / `symbolLines` in `mep.js`; the ribbon menus, options bar, report and CSV follow from them. Points on walls are in `wall.mep`, ceiling lamps in `floor.ceilingLights`, the rest in `floor.mepPoints`. Always read them through `floorPoints(floor)`, which puts wall points on the current wall face. A re-import moves them to the new walls (`reattachPoints`), and finishes likewise (`carryFinishes`), which also keeps what a plan does not tell about an opening: `flip`, `color`, `toRoof`. An import onto the starter house first drops its sample furniture, lamps and sockets (`clearStarterContent`).
+- `floor.floorHeating[]` stores only the drawn rectangle; its outline and area are cut to the room on every read (`heatingField`).
+- In the plan view installation solids are hidden and symbols (`mepPlanItems`) are shown per layer (`mepLayersOn`, not saved). Turning a layer off affects neither the 3D view nor the report.
+- Lamps are point lights, which slow down every frame: `limitLamps` lights only the nearest `MAX_LAMPS` and pads with `spareLamps`, because changing the number of lights recompiles all materials (seconds). Never add other lights whose number varies. `mepLinks[].key` is the key of a double switch.
+- Imported GLB/GLTF models live only in the in-memory `customGltfCache`; the project JSON stores just their `assetId`.
+- Furniture models are lists of boxes and tubes in `furniture.js` (`furnitureParts(assetId, size)`), built to any size rather than scaled; the catalogue dialog, the placement preview and the import all use them. Origin is the middle of the back edge on the floor, front towards +z. The older kitchen items are still built in `createFurniture3DInstance`. `heightUnderRoof` lowers a piece standing under a slope on rebuild; the stored size does not change.
+- Icons are an inline SVG sprite at the top of `<body>` in `index.html`, used as `<svg class="ico"><use href="#i-name"/></svg>`. Lucide icons keep their name, own ones are `i-x-*`. Do not use emoji on the ribbon or view toolbar. UI colours are the `--ui-*` variables in `:root`.
+- Change a ribbon button caption with `setButtonLabel(btn, text)`; setting `textContent` on the button deletes its icon.
+- Roofs are never merged in the data. `visibleRoofPieces` keeps the highest one where they overlap, and a gable end touching another roof's eave is extended to its ridge. `eave` is the top of the roof above the outer wall face.
+- Roof windows and dormers live inside their roof (`roof.windows[]`, `roof.dormers[]`) and are positioned relative to it: `side`, `along` the ridge, distance in from the wall face. `expandRoofs` turns each dormer into an extra roof with a `parent`; pass its result, not `projectData.roofs`, to `roofFaces` and `visibleRoofPieces`. Both kinds share one tool path through `ROOF_ITEMS`.
+- Wall faces differ in length at mitred corners, so positions along a wall are measured on its axis and mapped with `facePoint`.
+- Wall tops and opening shapes are derived from the roofs on every rebuild (`computeWallShape`), not stored: top-storey walls reach the roof, lower ones are only cut. An opening under a slope becomes a polygon, and `toRoof` on a window makes it reach the slope whatever its `height`.
+- A knee window is a wall `WINDOW` with `knee` (length of the part in the slope). Its roof part is never stored: `collectKneeWindows` derives it on every rebuild into `currentKnees`, and `roofsWithKnees()` adds it to the roofs for hole cutting and fit checks. If the wall does not stand under a gable eave or the slope is taken, it is drawn as an ordinary window.
+- A balcony belongs to the storey whose floor level it has. Its railing is derived by `railingEdges` (none along walls or a neighbouring balcony) and stops the person in the walkthrough. `balconyDoor` on a `WINDOW` draws glazed leaves that open inwards.
+- `floor.rooms[]` holds rooms read from a plan (`fromPlan`, with their own `outline`) and, for rooms that follow from the walls, only the given name and a point inside. Always read rooms through `getRooms(floorIdx)`, which adds the enclosed spaces. `unlisted` marks a space the plan does not describe (often a void); it is left out of totals.
+- Statistics are never stored: `getBuildingStats` measures walls and openings with `computeWallShape` and passes plain numbers to `buildingStats` in `stats.js`, which also feeds the CSV export. Walls from 20 cm count as load-bearing. Through a void (`slabOpenings`) the upper windows and walls belong to the room below; stair holes only reduce the floor area.
+- The plan view draws only roof lines and markers of roof windows and dormers. The solid is switched off by layers, not `.visible`, because the raycaster ignores `.visible`.
+- Stairs belong to the storey they start on and lead to the next one; the rise comes from the level difference. In the walkthrough `followGround` moves the camera over slabs, balconies and treads.
+- Walls, columns and closed openings stop the person in the walkthrough (`movePerson`); furniture does not. Every opening that can be opened registers its passage in `openPassages` (id → function returning `[from, to]` along the wall, or null when closed); set `walkSolids = null` whenever an open state changes. Gates and terrace doors (wide floor-level windows at ground level, `isTerraceDoor`) move through `addMovingPart`.
+- Walkthrough light is set every frame by `updateWalkthroughLight` from `daylight` (set in `applyTimeOfDay`), the lamps and `isIndoors`; `interiorLight` and `interiorSideLight` stand in for bounced light and are 0 outside the walkthrough. Lamp objects live in `lampRefs`, never in `projectData`.
+
+### PDF Auto-BIM pipeline
+1. `PdfCadParser.ParsePdf` (C#, no PDF library) interprets the PDF content streams (`InterpretContent`: CTM stack, curves, clip paths, text) into segments and texts per OCG layer, recommends wall/window/door layers, detects the scale and generates the SVG underlay. Coordinates are always PDF points / 0.12.
+2. The Auto-BIM modal lets the user change layers, scale and thickness; `updateBimPreview` calls `recognizePlan` through `getBimRecognition`, which caches the result until a setting changes.
+3. The user can correct type, height and sill of each opening in the modal, and picks the target storey (guessed from the file name, or a new one). `alignToFloor` shifts the plan so its thick walls match the neighbouring storey; the offset can be overridden by hand. Confirming writes walls, columns and underlay to that storey in one undo step.
+4. `recognizeStairs` reads the indoor stairs layer. A plan shows complete stairs on the storey they lead to, so they are saved to the storey below; a flight cut by the section plane is only reported.
+
+5. `recognizeFurniture` reads the furniture layer (picked by `findFurnitureLayer`, changeable in the modal). Imported pieces carry `fromPlan`; a re-import replaces only those and keeps furniture placed by hand.
+6. `recognizeRooms` joins room outlines with the rows of the room table (number, name, area) and runs inside `getBimRecognition`. A re-import replaces rooms with `fromPlan`; `keepRenamed` carries over names changed by the user.
+
+Wall and opening recognition lives in `wwwroot/bim-recognition.js`, furniture in `wwwroot/furniture-recognition.js` (pure functions, no DOM or Three.js); C# does not reconstruct walls. Its rules:
+- **Never invent elements.** Every wall, column and opening needs evidence on the drawing. Ambiguous ones get `uncertain: true`; no placing on a "likely" wall.
+- Opening type comes from the symbol, never from width: arc + leaf = `DOOR`, glass lines inside the wall = `WINDOW`, leaf drawn in front of the wall without an arc = `GARAGE_DOOR`.
+- Partitions missing from the wall layer are derived from gaps between room outlines (layer name matched by `ROOM_LAYER`).
+- Sizes come from labels, including ones drawn as outlines (`readDrawnTexts`: digits, `x`, brackets), and are accepted only if the label width matches the measured width. `240/(132)240` is a window cut by the slope: `lowHeight` is its side near the eave. For windows and gates the label width wins over the measured one.
+- A roof window is a frame with a `78x140` label inside on the window layer. One in line with a wall window becomes its `knee`. The rest go to `floor.plannedRoofWindows` and wait there until `placePlannedWindows` finds a roof above them (on import and when a roof is added).
+- Furniture symbols have no names, so the type comes from shape and surroundings: crossed rectangle = wardrobe or shelf, dashed = wall cabinet, pillow = bed, chairs around = table, sink or hob inside an outline = worktop. Labels drawn as outlines win over shape (`findDrawnWord` compares whole words from `WORDS`). A rectangle that fits nothing is `UNKNOWN` and is skipped unless the user picks a type. Heights are typical, never read.
+- A room gets a name only when the area in its label matches the area of its outline. Rooms with equal area and different names are `uncertain`; with equal names only the number may be swapped and a `note` says so.
+- Composite PDF fonts store glyph numbers, not letters. `PdfFontMap` decodes them from `/ToUnicode` or the `cmap` of the embedded font.
+
+PDF payload properties are PascalCase in JSON (default `System.Text.Json`), while the JS reads both casings (`x.segments || x.Segments`).
+
+## Conventions
+- **Stack:** C# / .NET 9 (`net9.0-windows`); vanilla ES6+ modules and Three.js **r160**, vendored in `wwwroot/lib/` and loaded through an import map. No JS frameworks or npm packages.
+- **Coordinates:** metres, Y up, X width, Z depth. PDF Y maps to negative Z.
+- **Auto-BIM walls are orthogonal:** horizontal means `z1 === z2`, vertical means `x1 === x2`. Manually drawn walls may have any angle.
+- **Openings** (`WINDOW`, `DOOR`, `GARAGE_DOOR`) belong to a wall; `dist` is from the wall's start point to the opening's centre.
+- **CAD layers:** never hardcode layer names from a specific drawing. Classification uses generic multilingual keyword patterns first, then geometric scoring.
+- **Language:** UI labels, log messages and documentation are in Polish; reply to the user in Polish.
+- Never commit `bin/` or `obj/`.

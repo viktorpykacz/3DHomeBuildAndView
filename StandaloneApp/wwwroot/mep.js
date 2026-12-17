@@ -1,0 +1,324 @@
+// Punkty instalacji: rodzaje, warstwy, symbole na plan, położenie na ścianie i zestawienie. Bez DOM i Three.js.
+import { polygonArea, polygonContains } from './rooms.js';
+
+export const MEP_LAYERS = {
+    POWER: { name: 'Prąd', color: 0xd9730d, icon: 'zap' },
+    DATA: { name: 'Internet', color: 0x7048e8, icon: 'wifi' },
+    WATER: { name: 'Woda', color: 0x1c7ed6, icon: 'droplet' },
+    SEWAGE: { name: 'Kanalizacja', color: 0x7f5539, icon: 'arrow-down-to-line' },
+    HEATING: { name: 'Ogrzewanie', color: 0xc2255c, icon: 'thermometer' },
+    VENT: { name: 'Wentylacja', color: 0x0c8599, icon: 'x-fan' }
+};
+
+export const MOUNTS = { WALL: 'ściana', CEILING: 'sufit', FLOOR: 'podłoga' };
+
+const small = { w: 0.082, h: 0.082, d: 0.02 }, pipe = { w: 0.06, h: 0.06, d: 0.04 };
+/**
+ * mounts: gdzie można postawić, pierwsze jest domyślne. elev: wysokość na ścianie (m), środek punktu,
+ * a przy fromBottom dolna krawędź. size: szerokość, wysokość i grubość na ścianie;
+ * na podłodze i suficie h to głębokość, a d wysokość. Element z resizable ma wymiary ustawiane przez użytkownika.
+ */
+export const MEP_TYPES = {
+    SOCKET_230: { name: 'Gniazdo 230 V', layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: small },
+    SOCKET_230_DOUBLE: { name: 'Gniazdo podwójne 230 V', layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: { w: 0.153, h: 0.082, d: 0.02 } },
+    SOCKET_OUTDOOR: { name: 'Gniazdo zewnętrzne', layer: 'POWER', mounts: ['WALL'], elev: 0.5, size: { w: 0.09, h: 0.1, d: 0.06 } },
+    SOCKET_FLOOR: { name: 'Gniazdo podłogowe', layer: 'POWER', mounts: ['FLOOR'], size: { w: 0.12, h: 0.12, d: 0.008 } },
+    SOCKET_400: { name: 'Gniazdo siłowe 400 V', layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: { w: 0.095, h: 0.095, d: 0.04 }, color: 0xe03131 },
+    SWITCH_SINGLE: { name: 'Włącznik', layer: 'POWER', mounts: ['WALL'], elev: 1.1, size: small, keys: 1 },
+    SWITCH_DOUBLE: { name: 'Włącznik podwójny', layer: 'POWER', mounts: ['WALL'], elev: 1.1, size: small, keys: 2 },
+    SWITCH_STAIR: { name: 'Włącznik schodowy', layer: 'POWER', mounts: ['WALL'], elev: 1.1, size: small, keys: 1 },
+    CEILING_LIGHT: { name: 'Lampa sufitowa', layer: 'POWER', mounts: ['CEILING'], size: { w: 0.28, h: 0.28, d: 0.04 }, isLamp: true },
+    WALL_LIGHT: { name: 'Kinkiet', layer: 'POWER', mounts: ['WALL'], elev: 1.8, size: { w: 0.12, h: 0.2, d: 0.1 }, isLamp: true },
+    SWITCHBOARD: { name: 'Rozdzielnica elektryczna', layer: 'POWER', mounts: ['WALL'], elev: 1.2, fromBottom: true, size: { w: 0.45, h: 0.6, d: 0.1 }, resizable: true },
+    LAN: { name: 'Gniazdo sieciowe', layer: 'DATA', mounts: ['WALL'], elev: 0.3, size: small },
+    TV: { name: 'Gniazdo antenowe', layer: 'DATA', mounts: ['WALL'], elev: 0.3, size: small },
+    WIFI: { name: 'Punkt Wi-Fi', layer: 'DATA', mounts: ['CEILING', 'WALL'], elev: 2.2, size: { w: 0.18, h: 0.18, d: 0.035 } },
+    WATER_COLD: { name: 'Woda zimna', layer: 'WATER', mounts: ['WALL', 'FLOOR'], elev: 0.55, size: pipe },
+    WATER_HOT: { name: 'Woda ciepła', layer: 'WATER', mounts: ['WALL', 'FLOOR'], elev: 0.55, size: pipe, color: 0xe03131 },
+    SEWAGE_50: { name: 'Odpływ 50 mm', layer: 'SEWAGE', mounts: ['WALL', 'FLOOR'], elev: 0.42, size: { w: 0.05, h: 0.05, d: 0.05 }, round: true },
+    SEWAGE_110: { name: 'Odpływ 110 mm', layer: 'SEWAGE', mounts: ['FLOOR', 'WALL'], elev: 0.2, size: { w: 0.11, h: 0.11, d: 0.05 }, round: true },
+    FLOOR_DRAIN: { name: 'Odpływ w podłodze', layer: 'SEWAGE', mounts: ['FLOOR'], size: { w: 0.15, h: 0.15, d: 0.006 } },
+    STACK: { name: 'Pion kanalizacyjny', layer: 'SEWAGE', mounts: ['FLOOR'], size: { w: 0.11, h: 0.11, d: 2.75 }, round: true, fullHeight: true },
+    RADIATOR: { name: 'Grzejnik', layer: 'HEATING', mounts: ['WALL'], elev: 0.12, fromBottom: true, size: { w: 1, h: 0.6, d: 0.1 }, resizable: true },
+    FLOOR_HEATING: { name: 'Ogrzewanie podłogowe', layer: 'HEATING', mounts: ['FLOOR'], isField: true },
+    MANIFOLD: { name: 'Rozdzielacz ogrzewania', layer: 'HEATING', mounts: ['WALL'], elev: 0.3, fromBottom: true, size: { w: 0.8, h: 0.6, d: 0.11 }, resizable: true },
+    HEAT_SOURCE: { name: 'Pompa ciepła lub kocioł', layer: 'HEATING', mounts: ['FLOOR', 'WALL'], elev: 1.1, fromBottom: true, size: { w: 0.6, h: 0.65, d: 1.8 }, wallSize: { w: 0.45, h: 0.75, d: 0.35 }, resizable: true },
+    VENT_SUPPLY: { name: 'Nawiew', layer: 'VENT', mounts: ['CEILING', 'WALL', 'FLOOR'], elev: 2.4, size: { w: 0.16, h: 0.16, d: 0.03 }, round: true },
+    VENT_EXHAUST: { name: 'Wywiew', layer: 'VENT', mounts: ['CEILING', 'WALL'], elev: 2.4, size: { w: 0.16, h: 0.16, d: 0.03 }, round: true },
+    RECUPERATOR: { name: 'Rekuperator', layer: 'VENT', mounts: ['WALL', 'FLOOR', 'CEILING'], elev: 1.3, fromBottom: true, size: { w: 0.75, h: 0.85, d: 0.55 }, resizable: true }
+};
+
+export const typeOf = category => MEP_TYPES[category] || { name: category, layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: small };
+export const colorOf = category => typeOf(category).color ?? MEP_LAYERS[typeOf(category).layer].color;
+export const defaultSize = (category, mount) => ({ ...((mount === 'WALL' && typeOf(category).wallSize) || typeOf(category).size) });
+
+// ---- Położenie na ścianie ----
+
+const axisOf = wall => {
+    const dx = wall.end.x - wall.start.x, dz = wall.end.z - wall.start.z, length = Math.hypot(dx, dz) || 1;
+    return { length, x: dx / length, z: dz / length };
+};
+
+/** Punkt na licu ściany najbliższy `p`, po stronie wskazanej przez `side` (wektor) albo przez samo `p`. */
+export function facePosition(wall, p, side = null) {
+    const axis = axisOf(wall), px = p.x - wall.start.x, pz = p.z - wall.start.z;
+    const along = Math.max(0, Math.min(axis.length, px * axis.x + pz * axis.z));
+    const n = { x: -axis.z, z: axis.x };
+    const sign = (side ? side.x * n.x + side.z * n.z : px * n.x + pz * n.z) >= 0 ? 1 : -1;
+    const normal = { x: n.x * sign, z: n.z * sign }, off = wall.thickness / 2 + 0.005;
+    return {
+        wall, along, normal,
+        x: wall.start.x + axis.x * along + normal.x * off, z: wall.start.z + axis.z * along + normal.z * off
+    };
+}
+
+/** Lico ściany najbliższe kursorowi na planie albo null, gdy żadna ściana nie jest w zasięgu. */
+export function nearestFace(walls, p, reach = 0.4) {
+    let best = null, gap = Infinity;
+    for (const wall of walls) {
+        const face = facePosition(wall, p), d = Math.hypot(face.x - p.x, face.z - p.z);
+        const axis = axisOf(wall), beyond = Math.abs((p.x - wall.start.x) * axis.x + (p.z - wall.start.z) * axis.z - axis.length / 2) - axis.length / 2;
+        if (beyond > wall.thickness / 2 || d >= gap || d > reach) continue;
+        best = face;
+        gap = d;
+    }
+    return best;
+}
+
+/** Otwór, w którego świetle wypadłby element o podanych wymiarach. */
+export function openingUnder(wall, along, elev, { w = 0, h = 0 } = {}, fromBottom = false) {
+    const low = fromBottom ? elev : elev - h / 2, high = low + h;
+    return (wall.openings || []).find(o => Math.abs(along - o.dist) < (o.width + w) / 2 - 1e-6 && high > o.sill + 1e-6 && low < o.sill + o.height - 1e-6) || null;
+}
+
+/**
+ * Przenosi punkty ze starych ścian na nowe (ponowny import rzutu). Punkt, przy którym nie ma już ściany,
+ * trafia do zwróconej listy z mount 'WALL' i zostaje w swoim miejscu, żeby nic nie znikło bez wiedzy użytkownika.
+ */
+export function reattachPoints(oldWalls, newWalls, reach = 0.4) {
+    const loose = [];
+    for (const wall of oldWalls) for (const mep of wall.mep || []) {
+        const at = facePosition(wall, mep.worldPos, mep.normal);
+        const matching = newWalls.filter(w => { const a = axisOf(w); return Math.abs(a.x * at.normal.x + a.z * at.normal.z) < 0.1; });
+        let best = null, gap = reach;
+        for (const w of matching) {
+            const face = facePosition(w, at, at.normal), d = Math.hypot(face.x - at.x, face.z - at.z);
+            if (d < gap) { best = face; gap = d; }
+        }
+        const moved = { ...mep, worldPos: { x: (best || at).x, y: mep.worldPos.y, z: (best || at).z }, normal: { x: at.normal.x, y: 0, z: at.normal.z } };
+        if (best) (best.wall.mep ||= []).push(moved);
+        else loose.push({ ...moved, mount: 'WALL' });
+    }
+    return loose;
+}
+
+// ---- Symbole na plan ----
+
+const arc = (cx, cy, r, from = 0, to = 360, steps = 20) => Array.from({ length: steps + 1 }, (_, i) => {
+    const a = (from + (to - from) * i / steps) * Math.PI / 180;
+    return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+});
+const box = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]];
+const cross = (cx, cy, r) => { const k = r * Math.SQRT1_2; return [[[cx - k, cy - k], [cx + k, cy + k]], [[cx - k, cy + k], [cx + k, cy - k]]]; };
+const cup = (cy, r = 0.1) => arc(0, cy, r, 180, 360);
+const stem = [[0, 0], [0, 0.06]];
+const arm = (s, cy, dir = 1) => [[s * 0.025, cy + dir * 0.035], [s * 0.09, cy + dir * 0.16], [s * 0.15, cy + dir * 0.13]];
+const arrow = (x, y, dx, dy) => {
+    const [ex, ey] = [x + dx, y + dy], l = Math.hypot(dx, dy), [ux, uy] = [dx / l * 0.04, dy / l * 0.04];
+    return [[[x, y], [ex, ey]], [[ex - ux - uy, ey - uy + ux], [ex, ey], [ex - ux + uy, ey - uy - ux]]];
+};
+
+const SYMBOLS = {
+    SOCKET_230: () => [stem, cup(0.16), [[-0.1, 0.06], [0.1, 0.06]]],
+    SOCKET_230_DOUBLE: () => [stem, cup(0.16), cup(0.24), [[-0.1, 0.06], [0.1, 0.06]]],
+    SOCKET_OUTDOOR: () => [stem, cup(0.16), [[-0.1, 0.06], [0.1, 0.06]], [[-0.1, 0.16], [0.1, 0.16]]],
+    SOCKET_FLOOR: () => [box(-0.13, -0.13, 0.13, 0.13), arc(0, 0.04, 0.08, 180, 360), [[-0.08, -0.04], [0.08, -0.04]]],
+    SOCKET_400: () => [stem, cup(0.18, 0.12), [[0, 0.06], [0, 0.18]], [[-0.06, 0.08], [-0.06, 0.18]], [[0.06, 0.08], [0.06, 0.18]]],
+    SWITCH_SINGLE: () => [arc(0, 0.06, 0.04), arm(1, 0.06)],
+    SWITCH_DOUBLE: () => [arc(0, 0.06, 0.04), arm(1, 0.06), arm(-1, 0.06)],
+    SWITCH_STAIR: () => [arc(0, 0.17, 0.04), arm(1, 0.17), arm(-1, 0.17, -1)],
+    CEILING_LIGHT: () => [arc(0, 0, 0.13), ...cross(0, 0, 0.13)],
+    WALL_LIGHT: () => [[[-0.1, 0], [0.1, 0]], [[0, 0], [0, 0.05]], arc(0, 0.15, 0.1), ...cross(0, 0.15, 0.1)],
+    SWITCHBOARD: ({ w }) => [box(-w / 2, 0, w / 2, 0.14), [[-w / 2, 0], [w / 2, 0.14]], [[-w / 2, 0.07], [0, 0.07]]],
+    LAN: () => [stem, [[0, 0.06], [-0.1, 0.2], [0.1, 0.2], [0, 0.06]]],
+    TV: () => [[[0, 0], [0, 0.2]], [[-0.1, 0.22], [0, 0.1], [0.1, 0.22]]],
+    WIFI: () => [arc(0, -0.08, 0.015), arc(0, -0.08, 0.08, 40, 140), arc(0, -0.08, 0.14, 40, 140), arc(0, -0.08, 0.2, 40, 140)],
+    WATER_COLD: () => [arc(0, 0, 0.07), [[-0.07, 0], [0.07, 0]]],
+    WATER_HOT: () => [arc(0, 0, 0.07), [[-0.07, 0], [0.07, 0]], [[0, -0.07], [0, 0.07]]],
+    SEWAGE_50: () => [arc(0, 0, 0.07), ...arrow(0, 0.04, 0, -0.08)],
+    SEWAGE_110: () => [arc(0, 0, 0.11), ...arrow(0, 0.07, 0, -0.14)],
+    FLOOR_DRAIN: () => [box(-0.12, -0.12, 0.12, 0.12), arc(0, 0, 0.07), ...cross(0, 0, 0.07)],
+    STACK: () => [arc(0, 0, 0.12), arc(0, 0, 0.06), [[-0.12, 0], [-0.06, 0]], [[0.06, 0], [0.12, 0]]],
+    RADIATOR: ({ w }) => [box(-w / 2, 0, w / 2, 0.1), ...Array.from({ length: Math.max(1, Math.round(w / 0.1) - 1) }, (_, i, n = Math.max(2, Math.round(w / 0.1))) => [[-w / 2 + w * (i + 1) / n, 0], [-w / 2 + w * (i + 1) / n, 0.1]])],
+    FLOOR_HEATING: () => [[[-0.14, 0.1], [0.12, 0.1], [0.12, 0.03], [-0.12, 0.03], [-0.12, -0.04], [0.12, -0.04], [0.12, -0.11], [-0.14, -0.11]]],
+    MANIFOLD: ({ w }) => [box(-w / 2, 0, w / 2, 0.14), [[-w / 2 + 0.05, 0.07], [w / 2 - 0.05, 0.07]], ...[-0.3, -0.1, 0.1, 0.3].map(k => [[w * k, 0.07], [w * k, 0.2]])],
+    HEAT_SOURCE: ({ w, h }) => [box(-w / 2, -h / 2, w / 2, h / 2), arc(0, 0, Math.min(w, h) * 0.32), [[-w * 0.12, -h * 0.12], [0, h * 0.18], [w * 0.12, -h * 0.12], [-w * 0.12, -h * 0.12]]],
+    VENT_SUPPLY: () => [arc(0, 0, 0.12), ...arrow(0, 0, 0.1, 0), ...arrow(0, 0, -0.1, 0), ...arrow(0, 0, 0, 0.1), ...arrow(0, 0, 0, -0.1)],
+    VENT_EXHAUST: () => [arc(0, 0, 0.12), ...arrow(0.12, 0, -0.1, 0), ...arrow(-0.12, 0, 0.1, 0), [[0, 0.12], [0, -0.12]]],
+    RECUPERATOR: ({ w, h }) => [box(-w / 2, -h / 2, w / 2, h / 2), [[-w / 2, -h / 2], [w / 2, h / 2]], [[-w / 2, h / 2], [w / 2, -h / 2]]]
+};
+const CENTRED = ['WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST'];
+
+/**
+ * Symbol jako łamane [[u, v], ...] w metrach: u wzdłuż ściany, v od niej w głąb pokoju.
+ * Na podłodze i suficie środek symbolu leży w punkcie.
+ */
+export function symbolLines(category, mount = 'WALL', size = defaultSize(category, mount)) {
+    const depth = mount === 'WALL' ? size.d : size.h;
+    const lines = (SYMBOLS[category] || SYMBOLS.SOCKET_230)({ w: size?.w ?? 0.3, h: depth ?? 0.3 });
+    if (mount !== 'WALL') return lines;
+    const lift = CENTRED.includes(category) ? 0.16 : ['HEAT_SOURCE', 'RECUPERATOR'].includes(category) ? depth / 2 : 0;
+    if (!lift) return lines;
+    const moved = lines.map(l => l.map(([u, v]) => [u, v + lift]));
+    return lift === 0.16 ? [[[0, 0], [0, Math.min(...moved.flat().map(p => p[1]))]], ...moved] : moved;
+}
+
+export function symbolBox(lines) {
+    const us = lines.flat().map(p => p[0]), vs = lines.flat().map(p => p[1]);
+    return { u0: Math.min(...us), u1: Math.max(...us), v0: Math.min(...vs), v1: Math.max(...vs) };
+}
+
+/**
+ * Odsunięcia symboli od ściany, gdy punkty stoją jeden nad drugim albo tuż obok (np. włącznik nad gniazdem).
+ * points: { x, z, normal, box }, wynik w tej samej kolejności. Punkty bez normalnej (podłoga, sufit) zostają.
+ */
+export function symbolShifts(points) {
+    const placed = [];
+    return points.map(({ x, z, normal, box: b }) => {
+        if (!normal) return 0;
+        const u = normal.z * x - normal.x * z, v = normal.x * x + normal.z * z;
+        let shift = 0;
+        for (let guard = 0; guard < 12; guard++) {
+            const hit = placed.find(p => p.nx * normal.x + p.nz * normal.z > 0.99 && Math.abs(p.v - v) < 0.05
+                && u + b.u0 < p.u1 - 0.01 && u + b.u1 > p.u0 + 0.01 && shift + b.v0 < p.v1 && shift + b.v1 > p.v0);
+            if (!hit) break;
+            shift = hit.v1 - b.v0 + 0.03;
+        }
+        placed.push({ nx: normal.x, nz: normal.z, v, u0: u + b.u0, u1: u + b.u1, v0: shift + b.v0, v1: shift + b.v1 });
+        return shift;
+    });
+}
+
+// ---- Ogrzewanie podłogowe ----
+
+/** Część wielokąta wewnątrz prostokąta. */
+function clipToRect(points, { x0, z0, x1, z1 }) {
+    const sides = [[0, x0, 1], [0, x1, -1], [1, z0, 1], [1, z1, -1]];
+    return sides.reduce((out, [k, limit, sign]) => out.flatMap((p, i) => {
+        const q = out[(i + 1) % out.length], dp = (p[k] - limit) * sign, dq = (q[k] - limit) * sign;
+        const cut = () => { const t = dp / (dp - dq); return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]; };
+        return [...(dp >= 0 ? [p] : []), ...((dp > 0 && dq < 0) || (dp < 0 && dq > 0) ? [cut()] : [])];
+    }), points);
+}
+
+/** Pole ogrzewania ograniczone do pokoju, który zajmuje w największej części: { room, outline, area } albo null. */
+export function heatingField(rect, rooms) {
+    let best = null;
+    for (const room of rooms) {
+        const outline = clipToRect(room.outline, rect), area = outline.length >= 3 ? polygonArea(outline) : 0;
+        if (area > (best?.area ?? 0.2)) best = { room, outline, area };
+    }
+    return best;
+}
+
+/** Odcinki wypełniające pole co `step` wzdłuż jego dłuższego boku: [[x0, z0], [x1, z1]]. */
+export function hatch(outline, step = 0.25) {
+    const span = k => { const v = outline.map(p => p[k]); return [Math.min(...v), Math.max(...v)]; };
+    const [x0, x1] = span(0), [z0, z1] = span(1), k = x1 - x0 >= z1 - z0 ? 1 : 0, [from, to] = k ? [z0, z1] : [x0, x1];
+    const out = [];
+    for (let at = from + step / 2; at < to; at += step) {
+        const cuts = outline.flatMap((p, i) => {
+            const q = outline[(i + 1) % outline.length];
+            return (p[k] > at) === (q[k] > at) ? [] : [p[1 - k] + (q[1 - k] - p[1 - k]) * (at - p[k]) / (q[k] - p[k])];
+        }).sort((a, b) => a - b);
+        for (let i = 0; i + 1 < cuts.length; i += 2) if (cuts[i + 1] - cuts[i] > 0.05) out.push(k ? [[cuts[i], at], [cuts[i + 1], at]] : [[at, cuts[i]], [at, cuts[i + 1]]]);
+    }
+    return out;
+}
+
+// ---- Zestawienie ----
+
+/** Boki obrysu bez punktów leżących w środku prostego odcinka. */
+function edgesOf(outline) {
+    const corners = outline.filter((p, i) => {
+        const a = outline.at(i - 1), b = outline[(i + 1) % outline.length];
+        const cut = (p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0]);
+        return Math.abs(cut) > 1e-3 * Math.hypot(p[0] - a[0], p[1] - a[1]) * Math.hypot(b[0] - p[0], b[1] - p[1]);
+    });
+    return corners.map((p, i) => [p, corners[(i + 1) % corners.length]]);
+}
+
+/** Odległość punktu od bliższego narożnika pokoju, patrząc na ścianę: { side: 'lewego' | 'prawego', distance }. */
+export function cornerDistance({ x, z, normal, wall }, outline = null) {
+    const right = { x: normal.z, z: -normal.x }, u = (px, pz) => (px - x) * right.x + (pz - z) * right.z;
+    const off = (px, pz) => (px - x) * normal.x + (pz - z) * normal.z;
+    const edge = outline && edgesOf(outline).find(([p, q]) => Math.abs(off(...p)) < 0.06 && Math.abs(off(...q)) < 0.06 && Math.min(u(...p), u(...q)) < 0.01 && Math.max(u(...p), u(...q)) > -0.01);
+    const ends = edge || (wall && [[wall.start.x, wall.start.z], [wall.end.x, wall.end.z]]);
+    if (!ends) return null;
+    const left = -Math.min(...ends.map(p => u(...p))), rest = Math.max(...ends.map(p => u(...p)));
+    return left <= rest ? { side: 'lewego', distance: Math.max(0, left) } : { side: 'prawego', distance: Math.max(0, rest) };
+}
+
+/** Odległość w poziomie i w pionie planu do najbliższych ścian pokoju. */
+function wallDistances({ x, z }, outline) {
+    const reach = k => {
+        const at = k ? x : z, from = k ? z : x;
+        const cuts = edgesOf(outline).filter(([p, q]) => (p[1 - k] > at) !== (q[1 - k] > at)).map(([p, q]) => p[k] + (q[k] - p[k]) * (at - p[1 - k]) / (q[1 - k] - p[1 - k]));
+        return cuts.length ? Math.min(...cuts.map(c => Math.abs(c - from))) : null;
+    };
+    return [reach(0), reach(1)];
+}
+
+const cm = v => `${Math.round(v * 100)} cm`;
+
+/**
+ * floors: { name, rooms: [{ name, outline }], voids, points: [{ id, category, mount, x, z, elev, normal, size, wall }], fields: [{ room, area }] }.
+ * Wynik: { counts: [{ category, name, perFloor, total, unit }], rooms: [{ floorIdx, floor, room, items: [{ name, height, place }] }] }.
+ */
+export function mepReport(floors) {
+    const roomAt = (i, x, z) => {
+        const floor = floors[i];
+        if (!floor) return null;
+        const room = floor.rooms.find(r => polygonContains(r.outline, x, z));
+        const isVoid = (floor.voids || []).some(v => x > v.x0 && x < v.x1 && z > v.z0 && z < v.z1);
+        return isVoid ? roomAt(i - 1, x, z) || room : room;
+    };
+    const counts = new Map(), rooms = new Map();
+    const add = (i, category, room, item, amount, unit) => {
+        if (!counts.has(category)) counts.set(category, { category, name: typeOf(category).name, perFloor: floors.map(() => 0), total: 0, unit });
+        const row = counts.get(category);
+        row.perFloor[i] += amount;
+        row.total += amount;
+        const key = `${i}|${room ? room.name + room.outline[0] : ''}`;
+        if (!rooms.has(key)) rooms.set(key, { floorIdx: i, floor: floors[i].name, room: room?.name || 'Poza pokojami', items: [] });
+        rooms.get(key).items.push({ category, name: typeOf(category).name, ...item });
+    };
+    floors.forEach((floor, i) => {
+        for (const p of floor.points) {
+            const n = p.mount === 'WALL' ? p.normal : { x: 0, z: 0 }, room = roomAt(i, p.x + n.x * 0.1, p.z + n.z * 0.1);
+            let place = MOUNTS[p.mount];
+            if (p.mount === 'WALL') {
+                const corner = cornerDistance(p, room?.outline);
+                if (corner) place = `${cm(corner.distance)} od ${corner.side} narożnika`;
+            } else if (room) {
+                const [a, b] = wallDistances(p, room.outline);
+                if (a !== null && b !== null) place += `, ${cm(a)} i ${cm(b)} od ścian`;
+            }
+            const { resizable, fromBottom } = typeOf(p.category);
+            const height = p.mount === 'FLOOR' ? '0 cm' : `${cm(p.elev)}${fromBottom && p.mount === 'WALL' ? ' (dół)' : ''}`;
+            const size = resizable && p.size ? `${Math.round(p.size.w * 100)} × ${Math.round(p.size.h * 100)} cm` : '';
+            add(i, p.category, room, { height, place, size }, 1, 'szt.');
+        }
+        for (const f of floor.fields || []) add(i, 'FLOOR_HEATING', f.room, { height: '0 cm', place: 'podłoga', size: `${f.area.toFixed(2).replace('.', ',')} m²` }, f.area, 'm²');
+    });
+    const order = Object.keys(MEP_TYPES), rank = x => { const i = order.indexOf(x.category); return i < 0 ? order.length : i; };
+    return {
+        counts: [...counts.values()].sort((a, b) => rank(a) - rank(b)),
+        rooms: [...rooms.values()].map(r => ({ ...r, items: r.items.sort((a, b) => rank(a) - rank(b)) }))
+            .sort((a, b) => a.floorIdx - b.floorIdx || (a.room === 'Poza pokojami') - (b.room === 'Poza pokojami') || a.room.localeCompare(b.room, 'pl', { numeric: true }))
+    };
+}
+
+export const MEP_ITEM_COLUMNS = ['Punkt', 'Wysokość', 'Położenie', 'Wymiary'];
+export const mepItemCells = item => [item.name, item.height, item.place, item.size || ''];
+export const formatAmount = (value, unit) => unit === 'szt.' ? String(value) : value.toFixed(2).replace('.', ',');

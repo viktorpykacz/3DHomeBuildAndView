@@ -2,6 +2,8 @@
 
 > **Silnik docelowy:** Unity 6 (6000.0+ LTS) | **Render Pipeline:** High Definition Render Pipeline (HDRP) | **Język:** C# (.NET Standard 2.1 / C# 9.0+) | **UI Framework:** Unity UI Toolkit (UXML/USS)
 
+> **Status:** dokument opisuje projekt prototypu Unity (`Assets/_Project/`). Rozwijana aplikacja desktopowa działa na .NET 9 WPF + WebView2 + Three.js — zob. [README.md](README.md) i [AGENTS.md](AGENTS.md).
+
 ---
 
 ## Spis Treści

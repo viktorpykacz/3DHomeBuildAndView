@@ -11,15 +11,16 @@ You are an expert AI assistant specialized in CAD/BIM systems, Three.js 3D web e
 ## Coding Guidelines
 1. **Frontend (JavaScript & Three.js):**
    - Write clean, modern ES6+ vanilla JavaScript (no npm build step or heavy JS frameworks).
-   - Use Three.js r128 standard geometries and materials (PBR `MeshStandardMaterial` / `MeshPhysicalMaterial`).
+   - Use Three.js r160 standard geometries and materials (PBR `MeshStandardMaterial` / `MeshPhysicalMaterial`).
    - Openings (Windows, Doors, Sectional Garage Doors) are procedural boolean cutouts along the parent wall.
-   - Maintain horizontal ($Z_1 = Z_2$) and vertical ($X_1 = X_2$) wall alignments with 1D corner snapping ($\approx 0.38\text{ m}$).
+   - In Auto-BIM, maintain horizontal ($Z_1 = Z_2$) and vertical ($X_1 = X_2$) wall alignments.
    - Validate JS syntax with `node -c StandaloneApp/wwwroot/app.js` after modifications.
 
 2. **Backend (C# .NET 9):**
    - Target .NET 9.0 Windows desktop (`net9.0-windows`).
    - Use asynchronous JSON messaging between WPF and WebView2 (`CoreWebView2.PostWebMessageAsJson`).
-   - Never hardcode specific CAD layer names in `PdfCadParser.cs`—always use universal statistical scoring and geometric heuristics.
+   - Never hardcode specific CAD layer names in `PdfCadParser.cs`—use generic keyword patterns with geometric scoring as fallback.
+   - Plan recognition lives only in `wwwroot/bim-recognition.js`. Never invent elements without evidence on the drawing; run `node --test "tests/*.test.mjs"` after changes.
 
 3. **Build & Process Handling:**
    - Build using `dotnet build StandaloneApp/HomeBuilderStandalone.csproj -c Release`.

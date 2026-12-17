@@ -1,0 +1,299 @@
+// Materiały wykończeniowe: katalog, wzory w prawdziwych wymiarach, podział lica ściany na pola i przenoszenie wykończeń przy imporcie.
+// Czyste funkcje bez DOM i Three.js (testy: tests/materials.test.mjs). Długości w metrach, rozmiary w katalogu w centymetrach.
+// Wykończenie to { id, color, size?, turn? }: materiał z katalogu, kolor '#rrggbb', rozmiar elementu i obrót wzoru o 90°.
+
+/** where: miejsca, do których materiał pasuje (klucze DEFAULT_FINISHES). */
+export const MATERIALS = {
+    plaster: { name: 'Tynk', group: 'Gładkie', where: ['facade', 'walls', 'trim', 'plinth'], color: '#f3f2ee', roughness: 0.82 },
+    paint: { name: 'Farba', group: 'Gładkie', where: ['walls'], color: '#f3f2ee', roughness: 0.82 },
+    boards: { name: 'Deska / lamele', group: 'Drewno', where: ['facade', 'walls', 'trim'], color: '#b9793f', roughness: 0.75, pattern: 'boards', sizes: ['6', '10', '14', '20'], size: '10' },
+    planks: { name: 'Panele / deska podłogowa', group: 'Drewno', where: ['floors', 'walls'], color: '#b98b56', roughness: 0.5, pattern: 'planks', sizes: ['14x120', '19x129', '20x200', '7x50'], size: '19x129' },
+    tiles: { name: 'Płytki', group: 'Kamień i ceramika', where: ['floors', 'walls', 'facade', 'plinth'], color: '#cfccc6', roughness: 0.35, pattern: 'grid', sizes: ['60x60', '120x60', '120x120', '80x80', '60x30', '30x30', '20x20', '30x10'], size: '60x60' },
+    concrete: { name: 'Beton', group: 'Kamień i ceramika', where: ['facade', 'walls', 'floors', 'trim', 'plinth', 'paving', 'kerb'], color: '#a3a6a8', roughness: 0.88, pattern: 'slabs', sizes: ['bez podziału', '120x60', '120x260', '300x150'], size: 'bez podziału' },
+    brick: { name: 'Cegła', group: 'Kamień i ceramika', where: ['facade', 'walls', 'plinth'], color: '#a4553a', roughness: 0.9, pattern: 'brick', sizes: ['25x6.5', '24x7.1'], size: '25x6.5' },
+    carpet: { name: 'Wykładzina', group: 'Gładkie', where: ['floors'], color: '#8d8f94', roughness: 1 },
+    rooftile: { name: 'Dachówka', group: 'Dach i blacha', where: ['roof'], color: '#3d434b', roughness: 0.7, metalness: 0.1, pattern: 'rooftile', sizes: ['30x34', '25x40'], size: '30x34' },
+    metal: { name: 'Blacha na rąbek', group: 'Dach i blacha', where: ['roof', 'facade', 'trim'], color: '#3a3f46', roughness: 0.55, metalness: 0.2, pattern: 'seam', sizes: ['52', '33'], size: '52' },
+    lacquer: { name: 'Lakier', group: 'Okna i drzwi', where: ['frames', 'doors', 'gates'], color: '#26292e', roughness: 0.4, metalness: 0.15 },
+    veneer: { name: 'Okleina drewniana', group: 'Okna i drzwi', where: ['frames', 'doors', 'gates'], color: '#9c6b3b', roughness: 0.5 },
+    paver: { name: 'Kostka', group: 'Nawierzchnie utwardzone', where: ['paving'], color: '#8f9498', roughness: 0.92, pattern: 'paver', sizes: ['20x10', '24x16', '20x20', '10x10'], size: '20x10' },
+    herringbone: { name: 'Kostka w jodełkę', group: 'Nawierzchnie utwardzone', where: ['paving'], color: '#8f9498', roughness: 0.92, pattern: 'herringbone', sizes: ['20x10', '24x12'], size: '20x10' },
+    pavingslab: { name: 'Płyty betonowe', group: 'Nawierzchnie utwardzone', where: ['paving'], color: '#b4b5b2', roughness: 0.9, pattern: 'slabs', sizes: ['40x40', '50x50', '60x60', '80x80', '100x100', '120x60', '60x30'], size: '60x60' },
+    flagstone: { name: 'Kamień', group: 'Nawierzchnie utwardzone', where: ['paving'], color: '#a39b8c', roughness: 0.9, pattern: 'flagstone' },
+    gravel: { name: 'Żwir', group: 'Nawierzchnie utwardzone', where: ['paving'], color: '#b5ab9a', roughness: 1, pattern: 'grains' },
+    deck: { name: 'Deska tarasowa', group: 'Nawierzchnie utwardzone', where: ['paving'], color: '#9a7350', roughness: 0.75, pattern: 'boards', sizes: ['14', '12', '10', '20'], size: '14' },
+    lawn: { name: 'Trawnik', group: 'Zieleń', where: ['paving'], color: '#6f8f4a', roughness: 1, pattern: 'grains', isGreen: true },
+    bark: { name: 'Kora / rabata', group: 'Zieleń', where: ['paving'], color: '#7a5238', roughness: 1, pattern: 'grains', isGreen: true }
+};
+
+/** Powierzchnia, na której rosną rośliny; reszta nawierzchni liczy się jako utwardzona. */
+export const isGreen = finish => !!MATERIALS[finish.id].isGreen;
+
+export const DEFAULT_FINISHES = {
+    facade: { id: 'plaster', color: '#f3f2ee' },
+    plinth: { id: 'plaster', color: '#7d8187' },
+    walls: { id: 'paint', color: '#f3f2ee' },
+    floors: { id: 'planks', color: '#b98b56', size: '19x129' },
+    roof: { id: 'rooftile', color: '#3d434b', size: '30x34' },
+    trim: { id: 'plaster', color: '#e9ecef' },
+    frames: { id: 'lacquer', color: '#26292e' },
+    doors: { id: 'veneer', color: '#9c6b3b' },
+    gates: { id: 'lacquer', color: '#343a40' },
+    paving: { id: 'paver', color: '#8f9498', size: '20x10' },
+    kerb: { id: 'concrete', color: '#a3a6a8', size: 'bez podziału' }
+};
+
+export const PLACE_NAMES = {
+    facade: 'Elewacja', plinth: 'Cokół', walls: 'Ściany w środku', floors: 'Podłogi', roof: 'Dach', trim: 'Krawędzie i spód dachu', frames: 'Ramy okien i drzwi', doors: 'Skrzydła drzwi', gates: 'Bramy garażowe',
+    paving: 'Nawierzchnie', kerb: 'Krawężniki'
+};
+
+export const COLORS = [
+    ['Biały', '#f3f2ee'], ['Chłodna biel', '#e9ecef'], ['Złamana biel', '#e8e2d4'], ['Jasnoszary', '#cfd2d4'], ['Betonowy', '#a3a6a8'], ['Szary', '#8f9498'], ['Ciemnoszary', '#5c6065'], ['Grafitowy', '#3d434b'], ['Antracyt', '#34383d'], ['Ciemny grafit', '#26292e'], ['Czarny', '#1b1c1e'],
+    ['Beż', '#d3c2a3'], ['Szarobeżowy', '#a3998a'], ['Jasny dąb', '#d0a876'], ['Dąb', '#b98b56'], ['Modrzew', '#b9793f'], ['Złoty dąb', '#9c6b3b'], ['Orzech', '#6d4a30'], ['Ceglany', '#a4553a'],
+    ['Szałwia', '#a3b09a'], ['Butelkowa zieleń', '#2f4a3c'], ['Błękit', '#a9c1d1'], ['Granat', '#27384f']
+];
+
+const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+
+/** Nazwa koloru z palety, jeśli jest prawie taki sam; inaczej jego zapis. */
+export function colorName(hex) {
+    const c = rgb(hex), [best] = COLORS.map(([name, value]) => ({ name, gap: Math.max(...rgb(value).map((v, i) => Math.abs(v - c[i]))) })).sort((a, b) => a.gap - b.gap);
+    return best.gap <= 6 ? best.name.toLowerCase() : hex;
+}
+
+/** Poprawne wykończenie dla danego miejsca albo null, gdy materiału nie ma w katalogu lub tam nie pasuje. */
+export function readFinish(finish, place) {
+    const spec = finish && Object.hasOwn(MATERIALS, finish.id) ? MATERIALS[finish.id] : null;
+    if (!spec || (place && !spec.where.includes(place))) return null;
+    return {
+        id: finish.id, color: /^#[0-9a-f]{6}$/i.test(finish.color) ? finish.color.toLowerCase() : spec.color,
+        ...(spec.sizes && { size: spec.sizes.includes(finish.size) ? finish.size : spec.size }),
+        ...(spec.pattern && finish.turn && { turn: true })
+    };
+}
+
+export const finishKey = f => [f.id, f.color, f.size || '', f.turn ? 'T' : ''].join('|');
+
+export function finishName(f) {
+    const spec = MATERIALS[f.id], size = f.size === spec.sizes?.[0] && f.id === 'concrete' ? '' : f.size;
+    return `${spec.name}${size ? ` ${size.replace('x', '×').replace('.', ',')} cm` : ''}, ${colorName(f.color)}`;
+}
+
+// ---- Wzory ----
+// Powtarzalne różnice odcieni: ten sam element ma zawsze ten sam odcień
+const noise = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
+
+/**
+ * Powtarzalny kafel wzoru w metrach: { width, height, joint, cells: [{ x, y, w, h, shade, part }] } albo null dla gładkiego materiału.
+ * y rośnie w górę. joint to jasność fugi względem koloru (0..1), shade jasność elementu, part: 'wood', 'edge' (cień), 'light' lub 'grain' (owal).
+ */
+export function patternTile(finish) {
+    const { pattern } = MATERIALS[finish.id], size = finish.size;
+    if (!pattern || size === 'bez podziału') return null;
+    const [w, h] = (size || '').split('x').map(v => parseFloat(v) / 100), cells = [];
+    let width, height, joint = 0.6;
+    // Element wystający za kafel wraca z drugiej strony, żeby wzór się powtarzał
+    const add = (x, y, cw, ch, shade, part) => {
+        for (const dx of x + cw > width + 1e-9 ? [0, -width] : [0]) for (const dy of y + ch > height + 1e-9 ? [0, -height] : [0]) cells.push({ x: x + dx, y: y + dy, w: cw, h: ch, shade, ...(part && { part }) });
+    };
+    const rows = (count, columns, gap, offset, spread, part) => {
+        width = w * columns;
+        height = h * count;
+        for (let r = 0; r < count; r++) {
+            for (let c = 0; c < columns; c++) add((c + offset(r)) * w % width + gap / 2, r * h + gap / 2, w - gap, h - gap, 1 - spread * noise(r + 1, c + 1), part);
+        }
+    };
+    if (pattern === 'grid' || pattern === 'slabs') {
+        joint = pattern === 'grid' ? 0.72 : 0.55;
+        rows(Math.max(2, Math.ceil(1 / h)), Math.max(2, Math.ceil(1 / w)), pattern === 'grid' ? 0.003 : 0.008, () => 0, pattern === 'grid' ? 0.05 : 0.04);
+    } else if (pattern === 'brick') {
+        joint = 1.45;
+        rows(8, 4, 0.011, r => r % 2 / 2, 0.28);
+    } else if (pattern === 'paver') {
+        joint = 0.5;
+        rows(8, 6, 0.006, r => w > h ? r % 2 / 2 : 0, 0.2);
+    } else if (pattern === 'herringbone') {
+        // Kostka o bokach 2:1 na siatce połówek: poziome i pionowe na przemian, wzór powtarza się co cztery połówki
+        joint = 0.5;
+        width = height = h * 8;
+        for (let i = 0; i < 8; i++) {
+            for (let j = 0; j < 8; j++) {
+                const at = ((i - j) % 4 + 4) % 4, shade = 1 - 0.2 * noise(i + 1, j + 1);
+                if (at === 0) add(i * h + 0.003, j * h + 0.003, w - 0.006, h - 0.006, shade);
+                else if (at === 3) add(i * h + 0.003, j * h + 0.003, h - 0.006, w - 0.006, shade);
+            }
+        }
+    } else if (pattern === 'flagstone') {
+        joint = 0.62;
+        width = 2.4;
+        height = 1.8;
+        let y = 0;
+        [0.35, 0.25, 0.4, 0.3, 0.5].forEach((rowHeight, r) => {
+            const parts = Array.from({ length: 5 }, (_, c) => 0.6 + noise(r + 2, c + 3)), unit = width / parts.reduce((s, p) => s + p, 0);
+            let x = noise(r + 5, 1) * 0.5;
+            parts.forEach((p, c) => { add(x % width + 0.006, y + 0.006, p * unit - 0.012, rowHeight - 0.012, 1 - 0.26 * noise(r + 1, c + 7)); x += p * unit; });
+            y += rowHeight;
+        });
+    } else if (pattern === 'grains') {
+        const { count, length, thickness, spread } = { gravel: { count: 2600, length: 0.034, thickness: 0.026, spread: 0.45 }, bark: { count: 1300, length: 0.07, thickness: 0.026, spread: 0.6 }, lawn: { count: 5200, length: 0.05, thickness: 0.006, spread: 0.5 } }[finish.id];
+        width = height = 1.5;
+        joint = finish.id === 'lawn' ? 0.8 : 0.45;
+        for (let i = 0; i < count; i++) {
+            const isAcross = noise(i, 5) > 0.5, a = length * (0.6 + 0.7 * noise(i, 2)), b = thickness * (0.6 + 0.7 * noise(i, 3));
+            add(noise(i, 11) * width, noise(i, 17) * height, isAcross ? a : b, isAcross ? b : a, 1.15 - spread * noise(i, 4), 'grain');
+        }
+    } else if (pattern === 'planks') {
+        // Deski są zapisane wzdłuż x, dlatego wymiary są zamienione
+        const [pw, pl] = [w, h], offsets = [0, 0.4, 0.75, 0.2, 0.6, 0.9];
+        width = pl * 2;
+        height = pw * 6;
+        for (let r = 0; r < 6; r++) for (let c = 0; c < 2; c++) add((c + offsets[r]) * pl % width + 0.001, r * pw + 0.001, pl - 0.002, pw - 0.002, 1 - 0.2 * noise(r + 3, c + 5), 'wood');
+        joint = 0.5;
+    } else if (pattern === 'boards') {
+        width = w * 8;
+        height = 2.4;
+        joint = 0.22;
+        const gap = Math.min(0.02, w * 0.16);
+        for (let c = 0; c < 8; c++) cells.push({ x: c * w + gap / 2, y: 0, w: w - gap, h: height, shade: 1 - 0.22 * noise(c + 2, 7), part: 'wood' });
+    } else if (pattern === 'rooftile') {
+        rows(4, 4, 0.004, r => r % 2 / 2, 0.16);
+        for (let r = 0; r < 4; r++) {
+            cells.push({ x: 0, y: r * h, w: width, h: 0.022, shade: 0.5, part: 'edge' }, { x: 0, y: r * h + 0.022, w: width, h: 0.012, shade: 1.1, part: 'light' });
+        }
+    } else { // blacha na rąbek
+        width = w * 2;
+        height = 1;
+        for (let c = 0; c < 2; c++) cells.push({ x: c * w, y: 0, w, h: 1, shade: 1 }, { x: c * w, y: 0, w: 0.025, h: 1, shade: 1.35, part: 'light' }, { x: c * w + 0.025, y: 0, w: 0.02, h: 1, shade: 0.55, part: 'edge' });
+    }
+    if (!finish.turn) return { width, height, joint, cells };
+    return { width: height, height: width, joint, cells: cells.map(c => ({ ...c, x: c.y, y: c.x, w: c.h, h: c.w })) };
+}
+
+/** Czy słoje biegną poziomo. */
+export const isGrainFlat = finish => (MATERIALS[finish.id].pattern === 'planks') !== !!finish.turn;
+
+// ---- Pola na licu ściany ----
+/** Część wielokąta wypukłego [[a, b], ...] po stronie sign * (p[axis] - limit) >= 0. */
+export function clipHalf(polygon, axis, limit, sign) {
+    if (!Number.isFinite(limit)) return sign * limit < 0 ? polygon : [];
+    const out = [], side = p => sign * (p[axis] - limit);
+    polygon.forEach((p, i) => {
+        const q = polygon[(i + 1) % polygon.length], a = side(p), b = side(q);
+        if (a >= 0) out.push(p);
+        if ((a > 0 && b < 0) || (a < 0 && b > 0)) {
+            const t = a / (a - b), r = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+            r[axis] = limit;
+            out.push(r);
+        }
+    });
+    return out;
+}
+
+const signedArea = pts => pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
+const isReal = pts => pts.length >= 3 && Math.abs(signedArea(pts)) > 1e-7;
+
+export const clipToRect = (polygon, r) => {
+    const part = clipHalf(clipHalf(clipHalf(clipHalf(polygon, 0, r.u0, 1), 0, r.u1, -1), 1, r.y0, 1), 1, r.y1, -1);
+    return isReal(part) ? part : null;
+};
+
+/** Dzieli wielokąt (u, y) na części przykryte prostokątami; późniejszy prostokąt leży na wierzchu. Zwraca [{ polygon, rect }]. */
+export function splitFace(polygon, rects) {
+    let pieces = isReal(polygon) ? [{ polygon, rect: null }] : [];
+    for (const rect of rects) {
+        pieces = pieces.flatMap(piece => {
+            const inside = clipToRect(piece.polygon, rect);
+            if (!inside) return [piece];
+            const middle = clipHalf(clipHalf(piece.polygon, 0, rect.u0, 1), 0, rect.u1, -1);
+            return [
+                ...[clipHalf(piece.polygon, 0, rect.u0, -1), clipHalf(piece.polygon, 0, rect.u1, 1), clipHalf(middle, 1, rect.y0, -1), clipHalf(middle, 1, rect.y1, 1)]
+                    .filter(isReal).map(polygon => ({ ...piece, polygon })),
+                { polygon: inside, rect }
+            ];
+        });
+    }
+    return pieces;
+}
+
+/**
+ * Odcinki jednej strony ściany: [{ u0, u1, place }]. cuts to miejsca, w których może zmienić się pokój,
+ * placeAt(u) zwraca to, co jest przed licem: { key, ... } albo null, gdy dochodzi tam inna ściana.
+ */
+export function sideSpans(length, cuts, placeAt) {
+    const at = [0, ...cuts.filter(u => u > 0.02 && u < length - 0.02).sort((a, b) => a - b), length].filter((u, i, all) => i === 0 || u - all[i - 1] > 0.02);
+    at[at.length - 1] = length;
+    const spans = [];
+    for (let i = 0; i + 1 < at.length; i++) {
+        const place = placeAt((at[i] + at[i + 1]) / 2), last = spans.at(-1);
+        if (last && last.place?.key === place?.key) last.u1 = at[i + 1];
+        else spans.push({ u0: at[i], u1: at[i + 1], place });
+    }
+    if (spans.length) { spans[0].u0 = -Infinity; spans.at(-1).u1 = Infinity; } // lico bywa dłuższe od osi
+    return spans;
+}
+
+const wallFrame = w => {
+    const dx = w.end.x - w.start.x, dz = w.end.z - w.start.z, length = Math.hypot(dx, dz) || 1, dir = { x: dx / length, z: dz / length };
+    return { length, dir, normal: { x: -dir.z, z: dir.x } };
+};
+
+/** Po ponownym imporcie: wykończenia ścian i otworów oraz ustawienia otworów, których rzut nie podaje, przechodzą na nowe ściany w tym samym miejscu.
+ * Zwraca liczbę zgubionych wykończeń. */
+export function carryFinishes(oldWalls, newWalls) {
+    let lost = 0;
+    const faces = newWalls.flatMap(wall => [1, -1].map(side => ({ wall, side, ...wallFrame(wall) })));
+    const onFace = (f, p) => {
+        const x = p.x - f.wall.start.x, z = p.z - f.wall.start.z;
+        return { u: x * f.dir.x + z * f.dir.z, gap: Math.abs((x * f.normal.x + z * f.normal.z) * f.side - f.wall.thickness / 2) };
+    };
+    for (const wall of oldWalls) {
+        const { dir, normal } = wallFrame(wall);
+        const point = (side, u) => ({ x: wall.start.x + dir.x * u + normal.x * side * wall.thickness / 2, z: wall.start.z + dir.z * u + normal.z * side * wall.thickness / 2 });
+        const find = (side, u) => {
+            const p = point(side, u);
+            return faces.filter(f => (f.normal.x * f.side * normal.x + f.normal.z * f.side * normal.z) * side > 0.99).map(f => ({ f, ...onFace(f, p) }))
+                .filter(x => x.gap < 0.15 && x.u > -0.05 && x.u < x.f.length + 0.05).sort((a, b) => a.gap - b.gap)[0];
+        };
+        for (const item of wall.finishes || []) {
+            const found = find(item.side, item.at);
+            if (found) (found.f.wall.finishes ||= []).push({ ...item, side: found.f.side, at: found.u });
+            else lost++;
+        }
+        for (const field of wall.fields || []) {
+            const found = find(field.side, (field.u0 + field.u1) / 2);
+            if (!found) { lost++; continue; }
+            const ends = [field.u0, field.u1].map(u => onFace(found.f, point(field.side, u)).u).sort((a, b) => a - b);
+            (found.f.wall.fields ||= []).push({ ...field, side: found.f.side, u0: ends[0], u1: ends[1] });
+        }
+        for (const op of wall.openings || []) {
+            const x = wall.start.x + dir.x * op.dist, z = wall.start.z + dir.z * op.dist;
+            const same = newWalls.flatMap(w => (w.openings || []).map(o => ({ o, w, ...wallFrame(w) })))
+                .find(n => n.o.type === op.type && Math.hypot(n.w.start.x + n.dir.x * n.o.dist - x, n.w.start.z + n.dir.z * n.o.dist - z) < 0.3);
+            if (!same) { lost += op.finish ? 1 : 0; continue; }
+            // Tego rzut nie mówi: strona otwierania (liczona od kierunku ściany), kolor bramy i okno sięgające dachu
+            const isReversed = same.dir.x * dir.x + same.dir.z * dir.z < 0;
+            if (op.finish) same.o.finish = op.finish;
+            if (op.color) same.o.color = op.color;
+            same.o.flip = !!op.flip !== isReversed;
+            if (op.toRoof) Object.assign(same.o, { toRoof: true, sill: op.sill, height: op.height });
+        }
+    }
+    return lost;
+}
+
+// ---- Zestawienie ----
+/** Sumy w wierszach [{ place, name, amount, unit }] z listy [{ place, finish, amount, unit }], w kolejności PLACE_NAMES. */
+export function materialReport(entries) {
+    const rows = new Map();
+    for (const { place, finish, amount, unit } of entries) {
+        const key = `${place}|${finishKey(finish)}`, row = rows.get(key) || { place, name: finishName(finish), amount: 0, unit };
+        row.amount += amount;
+        rows.set(key, row);
+    }
+    const order = Object.keys(PLACE_NAMES);
+    return order.flatMap(place => {
+        const own = [...rows.values()].filter(r => r.place === place && r.amount > 1e-6).sort((a, b) => b.amount - a.amount);
+        return own.length ? [{ place, rows: own, total: own.reduce((s, r) => s + r.amount, 0), unit: own[0].unit }] : [];
+    });
+}

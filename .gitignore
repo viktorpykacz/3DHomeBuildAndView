@@ -35,3 +35,6 @@ EBWebView/
 # OS temporary files
 Thumbs.db
 .DS_Store
+
+# Prywatne pliki od architekta (rysunki, adres działki) – nigdy do repozytorium
+dane od architekta/

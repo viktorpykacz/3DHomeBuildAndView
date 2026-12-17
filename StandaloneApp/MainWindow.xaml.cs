@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.ComponentModel;
 using System.IO;
 using System.Text;
 using System.Text.Json;
@@ -14,15 +15,58 @@ namespace HomeBuilderStandalone
     public partial class MainWindow : Window
     {
         private const string CadCacheHost = "cadcache.app";
-        private readonly string _cadCacheDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "3DHomeBuildAndView",
-            "cache");
+        private readonly string _cadCacheDir = Path.Combine(ProjectStore.DataDirectory, "cache");
+        private ProjectStore? _store;      // null, gdy folder danych jest niedostępny; program działa wtedy bez autozapisu
+
+        private bool _hasUnsavedChanges;   // stan zgłaszany przez JS (PROJECT_STATE)
+        private bool _isCloseConfirmed;
+        private bool _isWaitingForPrompt;  // JS nie potwierdził jeszcze pytania o zapis
 
         public MainWindow()
         {
             InitializeComponent();
             Loaded += OnMainWindowLoaded;
+            Closing += OnMainWindowClosing;
+            Closed += OnMainWindowClosed;
+            try
+            {
+                _store = new ProjectStore(ProjectStore.DataDirectory);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLogger.Error("HOST", "Autozapis i kopie są niedostępne", ex);
+            }
+        }
+
+        /// <summary>Po zwykłym zamknięciu autozapis jest zbędny. Po wymuszonym, gdy strona nie odpowiadała, zostaje.</summary>
+        private void OnMainWindowClosed(object? sender, EventArgs e)
+        {
+            if (_isCloseConfirmed || !_hasUnsavedChanges) HandleAutosaveClear();
+            _store?.Dispose();
+        }
+
+        /// <summary>Przy niezapisanych zmianach okno zamyka dopiero CLOSE_WINDOW, po odpowiedzi użytkownika w JS.</summary>
+        private void OnMainWindowClosing(object? sender, CancelEventArgs e)
+        {
+            if (_isCloseConfirmed || !_hasUnsavedChanges) return;
+
+            if (_isWaitingForPrompt)
+            {
+                // Strona nie odpowiedziała na poprzednią próbę, więc pyta samo okno
+                MessageBoxResult answer = MessageBox.Show(
+                    this,
+                    "Program nie odpowiada, a projekt ma niezapisane zmiany.\nZamknąć bez zapisywania?",
+                    "3DHomeBuildAndView",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No);
+                e.Cancel = answer != MessageBoxResult.Yes;
+                return;
+            }
+
+            e.Cancel = true;
+            _isWaitingForPrompt = true;
+            SendToWebView(new { type = "CLOSE_REQUESTED" });
         }
 
         private async void OnMainWindowLoaded(object sender, RoutedEventArgs e)
@@ -70,6 +114,7 @@ namespace HomeBuilderStandalone
                     CoreWebView2HostResourceAccessKind.Allow);
 
                 CadWebView.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
+                CadWebView.CoreWebView2.ProcessFailed += OnWebViewProcessFailed;
                 long cacheBuster = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 CadWebView.CoreWebView2.Navigate($"https://homebuilder.app/index.html?v={cacheBuster}");
             }
@@ -82,6 +127,110 @@ namespace HomeBuilderStandalone
                     MessageBoxButton.OK,
                     MessageBoxImage.Error);
             }
+        }
+
+        /// <summary>Awaria strony (np. brak pamięci): wczytuje ją od nowa, a projekt można odzyskać z autozapisu.</summary>
+        private void OnWebViewProcessFailed(object? sender, CoreWebView2ProcessFailedEventArgs e)
+        {
+            AppLogger.Error("WEBVIEW", $"Awaria procesu WebView2: {e.ProcessFailedKind}, powód: {e.Reason}, kod: {e.ExitCode}");
+            if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited)
+            {
+                _isWaitingForPrompt = false;
+                _hasUnsavedChanges = false;
+                TryStore("Nie udało się rozpocząć nowego autozapisu", store => store.RestartSession());
+                Dispatcher.InvokeAsync(() => CadWebView.CoreWebView2?.Reload());
+            }
+            else if (e.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+            {
+                MessageBox.Show(
+                    this,
+                    "Silnik graficzny przestał działać. Uruchom program ponownie. Niezapisane zmiany będzie można odzyskać z autozapisu.",
+                    "3DHomeBuildAndView",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+                _store?.Dispose(); // bez kasowania autozapisu
+                _store = null;
+                _isCloseConfirmed = true;
+                Dispatcher.InvokeAsync(Close);
+            }
+        }
+
+        private bool TryStore(string errorMessage, Action<ProjectStore> action)
+        {
+            if (_store == null) return false;
+            try
+            {
+                action(_store);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                AppLogger.Error("HOST", errorMessage, ex);
+                return false;
+            }
+        }
+
+        private void HandleAutosave(JsonElement root)
+        {
+            string name = root.GetProperty("name").GetString() ?? "";
+            string payload = root.GetProperty("payload").GetString() ?? "";
+            var images = new List<(string, string)>();
+            foreach (JsonElement image in root.GetProperty("images").EnumerateArray())
+                images.Add((image.GetProperty("id").GetString() ?? "", image.GetProperty("data").GetString() ?? ""));
+            bool ok = TryStore("Autozapis się nie udał", store => store.Autosave(name, payload, images));
+            SendToWebView(new { type = "PROJECT_AUTOSAVED", ok });
+        }
+
+        private void HandleAutosaveClear() => TryStore("Nie udało się skasować autozapisu", store => store.ClearAutosave());
+
+        /// <summary>Proponuje najnowszy autozapis pozostały po awarii, jeśli jakiś jest.</summary>
+        private void OfferRecovery()
+        {
+            TryStore("Nie udało się sprawdzić autozapisów", store =>
+            {
+                if (store.ListRecoverable().FirstOrDefault() is { } latest)
+                    SendToWebView(new { type = "RECOVERY_FOUND", id = latest.Id, name = latest.Name, time = latest.Time.ToString("s") });
+            });
+        }
+
+        private void HandleRecoverAutosave(JsonElement root)
+        {
+            string id = root.GetProperty("id").GetString() ?? "";
+            bool sent = false;
+            TryStore("Nie udało się odczytać autozapisu", store =>
+            {
+                if (store.ReadRecoverable(id) is not { } found) return;
+                AppLogger.Info("HOST", $"Odzyskano autozapis „{found.Info.Name}” z {found.Info.Time:yyyy-MM-dd HH:mm:ss}.");
+                SendToWebView(new { type = "PROJECT_RECOVERED", name = found.Info.Name, payload = found.Json, images = found.Images });
+                sent = true;
+            });
+            if (!sent) SendToWebView(new { type = "HOST_ERROR", message = "Nie udało się odczytać autozapisu." });
+        }
+
+        private void HandleListBackups()
+        {
+            var items = new List<ProjectStore.BackupInfo>();
+            bool ok = TryStore("Nie udało się odczytać listy kopii", store => items = store.ListBackups());
+            SendToWebView(new
+            {
+                type = "BACKUPS_LISTED",
+                ok,
+                items = items.Select(b => new { id = b.Id, name = b.Name, sourcePath = b.SourcePath, time = b.Time.ToString("s"), sizeMb = b.SizeMb })
+            });
+        }
+
+        private void HandleOpenBackup(JsonElement root)
+        {
+            string id = root.GetProperty("id").GetString() ?? "";
+            bool sent = false;
+            TryStore("Nie udało się odczytać kopii", store =>
+            {
+                if (store.ReadBackup(id) is not { } found) return;
+                AppLogger.Info("HOST", $"Otwarto kopię: {found.Info.Id}");
+                SendToWebView(new { type = "PROJECT_LOADED", filePath = found.Info.Name + ".json", payload = found.Json, backupTime = found.Info.Time.ToString("s") });
+                sent = true;
+            });
+            if (!sent) SendToWebView(new { type = "HOST_ERROR", message = "Nie udało się odczytać kopii." });
         }
 
         private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
@@ -108,6 +257,45 @@ namespace HomeBuilderStandalone
                         break;
                     case "SAVE_PROJECT_JSON":
                         HandleSaveProjectJson(root);
+                        break;
+                    case "AUTOSAVE_PROJECT":
+                        HandleAutosave(root);
+                        break;
+                    case "AUTOSAVE_CLEAR":
+                        HandleAutosaveClear();
+                        break;
+                    case "APP_READY":
+                        OfferRecovery();
+                        break;
+                    case "RECOVER_AUTOSAVE":
+                        HandleRecoverAutosave(root);
+                        break;
+                    case "DISCARD_AUTOSAVE":
+                        string discardedId = root.GetProperty("id").GetString() ?? "";
+                        TryStore("Nie udało się usunąć autozapisu", store => store.DiscardRecoverable(discardedId));
+                        OfferRecovery(); // po kilku awariach mogą czekać starsze
+                        break;
+                    case "LIST_BACKUPS":
+                        HandleListBackups();
+                        break;
+                    case "OPEN_BACKUP":
+                        HandleOpenBackup(root);
+                        break;
+                    case "PRINT_PDF":
+                        HandlePrintPdf(root);
+                        break;
+                    case "EXPORT_CSV":
+                        HandleExportCsv(root);
+                        break;
+                    case "PROJECT_STATE":
+                        _hasUnsavedChanges = root.TryGetProperty("hasUnsavedChanges", out JsonElement state) && state.GetBoolean();
+                        break;
+                    case "CLOSE_PROMPT_SHOWN":
+                        _isWaitingForPrompt = false;
+                        break;
+                    case "CLOSE_WINDOW":
+                        _isCloseConfirmed = true;
+                        Dispatcher.InvokeAsync(Close); // po powrocie z obsługi zdarzenia WebView2
                         break;
                     case "LOAD_PROJECT_JSON":
                         HandleLoadProjectJson();
@@ -162,24 +350,111 @@ namespace HomeBuilderStandalone
         private void HandleSaveProjectJson(JsonElement root)
         {
             string payload = root.TryGetProperty("payload", out JsonElement p) ? (p.GetString() ?? "{}") : "{}";
+            string name = root.TryGetProperty("name", out JsonElement n) ? (n.GetString() ?? "") : "";
+            name = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).Trim();
             var dialog = new SaveFileDialog
             {
                 Title = "Zapisz Projekt Domu BIM (JSON)",
                 Filter = "Projekt 3DHomeBuildAndView (*.json)|*.json",
-                FileName = "ProjektDomu_BIM.json",
+                FileName = $"{(name.Length > 0 ? name : "ProjektDomu_BIM")}.json",
                 DefaultExt = ".json"
             };
 
             if (dialog.ShowDialog(this) == true)
             {
-                File.WriteAllText(dialog.FileName, payload);
+                string? warning = SaveProjectFile(dialog.FileName, payload);
                 AppLogger.Info("HOST", $"Zapisano projekt JSON: {dialog.FileName} ({payload.Length / 1024.0:F1} KB).");
                 SendToWebView(new
                 {
                     type = "PROJECT_SAVED",
-                    filePath = dialog.FileName
+                    filePath = dialog.FileName,
+                    warning
                 });
             }
+            else
+            {
+                SendToWebView(new { type = "PROJECT_SAVE_CANCELLED" });
+            }
+        }
+
+        /// <summary>Zwraca ostrzeżenie do pokazania użytkownikowi albo null.</summary>
+        private string? SaveProjectFile(string path, string payload)
+        {
+            if (_store != null) return _store.Save(path, payload);
+            ProjectStore.WriteAtomically(path, payload);
+            return "Projekt jest zapisany, ale kopie i autozapis są niedostępne.";
+        }
+
+        private void HandleExportCsv(JsonElement root)
+        {
+            string content = root.TryGetProperty("content", out JsonElement c) ? (c.GetString() ?? "") : "";
+            string name = root.TryGetProperty("name", out JsonElement n) ? (n.GetString() ?? "") : "";
+            name = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).Trim();
+            var dialog = new SaveFileDialog
+            {
+                Title = "Eksportuj statystyki (CSV)",
+                Filter = "Arkusz CSV (*.csv)|*.csv",
+                FileName = $"{(name.Length > 0 ? name : "Dom")}_statystyki.csv",
+                DefaultExt = ".csv"
+            };
+            if (dialog.ShowDialog(this) != true) return;
+
+            try
+            {
+                // Excel rozpoznaje polskie znaki po znaczniku BOM
+                File.WriteAllText(dialog.FileName, content, new System.Text.UTF8Encoding(true));
+                AppLogger.Info("HOST", $"Zapisano statystyki CSV: {dialog.FileName}");
+                SendToWebView(new { type = "CSV_EXPORTED", filePath = dialog.FileName });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLogger.Error("HOST", "Nie udało się zapisać statystyk CSV", ex);
+                SendToWebView(new { type = "CSV_EXPORTED", error = "Nie udało się zapisać pliku. Jeśli jest otwarty w Excelu, zamknij go i spróbuj ponownie." });
+            }
+        }
+
+        /// <summary>Zapisuje do PDF arkusze przygotowane w stronie (element print-root). Wymiary kartki są w milimetrach.</summary>
+        private async void HandlePrintPdf(JsonElement root)
+        {
+            string name = root.TryGetProperty("name", out JsonElement n) ? (n.GetString() ?? "") : "";
+            name = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).Trim();
+            double width = root.GetProperty("width").GetDouble(), height = root.GetProperty("height").GetDouble();
+            var dialog = new SaveFileDialog
+            {
+                Title = "Zapisz wydruk (PDF)",
+                Filter = "Dokument PDF (*.pdf)|*.pdf",
+                FileName = $"{(name.Length > 0 ? name : "Dom")}.pdf",
+                DefaultExt = ".pdf"
+            };
+            if (dialog.ShowDialog(this) != true)
+            {
+                SendToWebView(new { type = "PDF_SAVED" });
+                return;
+            }
+
+            const string failure = "Nie udało się zapisać pliku PDF. Jeśli jest otwarty w innym programie, zamknij go i spróbuj ponownie.";
+            try
+            {
+                CoreWebView2PrintSettings settings = CadWebView.CoreWebView2.Environment.CreatePrintSettings();
+                settings.PageWidth = width / 25.4; // cale
+                settings.PageHeight = height / 25.4;
+                settings.MarginTop = settings.MarginBottom = settings.MarginLeft = settings.MarginRight = 0;
+                settings.ScaleFactor = 1;
+                settings.ShouldPrintBackgrounds = true;
+                settings.ShouldPrintHeaderAndFooter = false;
+                if (await CadWebView.CoreWebView2.PrintToPdfAsync(dialog.FileName, settings))
+                {
+                    AppLogger.Info("HOST", $"Zapisano wydruk PDF: {dialog.FileName}");
+                    SendToWebView(new { type = "PDF_SAVED", filePath = dialog.FileName });
+                    return;
+                }
+                AppLogger.Error("HOST", $"WebView2 nie zapisał wydruku PDF: {dialog.FileName}");
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("HOST", "Nie udało się zapisać wydruku PDF", ex);
+            }
+            SendToWebView(new { type = "PDF_SAVED", error = failure });
         }
 
         private void HandleLoadProjectJson()
@@ -288,7 +563,7 @@ namespace HomeBuilderStandalone
 
                 var (parsed, payloadBytes) = await Task.Run(() =>
                 {
-                    var result = PdfCadParser.ParsePdf(bytes, fileName, 2.75, (percent, phase, detail) =>
+                    var result = PdfCadParser.ParsePdf(bytes, fileName, (percent, phase, detail) =>
                     {
                         long nowTick = Environment.TickCount64;
                         if (percent < 100 && phase == lastPhase && (nowTick - lastProgressTick) < 60)

@@ -7,11 +7,15 @@
 ## 🚀 Główne Funkcjonalności
 
 ### 1. 📐 Inteligentny Import Rzutu PDF (Auto-BIM)
-* **Uniwersalna klasyfikacja warstw CAD:** Automatyczne rozpoznawanie warstw ścian, okien, drzwi i bram garażowych bez zahardkodowanych nazw (analiza gęstości, długości i geometrii wektorów).
-* **Zaawansowany algorytm parowania korytarzy ścian (Multi-Interval Pairing & Collinear Merging):** 
-  * Wielointerwałowe wykrywanie równoległych krawędzi murów o grubościach $8 - 75\text{ cm}$.
-  * Łączenie współliniowych korytarzy ściennych (eliminacja ucinania długich ścian elewacyjnych przez małe ścianki działowe).
-  * Wykrywanie i automatyczna separacja słupów i podpór konstrukcyjnych (np. filary tarasowe o przekroju kwadratowym).
+* **Uniwersalna klasyfikacja warstw CAD:** Automatyczne rozpoznawanie warstw ścian, okien, drzwi i bram garażowych bez nazw przypisanych do konkretnego rysunku (ogólne wzorce słów kluczowych, a w razie braku dopasowania analiza geometrii wektorów).
+* **Rozpoznawanie ścian, słupów i otworów na podstawie symboli z rysunku:**
+  * Łuk i skrzydło to drzwi, szyba w grubości ściany to okno, symbol skrzydła bez łuku to brama, niezależnie od szerokości otworu.
+  * Ścianki działowe spoza warstwy ścian są odczytywane z obrysów pomieszczeń.
+  * Słupem jest tylko element wolnostojący, np. filar tarasowy.
+  * Wymiary stolarki pochodzą z opisów na rysunku, także narysowanych kreskami.
+* **Import na wybrane piętro:** rzut kolejnej kondygnacji jest automatycznie wyrównywany do ścian piętra niżej, z możliwością ręcznej korekty.
+* **Lista otworów w oknie importu:** typ, wysokość i parapet można poprawić przed wygenerowaniem modelu. Otwory niepewne są oznaczone na czerwono.
+* **Poddasze z rzutu:** okna dachowe i kolankowe są odczytywane z opisów (np. „78x140”) i wstawiają się same, gdy powstanie nad nimi dach. Opis „(132)240” daje okno ścięte równolegle do połaci.
 * **Automatyczne wykrywanie skali i kalibracja:** Odczyt skali z planu (np. `1:100`, `1:50`) wraz z przeliczaniem jednostek CAD na metry oraz podglądem wymiarów gabarytowych budynku.
 * **Interaktywny podgląd geometrii CAD:** Modalne okno podglądu z płynnym powiększaniem (Zoom kółkiem myszy), przesuwaniem (Pan), dopasowaniem do budynku / arkusza, celownikiem współrzędnych oraz kolorystycznym rozróżnieniem elementów:
   * 🟩 **Ściany** (`#40c057`)
@@ -23,6 +27,18 @@
 ### 2. 🧱 Modelowanie Ścian i Konstrukcji
 * **Ściany 2D/3D z dynamicznymi narożnikami:** Ściany prostopadłe z 1D corner snapping (kąty proste 0% tiltu).
 * **Interaktywna zmiana długości ścian:** Chwytanie uchwytów na końcach ściany z podglądem w czasie rzeczywistym i aktualizacją pozycji otworów stolarki.
+* **Kondygnacje:** dowolna liczba pięter (także piwnica) z własną nazwą, poziomem i wysokością; nowe piętro może przejąć ściany zewnętrzne z najwyższego. Strop ma kształt obrysu ścian, a narzędzie „Otwór w stropie” wycina w nim miejsce na schody lub pustkę nad salonem.
+* **Dach:** dwuspadowy lub płaski, z własnym kątem, poziomem, okapem i grubością. Stykające się dachy łączą się same, a ściany ostatniego piętra dochodzą do połaci.
+* **Okna dachowe i lukarny:** wstawiane kliknięciem w połać, z podglądem miejsca, przesuwaniem i edycją wymiarów. Lukarna z daszkiem płaskim lub dwuspadowym może stać na ścianie zewnętrznej albo być cofnięta.
+* **Okno kolankowe:** okno w ścianie pod okapem połączone z oknem w połaci nad nim (opcja „Kolankowe” w pasku stolarki).
+* **Balkony i tarasy:** płyta wskazywana dwoma narożnikami, balustrada z prętów lub szklana tylko tam, gdzie nie ma ściany. Okna od podłogi przy balkonie stają się drzwiami balkonowymi, przez które można wyjść w trybie spaceru.
+* **Okna pod skosem:** przyjmują kształt trapezu lub trójkąta; opcja „Do dachu” prowadzi przeszklenie aż pod kalenicę.
+* **Pomieszczenia:** nazwy, numery i powierzchnie odczytane z rzutu PDF, a w domu rysowanym ręcznie wyliczone ze ścian. Widać je na planie, a listę z możliwością zmiany nazw otwiera przycisk *Pomieszczenia* na karcie *Wnętrza & Meble*.
+* **Statystyki:** powierzchnie, ściany nośne i działowe, dach, okna i drzwi dla całego domu, piętra i pokoju (karta *Wstaw / Podkład*). Kliknięcie pokoju pokazuje go na planie, a wynik można zapisać do pliku CSV dla Excela.
+* **Przekrój pionowy:** linia cięcia narysowana na planie pokazuje dom z boku, z wypełnionymi ścianami, stropami, schodami i dachem, poziomami, wysokością pomieszczeń i linią 1,90 m pod skosem. Linię przesuwa się suwakiem, a miarka i linie wymiarowe działają też w przekroju.
+* **Materiały i kolory:** tynk, farba, deski, panele, płytki, beton, cegła, wykładzina, dachówka i blacha we wzorach o prawdziwych wymiarach i w dowolnym kolorze. Narzędzie „Maluj” (karta WNĘTRZA & MEBLE) zmienia jedną stronę ściany, prostokąt na ścianie, cały pokój, elewację piętra albo cały dom. Okno „Materiały” pokazuje wszystkie ustawienia naraz, a powierzchnie każdego materiału są w „Statystykach” i w CSV.
+* **Wydruk do PDF:** rzut piętra, instalacje z legendą i przekrój jako rysunek liniowy w skali 1:50, 1:100 albo 1:200 na kartce A4 lub A3, z wymiarami, tabelką i podziałką. Kilka rysunków trafia do jednego pliku. Przycisk „Wydruk PDF” jest na karcie WSTAW / PODKŁAD. Drukując plik, trzeba wybrać „Rozmiar rzeczywisty” (100%), inaczej drukarka zmieni skalę.
+* **Schody:** proste, dwubiegowe zabiegowe lub ze spocznikiem, rysowane ręcznie albo odczytane z rzutu PDF. Otwór w stropie powstaje sam, a w trybie spaceru można po nich chodzić.
 * **Słupy i podpory architektoniczne:** Obiekty słupów o definiowalnej szerokości, głębokości i wysokości z oznaczeniem przekątnym 'X' na rzucie.
 * **Podkład SVG z rzutu:** Skalowany wektorowy podkład rysunku podłogi idealnie zgrany ze środkiem ciężkości budynku.
 
@@ -33,23 +49,41 @@
   * Dedykowane narzędzie na wstążce oraz skrót szybkiego wyboru.
 * **Okna i drzwi:** Automatyczne wycinanie otworów w ścianach, parapety, interaktywne skrzydła drzwiowe otwierane w spacerze FPP.
 
-### 4. ⚡ Instalacje MEP (Instalacje Sanitarne i Elektryczne)
-* Punkty instalacyjne: Gniazdka 230V, Siła 400V, Włączniki światła, Lampy sufitowe LED, Przyłącza wody ciepłej i zimnej, Odpływy kanalizacyjne 50mm.
-* Inteligentne trasowanie i asocjacja: Narzędzie *Łączenie Włącznik → Lampa* z dynamicznym włączaniem/gaszeniem oświetlenia i zmianą natężenia światła otoczenia.
+### 4. ⚡ Instalacje
+* **Punkty:** prąd (gniazda, włączniki, lampy, rozdzielnica), internet, woda, kanalizacja, ogrzewanie i wentylacja. Stawia się je na ścianie, suficie albo podłodze; trzymają się ściany, gdy ta się przesunie.
+* **Podłogówka:** pole rysowane dwoma narożnikami, samo kończy się na ścianach pokoju i podaje powierzchnię.
+* **Warstwy na planie:** każda instalacja ma własny kolor i symbole, włączane osobno.
+* **Zestawienie:** w „Statystykach” liczba punktów na kondygnację oraz lista według pokoju z wysokością i odległością od narożnika, także w CSV.
+* **Obwody:** *Łącz Obwód* łączy włącznik z lampami, działa w spacerze. Włącznik podwójny ma dwa osobne klawisze.
+* Program nie dobiera przekrojów, mocy ani zabezpieczeń i nie rysuje tras przewodów i rur.
 
 ### 5. 🛋️ Wyposażenie i Meble Parametryczne
+* **Katalog mebli:** 28 modeli z podglądem (kuchnia, salon, sypialnia, przechowywanie, łazienka), każdy dopasowuje się do wpisanego wymiaru.
+* **Meble z rzutu architekta:** import PDF rozpoznaje szafy, łóżka, stoły, biurka, blaty, AGD i sanitariaty, a potem stawia je w narysowanym miejscu i wymiarze. Wysokości są typowe, bo rzut ich nie podaje. Rodzaj można zmienić lub pominąć przed wczytaniem.
 * Wbudowany katalog szafek kuchennych, blatów dębowych, sof i sprzętów AGD z automatycznym przyciąganiem do lica ściany (Wall Snapping) i strefami kolizji.
-* Możliwość importu i buforowania własnych modeli 3D w formacie `.gltf` / `.glb`.
+* Możliwość importu własnych modeli 3D w formacie `.gltf` / `.glb` (model jest dostępny do zamknięcia aplikacji — plik projektu JSON nie zawiera jego geometrii).
 
 ### 6. 🚶 Wirtualny Spacer Pierwszoosobowy (FPP Walkthrough)
+* **Ściany zatrzymują:** przechodzi się przez otwarte drzwi, bramę i przesuwne przeszklenie tarasu. Meble nie blokują drogi.
 * Płynna eksploracja wnętrza (sterowanie WASD + Mysz, Shift = bieg).
 * Interaktywne otwieranie/zamykanie drzwi (klawisz E lub LPM).
-* Symulacja oświetlenia dziennego w zależności od pory dnia (`06:00 - 22:00`).
+* Symulacja oświetlenia dziennego w zależności od pory dnia (suwak `00:00 - 24:00`): w dzień wnętrza są jasne, w nocy rozświetlają je lampy sterowane włącznikami.
 
-### 7. 🖥️ Interfejs Użytkownika (Autodesk Revit / CAD Style)
-* **Wstążka (Ribbon UI):** Pogrupowane zakładki (*Architektura*, *Konstrukcja i Meble*, *Instalacje MEP*, *Wstaw*, *Zarządzaj*).
+### 7. 🖥️ Interfejs Użytkownika (CAD Style)
+* **Wstążka (Ribbon UI):** Pogrupowane zakładki (*Architektura*, *Wnętrza & Meble*, *Instalacje*, *Otoczenie*, *Wstaw / Podkład*, *Widok & Światło*).
 * **Pasek opcji (Options Bar):** Kontekstowy panel dostosowujący widoczne pola (grubość, wysokość, wykończenie) w zależności od aktywnego narzędzia lub zaznaczonego obiektu.
-* **Dolny panel HUD:** Róża wiatrów / kompas, zmiana rzutu 2D CAD / widok 3D Orbit / elewacja ściany, obsługa wielokondygnacyjności budynku.
+* **Dolny pasek widoku:** Widok 3D / rzut 2D / elewacja ściany / przekrój, zoom, dopasowanie kadru do budynku, siatka, widoczność kondygnacji.
+* **Panel nawigacji:** Róża wiatrów / kompas, obrót i przesuwanie kamery.
+* **Przełącznik PROJEKT | SPACER** na górnym pasku.
+* **Ochrona projektu:** nazwa projektu na górnym pasku, gwiazdka przy niezapisanych zmianach i pytanie o zapis przed nowym projektem, wczytaniem innego lub zamknięciem programu.
+* **Autozapis i kopie:** po awarii program proponuje odzyskanie projektu sprzed kilkunastu sekund. Przed nadpisaniem pliku odkłada poprzednią wersję, po 10 ostatnich (karta *Wstaw / Podkład*, przycisk *Kopie*).
+* **Wymiary:** miarka na rzucie, w 3D i w widoku ściany, linie wymiarowe zapisywane w projekcie oraz szerokość i długość pokoju w świetle ścian (karta *Widok & Światło*).
+* **Teren i cokół:** wysokość parteru nad terenem, cokół z własnym materiałem, trawa i niebo w 3D i w spacerze, linia terenu na przekroju (karta *Otoczenie*).
+* **Nawierzchnie:** podjazd, ścieżki, trawniki i opaska wokół domu z kostki, płyt, kamienia, żwiru, desek, trawy albo kory, z krawężnikiem, w zestawieniu z podziałem na utwardzone i zielone (karta *Otoczenie*).
+* **Taras i wejścia:** taras na wybranej wysokości ze stopniami, schody przy drzwiach, pochylnia do garażu ze spadkiem w procentach, balustrady, pergola i zadaszenie, z ostrzeżeniami o wymiarach z warunków technicznych.
+* **Działka:** granice i linia zabudowy wczytane z rzutu PDF albo narysowane, odległości domu od każdego boku z ostrzeżeniami według § 11 warunków technicznych, procent zabudowy i zieleni, przesuwanie domu na działce.
+* **Słońce:** położenie słońca dla miejsca, daty i godziny, wschód i zachód, kompas z prawdziwą północą oraz godziny, w których słońce wpada do każdego pokoju (karta *Widok & Światło*).
+* **Jakość obrazu:** automatyczna, wysoka lub szybka, z licznikiem klatek (karta *Widok & Światło*). Automatyczna obniża rozdzielczość tylko w ruchu i tylko wtedy, gdy brakuje płynności.
 * **Pełny system Undo/Redo:** Historia poleceń z obsługą skrótów `Ctrl+Z` i `Ctrl+Y`.
 
 ---
@@ -70,11 +104,11 @@ Projekt składa się z dwóch zsynchronizowanych warstw:
 │          Web CAD Engine (HTML5 / Three.js / JS)        │
 │  - wwwroot/index.html (Ribbon UI, Canvas, HUD)         │
 │  - wwwroot/app.js (Silnik renderujący, fizyka, raycast)│
-│  - Three.js r128 (PBR Materials, Cienie, Oświetlenie)  │
+│  - Three.js r160 (PBR Materials, Cienie, Oświetlenie)  │
 └────────────────────────────────────────────────────────┘
 ```
 
-Dodatkowo w katalogu `Assets/_Project` znajduje się silnik procedur Unity (opracowany pod kątem solverów topologii ścian i algorytmów siatek).
+Dodatkowo w katalogu `Assets/_Project` znajduje się prototyp Unity (solvery topologii ścian i algorytmy siatek). Służy jako wzorzec algorytmiczny i nie jest częścią aplikacji desktopowej; opisuje go [SYSTEM_DESIGN_DOCUMENT.md](SYSTEM_DESIGN_DOCUMENT.md).
 
 ---
 
@@ -88,8 +122,8 @@ Dodatkowo w katalogu `Assets/_Project` znajduje się silnik procedur Unity (opra
 
 ## 🏃 Uruchomienie i Kompilacja
 
-### Szybkie uruchomienie skompilowanej wersji:
-Uruchom skrypt znajdujący się w głównym katalogu projektu:
+### Szybkie uruchomienie:
+Skrypt w głównym katalogu projektu zamyka działającą instancję, kompiluje aplikację (wymaga .NET SDK) i ją uruchamia:
 ```cmd
 Uruchom_3DHomeBuildAndView.bat
 ```
@@ -111,15 +145,32 @@ dotnet build StandaloneApp/HomeBuilderStandalone.csproj -c Release
 | Skrót | Akcja |
 | :--- | :--- |
 | **LPM** | Rysowanie / Zaznaczanie / Interakcja / Zatwierdzenie |
-| **PPM / Esc** | Zakończenie łańcucha rysowania ścian / Odznaczenie |
-| **Shift** | Wymuszenie kątów ortogonalnych (45° / 90°) podczas rysowania ścian |
+| **LPM / PPM + przeciągnięcie** | Obrót kamery 3D (w rzucie 2D i elewacji: przesuwanie); LPM w trybie zaznaczania |
+| **ŚPM + przeciągnięcie** | Przesuwanie kamery |
+| **Kółko myszy** | Przybliżanie / oddalanie |
+| **PPM** | Menu kontekstowe obiektu / zakończenie łańcucha ścian / anulowanie przesuwania |
+| **Esc** | Anulowanie bieżącej operacji i powrót do trybu zaznaczania |
+| **Shift** | Przyciąganie kąta co 45° podczas rysowania ścian; bieg w trybie spaceru |
+| **Tab** | Włączenie / wyłączenie trybu spaceru FPP |
+| **V** | Widok elewacji ściany 2D |
 | **M** | Narzędzie przesuwania zaznaczonego obiektu |
-| **R** | Obrót zaznaczonego mebla o 45° |
+| **R** | Obrót mebla o 45° podczas wstawiania lub przesuwania |
 | **Delete / Backspace** | Usunięcie zaznaczonego elementu |
+| **Ctrl + N** | Nowy projekt |
+| **Ctrl + S** | Zapisz projekt do pliku JSON |
+| **Ctrl + O** | Wczytaj projekt z pliku JSON |
 | **Ctrl + Z** | Cofnij (Undo) |
 | **Ctrl + Y** | Ponów (Redo) |
 | **W, A, S, D** | Poruszanie się w trybie spaceru FPP |
-| **E** | Otwórz / Zamknij drzwi w trybie spaceru |
+| **E / LPM** | Interakcja w trybie spaceru (drzwi, brama, wyjście na taras, włączniki światła) |
+| **1 / 2** | Przejście na parter / piętro w trybie spaceru |
+| **F12** | Narzędzia deweloperskie WebView2 |
+
+---
+
+## 🪵 Logi i Diagnostyka
+
+Zdarzenia i błędy hosta C# oraz silnika JS trafiają do wspólnego pliku `logs/app_RRRR-MM-DD.log` obok pliku `.exe` (gdy katalog jest tylko do odczytu: `%LocalAppData%\3DHomeBuildAndView\logs`). Logi są przechowywane przez 7 dni, a ich folder otwiera przycisk 📋 na pasku szybkiego dostępu.
 
 ---
 

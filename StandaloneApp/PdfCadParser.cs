@@ -43,39 +43,6 @@ namespace HomeBuilderStandalone
         public double Length => Math.Sqrt((X2 - X1) * (X2 - X1) + (Y2 - Y1) * (Y2 - Y1));
     }
 
-    public class DetectedWall
-    {
-        public string Id { get; set; } = "";
-        public double X1 { get; set; }
-        public double Z1 { get; set; }
-        public double X2 { get; set; }
-        public double Z2 { get; set; }
-        public double Thickness { get; set; }
-        public double Height { get; set; } = 2.75;
-        public List<DetectedOpening> Openings { get; set; } = new();
-    }
-
-    public class DetectedColumn
-    {
-        public string Id { get; set; } = "";
-        public double X { get; set; }
-        public double Z { get; set; }
-        public double Width { get; set; } = 0.30;
-        public double Depth { get; set; } = 0.30;
-        public double Height { get; set; } = 2.75;
-        public bool Round { get; set; } = false;
-    }
-
-    public class DetectedOpening
-    {
-        public string Id { get; set; } = "";
-        public string Type { get; set; } = "WINDOW"; // "WINDOW" or "DOOR"
-        public double Dist { get; set; }
-        public double Width { get; set; }
-        public double Height { get; set; }
-        public double Sill { get; set; }
-    }
-
     public class CadPdfResult
     {
         public bool Success { get; set; }
@@ -91,8 +58,6 @@ namespace HomeBuilderStandalone
         public string RecommendedWindowLayer { get; set; } = "";
         public string RecommendedDoorLayer { get; set; } = "";
         public List<CadLayerInfo> Layers { get; set; } = new();
-        public List<DetectedWall> Walls { get; set; } = new();
-        public List<DetectedColumn> Columns { get; set; } = new();
         [JsonIgnore]
         public string BlueprintSvg { get; set; } = "";
         public double BoundsMinX { get; set; }
@@ -111,8 +76,9 @@ namespace HomeBuilderStandalone
 
     public static class PdfCadParser
     {
+        private static readonly Regex PartitionRegex = new(@"(dzia[łl]ow|partition|trennwand|innenwand|cloison)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly Regex WallRegex = new(
-            @"(scian|wall|wand|mur|obrys|arch.*str|struc|part|korp|bare|a-wall)",
+            @"([sś]cian|wall|wand|mur|obrys|arch.*str|struc|part|korp|bare|a-wall)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private static readonly Regex WindowRegex = new(
@@ -123,7 +89,12 @@ namespace HomeBuilderStandalone
             @"(drzw|door|tuer|gate|bram|stolarka.*drzw|a-door)",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-        public static CadPdfResult ParsePdf(byte[] pdfBytes, string fileName, double targetWallHeight = 2.75, Action<int, string, string>? onProgress = null)
+        // Strumienie bez poleceń rysowania: obrazy, czcionki, profile kolorów, tablice obiektów, metadane
+        private static readonly Regex NonDrawingStreamRegex = new(
+            @"/Subtype\s*/(Image|XML|Type1C|CIDFontType0C|OpenType)|/Type\s*/(ObjStm|XRef|Metadata)|/Length[123]\s|/N\s+[134]\b",
+            RegexOptions.Compiled);
+
+        public static CadPdfResult ParsePdf(byte[] pdfBytes, string fileName, Action<int, string, string>? onProgress = null)
         {
             var sw = Stopwatch.StartNew();
             var result = new CadPdfResult { FileName = fileName };
@@ -153,11 +124,12 @@ namespace HomeBuilderStandalone
                 onProgress?.Invoke(15, "Wykrywanie warstw CAD", "Skanowanie słowników warstw OCG i właściwości arkusza...");
                 var ocgMap = new Dictionary<string, string>(); // refId -> LayerName
                 var ocgTagMap = new Dictionary<string, string>(); // ocX -> LayerName
-                var ocgMatches = Regex.Matches(rawPdf, @"(\d+)\s+0\s+obj\s*<<\s*/Type\s*/OCG\s+/Name\s*\((.*?)\).*?>>", RegexOptions.Singleline);
+                var ocgMatches = Regex.Matches(rawPdf, @"(\d+)\s+0\s+obj\s*<<\s*/Type\s*/OCG\s+/Name\s*(?:\((.*?)\)|<([0-9A-Fa-f\s]*)>).*?>>", RegexOptions.Singleline);
                 foreach (Match m in ocgMatches)
                 {
                     string refId = m.Groups[1].Value;
-                    string name = UnescapePdfString(m.Groups[2].Value);
+                    // Nazwy z polskimi literami są zapisane szesnastkowo
+                    string name = m.Groups[3].Success ? DecodeHexString(m.Groups[3].Value) : UnescapePdfString(m.Groups[2].Value);
                     ocgMap[refId] = name;
                 }
 
@@ -177,23 +149,29 @@ namespace HomeBuilderStandalone
                 }
 
                 // 3. Decompress all streams
-                var streamMatches = Regex.Matches(rawPdf, @"<<.*?>>\s*stream\r?\n(.*?)\r?\nendstream", RegexOptions.Singleline);
+                var streamMatches = Regex.Matches(rawPdf, @"(<<(?:(?!endobj|stream).)*>>)\s*stream\r?\n(.*?)\r?\nendstream", RegexOptions.Singleline);
                 var fullContentBuilder = new StringBuilder();
+                var drawingStreams = new List<(string content, bool isForm)>();
                 int totalStreams = streamMatches.Count;
 
                 for (int sIdx = 0; sIdx < totalStreams; sIdx++)
                 {
                     Match sm = streamMatches[sIdx];
-                    int startIdx = sm.Groups[1].Index;
-                    int length = sm.Groups[1].Length;
+                    int startIdx = sm.Groups[2].Index;
+                    int length = sm.Groups[2].Length;
                     byte[] streamBytes = new byte[length];
                     Array.Copy(pdfBytes, startIdx, streamBytes, 0, length);
 
                     byte[]? decompressed = DecompressZlib(streamBytes);
                     if (decompressed != null && decompressed.Length > 0)
                     {
-                        fullContentBuilder.Append(Encoding.Latin1.GetString(decompressed));
+                        string text = Encoding.Latin1.GetString(decompressed);
+                        fullContentBuilder.Append(text);
                         fullContentBuilder.Append('\n');
+
+                        string dict = sm.Groups[1].Value;
+                        if (!NonDrawingStreamRegex.IsMatch(dict))
+                            drawingStreams.Add((text, Regex.IsMatch(dict, @"/Subtype\s*/Form\b")));
                     }
 
                     if (sIdx % 2 == 0 || sIdx == totalStreams - 1)
@@ -220,18 +198,11 @@ namespace HomeBuilderStandalone
                     };
                 }
 
-                var bdcMatches = Regex.Matches(fullContent, @"/OC\s+/([^\s]+)\s+BDC(.*?)EMC", RegexOptions.Singleline);
-                int totalBdc = bdcMatches.Count;
-
-                for (int bIdx = 0; bIdx < totalBdc; bIdx++)
+                CadLayerInfo GetLayer(string tag)
                 {
-                    Match bm = bdcMatches[bIdx];
-                    string tag = bm.Groups[1].Value;
-                    string body = bm.Groups[2].Value;
-
-                    if (!layerDataMap.TryGetValue(tag, out CadLayerInfo? layerInfo))
+                    if (!layerDataMap.TryGetValue(tag, out CadLayerInfo? layer))
                     {
-                        layerInfo = new CadLayerInfo
+                        layer = new CadLayerInfo
                         {
                             Tag = tag,
                             Name = ocgTagMap.GetValueOrDefault(tag, tag),
@@ -240,17 +211,20 @@ namespace HomeBuilderStandalone
                             MinY = double.MaxValue,
                             MaxY = double.MinValue
                         };
-                        layerDataMap[tag] = layerInfo;
+                        layerDataMap[tag] = layer;
                     }
+                    return layer;
+                }
 
-                    ParsePathSegments(body, layerInfo);
-                    ParseTextStrings(body, layerInfo);
-
-                    if (bIdx % 40 == 0 || bIdx == totalBdc - 1)
-                    {
-                        int pct = 42 + (int)(18.0 * (bIdx + 1) / Math.Max(1, totalBdc));
-                        onProgress?.Invoke(pct, "Parsowanie geometrii", $"Analiza wektorów CAD (obiekt {bIdx + 1}/{totalBdc})...");
-                    }
+                // Strumienie strony dzielą stan graficzny, a formularze (Form XObject) mają własny
+                var fonts = PdfFontMap.Read(rawPdf, pdfBytes, DecompressZlib);
+                var pageState = new GraphicsState();
+                for (int dIdx = 0; dIdx < drawingStreams.Count; dIdx++)
+                {
+                    var (content, isForm) = drawingStreams[dIdx];
+                    InterpretContent(content, isForm ? new GraphicsState() : pageState, GetLayer, fonts);
+                    int pct = 42 + (int)(18.0 * (dIdx + 1) / drawingStreams.Count);
+                    onProgress?.Invoke(pct, "Parsowanie geometrii", $"Analiza wektorów CAD (strumień {dIdx + 1}/{drawingStreams.Count})...");
                 }
 
                 result.Layers = layerDataMap.Values
@@ -312,6 +286,8 @@ namespace HomeBuilderStandalone
                     result.BuildingMinY = result.BoundsMinY;
                     result.BuildingMaxY = result.BoundsMaxY;
                 }
+                result.BuildingCenterX = (result.BuildingMinX + result.BuildingMaxX) * 0.5;
+                result.BuildingCenterY = (result.BuildingMinY + result.BuildingMaxY) * 0.5;
                 result.SheetCenterX = (result.BoundsMinX + result.BoundsMaxX) * 0.5;
                 result.SheetCenterY = (result.BoundsMinY + result.BoundsMaxY) * 0.5;
 
@@ -323,14 +299,10 @@ namespace HomeBuilderStandalone
                 onProgress?.Invoke(85, "Generowanie podglądu SVG", "Tworzenie wektorowego podkładu rzutu...");
                 result.BlueprintSvg = GenerateSvg(result);
 
-                // 9. Reconstruct Centerlines for Walls and Extract Openings
-                onProgress?.Invoke(92, "Rekonstrukcja murów Auto-BIM", "Wielointerwałowe parowanie osi i wstawianie stolarki...");
-                ReconstructBimGeometry(result, targetWallHeight);
-
                 onProgress?.Invoke(100, "Zakończono analizę rzutu", "Przekazywanie modelu do widoku Auto-BIM...");
                 result.Success = true;
                 sw.Stop();
-                AppLogger.Info("PDF", $"Zakończono analizę '{fileName}' w {sw.ElapsedMilliseconds} ms | Warstw: {result.Layers.Count}, Segmentów: {totalSegments}, SVG: {result.BlueprintSvg.Length / 1024.0:F1} KB, Skala: {result.DetectedScale}, Ściany: {result.Walls.Count}, Słupy: {result.Columns.Count}.");
+                AppLogger.Info("PDF", $"Zakończono analizę '{fileName}' w {sw.ElapsedMilliseconds} ms | Warstw: {result.Layers.Count}, Segmentów: {totalSegments}, SVG: {result.BlueprintSvg.Length / 1024.0:F1} KB, Skala: {result.DetectedScale}.");
                 return result;
             }
             catch (Exception ex)
@@ -352,10 +324,6 @@ namespace HomeBuilderStandalone
 
             foreach (var l in result.Layers)
             {
-                if (bestWall == null && WallRegex.IsMatch(l.Name) && l.SegmentCount > 10)
-                {
-                    bestWall = l;
-                }
                 if (bestWindow == null && WindowRegex.IsMatch(l.Name) && l.SegmentCount > 5)
                 {
                     bestWindow = l;
@@ -365,6 +333,10 @@ namespace HomeBuilderStandalone
                     bestDoor = l;
                 }
             }
+
+            // Ścianki działowe na osobnej warstwie to nie ściany zewnętrzne, więc wybiera się je tylko w ostateczności
+            bestWall = result.Layers.Where(l => WallRegex.IsMatch(l.Name) && l.SegmentCount > 10)
+                .OrderBy(l => PartitionRegex.IsMatch(l.Name)).FirstOrDefault();
 
             // Level 2: Geometric heuristics fallback if semantic matching didn't find all
             if (bestWall == null)
@@ -439,584 +411,12 @@ namespace HomeBuilderStandalone
                 detectedScale = $"1:{scaleRatio:0}";
             }
 
-            // 2. Check for standard CAD print matrix in PDF (e.g. 0.12 0 0 0.12 cm for 1:100 scale)
-            var cmMatch = Regex.Match(fullContent, @"([0-9.]+)\s+0\s+0\s+([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)\s+cm");
-            if (cmMatch.Success && double.TryParse(cmMatch.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double scaleMatrix) && scaleMatrix > 0.001 && scaleMatrix < 5.0)
-            {
-                // Real world: 1 meter at 1:scaleRatio scale:
-                // At 1:100, 1m = 10mm = 10 / 25.4 * 72 pt = 28.3464567 pt.
-                // At 1:scaleRatio, 1m = (1000.0 / scaleRatio) mm = (1000.0 / scaleRatio) / 25.4 * 72.0 pt.
-                double ptPerMeter = (1000.0 / scaleRatio) / 25.4 * 72.0;
-                double unitsPerMeter = ptPerMeter / scaleMatrix;
-                if (unitsPerMeter > 20 && unitsPerMeter < 10000)
-                {
-                    result.UnitsPerMeter = unitsPerMeter;
-                    result.ScaleFactor = 1.0 / unitsPerMeter;
-                    result.DetectedScale = detectedScale;
-                    result.DetectedScaleRatio = scaleRatio;
-                    return;
-                }
-            }
-
-            // 3. Geometric heuristic from wall thickness in wall layer
-            var wallLayer = result.Layers.FirstOrDefault(l => l.Tag == result.RecommendedWallLayer);
-            if (wallLayer != null && wallLayer.Segments.Count > 0)
-            {
-                var distances = new List<double>();
-                var segs = wallLayer.Segments;
-                for (int i = 0; i < Math.Min(120, segs.Count); i++)
-                {
-                    for (int j = i + 1; j < Math.Min(120, segs.Count); j++)
-                    {
-                        var s1 = segs[i];
-                        var s2 = segs[j];
-                        bool s1H = Math.Abs(s1.Y2 - s1.Y1) < 2.0 && s1.Length > 40;
-                        bool s2H = Math.Abs(s2.Y2 - s2.Y1) < 2.0 && s2.Length > 40;
-                        bool s1V = Math.Abs(s1.X2 - s1.X1) < 2.0 && s1.Length > 40;
-                        bool s2V = Math.Abs(s2.X2 - s2.X1) < 2.0 && s2.Length > 40;
-
-                        if (s1H && s2H)
-                        {
-                            double d = Math.Abs(s1.Y1 - s2.Y1);
-                            if (d >= 20 && d <= 160) distances.Add(d);
-                        }
-                        else if (s1V && s2V)
-                        {
-                            double d = Math.Abs(s1.X1 - s2.X1);
-                            if (d >= 20 && d <= 160) distances.Add(d);
-                        }
-                    }
-                }
-
-                if (distances.Count > 0)
-                {
-                    var mode = distances.GroupBy(d => Math.Round(d / 5.0) * 5.0)
-                                        .OrderByDescending(g => g.Count())
-                                        .First().Key;
-
-                    // External wall thickness in Central Europe is typically 0.44m (25cm brick + 18-20cm insulation)
-                    // or 0.25m structural
-                    double assumedWallMeters = mode > 80 ? 0.44 : 0.25;
-                    double unitsPerMeter = mode / assumedWallMeters;
-                    if (unitsPerMeter > 80 && unitsPerMeter < 1000)
-                    {
-                        result.UnitsPerMeter = unitsPerMeter;
-                        result.ScaleFactor = 1.0 / unitsPerMeter;
-                        result.DetectedScale = detectedScale;
-                        result.DetectedScaleRatio = scaleRatio;
-                        return;
-                    }
-                }
-            }
-
-            // Fallback: exact 1:100 AutoCAD PDF scale (236.2205 units/m)
-            result.UnitsPerMeter = 236.2205 * (100.0 / scaleRatio);
+            // 2. 1 m w skali 1:N to (1000 / N) mm na papierze; współrzędne są już w jednostkach CadUnitPt
+            double ptPerMeter = (1000.0 / scaleRatio) / 25.4 * 72.0;
+            result.UnitsPerMeter = ptPerMeter / CadUnitPt;
             result.ScaleFactor = 1.0 / result.UnitsPerMeter;
             result.DetectedScale = detectedScale;
             result.DetectedScaleRatio = scaleRatio;
-        }
-
-        private static void ReconstructBimGeometry(CadPdfResult result, double wallHeight)
-        {
-            var wallLayer = result.Layers.FirstOrDefault(l => l.Tag == result.RecommendedWallLayer);
-            if (wallLayer == null || wallLayer.Segments.Count == 0) return;
-
-            double s = result.ScaleFactor;
-            const double TOLERANCE = 4.0; // PDF CAD units
-
-            // 1. Group segments into Horizontal and Vertical coordinate clusters
-            var hClusters = new Dictionary<double, List<(double x1, double x2)>>();
-            var vClusters = new Dictionary<double, List<(double y1, double y2)>>();
-
-            foreach (var seg in wallLayer.Segments)
-            {
-                double dx = Math.Abs(seg.X2 - seg.X1);
-                double dy = Math.Abs(seg.Y2 - seg.Y1);
-                if (dy <= 2.5 && dx >= 15.0)
-                {
-                    double midY = (seg.Y1 + seg.Y2) * 0.5;
-                    double key = midY;
-                    foreach (var k in hClusters.Keys)
-                    {
-                        if (Math.Abs(k - midY) <= TOLERANCE) { key = k; break; }
-                    }
-                    if (!hClusters.ContainsKey(key)) hClusters[key] = new List<(double, double)>();
-                    hClusters[key].Add((Math.Min(seg.X1, seg.X2), Math.Max(seg.X1, seg.X2)));
-                }
-                else if (dx <= 2.5 && dy >= 15.0)
-                {
-                    double midX = (seg.X1 + seg.X2) * 0.5;
-                    double key = midX;
-                    foreach (var k in vClusters.Keys)
-                    {
-                        if (Math.Abs(k - midX) <= TOLERANCE) { key = k; break; }
-                    }
-                    if (!vClusters.ContainsKey(key)) vClusters[key] = new List<(double, double)>();
-                    vClusters[key].Add((Math.Min(seg.Y1, seg.Y2), Math.Max(seg.Y1, seg.Y2)));
-                }
-            }
-
-            // Merge touching/overlapping intervals per coordinate line (keeps gaps between distinct rooms/walls!)
-            List<(double a, double b)> MergeIntervals(List<(double a, double b)> list)
-            {
-                if (list == null || list.Count == 0) return new List<(double a, double b)>();
-                var sorted = list.OrderBy(x => x.a).ToList();
-                var merged = new List<(double a, double b)> { sorted[0] };
-                for (int k = 1; k < sorted.Count; k++)
-                {
-                    var last = merged[^1];
-                    var cur = sorted[k];
-                    if (cur.a <= last.b + 5.0)
-                    {
-                        merged[^1] = (last.a, Math.Max(last.b, cur.b));
-                    }
-                    else
-                    {
-                        merged.Add(cur);
-                    }
-                }
-                return merged;
-            }
-
-            foreach (var k in hClusters.Keys.ToList()) hClusters[k] = MergeIntervals(hClusters[k]);
-            foreach (var k in vClusters.Keys.ToList()) vClusters[k] = MergeIntervals(vClusters[k]);
-
-            // 2. Collect all raw corridor segments between parallel lines within thickness range (8cm to 75cm)
-            var rawHCorridors = new List<(double y, double s, double e, double thick)>();
-            var sortedHy = hClusters.Keys.OrderBy(k => k).ToList();
-
-            for (int i = 0; i < sortedHy.Count; i++)
-            {
-                double y1 = sortedHy[i];
-                var list1 = hClusters[y1];
-                for (int j = i + 1; j < Math.Min(i + 8, sortedHy.Count); j++)
-                {
-                    double y2 = sortedHy[j];
-                    double diff = y2 - y1;
-                    double thickM = diff * s;
-                    if (thickM >= 0.08 && thickM <= 0.75)
-                    {
-                        var list2 = hClusters[y2];
-                        foreach (var int1 in list1)
-                        {
-                            foreach (var int2 in list2)
-                            {
-                                double ovStart = Math.Max(int1.x1, int2.x1);
-                                double ovEnd = Math.Min(int1.x2, int2.x2);
-                                if (ovEnd - ovStart >= 20.0)
-                                {
-                                    rawHCorridors.Add(((y1 + y2) * 0.5, ovStart, ovEnd, thickM));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            var rawVCorridors = new List<(double x, double s, double e, double thick)>();
-            var sortedVx = vClusters.Keys.OrderBy(k => k).ToList();
-
-            for (int i = 0; i < sortedVx.Count; i++)
-            {
-                double x1 = sortedVx[i];
-                var list1 = vClusters[x1];
-                for (int j = i + 1; j < Math.Min(i + 8, sortedVx.Count); j++)
-                {
-                    double x2 = sortedVx[j];
-                    double diff = x2 - x1;
-                    double thickM = diff * s;
-                    if (thickM >= 0.08 && thickM <= 0.75)
-                    {
-                        var list2 = vClusters[x2];
-                        foreach (var int1 in list1)
-                        {
-                            foreach (var int2 in list2)
-                            {
-                                double ovStart = Math.Max(int1.y1, int2.y1);
-                                double ovEnd = Math.Min(int1.y2, int2.y2);
-                                if (ovEnd - ovStart >= 20.0)
-                                {
-                                    rawVCorridors.Add(((x1 + x2) * 0.5, ovStart, ovEnd, thickM));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Merge collinear corridor intervals on the same axis (within 8 CAD units = ~3.5 cm)
-            List<(double axis, double s, double e, double thick)> MergeCorridors(List<(double pos, double s, double e, double thick)> corridors)
-            {
-                var result = new List<(double axis, double s, double e, double thick)>();
-                var groups = new List<(double axis, List<(double s, double e, double thick)> items)>();
-                const double AXIS_TOL = 8.0;
-
-                foreach (var c in corridors)
-                {
-                    int grpIdx = groups.FindIndex(g => Math.Abs(g.axis - c.pos) <= AXIS_TOL);
-                    if (grpIdx < 0)
-                    {
-                        groups.Add((c.pos, new List<(double s, double e, double thick)> { (c.s, c.e, c.thick) }));
-                    }
-                    else
-                    {
-                        groups[grpIdx].items.Add((c.s, c.e, c.thick));
-                    }
-                }
-
-                foreach (var grp in groups)
-                {
-                    var sorted = grp.items.OrderBy(it => it.s).ToList();
-                    (double s, double e, double thick)? cur = null;
-                    foreach (var item in sorted)
-                    {
-                        if (cur == null)
-                        {
-                            cur = item;
-                        }
-                        else
-                        {
-                            if (item.s <= cur.Value.e + 10.0)
-                            {
-                                cur = (cur.Value.s, Math.Max(cur.Value.e, item.e), Math.Max(cur.Value.thick, item.thick));
-                            }
-                            else
-                            {
-                                result.Add((grp.axis, cur.Value.s, cur.Value.e, cur.Value.thick));
-                                cur = item;
-                            }
-                        }
-                    }
-                    if (cur != null)
-                    {
-                        result.Add((grp.axis, cur.Value.s, cur.Value.e, cur.Value.thick));
-                    }
-                }
-                return result;
-            }
-
-            var mergedH = MergeCorridors(rawHCorridors);
-            var mergedV = MergeCorridors(rawVCorridors);
-
-            var rawColumns = new List<(double cx, double cy, double w, double d)>();
-            var rawHWalls = new List<(double y, double x1, double x2, double thick)>();
-            var rawVWalls = new List<(double x, double y1, double y2, double thick)>();
-
-            foreach (var h in mergedH)
-            {
-                double lenM = (h.e - h.s) * s;
-                if (lenM <= 0.85 && h.thick <= 0.85 && Math.Min(lenM, h.thick) / Math.Max(lenM, h.thick) >= 0.70)
-                {
-                    rawColumns.Add(((h.s + h.e) * 0.5, h.axis, Math.Round(lenM, 2), Math.Round(h.thick, 2)));
-                }
-                else
-                {
-                    rawHWalls.Add((h.axis, h.s, h.e, Math.Round(h.thick, 2)));
-                }
-            }
-
-            foreach (var v in mergedV)
-            {
-                double lenM = (v.e - v.s) * s;
-                if (lenM <= 0.85 && v.thick <= 0.85 && Math.Min(lenM, v.thick) / Math.Max(lenM, v.thick) >= 0.70)
-                {
-                    double cxCol = v.axis;
-                    double cyCol = (v.s + v.e) * 0.5;
-                    if (!rawColumns.Any(c => Math.Sqrt((c.cx - cxCol) * (c.cx - cxCol) + (c.cy - cyCol) * (c.cy - cyCol)) < 35.0))
-                    {
-                        rawColumns.Add((cxCol, cyCol, Math.Round(v.thick, 2), Math.Round(lenM, 2)));
-                    }
-                }
-                else
-                {
-                    rawVWalls.Add((v.axis, v.s, v.e, Math.Round(v.thick, 2)));
-                }
-            }
-
-            // 3. Center building in 3D
-            var allXs = rawHWalls.Select(w => w.x1).Concat(rawHWalls.Select(w => w.x2))
-                .Concat(rawVWalls.Select(w => w.x))
-                .Concat(rawColumns.Select(c => c.cx)).ToList();
-            var allYs = rawHWalls.Select(w => w.y)
-                .Concat(rawVWalls.Select(w => w.y1)).Concat(rawVWalls.Select(w => w.y2))
-                .Concat(rawColumns.Select(c => c.cy)).ToList();
-            if (allXs.Count == 0 || allYs.Count == 0) return;
-
-            double cx = (allXs.Min() + allXs.Max()) * 0.5;
-            double cy = (allYs.Min() + allYs.Max()) * 0.5;
-            result.BuildingCenterX = cx;
-            result.BuildingCenterY = cy;
-
-            var centerlines = new List<DetectedWall>();
-            int wallCounter = 1;
-
-            // Horizontal walls: strictly Z1 == Z2 (0% tilt guarantee!)
-            foreach (var hw in rawHWalls)
-            {
-                centerlines.Add(new DetectedWall
-                {
-                    Id = $"wall_h_{wallCounter++}",
-                    X1 = (hw.x1 - cx) * s,
-                    Z1 = -(hw.y - cy) * s,
-                    X2 = (hw.x2 - cx) * s,
-                    Z2 = -(hw.y - cy) * s,
-                    Thickness = hw.thick > 0.08 ? hw.thick : 0.24,
-                    Height = wallHeight
-                });
-            }
-
-            // Vertical walls: strictly X1 == X2 (0% tilt guarantee!)
-            foreach (var vw in rawVWalls)
-            {
-                centerlines.Add(new DetectedWall
-                {
-                    Id = $"wall_v_{wallCounter++}",
-                    X1 = (vw.x - cx) * s,
-                    Z1 = -(vw.y1 - cy) * s,
-                    X2 = (vw.x - cx) * s,
-                    Z2 = -(vw.y2 - cy) * s,
-                    Thickness = vw.thick > 0.08 ? vw.thick : 0.24,
-                    Height = wallHeight
-                });
-            }
-
-            // 4. 1D Axis-Invariant Corner Snapping
-            const double SNAP_M = 0.38;
-
-            // Snap H endpoints along X to meeting V walls
-            foreach (var hw in centerlines)
-            {
-                if (Math.Abs(hw.Z2 - hw.Z1) > 1e-5) continue; // Only H walls
-                foreach (var vw in centerlines)
-                {
-                    if (Math.Abs(vw.X2 - vw.X1) > 1e-5) continue; // Only V walls
-                    double minVz = Math.Min(vw.Z1, vw.Z2);
-                    double maxVz = Math.Max(vw.Z1, vw.Z2);
-                    if (hw.Z1 >= minVz - SNAP_M && hw.Z1 <= maxVz + SNAP_M)
-                    {
-                        if (Math.Abs(hw.X1 - vw.X1) <= SNAP_M) hw.X1 = vw.X1;
-                        if (Math.Abs(hw.X2 - vw.X1) <= SNAP_M) hw.X2 = vw.X1;
-                    }
-                }
-            }
-
-            // Snap V endpoints along Z to meeting H walls
-            foreach (var vw in centerlines)
-            {
-                if (Math.Abs(vw.X2 - vw.X1) > 1e-5) continue; // Only V walls
-                foreach (var hw in centerlines)
-                {
-                    if (Math.Abs(hw.Z2 - hw.Z1) > 1e-5) continue; // Only H walls
-                    double minHx = Math.Min(hw.X1, hw.X2);
-                    double maxHx = Math.Max(hw.X1, hw.X2);
-                    if (vw.X1 >= minHx - SNAP_M && vw.X1 <= maxHx + SNAP_M)
-                    {
-                        if (Math.Abs(vw.Z1 - hw.Z1) <= SNAP_M) vw.Z1 = hw.Z1;
-                        if (Math.Abs(vw.Z2 - hw.Z1) <= SNAP_M) vw.Z2 = hw.Z1;
-                    }
-                }
-            }
-
-            // 5. Extract Openings (Doors & Windows) and place them into walls
-            ExtractOpeningsIntoWalls(result, centerlines, cx, cy, s);
-
-            result.Walls = centerlines;
-
-            // 6. Create Detected Columns
-            var columns = new List<DetectedColumn>();
-            int colCounter = 1;
-            foreach (var rc in rawColumns)
-            {
-                columns.Add(new DetectedColumn
-                {
-                    Id = $"col_{colCounter++}",
-                    X = (rc.cx - cx) * s,
-                    Z = -(rc.cy - cy) * s,
-                    Width = rc.w > 0.05 ? rc.w : 0.30,
-                    Depth = rc.d > 0.05 ? rc.d : 0.30,
-                    Height = wallHeight,
-                    Round = false
-                });
-            }
-            result.Columns = columns;
-        }
-
-        private static double Dist(double x1, double z1, double x2, double z2) =>
-            Math.Sqrt((x2 - x1) * (x2 - x1) + (z2 - z1) * (z2 - z1));
-
-        private static void ExtractOpeningsIntoWalls(CadPdfResult result, List<DetectedWall> walls, double cx, double cy, double s)
-        {
-            var doorLayer = result.Layers.FirstOrDefault(l => l.Tag == result.RecommendedDoorLayer);
-            var winLayer = result.Layers.FirstOrDefault(l => l.Tag == result.RecommendedWindowLayer);
-            int opCounter = 1;
-
-            // Extract Doors: match door text items or texts to walls
-            if (doorLayer != null)
-            {
-                var doorSpecs = new List<(string label, double w, double h, double? x, double? y)>();
-                for (int i = 0; i < doorLayer.Texts.Count; i++)
-                {
-                    string t = doorLayer.Texts[i];
-                    if (t.StartsWith("D") && i + 2 < doorLayer.Texts.Count)
-                    {
-                        if (double.TryParse(doorLayer.Texts[i + 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double dw) &&
-                            double.TryParse(doorLayer.Texts[i + 2], NumberStyles.Float, CultureInfo.InvariantCulture, out double dh))
-                        {
-                            doorSpecs.Add((t, dw / 100.0, dh / 100.0, null, null));
-                            i += 2;
-                        }
-                    }
-                }
-
-                // Associate door specs with text coordinates if available
-                for (int i = 0; i < doorSpecs.Count; i++)
-                {
-                    var item = doorLayer.TextItems.FirstOrDefault(ti => ti.Text == doorSpecs[i].label);
-                    if (item != null)
-                    {
-                        doorSpecs[i] = (doorSpecs[i].label, doorSpecs[i].w, doorSpecs[i].h, item.X, item.Y);
-                    }
-                }
-
-                int specIdx = 0;
-                foreach (var spec in doorSpecs)
-                {
-                    double wM = spec.w > 0.6 ? spec.w : 0.90;
-                    double hM = spec.h > 1.5 ? spec.h : 2.05;
-
-                    DetectedWall? targetWall = null;
-                    double bestDistAlongWall = 0;
-
-                    if (spec.x.HasValue && spec.y.HasValue)
-                    {
-                        double dxWorld = (spec.x.Value - cx) * s;
-                        double dzWorld = -(spec.y.Value - cy) * s;
-
-                        double minPerpDist = double.MaxValue;
-                        foreach (var w in walls)
-                        {
-                            double wLen = Dist(w.X1, w.Z1, w.X2, w.Z2);
-                            if (wLen < wM + 0.2) continue;
-                            double dirX = (w.X2 - w.X1) / wLen;
-                            double dirZ = (w.Z2 - w.Z1) / wLen;
-                            double proj = (dxWorld - w.X1) * dirX + (dzWorld - w.Z1) * dirZ;
-                            if (proj >= 0.1 && proj <= wLen - 0.1)
-                            {
-                                double perpDist = Math.Abs((dxWorld - w.X1) * dirZ - (dzWorld - w.Z1) * dirX);
-                                if (perpDist < minPerpDist && perpDist < 1.2)
-                                {
-                                    minPerpDist = perpDist;
-                                    targetWall = w;
-                                    bestDistAlongWall = Math.Max(0.1, Math.Min(wLen - wM - 0.1, proj - wM * 0.5));
-                                }
-                            }
-                        }
-                    }
-
-                    // Fallback if no coordinates matched
-                    if (targetWall == null)
-                    {
-                        targetWall = walls.Where(w => Dist(w.X1, w.Z1, w.X2, w.Z2) >= 1.6 && w.Openings.Count(o => o.Type == "DOOR") == 0)
-                                          .Skip(specIdx % Math.Max(1, walls.Count))
-                                          .FirstOrDefault();
-                        if (targetWall != null)
-                        {
-                            double wLen = Dist(targetWall.X1, targetWall.Z1, targetWall.X2, targetWall.Z2);
-                            bestDistAlongWall = Math.Max(0.2, (wLen - wM) * 0.35);
-                        }
-                    }
-
-                    if (targetWall != null)
-                    {
-                        bool isGarage = spec.label.Contains("GARAZ") || spec.label.Contains("BRAMA") || wM >= 2.20;
-                        targetWall.Openings.Add(new DetectedOpening
-                        {
-                            Id = $"op_door_{opCounter++}",
-                            Type = isGarage ? "GARAGE_DOOR" : "DOOR",
-                            Dist = Math.Round(bestDistAlongWall, 2),
-                            Width = Math.Round(wM, 2),
-                            Height = isGarage ? 2.15 : Math.Round(hM, 2),
-                            Sill = 0.0
-                        });
-                        specIdx++;
-                    }
-                }
-            }
-
-            // Extract Windows from window layer segments
-            if (winLayer != null && winLayer.Segments.Count > 0)
-            {
-                var winCandidates = new List<(double x, double y, double len)>();
-                foreach (var seg in winLayer.Segments)
-                {
-                    double len = seg.Length * s;
-                    if (len >= 0.75 && len <= 5.5)
-                    {
-                        winCandidates.Add(((seg.X1 + seg.X2) * 0.5, (seg.Y1 + seg.Y2) * 0.5, len));
-                    }
-                }
-
-                var winClusters = new List<(double x, double z, double width)>();
-                foreach (var c in winCandidates)
-                {
-                    double wx = (c.x - cx) * s;
-                    double wz = -(c.y - cy) * s;
-                    bool merged = false;
-                    for (int k = 0; k < winClusters.Count; k++)
-                    {
-                        if (Dist(winClusters[k].x, winClusters[k].z, wx, wz) < 0.6)
-                        {
-                            winClusters[k] = ((winClusters[k].x + wx) * 0.5, (winClusters[k].z + wz) * 0.5, Math.Max(winClusters[k].width, c.len));
-                            merged = true;
-                            break;
-                        }
-                    }
-                    if (!merged)
-                    {
-                        winClusters.Add((wx, wz, c.len));
-                    }
-                }
-
-                foreach (var wc in winClusters)
-                {
-                    DetectedWall? bestWall = null;
-                    double minPerp = double.MaxValue;
-                    double bestDist = 0;
-
-                    foreach (var w in walls)
-                    {
-                        double wLen = Dist(w.X1, w.Z1, w.X2, w.Z2);
-                        if (wLen < wc.width + 0.3) continue;
-                        double dirX = (w.X2 - w.X1) / wLen;
-                        double dirZ = (w.Z2 - w.Z1) / wLen;
-                        double proj = (wc.x - w.X1) * dirX + (wc.z - w.Z1) * dirZ;
-                        if (proj >= 0.2 && proj <= wLen - 0.2)
-                        {
-                            double perp = Math.Abs((wc.x - w.X1) * dirZ - (wc.z - w.Z1) * dirX);
-                            if (perp < minPerp && perp < 0.6)
-                            {
-                                minPerp = perp;
-                                bestWall = w;
-                                bestDist = Math.Max(0.15, Math.Min(wLen - wc.width - 0.15, proj - wc.width * 0.5));
-                            }
-                        }
-                    }
-
-                    if (bestWall != null && !bestWall.Openings.Any(o => Math.Abs(o.Dist - bestDist) < 0.8))
-                    {
-                        bool isGarageDoor = wc.width >= 2.20;
-                        bestWall.Openings.Add(new DetectedOpening
-                        {
-                            Id = $"op_win_{opCounter++}",
-                            Type = isGarageDoor ? "GARAGE_DOOR" : "WINDOW",
-                            Dist = Math.Round(bestDist, 2),
-                            Width = Math.Round(wc.width, 2),
-                            Height = isGarageDoor ? 2.15 : 1.40,
-                            Sill = isGarageDoor ? 0.0 : 0.85
-                        });
-                    }
-                }
-            }
         }
 
         private static string GenerateSvg(CadPdfResult result)
@@ -1072,103 +472,274 @@ namespace HomeBuilderStandalone
             return sb.ToString();
         }
 
-        private static void ParsePathSegments(string content, CadLayerInfo layer)
-        {
-            var tokens = content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            double curX = 0, curY = 0;
-            double startX = 0, startY = 0;
-            bool hasCur = false;
+        // ------------------------------------------------------------------
+        // Interpreter strumienia rysunkowego PDF
+        // ------------------------------------------------------------------
 
-            for (int i = 0; i < tokens.Length; i++)
+        // Wszystkie współrzędne trafiają do wspólnego układu: punkty PDF / CadUnitPt (typowa jednostka wydruków CAD).
+        // Dzięki temu skala nie zależy od tego, jaką macierzą program CAD zapisał arkusz.
+        private const double CadUnitPt = 0.12;
+        private const int CurveSteps = 8;
+
+        private struct Matrix
+        {
+            public double A, B, C, D, E, F;
+            public static Matrix Identity => new() { A = 1, D = 1 };
+
+            // Zwraca: najpierw m, potem bieżąca macierz (zgodnie z operatorem cm)
+            public readonly Matrix Prepend(Matrix m) => new()
             {
-                string tok = tokens[i];
-                if (tok == "m" && i >= 2)
+                A = m.A * A + m.B * C,
+                B = m.A * B + m.B * D,
+                C = m.C * A + m.D * C,
+                D = m.C * B + m.D * D,
+                E = m.E * A + m.F * C + E,
+                F = m.E * B + m.F * D + F
+            };
+
+            public readonly (double x, double y) Apply(double x, double y) =>
+                (Math.Round((A * x + C * y + E) / CadUnitPt, 2), Math.Round((B * x + D * y + F) / CadUnitPt, 2));
+        }
+
+        private sealed class GraphicsState
+        {
+            public Matrix Ctm = Matrix.Identity;
+            public string Font = "";
+            public readonly Stack<(Matrix ctm, string font)> Saved = new();
+            public readonly List<string?> MarkedContent = new();
+        }
+
+        private static void InterpretContent(string src, GraphicsState gs, Func<string, CadLayerInfo> getLayer,
+            Dictionary<string, Dictionary<int, string>> fonts)
+        {
+            var operands = new List<object>(); // double, string (nazwa z '/'), PdfText
+            var path = new List<CadSegment>();
+            double curX = 0, curY = 0, startX = 0, startY = 0; // układ użytkownika
+            Matrix textMatrix = Matrix.Identity, lineMatrix = Matrix.Identity;
+            double leading = 0;
+            int pos = 0;
+
+            double Num(int fromEnd) => operands.Count >= fromEnd && operands[^fromEnd] is double d ? d : 0;
+
+            void AddLine(double x, double y)
+            {
+                var p1 = gs.Ctm.Apply(curX, curY);
+                var p2 = gs.Ctm.Apply(x, y);
+                path.Add(new CadSegment { X1 = p1.x, Y1 = p1.y, X2 = p2.x, Y2 = p2.y });
+                curX = x; curY = y;
+            }
+
+            void AddCurve(double x1, double y1, double x2, double y2, double x3, double y3)
+            {
+                double x0 = curX, y0 = curY;
+                for (int i = 1; i <= CurveSteps; i++)
                 {
-                    if (double.TryParse(tokens[i - 2], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) &&
-                        double.TryParse(tokens[i - 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
-                    {
-                        curX = x; curY = y;
-                        startX = x; startY = y;
-                        hasCur = true;
-                        UpdateBounds(layer, x, y);
-                    }
+                    double t = (double)i / CurveSteps, u = 1 - t;
+                    AddLine(
+                        u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3,
+                        u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3);
                 }
-                else if (tok == "l" && i >= 2 && hasCur)
+            }
+
+            void ClosePath()
+            {
+                if (Math.Abs(curX - startX) > 1e-4 || Math.Abs(curY - startY) > 1e-4) AddLine(startX, startY);
+            }
+
+            CadLayerInfo? CurrentLayer()
+            {
+                for (int i = gs.MarkedContent.Count - 1; i >= 0; i--)
                 {
-                    if (double.TryParse(tokens[i - 2], NumberStyles.Float, CultureInfo.InvariantCulture, out double x) &&
-                        double.TryParse(tokens[i - 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double y))
-                    {
-                        layer.Segments.Add(new CadSegment { X1 = curX, Y1 = curY, X2 = x, Y2 = y });
-                        layer.SegmentCount++;
-                        UpdateBounds(layer, x, y);
-                        curX = x; curY = y;
-                    }
+                    if (gs.MarkedContent[i] is string tag) return getLayer(tag);
                 }
-                else if (tok == "h" && hasCur)
+                return null;
+            }
+
+            void PaintPath()
+            {
+                var layer = path.Count > 0 ? CurrentLayer() : null;
+                if (layer != null)
                 {
-                    if (Math.Abs(curX - startX) > 1e-4 || Math.Abs(curY - startY) > 1e-4)
+                    foreach (var seg in path)
                     {
-                        layer.Segments.Add(new CadSegment { X1 = curX, Y1 = curY, X2 = startX, Y2 = startY });
-                        layer.SegmentCount++;
-                        curX = startX; curY = startY;
+                        layer.Segments.Add(seg);
+                        UpdateBounds(layer, seg.X1, seg.Y1);
+                        UpdateBounds(layer, seg.X2, seg.Y2);
                     }
+                    layer.SegmentCount = layer.Segments.Count;
                 }
-                else if (tok == "re" && i >= 4)
+                path.Clear();
+            }
+
+            void ShowText(string text)
+            {
+                string str = (fonts.TryGetValue(gs.Font, out var map) ? PdfFontMap.Decode(text, map) : PlainText(text)).Trim();
+                var layer = str.Length > 0 ? CurrentLayer() : null;
+                if (layer == null) return;
+                var p = gs.Ctm.Prepend(textMatrix).Apply(0, 0);
+                layer.Texts.Add(str);
+                layer.TextItems.Add(new CadTextItem { Text = str, X = p.x, Y = p.y });
+            }
+
+            void NextLine(double tx, double ty)
+            {
+                lineMatrix = lineMatrix.Prepend(new Matrix { A = 1, D = 1, E = tx, F = ty });
+                textMatrix = lineMatrix;
+            }
+
+            while (ReadToken(src, ref pos, out object? tok))
+            {
+                if (tok is not PdfOperator op)
                 {
-                    if (double.TryParse(tokens[i - 4], NumberStyles.Float, CultureInfo.InvariantCulture, out double rx) &&
-                        double.TryParse(tokens[i - 3], NumberStyles.Float, CultureInfo.InvariantCulture, out double ry) &&
-                        double.TryParse(tokens[i - 2], NumberStyles.Float, CultureInfo.InvariantCulture, out double rw) &&
-                        double.TryParse(tokens[i - 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double rh))
-                    {
-                        layer.Segments.Add(new CadSegment { X1 = rx, Y1 = ry, X2 = rx + rw, Y2 = ry });
-                        layer.Segments.Add(new CadSegment { X1 = rx + rw, Y1 = ry, X2 = rx + rw, Y2 = ry + rh });
-                        layer.Segments.Add(new CadSegment { X1 = rx + rw, Y1 = ry + rh, X2 = rx, Y2 = ry + rh });
-                        layer.Segments.Add(new CadSegment { X1 = rx, Y1 = ry + rh, X2 = rx, Y2 = ry });
-                        layer.SegmentCount += 4;
-                        UpdateBounds(layer, rx, ry);
-                        UpdateBounds(layer, rx + rw, ry + rh);
-                    }
+                    operands.Add(tok!);
+                    continue;
                 }
+
+                switch (op.Name)
+                {
+                    case "q": gs.Saved.Push((gs.Ctm, gs.Font)); break;
+                    case "Q": if (gs.Saved.Count > 0) (gs.Ctm, gs.Font) = gs.Saved.Pop(); break;
+                    case "cm":
+                        if (operands.Count >= 6)
+                            gs.Ctm = gs.Ctm.Prepend(new Matrix { A = Num(6), B = Num(5), C = Num(4), D = Num(3), E = Num(2), F = Num(1) });
+                        break;
+
+                    case "BDC":
+                        gs.MarkedContent.Add(operands.Count >= 2 && operands[^2] is string kind && kind == "/OC" && operands[^1] is string tag
+                            ? tag.Substring(1) : null);
+                        break;
+                    case "BMC": gs.MarkedContent.Add(null); break;
+                    case "EMC": if (gs.MarkedContent.Count > 0) gs.MarkedContent.RemoveAt(gs.MarkedContent.Count - 1); break;
+
+                    case "m": curX = startX = Num(2); curY = startY = Num(1); break;
+                    case "l": AddLine(Num(2), Num(1)); break;
+                    case "c": AddCurve(Num(6), Num(5), Num(4), Num(3), Num(2), Num(1)); break;
+                    case "v": AddCurve(curX, curY, Num(4), Num(3), Num(2), Num(1)); break;
+                    case "y": AddCurve(Num(4), Num(3), Num(2), Num(1), Num(2), Num(1)); break;
+                    case "h": ClosePath(); break;
+                    case "re":
+                        {
+                            double x = Num(4), y = Num(3), w = Num(2), h = Num(1);
+                            curX = startX = x; curY = startY = y;
+                            AddLine(x + w, y); AddLine(x + w, y + h); AddLine(x, y + h); AddLine(x, y);
+                            break;
+                        }
+
+                    case "S": case "f": case "F": case "f*": case "B": case "B*": PaintPath(); break;
+                    case "s": case "b": case "b*": ClosePath(); PaintPath(); break;
+                    case "n": path.Clear(); break; // ścieżka przycinania, niewidoczna na rysunku
+
+                    case "Tf": if (operands.Count >= 2 && operands[^2] is string font) gs.Font = font; break;
+                    case "BT": textMatrix = lineMatrix = Matrix.Identity; break;
+                    case "Tm": textMatrix = lineMatrix = new Matrix { A = Num(6), B = Num(5), C = Num(4), D = Num(3), E = Num(2), F = Num(1) }; break;
+                    case "Td": NextLine(Num(2), Num(1)); break;
+                    case "TD": leading = -Num(1); NextLine(Num(2), Num(1)); break;
+                    case "TL": leading = Num(1); break;
+                    case "T*": NextLine(0, -leading); break;
+                    case "'": case "\"": NextLine(0, -leading); ShowText(JoinText(operands)); break;
+                    case "Tj": case "TJ": ShowText(JoinText(operands)); break;
+
+                    case "ID":
+                        {
+                            // Obraz osadzony w strumieniu: pomiń dane binarne
+                            int end = src.IndexOf("EI", pos, StringComparison.Ordinal);
+                            while (end >= 0 && !(char.IsWhiteSpace(src[end - 1]) && (end + 2 >= src.Length || char.IsWhiteSpace(src[end + 2]))))
+                                end = src.IndexOf("EI", end + 2, StringComparison.Ordinal);
+                            pos = end < 0 ? src.Length : end + 2;
+                            break;
+                        }
+                }
+                operands.Clear();
             }
         }
 
-        private static void ParseTextStrings(string content, CadLayerInfo layer)
+        private sealed record PdfOperator(string Name);
+        private sealed record PdfText(string Value);
+
+        private static string JoinText(List<object> operands) =>
+            string.Concat(operands.OfType<PdfText>().Select(t => t.Value));
+
+        /// <summary>Tekst czcionki prostej: jeden bajt to jeden znak, znaki sterujące są odstępami.</summary>
+        private static string PlainText(string bytes) =>
+            Regex.Replace(bytes.Replace("\0", ""), @"[\x01-\x1F]", " ");
+
+        private static bool IsDelimiter(char c) => c is '(' or ')' or '<' or '>' or '[' or ']' or '{' or '}' or '/' or '%';
+        private static bool IsPdfSpace(char c) => c is ' ' or '\n' or '\r' or '\t' or '\f' or '\0';
+
+        // Nawiasy tablic i słowników są pomijane: ich elementy trafiają wprost na listę operandów
+        private static bool ReadToken(string s, ref int pos, out object? token)
         {
-            var tokens = content.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            double curTx = 0, curTy = 0;
-            for (int i = 0; i < tokens.Length; i++)
+            token = null;
+            while (pos < s.Length)
             {
-                string tok = tokens[i];
-                if (tok == "Td" && i >= 2)
+                char c = s[pos];
+                if (IsPdfSpace(c) || c is '[' or ']' or '{' or '}' or ')' or '>') { pos++; continue; }
+                if (c == '%') { while (pos < s.Length && s[pos] is not ('\n' or '\r')) pos++; continue; }
+                if (c == '(') { token = new PdfText(ReadLiteralString(s, ref pos)); return true; }
+                if (c == '<')
                 {
-                    if (double.TryParse(tokens[i - 2], NumberStyles.Float, CultureInfo.InvariantCulture, out double tx) &&
-                        double.TryParse(tokens[i - 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double ty))
-                    {
-                        curTx = tx; curTy = ty;
-                    }
+                    if (pos + 1 < s.Length && s[pos + 1] == '<') { pos += 2; continue; }
+                    token = new PdfText(ReadHexString(s, ref pos));
+                    return true;
                 }
-                else if (tok == "Tm" && i >= 6)
-                {
-                    if (double.TryParse(tokens[i - 2], NumberStyles.Float, CultureInfo.InvariantCulture, out double tx) &&
-                        double.TryParse(tokens[i - 1], NumberStyles.Float, CultureInfo.InvariantCulture, out double ty))
-                    {
-                        curTx = tx; curTy = ty;
-                    }
-                }
-                else if (tok == "Tj" && i >= 1)
-                {
-                    string prev = tokens[i - 1];
-                    if (prev.StartsWith("(") && prev.EndsWith(")"))
-                    {
-                        string str = UnescapePdfString(prev.Substring(1, prev.Length - 2)).Trim();
-                        if (!string.IsNullOrEmpty(str))
-                        {
-                            layer.Texts.Add(str);
-                            layer.TextItems.Add(new CadTextItem { Text = str, X = curTx, Y = curTy });
-                        }
-                    }
-                }
+
+                int start = pos++;
+                while (pos < s.Length && !IsPdfSpace(s[pos]) && !IsDelimiter(s[pos])) pos++;
+                var word = s.AsSpan(start, pos - start);
+                if (c == '/') token = word.ToString();
+                else if ((char.IsAsciiDigit(c) || c is '-' or '+' or '.') &&
+                         double.TryParse(word, NumberStyles.Float, CultureInfo.InvariantCulture, out double num)) token = num;
+                else token = new PdfOperator(word.ToString());
+                return true;
             }
+            return false;
+        }
+
+        private static string ReadLiteralString(string s, ref int pos)
+        {
+            var sb = new StringBuilder();
+            int depth = 0;
+            for (; pos < s.Length; pos++)
+            {
+                char c = s[pos];
+                if (c == '\\' && pos + 1 < s.Length)
+                {
+                    char e = s[++pos];
+                    if (e is >= '0' and <= '7')
+                    {
+                        int code = 0, n = 0;
+                        while (n < 3 && pos < s.Length && s[pos] is >= '0' and <= '7') { code = code * 8 + (s[pos] - '0'); pos++; n++; }
+                        pos--;
+                        sb.Append((char)(code & 0xFF));
+                    }
+                    else if (e == 'n') sb.Append('\n');
+                    else if (e == 'r') sb.Append('\r');
+                    else if (e == 't') sb.Append('\t');
+                    else if (e == 'b') sb.Append('\b');
+                    else if (e == 'f') sb.Append('\f');
+                    else if (e is not ('\n' or '\r')) sb.Append(e);
+                    continue;
+                }
+                if (c == '(') { if (depth++ > 0) sb.Append(c); continue; }
+                if (c == ')') { if (--depth == 0) { pos++; break; } }
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
+        private static string ReadHexString(string s, ref int pos)
+        {
+            var sb = new StringBuilder();
+            int hi = -1;
+            for (pos++; pos < s.Length && s[pos] != '>'; pos++)
+            {
+                if (!char.IsAsciiHexDigit(s[pos])) continue;
+                int v = Convert.ToInt32(s[pos].ToString(), 16);
+                if (hi < 0) hi = v;
+                else { sb.Append((char)(hi * 16 + v)); hi = -1; }
+            }
+            pos++;
+            return sb.ToString();
         }
 
         private static void UpdateBounds(CadLayerInfo layer, double x, double y)
@@ -1187,6 +758,16 @@ namespace HomeBuilderStandalone
                     .Replace(@"\)", ")")
                     .Replace(@"\\", @"\")
                     .Replace(@"\/", "/");
+        }
+
+        private static string DecodeHexString(string hex)
+        {
+            hex = Regex.Replace(hex, @"\s", "");
+            if (hex.Length % 2 == 1) hex += "0";
+            byte[] bytes = Convert.FromHexString(hex);
+            return bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF
+                ? System.Text.Encoding.BigEndianUnicode.GetString(bytes, 2, bytes.Length - 2)
+                : System.Text.Encoding.Latin1.GetString(bytes);
         }
 
         private static byte[]? DecompressZlib(byte[] data)

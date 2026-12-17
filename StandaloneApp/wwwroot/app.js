@@ -1,5 +1,48 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
+import { recognizePlan } from './bim-recognition.js';
+import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
+import { FURNITURE, FURNITURE_GROUPS, furnitureParts } from './furniture.js';
+import {
+    STOREY_GAP, alignToFloor, balconyDirection, createFloor, floorFootprint, guessFloorFromFileName,
+    nextFloorElevation, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
+} from './floors.js';
+import {
+    DORMER_WALL, autoRidge, clipOpeningToRoof, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, expandRoofs, facePoint, heightOn, insetShape,
+    kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, polygonArea, roofWindowFromPlan, pointOnRoof, ridgeHeight, roofFaces, roofLines, roofWindowDist, roofWindowFits, roofWindowRect, roofWindowSill,
+    shapeTop, undersideAt, visibleRoofPieces, wallTopProfile
+} from './roof.js';
+import {
+    defaultRisers, defaultWinders, recognizeStairs, stairFromCorners, stairLayout, stairTreads, treadHeightAt
+} from './stairs.js';
+import { floorRooms, keepRenamed, labelPlace, polygonContains, recognizeRooms } from './rooms.js';
+import { clearSpan, dimensionDrawing, dimensionOffset, formatLength, insideWall, lockToAxis, measureBetween, measureText, snapToGeometry, wallCorners } from './measure.js';
+import { MATERIAL_COLUMNS, ROOM_COLUMNS, buildingStats, floorRows, houseRows, materialCells, roomCells, statsToCsv } from './stats.js';
+import { groundAround, groundHatch, groundLevel, hasTerrain, openSpans, plinth, plinthArea } from './outdoor.js';
+import { kerbStrips, pavingTotals, piecesArea, stitchPieces } from './paving.js';
+import {
+    DEFAULT_TREAD, RULES, boundary, coverPosts, coverRect, describeRaised, doorSteps, gateRamp, surfaceHeight, isRaised, outdoorLayout, outdoorShape,
+    outsideOfOpening, railLength, railRuns, raisedAt, raisedBy, stepsFor
+} from './terrace.js';
+import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
+import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
+import {
+    MEP_ITEM_COLUMNS, MEP_LAYERS, MEP_TYPES, MOUNTS, colorOf, cornerDistance, defaultSize, facePosition, formatAmount, hatch, heatingField, mepItemCells, mepReport, nearestFace,
+    openingUnder, reattachPoints, symbolBox, symbolLines, symbolShifts, typeOf
+} from './mep.js';
+import {
+    HEADROOM, clearAbove, cutTriangles, fillOutline, flipSection, formatLevel, fromSection, moveSection, nextSectionName, outlineOf, outlineSpans, roomHeights, sectionFrame,
+    sectionLevels, sectionSpan, spreadLabels, straightEnd, toSection
+} from './section.js';
+import {
+    FORMATS, SCALES, buildSheet, chainItems, chainPad, depthMap, fitsSheet, furnitureItems, itemBounds, openingItems, outerChains, suggestSheets, visibleEdges, wallPolygons
+} from './drawing.js';
+import {
+    COLORS, DEFAULT_FINISHES, MATERIALS, PLACE_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, sideSpans, splitFace
+} from './materials.js';
+import { SnapshotStore } from './project-snapshot.js';
+import { MotionScale, QUALITIES, maxRatio } from './render-quality.js';
+import { MAX_STEP, boxSolid, movePerson, startPlace, wallSolids } from './walk.js';
 
 function logToHost(level, source, message) {
     try {
@@ -54,6 +97,7 @@ class CommandHistoryManager {
         const cmd = this.undoStack.pop();
         this.redoStack.push(cmd);
         cmd.restoreCallback(cmd.stateBeforeJson);
+        markDirty();
         updateUndoRedoUI();
         setTelemetry(`Cofnięto: ${cmd.description}`);
     }
@@ -62,6 +106,7 @@ class CommandHistoryManager {
         const cmd = this.redoStack.pop();
         this.undoStack.push(cmd);
         cmd.restoreCallback(cmd.stateAfterJson);
+        markDirty();
         updateUndoRedoUI();
         setTelemetry(`Ponowiono: ${cmd.description}`);
     }
@@ -73,32 +118,39 @@ class CommandHistoryManager {
 }
 
 const commandHistory = new CommandHistoryManager();
+const snapshots = new SnapshotStore(() => nextId('img')); // obrazy podkładów poza historią cofania
+
+/** Wywołaj, gdy cały projekt zastępuje inny. */
+function resetHistory() {
+    commandHistory.clear();
+    snapshots.clear();
+}
 const gltfLoader = new GLTFLoader();
 const customGltfCache = new Map(); // assetId -> normalized THREE.Group template
 
 function createStarterProject() {
-    const wSW = { id: 'w_sw', start: { x: -3.2, z: -2.2 }, end: { x: 0.4, z: -2.2 }, thickness: 0.24, height: 2.75, clipRoof: false, openings: [
+    const wSW = { id: 'w_sw', start: { x: -3.2, z: -2.2 }, end: { x: 0.4, z: -2.2 }, thickness: 0.24, height: 2.75, openings: [
         { id: 'op_win1', type: 'WINDOW', dist: 1.8, width: 1.40, height: 1.50, sill: 0.85, flip: false }
     ], mep: [] };
-    const wSE = { id: 'w_se', start: { x: 0.4, z: -2.2 }, end: { x: 3.2, z: -2.2 }, thickness: 0.24, height: 2.75, clipRoof: false, openings: [
+    const wSE = { id: 'w_se', start: { x: 0.4, z: -2.2 }, end: { x: 3.2, z: -2.2 }, thickness: 0.24, height: 2.75, openings: [
         { id: 'op_door_main', type: 'DOOR', dist: 1.4, width: 0.95, height: 2.05, sill: 0.0, flip: false }
     ], mep: [
         { id: 'mep_sw_main', category: 'SWITCH_SINGLE', dist: 0.65, elev: 1.10, worldPos: { x: 1.05, y: 1.10, z: -2.07 }, normal: { x: 0, y: 0, z: 1 } }
     ] };
-    const wE = { id: 'w_e', start: { x: 3.2, z: -2.2 }, end: { x: 3.2, z: 2.2 }, thickness: 0.24, height: 2.75, clipRoof: false, openings: [], mep: [
+    const wE = { id: 'w_e', start: { x: 3.2, z: -2.2 }, end: { x: 3.2, z: 2.2 }, thickness: 0.24, height: 2.75, openings: [], mep: [
         { id: 'mep_sock_blat1', category: 'SOCKET_230', dist: 1.60, elev: 1.10, worldPos: { x: 3.07, y: 1.10, z: -0.60 }, normal: { x: -1, y: 0, z: 0 } },
         { id: 'mep_water_c', category: 'WATER_COLD', dist: 3.00, elev: 0.55, worldPos: { x: 3.07, y: 0.55, z: 0.80 }, normal: { x: -1, y: 0, z: 0 } },
         { id: 'mep_water_h', category: 'WATER_HOT', dist: 2.80, elev: 0.55, worldPos: { x: 3.07, y: 0.55, z: 0.60 }, normal: { x: -1, y: 0, z: 0 } },
         { id: 'mep_sewage', category: 'SEWAGE_50', dist: 2.90, elev: 0.42, worldPos: { x: 3.07, y: 0.42, z: 0.70 }, normal: { x: -1, y: 0, z: 0 } }
     ] };
-    const wNE = { id: 'w_ne', start: { x: 3.2, z: 2.2 }, end: { x: 0.4, z: 2.2 }, thickness: 0.24, height: 2.75, clipRoof: false, openings: [], mep: [] };
-    const wNW = { id: 'w_nw', start: { x: 0.4, z: 2.2 }, end: { x: -3.2, z: 2.2 }, thickness: 0.24, height: 2.75, clipRoof: false, openings: [
+    const wNE = { id: 'w_ne', start: { x: 3.2, z: 2.2 }, end: { x: 0.4, z: 2.2 }, thickness: 0.24, height: 2.75, openings: [], mep: [] };
+    const wNW = { id: 'w_nw', start: { x: 0.4, z: 2.2 }, end: { x: -3.2, z: 2.2 }, thickness: 0.24, height: 2.75, openings: [
         { id: 'op_win2', type: 'WINDOW', dist: 1.8, width: 1.40, height: 1.50, sill: 0.85, flip: false }
     ], mep: [] };
-    const wW = { id: 'w_w', start: { x: -3.2, z: 2.2 }, end: { x: -3.2, z: -2.2 }, thickness: 0.24, height: 2.75, clipRoof: false, openings: [], mep: [
+    const wW = { id: 'w_w', start: { x: -3.2, z: 2.2 }, end: { x: -3.2, z: -2.2 }, thickness: 0.24, height: 2.75, openings: [], mep: [
         { id: 'mep_sock_sofa', category: 'SOCKET_230', dist: 0.85, elev: 0.30, worldPos: { x: -3.07, y: 0.30, z: 1.35 }, normal: { x: 1, y: 0, z: 0 } }
     ] };
-    const wPart = { id: 'w_part', start: { x: 0.4, z: -2.2 }, end: { x: 0.4, z: 2.2 }, thickness: 0.12, height: 2.75, clipRoof: false, openings: [
+    const wPart = { id: 'w_part', start: { x: 0.4, z: -2.2 }, end: { x: 0.4, z: 2.2 }, thickness: 0.12, height: 2.75, openings: [
         { id: 'op_door_int', type: 'DOOR', dist: 2.2, width: 0.90, height: 2.05, sill: 0.0, flip: false }
     ], mep: [] };
 
@@ -144,15 +196,15 @@ function createStarterProject() {
         isAttic: false,
         blueprint: { dataUrl: null, metersPerPixel: 0.01, widthPx: 1000, heightPx: 800, visible: true },
         walls: [
-            { id: 'aw_s', start: { x: -3.2, z: -2.2 }, end: { x: 3.2, z: -2.2 }, thickness: 0.24, height: 2.75, clipRoof: false, openings: [], mep: [] },
-            { id: 'aw_e', start: { x: 3.2, z: -2.2 }, end: { x: 3.2, z: 2.2 }, thickness: 0.24, height: 2.75, clipRoof: false, openings: [
+            { id: 'aw_s', start: { x: -3.2, z: -2.2 }, end: { x: 3.2, z: -2.2 }, thickness: 0.24, height: 2.75, openings: [], mep: [] },
+            { id: 'aw_e', start: { x: 3.2, z: -2.2 }, end: { x: 3.2, z: 2.2 }, thickness: 0.24, height: 2.75, openings: [
                 { id: 'aop_win1', type: 'WINDOW', dist: 2.2, width: 1.10, height: 1.25, sill: 0.85, flip: false }
             ], mep: [] },
-            { id: 'aw_n', start: { x: 3.2, z: 2.2 }, end: { x: -3.2, z: 2.2 }, thickness: 0.24, height: 2.75, clipRoof: false, openings: [], mep: [] },
-            { id: 'aw_w', start: { x: -3.2, z: 2.2 }, end: { x: -3.2, z: -2.2 }, thickness: 0.24, height: 2.75, clipRoof: false, openings: [
+            { id: 'aw_n', start: { x: 3.2, z: 2.2 }, end: { x: -3.2, z: 2.2 }, thickness: 0.24, height: 2.75, openings: [], mep: [] },
+            { id: 'aw_w', start: { x: -3.2, z: 2.2 }, end: { x: -3.2, z: -2.2 }, thickness: 0.24, height: 2.75, openings: [
                 { id: 'aop_win2', type: 'WINDOW', dist: 2.2, width: 1.10, height: 1.25, sill: 0.85, flip: false }
             ], mep: [] },
-            { id: 'aw_part', start: { x: 0.4, z: -2.2 }, end: { x: 0.4, z: 2.2 }, thickness: 0.12, height: 2.75, clipRoof: false, openings: [
+            { id: 'aw_part', start: { x: 0.4, z: -2.2 }, end: { x: 0.4, z: 2.2 }, thickness: 0.12, height: 2.75, openings: [
                 { id: 'aop_door', type: 'DOOR', dist: 2.2, width: 0.85, height: 2.00, sill: 0.0, flip: false }
             ], mep: [] }
         ],
@@ -172,16 +224,31 @@ function createStarterProject() {
 }
 
 let projectData = createStarterProject();
+
+/** Import rzutu zastępuje ściany przykładowego domu, więc jego meble, lampy i gniazdka też znikają. */
+const clearStarterContent = (() => {
+    const { walls, furnitures, ceilingLights, mepLinks } = createStarterProject().floors[0];
+    const ids = new Set([...walls, ...walls.flatMap(w => w.mep), ...furnitures, ...ceilingLights, ...mepLinks].map(x => x.id));
+    const own = list => (list || []).filter(x => !ids.has(x.id));
+    return floor => {
+        if (!floor.walls.some(w => ids.has(w.id))) return;
+        for (const wall of floor.walls) wall.mep = own(wall.mep);
+        for (const key of ['furnitures', 'ceilingLights', 'mepLinks']) floor[key] = own(floor[key]);
+    };
+})();
 const getActiveFloor = () => projectData.floors[projectData.activeFloorIndex];
 
 function executeWithUndo(description, mutatorFn) {
-    const beforeJson = JSON.stringify(projectData);
+    const beforeJson = snapshots.pack(projectData);
     mutatorFn();
-    const afterJson = JSON.stringify(projectData);
+    const afterJson = snapshots.pack(projectData);
     commandHistory.pushSnapshot(description, beforeJson, afterJson, (restoredJson) => {
-        projectData = JSON.parse(restoredJson);
+        // Nazwa zależy od pliku, a godzina i data to ustawienia widoku, więc cofanie ich nie rusza
+        const { name, timeOfDayHours, sunDate, showGrass, showOutdoor } = projectData;
+        projectData = { ...snapshots.unpack(restoredJson), name, timeOfDayHours, sunDate, showGrass, showOutdoor };
         rebuildEntireScene();
     });
+    if (beforeJson !== afterJson) markDirty();
     rebuildEntireScene();
 }
 
@@ -189,6 +256,7 @@ function executeWithUndo(description, mutatorFn) {
 // 2. BUILT-IN FURNITURE & KITCHEN CATALOG DEFINITIONS (Sprint 3)
 // ============================================================================
 const CATALOG_ITEMS = {
+    ...FURNITURE,
     cabinet_base_60: { name: 'Szafka Dolna 60 cm', size: { x: 0.60, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: false, hasDoor: true },
     cabinet_sink_80: { name: 'Szafka ze Zlewem 80 cm', size: { x: 0.80, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: true, hasDoor: true },
     appliance_dishwasher_60: { name: 'Zmywarka 60 cm AGD', size: { x: 0.60, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: true, hasDoor: true },
@@ -204,12 +272,100 @@ const CATALOG_ITEMS = {
 // ============================================================================
 const canvas = document.getElementById('viewport-canvas');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
+renderer.shadowMap.autoUpdate = false; // cienie liczone tylko po invalidateShadows()
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
+
+// Jakość obrazu jest ustawieniem tego komputera, a nie projektu
+const QUALITY_KEY = 'render-quality', COUNTER_KEY = 'frame-counter';
+let renderQuality = QUALITIES.includes(localStorage.getItem(QUALITY_KEY)) ? localStorage.getItem(QUALITY_KEY) : 'AUTO';
+const motionScale = new MotionScale();
+let renderSize = '';
+
+/** Rozmiar obrazu z okna, gęstości pikseli bieżącego ekranu i jakości. W ruchu może być mniejszy. */
+function applyRenderSize(inMotion = false) {
+    const ratio = maxRatio(renderQuality, window.devicePixelRatio) * (inMotion && renderQuality === 'AUTO' ? motionScale.scale : 1);
+    const size = [window.innerWidth, window.innerHeight, ratio].join('x');
+    if (size === renderSize) return;
+    renderSize = size;
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+}
+applyRenderSize();
+
+// Obraz rysuje się tylko przez chwilę po zdarzeniu, które mogło go zmienić. Poza tym karta graficzna odpoczywa.
+const AWAKE_MS = 1500;
+let awakeUntil = 0;
+const wakeRenderer = () => { awakeUntil = performance.now() + AWAKE_MS; };
+['pointermove', 'mousemove', 'mousedown', 'mouseup', 'wheel', 'keydown', 'keyup', 'click', 'input', 'change', 'resize', 'focus', 'pointerlockchange', 'visibilitychange']
+    .forEach(type => window.addEventListener(type, wakeRenderer, { capture: true, passive: true }));
+window.chrome?.webview?.addEventListener('message', wakeRenderer);
+
+/** Wywołaj, gdy zmieniło się coś, co rzuca cień, albo położenie słońca. */
+function invalidateShadows() {
+    renderer.shadowMap.needsUpdate = true;
+    wakeRenderer();
+}
+
+// Obiekty usunięte ze sceny zwalniają pamięć karty dopiero po narysowaniu nowych:
+// wcześniej karta wyrzuciłaby programy cieniujące, których nowe obiekty zaraz potrzebują
+let retiredObjects = [];
+const isShared = resource => resource.userData.shared;
+
+function retireChildren(group) {
+    retiredObjects.push(...group.children);
+    group.clear();
+}
+
+function disposeRetired() {
+    for (const root of retiredObjects) root.traverse(object => {
+        if (object.isSprite) return; // wspólna geometria Three.js i podpisy z pamięci podręcznej
+        if (object.geometry && !isShared(object.geometry)) object.geometry.dispose();
+        for (const material of [object.material].flat()) if (material && !isShared(material)) material.dispose();
+    });
+    if (retiredObjects.length) { evictGeometries(); evictFinishes(); }
+    retiredObjects = [];
+}
+
+// Bryły takie same jak w poprzedniej scenie są używane ponownie: wysłanie kilkuset nowych
+// do karty graficznej trwa pół sekundy, a zmiana dotyczy zwykle jednej ściany lub mebla
+const geometryCache = new Map(); // klucz -> { geometry, generation }
+let sceneGeneration = 0;
+let isRebuilding = false; // poza przebudową powstają tylko podglądy, inne przy każdym ruchu myszy
+
+function cachedGeometry(key, create) {
+    let entry = geometryCache.get(key);
+    if (!entry && !isRebuilding) return create();
+    if (!entry) {
+        entry = { geometry: create() };
+        entry.geometry.userData.shared = true;
+        geometryCache.set(key, entry);
+    }
+    entry.generation = sceneGeneration;
+    return entry.geometry;
+}
+
+const boxGeometry = (w, h, d) => cachedGeometry(`box ${w} ${h} ${d}`, () => new THREE.BoxGeometry(w, h, d));
+
+/** Ta sama bryła z poprzedniej sceny, jeśli ma identyczną treść; nowej nikt nie może potem zmieniać. */
+function reuseGeometry(geometry) {
+    const key = JSON.stringify([
+        ...['position', 'normal', 'uv'].map(name => geometry.attributes[name] && Array.from(geometry.attributes[name].array)),
+        geometry.index && Array.from(geometry.index.array), geometry.groups
+    ]);
+    return cachedGeometry(key, () => geometry);
+}
+
+/** Zwalnia bryły, których nie użyła ostatnia przebudowa. */
+function evictGeometries() {
+    for (const [key, { geometry, generation }] of geometryCache) {
+        if (generation === sceneGeneration) continue;
+        geometry.dispose();
+        geometryCache.delete(key);
+    }
+}
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x181c24);
@@ -226,6 +382,11 @@ let activeCamera = perspCamera;
 let is2DOrthoMode = false;
 let isWallElevation2DMode = false;
 let isWalkthroughFPP = false;
+
+// Limity oddalenia; resetCameraCenterFit() podnosi je dla dużych budynków
+const zoomLimits = { distance: 45, orthoScale: 35 };
+let elevationWall = null; // ściana oglądana w widoku 2D elewacji
+const elevationNormal = new THREE.Vector3(0, 0, 1); // jej strona, z której się patrzy
 
 // Orbit Camera State
 const camOrbit = {
@@ -255,8 +416,8 @@ sunLight.castShadow = true;
 sunLight.shadow.mapSize.width = 2048;
 sunLight.shadow.mapSize.height = 2048;
 sunLight.shadow.camera.near = 0.5;
-sunLight.shadow.camera.far = 45;
-const dShadow = 10;
+sunLight.shadow.camera.far = 70;
+const dShadow = 18;
 sunLight.shadow.camera.left = -dShadow;
 sunLight.shadow.camera.right = dShadow;
 sunLight.shadow.camera.top = dShadow;
@@ -264,38 +425,100 @@ sunLight.shadow.camera.bottom = -dShadow;
 sunLight.shadow.bias = -0.0005;
 scene.add(sunLight);
 
-// Procedural PBR Textures (Parquet & Wall Plaster)
-function createParquetTexture() {
-    const c = document.createElement('canvas');
-    c.width = 256; c.height = 256;
-    const ctx = c.getContext('2d');
-    ctx.fillStyle = '#b98b56';
-    ctx.fillRect(0, 0, 256, 256);
-    ctx.strokeStyle = '#8f6537';
-    ctx.lineWidth = 2;
-    for (let y = 0; y < 256; y += 32) {
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(256, y); ctx.stroke();
-        const offset = (y / 32) % 2 === 0 ? 0 : 64;
-        for (let x = offset; x < 256; x += 128) {
-            ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + 32); ctx.stroke();
+// Światło rozproszone wnętrz w spacerze: zastępuje odbicia od ścian, których silnik nie liczy.
+// Słabe światło z boku różnicuje jasność ścian, żeby narożniki były widoczne.
+const interiorLight = new THREE.AmbientLight(0xfff1de, 0);
+const interiorSideLight = new THREE.DirectionalLight(0xfff1de, 0);
+interiorSideLight.position.set(6, 4, 3);
+scene.add(interiorLight, interiorSideLight);
+let daylight = 1; // 0 w nocy, 1 przy wysokim słońcu
+
+// Niebo i trawa stoją poza buildingGroup, więc nie powstają od nowa przy przebudowie i nie wchodzą do przekroju.
+const skyColors = { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sun: { value: new THREE.Vector3(0, 1, 0) }, glow: { value: 0 } };
+const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthTest: false, depthWrite: false, toneMapped: false, uniforms: skyColors,
+    vertexShader: `varying vec3 vDir;
+        void main() { vDir = position; gl_Position = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); }`,
+    fragmentShader: `varying vec3 vDir; uniform vec3 top, horizon, sun; uniform float glow;
+        void main() {
+            vec3 dir = normalize(vDir);
+            float toSun = max(dot(dir, sun), 0.0);
+            vec3 color = mix(horizon, top, pow(clamp(dir.y, 0.0, 1.0), 0.55)) + glow * vec3(1.0, 0.86, 0.66) * (pow(toSun, 1500.0) * 3.0 + pow(toSun, 24.0) * 0.22);
+            gl_FragColor = vec4(color, 1.0);
+            #include <colorspace_fragment>
+        }`
+}));
+sky.frustumCulled = false;
+sky.renderOrder = -10;
+scene.add(sky);
+
+const GRASS_REACH = 250, GRASS_TILE = 3; // m
+
+function grassTexture() {
+    const size = 512, canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+    canvas.width = canvas.height = size;
+    ctx.fillStyle = '#6c8050';
+    ctx.fillRect(0, 0, size, size);
+    let seed = 7; // zawsze ta sama trawa
+    const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 9000; i++) {
+        const x = random() * size, y = random() * size, angle = random() * Math.PI * 2, length = 4 + random() * 7;
+        ctx.strokeStyle = `hsla(${76 + random() * 24}, ${20 + random() * 16}%, ${26 + random() * 26}%, 0.55)`;
+        // Źdźbła przy brzegu powtarzają się po drugiej stronie, żeby kafelki nie miały szwów
+        for (const dx of [0, x < 12 ? size : x > size - 12 ? -size : null]) for (const dy of [0, y < 12 ? size : y > size - 12 ? -size : null]) {
+            if (dx === null || dy === null) continue;
+            ctx.beginPath();
+            ctx.moveTo(x + dx, y + dy);
+            ctx.lineTo(x + dx + Math.cos(angle) * length, y + dy + Math.sin(angle) * length);
+            ctx.stroke();
         }
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(2, 2);
-    return tex;
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.anisotropy = 8;
+    return map;
+}
+
+const grassMaterial = new THREE.MeshLambertMaterial({ map: grassTexture() });
+// Druga, rozciągnięta próbka ukrywa powtarzanie wzoru, a daleko trawa przechodzi w kolor horyzontu
+grassMaterial.onBeforeCompile = shader => {
+    shader.uniforms.horizon = skyColors.horizon;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vEye;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvEye = mvPosition.xyz;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vEye; uniform vec3 horizon;')
+        .replace('#include <map_fragment>', '#include <map_fragment>\ndiffuseColor.rgb *= 0.55 + 2.3 * texture2D(map, vMapUv * 0.09).g;')
+        .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(horizon, 1.0)).rgb, smoothstep(40.0, 230.0, length(vEye)));');
+};
+const grass = new THREE.Mesh(new THREE.BufferGeometry(), grassMaterial);
+grass.receiveShadow = true;
+scene.add(grass);
+let grassKey = '';
+
+const isGrassOn = () => projectData.showGrass ?? hasTerrain(projectData);
+
+/** Kolory nieba dla wysokości słońca w stopniach: noc, świt albo zmierzch, dzień. */
+function paintSky(altitude, direction) {
+    const mix = (from, to, t) => new THREE.Color(from).lerp(new THREE.Color(to), Math.max(0, Math.min(1, t)));
+    const dawn = (altitude + 7) / 8, day = (altitude - 1) / 14;
+    skyColors.top.value.copy(mix(0x070a11, 0x4b6796, dawn)).lerp(new THREE.Color(0x4a86c8), Math.max(0, Math.min(1, day)));
+    skyColors.horizon.value.copy(mix(0x121824, 0xe3b08c, dawn)).lerp(new THREE.Color(0xc6d9e6), Math.max(0, Math.min(1, day)));
+    skyColors.sun.value.copy(direction);
+    skyColors.glow.value = altitude > -0.833 ? 1 : 0;
 }
 
 const MAT = {
     wallFront: new THREE.MeshStandardMaterial({ color: 0xf3f2ee, roughness: 0.82, metalness: 0.02, side: THREE.DoubleSide }),
     wallEdge: new THREE.MeshStandardMaterial({ color: 0xc5c4be, roughness: 0.88, metalness: 0.02, side: THREE.DoubleSide }),
     wallSelected: new THREE.MeshStandardMaterial({ color: 0x4dabf7, roughness: 0.5, metalness: 0.1, side: THREE.DoubleSide }),
-    floorParquet: new THREE.MeshStandardMaterial({ map: createParquetTexture(), roughness: 0.42, metalness: 0.05, side: THREE.DoubleSide }),
-    roofTiles: new THREE.MeshStandardMaterial({ color: 0x2d3138, roughness: 0.65, metalness: 0.15, transparent: true, opacity: 0.88, side: THREE.DoubleSide }),
+    roofEdge: new THREE.MeshStandardMaterial({ color: 0xe9ecef, roughness: 0.85, side: THREE.DoubleSide }),
+    roofSelected: new THREE.MeshStandardMaterial({ color: 0x339af0, roughness: 0.6, side: THREE.DoubleSide }),
     frameAnthracite: new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.4, metalness: 0.3 }),
     doorWood: new THREE.MeshStandardMaterial({ color: 0x9c6b3b, roughness: 0.48, metalness: 0.05 }),
-    windowGlass: new THREE.MeshPhysicalMaterial({ color: 0xa5d8ff, transparent: true, opacity: 0.34, roughness: 0.08, transmission: 0.6 }),
+    // Bez transmission: wymagałoby rysowania całej sceny drugi raz w każdej klatce
+    coverPlan: new THREE.MeshBasicMaterial({ color: 0x495057, transparent: true, opacity: 0.75 }),
+    windowGlass: new THREE.MeshStandardMaterial({ color: 0xa5d8ff, transparent: true, opacity: 0.26, roughness: 0.08, depthWrite: false }),
     cabinetBody: new THREE.MeshStandardMaterial({ color: 0xe9ecef, roughness: 0.6, metalness: 0.05 }),
     cabinetFront: new THREE.MeshStandardMaterial({ color: 0x344050, roughness: 0.32, metalness: 0.12 }),
     countertopOak: new THREE.MeshStandardMaterial({ color: 0xc4945a, roughness: 0.38, metalness: 0.05 }),
@@ -312,12 +535,13 @@ const MAT = {
     previewInvalid: new THREE.MeshBasicMaterial({ color: 0xff4d4f, transparent: true, opacity: 0.68, side: THREE.DoubleSide }),
     concreteColumn: new THREE.MeshStandardMaterial({ color: 0xced4da, roughness: 0.85, metalness: 0.05 }),
     concreteColumnSelected: new THREE.MeshStandardMaterial({ color: 0x4dabf7, roughness: 0.5, metalness: 0.1 }),
-    garageAnthracite: new THREE.MeshStandardMaterial({ color: 0x343a40, roughness: 0.42, metalness: 0.22 }),
-    garageWhite: new THREE.MeshStandardMaterial({ color: 0xf8f9fa, roughness: 0.45, metalness: 0.05 }),
-    garageOak: new THREE.MeshStandardMaterial({ color: 0x936037, roughness: 0.52, metalness: 0.05 }),
-    garageBlack: new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.38, metalness: 0.3 }),
+    linen: new THREE.MeshStandardMaterial({ color: 0xe8e4da, roughness: 0.9, metalness: 0 }),
+    glow: new THREE.MeshStandardMaterial({ color: 0xff922b, emissive: 0xff7a1a, emissiveIntensity: 1.2 }),
+    terrace: new THREE.MeshStandardMaterial({ color: 0xa9adb0, roughness: 0.9, metalness: 0.02 }),
     darkTrim: new THREE.MeshStandardMaterial({ color: 0x141517, roughness: 0.5, metalness: 0.1 })
 };
+
+Object.values(MAT).forEach(material => { material.userData.shared = true; });
 
 const buildingGroup = new THREE.Group();
 scene.add(buildingGroup);
@@ -345,8 +569,13 @@ let wallEndpointHandles = [];
 let hoveredWallHandle = null;
 let isDraggingWallEndpoint = null;
 let walkthroughInteractables = [];
+const openPassages = new Map(); // id otworu → funkcja zwracająca [od, do] wzdłuż ściany, gdy jest otwarty, albo null
+let walkSolids = null;          // przeszkody w spacerze, liczone ponownie po przebudowie i po ruszeniu drzwi
 let animatedDoors = [];
-let switchLightMap = new Map(); // switchId -> [{ light, bulbMesh, on }]
+let switchLightMap = new Map(); // switchId -> [{ key, ref }]
+const lampRefs = new Map();     // id lampy -> { light, bulbMat, power, floorIdx, id, on }, odświeżane przy przebudowie sceny
+const lampsOff = new Set();     // lampy zgaszone w spacerze
+let switchTilts = [];           // ustawiają klawisze włączników po zmianie świateł
 
 // ============================================================================
 // 4. GEOMETRY ALGORITHMS: MITER JOINS, ATTIC PLANE CLIPPING & WALL MESHES
@@ -458,7 +687,6 @@ function solveWallMiters(walls) {
 
                 const htBranch = edge.wall.thickness * 0.5;
                 const dotWithNormal = edge.outDir.x * nA.x + edge.outDir.z * nA.z;
-                const sign = dotWithNormal >= 0 ? 1 : -1;
 
                 const cosTheta = Math.max(0.2, Math.abs(dotWithNormal));
                 const distToFace = htA / cosTheta;
@@ -505,164 +733,136 @@ function solveWallMiters(walls) {
     return miters;
 }
 
-/**
- * Sutherland-Hodgman 3D polygon clipping against Attic Roof Planes.
- * Roof plane equation: planeDist(pt) >= 0 means inside the usable attic volume.
- */
-function clipPolygonByRoofPlanes(poly3D, roofPlanes) {
-    if (!roofPlanes || roofPlanes.length === 0) return poly3D;
-    let current = poly3D;
-    for (const plane of roofPlanes) {
-        if (current.length < 3) break;
-        const next = [];
-        for (let i = 0; i < current.length; i++) {
-            const a = current[i];
-            const b = current[(i + 1) % current.length];
-            const da = plane.nx * (a.x - plane.ox) + plane.ny * (a.y - plane.oy) + plane.nz * (a.z - plane.oz);
-            const db = plane.nx * (b.x - plane.ox) + plane.ny * (b.y - plane.oy) + plane.nz * (b.z - plane.oz);
-            const aIn = da >= -1e-4;
-            const bIn = db >= -1e-4;
+let currentRoofFaces = []; // połacie całego budynku, odświeżane w rebuildEntireScene
 
-            if (aIn && bIn) {
-                next.push(b);
-            } else if (aIn && !bIn) {
-                const t = da / (da - db);
-                next.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
-            } else if (!aIn && bIn) {
-                const t = da / (da - db);
-                next.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
-                next.push(b);
-            }
-        }
-        current = next;
-    }
-    return current;
-}
+/** Na ostatnim piętrze ściany dochodzą do dachu, niskie (balustrady) zostają jakie są. */
+const isTopFloorWall = (wall, floor) => !!floor && floor === projectData.floors[projectData.floors.length - 1] && wall.height >= 1.8;
 
-function buildAtticRoofPlanes(floor) {
-    return [];
-}
-
-function buildProceduralWallGeometry(wall, miter, roofPlanes) {
+/** Wierzch ściany i kształty jej otworów pod dachem. Otwór o kształcie null w całości wystaje ponad dach. */
+function computeWallShape(wall, miter, floor, faces = currentRoofFaces, reach = isTopFloorWall(wall, floor)) {
     const length = dist2D(wall.start, wall.end);
-    if (length < 0.05) return new THREE.BufferGeometry();
-
-    const pos = [];
-    const uvs = [];
-    const indices = [];
-
-    const appendPoly = (pts3D, invert = false) => {
-        if (pts3D.length < 3) return;
-        const base = pos.length / 3;
-        for (const p of pts3D) {
-            pos.push(p.x, p.y, p.z);
-            uvs.push(p.x + p.z, p.y);
+    const top = wallTopProfile(faces, {
+        front: [miter.startLeft, miter.endLeft],
+        back: [miter.startRight, miter.endRight],
+        axis: [wall.start, wall.end],
+        height: wall.height,
+        base: floor ? floor.elevationY : 0,
+        reach
+    });
+    const roofLine = top.map(s => ({
+        u0: s.t0 * length, y0: Math.min(s.front[0], s.back[0]) - 0.06,
+        u1: s.t1 * length, y1: Math.min(s.front[1], s.back[1]) - 0.06
+    }));
+    const openings = new Map();
+    for (const op of (wall.openings || [])) {
+        const u0 = Math.max(0, op.dist - op.width * 0.5), u1 = Math.min(length, op.dist + op.width * 0.5);
+        const height = op.toRoof && faces.length ? 100 : op.height; // „Do dachu”: okno kończy się na połaci
+        const full = [{ u: u0, y: op.sill }, { u: u1, y: op.sill }, { u: u1, y: op.sill + op.height }, { u: u0, y: op.sill + op.height }];
+        if (currentKnees.has(op.id)) {
+            // Nad oknem kolankowym nie ma nadproża: przechodzi w okno w połaci
+            openings.set(op.id, [{ u: u0, y: op.sill }, { u: u1, y: op.sill }, { u: u1, y: 100 }, { u: u0, y: 100 }]);
+            continue;
         }
-        for (let i = 1; i < pts3D.length - 1; i++) {
-            if (!invert) {
-                indices.push(base, base + i + 1, base + i);
-            } else {
-                indices.push(base, base + i, base + i + 1);
-            }
-        }
-    };
-
-    const lerp2D = (p0, p1, t) => ({ x: p0.x + (p1.x - p0.x) * t, z: p0.z + (p1.z - p0.z) * t });
-
-    const effectiveWallH = (wall.clipRoof && roofPlanes && roofPlanes.length > 0 && roofPlanes[0].maxRidgeY)
-        ? Math.max(wall.height, roofPlanes[0].maxRidgeY)
-        : wall.height;
-
-    const addSegment = (u0, u1, y0, y1) => {
-        const t0 = Math.max(0, Math.min(1, u0 / length));
-        const t1 = Math.max(0, Math.min(1, u1 / length));
-        const f0 = lerp2D(miter.startLeft, miter.endLeft, t0);
-        const f1 = lerp2D(miter.startLeft, miter.endLeft, t1);
-        const b0 = lerp2D(miter.startRight, miter.endRight, t0);
-        const b1 = lerp2D(miter.startRight, miter.endRight, t1);
-
-        const activePlanes = wall.clipRoof ? roofPlanes : [];
-
-        const frontPoly = clipPolygonByRoofPlanes([
-            { x: f0.x, y: y0, z: f0.z }, { x: f1.x, y: y0, z: f1.z },
-            { x: f1.x, y: y1, z: f1.z }, { x: f0.x, y: y1, z: f0.z }
-        ], activePlanes);
-        appendPoly(frontPoly, false);
-
-        const backPoly = clipPolygonByRoofPlanes([
-            { x: b0.x, y: y0, z: b0.z }, { x: b1.x, y: y0, z: b1.z },
-            { x: b1.x, y: y1, z: b1.z }, { x: b0.x, y: y1, z: b0.z }
-        ], activePlanes);
-        appendPoly(backPoly, true);
-
-        const leftCap = clipPolygonByRoofPlanes([
-            { x: b0.x, y: y0, z: b0.z }, { x: b0.x, y: y1, z: b0.z },
-            { x: f0.x, y: y1, z: f0.z }, { x: f0.x, y: y0, z: f0.z }
-        ], activePlanes);
-        appendPoly(leftCap, false);
-
-        const rightCap = clipPolygonByRoofPlanes([
-            { x: f1.x, y: y0, z: f1.z }, { x: f1.x, y: y1, z: f1.z },
-            { x: b1.x, y: y1, z: b1.z }, { x: b1.x, y: y0, z: b1.z }
-        ], activePlanes);
-        appendPoly(rightCap, false);
-
-        const topCap = clipPolygonByRoofPlanes([
-            { x: f0.x, y: y1, z: f0.z }, { x: f1.x, y: y1, z: f1.z },
-            { x: b1.x, y: y1, z: b1.z }, { x: b0.x, y: y1, z: b0.z }
-        ], activePlanes);
-        appendPoly(topCap, false);
-
-        // Seal sloped top edges along roof clipping planes
-        if (activePlanes.length > 0) {
-            const boxPlanes = [
-                { ox: 0, oy: y0, oz: 0, nx: 0, ny: 1, nz: 0 },
-                { ox: 0, oy: y1, oz: 0, nx: 0, ny: -1, nz: 0 }
-            ];
-            for (let pIdx = 0; pIdx < activePlanes.length; pIdx++) {
-                const pl = activePlanes[pIdx];
-                if (Math.abs(pl.ny) < 1e-4) continue;
-                const evalY = (pt) => pl.oy + (pl.nx * (pt.x - pl.ox) + pl.nz * (pt.z - pl.oz)) / (-pl.ny);
-                const rawSlopeCap = [
-                    { x: f0.x, y: evalY(f0), z: f0.z },
-                    { x: f1.x, y: evalY(f1), z: f1.z },
-                    { x: b1.x, y: evalY(b1), z: b1.z },
-                    { x: b0.x, y: evalY(b0), z: b0.z }
-                ];
-                const otherPlanes = activePlanes.filter((_, idx) => idx !== pIdx).concat(boxPlanes);
-                const clippedSlopeCap = clipPolygonByRoofPlanes(rawSlopeCap, otherPlanes);
-                appendPoly(clippedSlopeCap, false);
-            }
-        }
-
-        const botCap = clipPolygonByRoofPlanes([
-            { x: f0.x, y: y0, z: f0.z }, { x: b0.x, y: y0, z: b0.z },
-            { x: b1.x, y: y0, z: b1.z }, { x: f1.x, y: y0, z: f1.z }
-        ], activePlanes);
-        appendPoly(botCap, false);
-    };
-
-    const sortedOps = [...(wall.openings || [])]
-        .filter(o => !(activeTool === 'MOVE_OBJECT' && movingObject?.type === 'OPENING' && movingObject.id === o.id))
-        .sort((a, b) => a.dist - b.dist);
-    let cursor = 0;
-    for (const op of sortedOps) {
-        const s = Math.max(0, op.dist - op.width * 0.5);
-        const e = Math.min(length, op.dist + op.width * 0.5);
-        if (s > cursor + 0.01) addSegment(cursor, s, 0, effectiveWallH);
-        if (op.sill > 0.01) addSegment(s, e, 0, op.sill);
-        if (op.sill + op.height < effectiveWallH - 0.01) addSegment(s, e, op.sill + op.height, effectiveWallH);
-        cursor = e;
+        const isRoofed = top.some((s, i) => s.roofed && roofLine[i].u1 > u0 && roofLine[i].u0 < u1);
+        const limit = op.lowHeight && op.lowHeight < op.height && !op.toRoof
+            ? lowerRoofLine(roofLine, { u0, u1, sill: op.sill, lowHeight: op.lowHeight }) : roofLine;
+        openings.set(op.id, isRoofed ? clipOpeningToRoof({ u0, u1, sill: op.sill, height }, limit) : full);
     }
-    if (cursor < length - 0.01) addSegment(cursor, length, 0, effectiveWallH);
-
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geom.setIndex(indices);
-    geom.computeVertexNormals();
-    return geom;
+    return { length, top, openings };
 }
+
+/** Ściana o stałej wysokości, bez dachu i otworów (podgląd rysowania). */
+const flatWallShape = (wall, miter) => computeWallShape({ ...wall, openings: [] }, miter, null, []);
+
+/** Wielokąty ściany: [{ points, uv, finish, place, span, field }]; place ma tylko lico, bez paint nie ma podziału na materiały. */
+function wallPieces(wall, miter, shape, paint = null) {
+    const { length, top } = shape, pieces = [];
+    if (length < 0.05) return pieces;
+
+    const lerp = (a, b, t) => a + (b - a) * t;
+    const axis = [wall.start, wall.end], lines = { 1: [miter.startLeft, miter.endLeft], [-1]: [miter.startRight, miter.endRight] };
+    // Wzór liczy się od początku układu, więc przechodzi bez przerwy między piętrami i ścianami w jednej linii
+    const d = wallDirection(wall), sign = d.x + d.z >= 0 ? 1 : -1, elevation = paint?.elevation || 0;
+    const alongWall = p => [(p.x * d.x + p.z * d.z) * sign, p.y + elevation];
+    const acrossWall = p => [(p.x * d.nx + p.z * d.nz) * sign, p.y + elevation];
+    const flat = p => [p.x, p.z];
+    const push = (points, uv, finish, more) => pieces.push({ points, uv: points.map(uv), finish, ...more });
+    const at = (side, u, y) => ({ ...facePoint(lines[side], axis, u / length), y });
+    const finishAt = (side, u, y) => !paint ? null
+        : (paint.fields[side].findLast(f => u >= f.u0 - 1e-3 && u <= f.u1 + 1e-3 && y >= f.y0 && y <= f.y1) || paint.spans[side].find(s => u <= s.u1)).finish;
+
+    const addFace = (side, u0, u1, low, high) => {
+        const polygon = [[u0, low[0]], [u1, low[1]], [u1, high[1]], [u0, high[0]]];
+        const order = points => side === 1 ? points.reverse() : points;
+        if (!paint) { push(order(polygon.map(([u, y]) => at(side, u, y))), alongWall, null); return; }
+        const spans = paint.spans[side].map(s => ({ ...s, y0: -Infinity, y1: Infinity, span: s }));
+        for (const { polygon: part, rect: span } of splitFace(polygon, spans)) {
+            if (!span) continue;
+            for (const { polygon: piece, rect: field } of splitFace(part, paint.fields[side])) {
+                push(order(piece.map(([u, y]) => at(side, u, y))), alongWall, (field || span).finish, { place: span.place, span: span.span, field, side });
+            }
+        }
+    };
+    // Boki, nadproża i parapety: połowa grubości ściany należy do materiału każdej strony
+    const addSplit = (front, back, uv, finishes) => {
+        const [f0, f1] = front, [b0, b1] = back, mid = (p, q) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, z: (p.z + q.z) / 2 });
+        if (!paint || finishKey(finishes[0]) === finishKey(finishes[1])) { push([b0, b1, f1, f0], uv, finishes[0]); return; }
+        const m0 = mid(f0, b0), m1 = mid(f1, b1);
+        push([m0, m1, f1, f0], uv, finishes[0]);
+        push([b0, b1, m1, m0], uv, finishes[1]);
+    };
+
+    // Bryła między u0 i u1; wysokości osobno na obu końcach i obu licach
+    const addSegment = (u0, u1, low, high) => {
+        addFace(1, u0, u1, low.front, high.front);
+        addFace(-1, u0, u1, low.back, high.back);
+        const both = (u, y) => [finishAt(1, u, y), finishAt(-1, u, y)], mid = (u0 + u1) / 2;
+        addSplit([at(1, u0, low.front[0]), at(1, u0, high.front[0])], [at(-1, u0, low.back[0]), at(-1, u0, high.back[0])], acrossWall, both(u0, (low.front[0] + high.front[0]) / 2));
+        addSplit([at(1, u1, high.front[1]), at(1, u1, low.front[1])], [at(-1, u1, high.back[1]), at(-1, u1, low.back[1])], acrossWall, both(u1, (low.front[1] + high.front[1]) / 2));
+        push([at(-1, u0, high.back[0]), at(-1, u1, high.back[1]), at(1, u1, high.front[1]), at(1, u0, high.front[0])], flat, null);
+        addSplit([at(1, u1, low.front[1]), at(1, u0, low.front[0])], [at(-1, u1, low.back[1]), at(-1, u0, low.back[0])], flat, both(mid, (low.front[0] + low.front[1]) / 2));
+    };
+
+    const level = (y0, y1 = y0) => ({ front: [y0, y1], back: [y0, y1] });
+
+    const openings = (wall.openings || [])
+        .filter(o => !(activeTool === 'MOVE_OBJECT' && movingObject?.type === 'OPENING' && movingObject.id === o.id))
+        .map(o => shape.openings.get(o.id))
+        .filter(Boolean);
+    const cuts = [...top.flatMap(s => [s.t0 * length, s.t1 * length]), ...openings.flatMap(o => o.map(p => p.u))]
+        .sort((a, b) => a - b)
+        .filter((u, i, all) => i === 0 || u - all[i - 1] > 1e-4);
+
+    for (let i = 0; i + 1 < cuts.length; i++) {
+        const u0 = cuts[i], u1 = cuts[i + 1], mid = (u0 + u1) / 2;
+        const s = top.find(x => x.t1 * length >= mid);
+        const at = (line, u) => lerp(line[0], line[1], (u / length - s.t0) / (s.t1 - s.t0));
+        const wallTop = { front: [at(s.front, u0), at(s.front, u1)], back: [at(s.back, u0), at(s.back, u1)] };
+        const op = openings.find(o => Math.min(...o.map(p => p.u)) < mid && Math.max(...o.map(p => p.u)) > mid);
+        if (!op) {
+            if (Math.max(...wallTop.front, ...wallTop.back) > 0.001) addSegment(u0, u1, level(0), wallTop);
+            continue;
+        }
+        const sill = Math.min(...op.map(p => p.y));
+        if (sill > 0.01) addSegment(u0, u1, level(0), level(sill));
+        // Góra otworu jest w tym przedziale prosta, więc wystarczą dwa punkty z jego wnętrza
+        const a = shapeTop(op, u0 + (u1 - u0) / 4), b = shapeTop(op, u1 - (u1 - u0) / 4);
+        const lintel = level(a - (b - a) / 2, b + (b - a) / 2);
+        if (Math.max(...wallTop.front.map((y, k) => y - lintel.front[k])) > 0.01) addSegment(u0, u1, lintel, wallTop);
+    }
+
+    return pieces;
+}
+
+function buildProceduralWallGeometry(wall, miter, shape = flatWallShape(wall, miter)) {
+    const pieces = wallPieces(wall, miter, shape);
+    return pieces.length ? groupedMesh(pieces.map(p => ({ ...p, material: MAT.wallFront }))).geometry : new THREE.BufferGeometry();
+}
+
+/** Ściana z materiałami: geometria i materiały jej grup. */
+const paintedWall = (wall, miter, shape, paint) => groupedMesh(wallPieces(wall, miter, shape, isPlainScene ? null : paint)
+    .map(p => ({ ...p, material: p.finish ? finishMaterial(p.finish) : MAT.wallFront })));
+
 
 function buildWallEndpointHandles(wall, floorGroup) {
     wallEndpointHandles = [];
@@ -850,12 +1050,11 @@ function updateDraggingWallEndpoint(clientX, clientY, shiftHeld) {
 
 function finishDraggingWallEndpoint() {
     if (!isDraggingWallEndpoint) return;
-    const { wall, endpoint, initialStart, initialEnd } = isDraggingWallEndpoint;
+    const { wall, initialStart, initialEnd } = isDraggingWallEndpoint;
     const finalStart = { ...wall.start };
     const finalEnd = { ...wall.end };
     isDraggingWallEndpoint = null;
     canvas.style.cursor = 'default';
-    hideFloatingBadge();
 
     const changed = (initialStart.x !== finalStart.x || initialStart.z !== finalStart.z ||
                      initialEnd.x !== finalEnd.x || initialEnd.z !== finalEnd.z);
@@ -887,40 +1086,1128 @@ function cancelDraggingWallEndpoint() {
     wall.end = { ...initialEnd };
     isDraggingWallEndpoint = null;
     canvas.style.cursor = 'default';
-    hideFloatingBadge();
     rebuildEntireScene();
     setTelemetry('Anulowano zmianę długości ściany.');
+}
+
+// ---- Otoczenie domu: nawierzchnie ----
+const PAVING_LIFT = 0.012, KERB_HEIGHT = 0.05; // m nad terenem
+const PAVING_NAMES = { AREA: 'Nawierzchnia', PATH: 'Ścieżka', STRIP: 'Opaska wokół domu', RAMP: 'Pochylnia', COVER: 'Zadaszenie', PLOT: 'Działka', LIMIT: 'Linia zabudowy' };
+const PAVING_POINTS = { AREA: 3, PATH: 2, RAMP: 2, COVER: 2, PLOT: 3, LIMIT: 2 }; // najmniej punktów, z których powstaje kształt
+const CORNER_MODES = ['RECT', 'TERRACE', 'COVER'];   // rysowane dwoma przeciwległymi narożnikami
+const DOOR_MODES = ['STEPS', 'RAMP'];                // stawiane kliknięciem drzwi albo bramy
+const LOOP_KINDS = ['AREA', 'PLOT'];                 // obrys zamknięty, punkt po punkcie
+const OPEN_KINDS = ['PATH', 'LIMIT'];                // linia, której koniec nie łączy się z początkiem
+const PAVING_HIT = 12;                         // px
+let pavingMode = 'AREA';
+let pavingDraft = [];          // punkty rysowanego pola
+let pavingDrag = null;         // { id, index, points, moved }: przeciągany narożnik
+let pavingOverride = null;     // pole pokazywane zamiast zapisanego, gdy jest przesuwane
+let pavingCorner = null;       // { id, index }: narożnik wskazany do usunięcia
+let pavingGroup = null;
+let terraceGroup = null;       // tarasy, pochylnie i zadaszenia: widać je także na przekroju
+let coverSolids = [];          // zadaszenia; na planie zastępuje je obrys
+let coverPlans = [];
+let pavingHandles = [];        // { mesh, index, isNew }
+let pavingCache = { key: '', layout: [] };
+const newPaving = {            // ustawienia następnego rysowanego pola
+    AREA: { finish: { ...DEFAULT_FINISHES.paving }, kerb: false, round: 0 },
+    PATH: { finish: { ...DEFAULT_FINISHES.paving }, kerb: false, round: 1, width: 1.2 },
+    STRIP: { finish: readFinish({ id: 'gravel' }), kerb: true, width: 0.5 },
+    TERRACE: { finish: readFinish({ id: 'deck' }), round: 0 },
+    STEPS: { finish: readFinish({ id: 'pavingslab' }), round: 0 },
+    RAMP: { finish: { ...DEFAULT_FINISHES.paving } },
+    COVER: { finish: { ...DEFAULT_FINISHES.frames }, roof: 'SLATS', height: 2.5 },
+    PLOT: {},
+    LIMIT: {}
+};
+
+const pavingAreas = () => projectData.outdoor?.areas || [];
+const selectedPaving = () => selectedItem?.type === 'PAVING' ? pavingAreas().find(a => a.id === selectedItem.id) || null : null;
+const isOutdoorOn = () => projectData.showOutdoor ?? true;
+const pavingPlace = area => area.kind === 'COVER' ? 'frames' : 'paving';
+const pavingFinish = area => readFinish(area.finish, pavingPlace(area)) || DEFAULT_FINISHES[pavingPlace(area)];
+const isPavingKind = kind => kind === 'PAVING' || kind === 'TERRACE' || kind === 'PLOT';
+const isPlotArea = area => PLOT_KINDS.includes(area.kind);
+const isHighPaving = area => isRaised(area, groundLevel(projectData));
+const pavingName = area => area.kind === 'AREA' && isHighPaving(area) ? 'Taras' : PAVING_NAMES[area.kind];
+/** Ustawienia, z których powstaje następne pole tego samego rodzaju. */
+const pavingDefaults = area => newPaving[area ? (area.kind === 'AREA' && area.level !== undefined ? 'TERRACE' : area.kind) : pavingMode === 'RECT' ? 'AREA' : pavingMode];
+/** Poziom podłogi kondygnacji, która stoi na terenie. */
+const groundFloorLevel = () => projectData.floors[Math.max(0, currentPlinth().index)].elevationY;
+/** Prostokąty domu na poziomie terenu. */
+const houseOnGround = () => { const floor = projectData.floors[currentPlinth().index]; return floor?.walls.length ? storeyOutline(floor).rects : []; };
+
+/** Widoczne części wszystkich pól; liczone od nowa tylko po zmianie pól albo ścian. */
+function getPavingLayout() {
+    const areas = pavingAreas().filter(a => !isPlotArea(a)).map(a => pavingOverride?.id === a.id ? pavingOverride : a);
+    if (!areas.length) return [];
+    const house = houseOnGround(), ground = groundLevel(projectData), key = JSON.stringify([areas, house, ground]);
+    if (pavingCache.key !== key) pavingCache = { key, layout: outdoorLayout(areas, house, ground) };
+    return pavingCache.layout;
+}
+
+/** Kształt jednego pola, także zadaszenia, które nie jest nawierzchnią. */
+function pavingShape(area) {
+    if (isPlotArea(area)) return plotShape(area);
+    if (area.kind !== 'COVER') return outdoorShape(area, houseOnGround(), groundLevel(projectData));
+    const r = coverRect(area), ring = rectLine(r), edges = ring.map((p, i) => [p, ring[(i + 1) % 4]]);
+    return Math.min(r.x1 - r.x0, r.z1 - r.z0) < 0.5 ? { pieces: [], edges: [], ends: [], error: 'Zadaszenie jest za małe' } : { pieces: [ring], edges, ends: [] };
+}
+
+/** Pole z układu nawierzchni albo zadaszenie w tej samej postaci: { area, pieces, size, outline, error }. */
+function pavingItem(id) {
+    const item = getPavingLayout().find(l => l.area.id === id);
+    if (item) return item;
+    const area = pavingOverride?.id === id ? pavingOverride : pavingAreas().find(a => a.id === id);
+    if (!area) return null;
+    const { pieces, edges, error } = pavingShape(area);
+    return { area, pieces, size: piecesArea(pieces), outline: edges, kerbLength: 0, error };
+}
+
+/** Wysokość tarasu albo pochylni w punkcie; 0, gdy jest tu zwykły teren. */
+const raisedHeight = (x, z) => isOutdoorOn() ? raisedAt(getPavingLayout(), x, z) || 0 : 0;
+
+/** Czy nawierzchnie widać: na planie tylko z kondygnacją, która stoi na terenie. */
+function isPavingShown() {
+    if (isWalkthroughFPP) return isOutdoorOn();
+    if (!isOutdoorOn() || isWallElevation2DMode) return false;
+    if (is2DOrthoMode) return projectData.activeFloorIndex === Math.max(0, currentPlinth().index);
+    return showAllFloorsInCad || getActiveFloor().elevationY > groundLevel(projectData) - 0.05;
+}
+
+/** Spód, boki i wierzch krawężnika po wewnętrznej stronie krawędzi pola. */
+function kerbPolygons(edges, material) {
+    return kerbStrips(edges).flatMap(([a, b, c, d]) => {
+        const low = 0, up = KERB_HEIGHT, at = (p, y) => ({ x: p[0], y, z: p[1] }), face = (p, q) => {
+            const length = Math.hypot(q[0] - p[0], q[1] - p[1]);
+            return { points: [at(p, low), at(p, up), at(q, up), at(q, low)], uv: [[0, 0], [0, up], [length, up], [length, 0]], material };
+        };
+        return [{ points: [a, d, c, b].map(p => at(p, up)), uv: [a, d, c, b], material }, face(a, b), face(b, c), face(c, d), face(d, a)];
+    });
+}
+
+/** Same nawierzchnie bez reszty sceny, bo przy przeciąganiu narożnika rysują się po każdym ruchu myszy. */
+function buildPaving() {
+    selectableObjects = selectableObjects.filter(o => !isPavingKind(o.userData.kind));
+    for (const group of [pavingGroup, terraceGroup]) if (group?.parent) { retireChildren(group); group.removeFromParent(); }
+    pavingGroup = new THREE.Group();
+    terraceGroup = new THREE.Group();
+    pavingGroup.position.y = terraceGroup.position.y = groundLevel(projectData);
+    pavingHandles = [];
+    coverSolids = [];
+    coverPlans = [];
+    buildingGroup.add(pavingGroup, terraceGroup);
+    buildCovers();
+    buildPlot();
+    for (const item of getPavingLayout()) {
+        const { area, pieces, outline, kerb, error } = item, group = new THREE.Group();
+        group.userData = { kind: item.parts ? 'TERRACE' : 'PAVING', area };
+        if (item.parts) buildRaised(group, item);
+        else if (pieces.length) {
+            const mesh = groupedMesh(stitchPieces(pieces).map(p => {
+                const points = [...p].reverse();
+                return { points: points.map(([x, z]) => ({ x, y: PAVING_LIFT, z })), uv: points, material: finishMaterial(pavingFinish(area)) };
+            }));
+            mesh.receiveShadow = true;
+            group.add(mesh);
+        }
+        if (kerb.length) {
+            const mesh = groupedMesh(kerbPolygons(kerb, finishMaterial(houseFinish('kerb'))));
+            mesh.receiveShadow = true;
+            mesh.userData.isKerb = true;
+            group.add(mesh);
+        }
+        (item.parts ? terraceGroup : pavingGroup).add(group);
+        selectableObjects.push(group);
+        if (isWalkthroughFPP || isPlainScene || selectedPaving()?.id !== area.id) continue;
+        const ring = area.kind === 'STRIP' ? [] : area.points.map(p => [p.x, p.z]);
+        const lines = error ? ring.map((p, i) => [p, ring[(i + 1) % ring.length]]).slice(0, area.kind === 'PATH' ? -1 : undefined) : outline;
+        pavingGroup.add(item.parts && !error ? pavingLines(raisedEdges(item), 0x4dabf7, false) : pavingLines(lines, error ? 0xfa5252 : 0x4dabf7, !!error));
+        if (activeTool === 'SELECT' && area.kind !== 'STRIP') addPavingHandles(area);
+    }
+}
+
+/** Krawędzie tarasu, stopni i pochylni [[x, z, y], [x, z, y]]. */
+const raisedEdges = item => (item.parts || []).flatMap(part => boundary(part).map(e => e.map(p => [...p, surfaceHeight(part, p)])));
+
+/** Taras ze stopniami albo pochylnia: każda część jest zamkniętą bryłą od terenu, dzięki czemu da się ją przeciąć. */
+function buildRaised(group, item) {
+    const material = finishMaterial(pavingFinish(item.area)), polygons = [];
+    for (const part of item.parts) {
+        const at = p => ({ x: p[0], y: Math.max(surfaceHeight(part, p), PAVING_LIFT), z: p[1] }), low = p => ({ x: p[0], y: 0, z: p[1] });
+        for (const piece of stitchPieces(part.pieces)) {
+            const top = [...piece].reverse();
+            polygons.push({ points: top.map(at), uv: top, material }, { points: piece.map(low), uv: piece, material });
+        }
+        for (const [p, q] of boundary(part)) {
+            const l = Math.hypot(q[0] - p[0], q[1] - p[1]);
+            polygons.push({ points: [low(p), at(p), at(q), low(q)], uv: [[0, 0], [0, at(p).y], [l, at(q).y], [l, 0]], material });
+        }
+    }
+    if (polygons.length) {
+        const mesh = groupedMesh(polygons);
+        mesh.castShadow = mesh.receiveShadow = true;
+        group.add(mesh);
+    }
+    for (const run of railRuns(item, getPavingLayout(), houseOnGround(), groundLevel(projectData))) group.add(createRail(run, item.area.rail === 'GLASS'));
+}
+
+/** Balustrada wzdłuż odcinka { a, b, ya, yb }: przy stopniach i pochylni pochylona razem z nimi, z pionowymi słupkami. */
+function createRail({ a, b, ya, yb }, isGlass) {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / length, uz = (b[1] - a[1]) / length;
+    const group = new THREE.Group(), size = 0.04, height = RULES.railHeight, boxes = [], posts = Math.max(1, Math.ceil(length / 1.5));
+    boxes.push([length + size, size, size + 0.01, length / 2, height - size / 2, 0]);
+    for (let i = 0; i <= posts; i++) boxes.push([size, height - size, size, length * i / posts, (height - size) / 2, 0]);
+    if (isGlass) {
+        for (let i = 0; i < posts; i++) {
+            const pane = new THREE.Mesh(boxGeometry(length / posts - size - 0.02, height - 0.14, 0.012), MAT.windowGlass);
+            pane.position.set(length * (i + 0.5) / posts, height / 2, 0);
+            group.add(pane);
+        }
+    } else {
+        const count = Math.round((height - size) / 0.13) - 1; // prześwit poniżej 12 cm
+        for (let i = 1; i <= count; i++) boxes.push([length, 0.018, 0.018, length / 2, (height - size) * i / (count + 1), 0]);
+    }
+    const metal = boxesMesh(boxes, finishMaterial(houseFinish('frames')));
+    metal.castShadow = metal.receiveShadow = true;
+    metal.userData.isRail = true;
+    group.add(metal);
+    group.matrixAutoUpdate = false;
+    group.matrix.makeBasis(new THREE.Vector3(ux, (yb - ya) / length, uz), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-uz, 0, ux)).setPosition(a[0], ya, a[1]);
+    return group;
+}
+
+/** Wiele prostopadłościanów [szer., wys., głęb., x, y, z] jako jedna siatka. */
+function boxesMesh(boxes, material) {
+    const pos = [], normals = [], uvs = [], indices = [];
+    for (const [w, h, d, x, y, z] of boxes) {
+        const { attributes: { position, normal, uv }, index } = metricBox(w, h, d), first = pos.length / 3;
+        for (let i = 0; i < position.count; i++) {
+            pos.push(position.getX(i) + x, position.getY(i) + y, position.getZ(i) + z);
+            normals.push(normal.getX(i), normal.getY(i), normal.getZ(i));
+            uvs.push(uv.getX(i), uv.getY(i));
+        }
+        for (let i = 0; i < index.count; i++) indices.push(first + index.getX(i));
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geom.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geom.setIndex(indices);
+    return new THREE.Mesh(reuseGeometry(geom), material);
+}
+
+const coverAreas = () => pavingAreas().filter(a => a.kind === 'COVER').map(a => pavingOverride?.id === a.id ? pavingOverride : a);
+/** Prześwit zadaszenia liczy się od tarasu albo terenu pod jego środkiem. */
+const coverBase = r => raisedAt(getPavingLayout(), (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2) || 0;
+
+/** Zadaszenia: słupy i belki, a na nich lamele, pełny dach albo szyba. */
+function buildCovers() {
+    for (const area of coverAreas()) {
+        if (pavingShape(area).error) continue;
+        const r = coverRect(area), w = r.x1 - r.x0, d = r.z1 - r.z0, cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2;
+        const base = coverBase(r) + area.height, beam = 0.16, post = 0.12, boxes = [], group = new THREE.Group(), posts = coverPosts(r, houseOnGround(), post);
+        for (const [x, z] of posts) { const y = raisedAt(getPavingLayout(), x, z) || 0; boxes.push([post, base - y, post, x, (base + y) / 2, z]); }
+        for (const z of [r.z0 + post / 2, r.z1 - post / 2]) boxes.push([w, beam, post, cx, base + beam / 2, z]);
+        for (const x of [r.x0 + post / 2, r.x1 - post / 2]) boxes.push([post, beam, d - 2 * post, x, base + beam / 2, cz]);
+        if (area.roof === 'SLATS') { // lamele w poprzek dłuższego boku
+            const isWide = w >= d, span = (isWide ? w : d) - 2 * post, count = Math.max(1, Math.round(span / 0.16) - 1);
+            for (let i = 1; i <= count; i++) {
+                const t = -span / 2 + span * i / (count + 1);
+                boxes.push(isWide ? [0.04, 0.12, d - 2 * post, cx + t, base + beam / 2, cz] : [w - 2 * post, 0.12, 0.04, cx, base + beam / 2, cz + t]);
+            }
+        } else if (area.roof === 'FULL') boxes.push([w + 0.1, 0.08, d + 0.1, cx, base + beam + 0.04, cz]);
+        else {
+            const glass = new THREE.Mesh(boxGeometry(w, 0.012, d), MAT.windowGlass);
+            glass.position.set(cx, base + beam + 0.006, cz);
+            group.add(glass);
+        }
+        const solid = boxesMesh(boxes, finishMaterial(pavingFinish(area)));
+        solid.castShadow = solid.receiveShadow = true;
+        group.add(solid);
+        group.userData = { kind: 'TERRACE', area };
+        terraceGroup.add(group);
+        selectableObjects.push(group);
+        coverSolids.push(group);
+        if (isPlainScene || isWalkthroughFPP) continue;
+
+        // Na planie pas obrysu i słupy, żeby było widać taras pod spodem
+        const edges = rectLine(r).map((p, i, all) => [p, all[(i + 1) % 4]]);
+        const marks = [...kerbStrips(edges, 0.1), ...posts.map(([x, z]) => rectLine({ x0: x - 0.1, z0: z - 0.1, x1: x + 0.1, z1: z + 0.1 }))];
+        const plan = groupedMesh(marks.map(p => { const points = [...p].reverse(); return { points: points.map(([x, z]) => ({ x, y: 3.2, z })), uv: points, material: MAT.coverPlan }; }));
+        plan.userData = { kind: 'TERRACE', area, isPlanMark: true };
+        terraceGroup.add(plan);
+        selectableObjects.push(plan);
+        coverPlans.push(plan);
+        if (selectedPaving()?.id !== area.id) continue;
+        pavingGroup.add(pavingLines(edges.map(e => e.map(p => [...p, base + beam])), 0x4dabf7, false));
+        if (activeTool === 'SELECT') addPavingHandles(area);
+    }
+}
+
+/** Linie w układzie grupy nawierzchni; trzecia współrzędna punktu to wysokość. Domyślnie widoczne także przez ściany. */
+function pavingLines(lines, color, isOnTop = true) {
+    const geom = new THREE.BufferGeometry().setFromPoints(lines.flat().map(([x, z, y = 0]) => new THREE.Vector3(x, y + 0.06, z)));
+    const object = new THREE.LineSegments(geom, new THREE.LineBasicMaterial({ color, depthTest: !isOnTop, transparent: true }));
+    object.renderOrder = 20;
+    return object;
+}
+
+/** Wysokość uchwytów nad terenem: narożniki tarasu są na jego wierzchu. */
+const handleHeight = area => area.kind === 'AREA' && isHighPaving(area) ? raisedBy(area, groundLevel(projectData)) : area.kind === 'COVER' ? coverBase(coverRect(area)) : 0;
+
+function addPavingHandles(area) {
+    const height = handleHeight(area) + 0.06, add = (p, index, isNew, hasSteps = false) => {
+        const isPicked = !isNew && pavingCorner?.id === area.id && pavingCorner.index === index;
+        const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: isPicked ? 0xff922b : hasSteps ? 0x51cf66 : isNew ? 0xa5d8ff : 0x1971c2, depthTest: false, transparent: true, opacity: isNew ? 0.8 : 1 }));
+        mesh.position.set(p.x, height, p.z);
+        mesh.renderOrder = 21;
+        pavingGroup.add(mesh);
+        pavingHandles.push({ mesh, index, isNew });
+    };
+    area.points.forEach((p, i) => {
+        const q = area.points[(i + 1) % area.points.length];
+        if (LOOP_KINDS.includes(area.kind) || (OPEN_KINDS.includes(area.kind) && i + 1 < area.points.length)) add({ x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }, i + 1, true, area.kind === 'PLOT' ? p.road : p.steps && isHighPaving(area));
+    });
+    area.points.forEach((p, i) => add(p, i, false));
+    scalePavingHandles();
+}
+
+/** Uchwyty mają na ekranie stałą wielkość. */
+function scalePavingHandles() {
+    if (!pavingHandles.length) return;
+    activeCamera.updateMatrixWorld();
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(activeCamera.quaternion), p = new THREE.Vector3();
+    for (const { mesh, isNew } of pavingHandles) {
+        p.copy(mesh.position).setY(mesh.position.y + groundLevel(projectData));
+        const a = projectToScreen(p), b = a && projectToScreen(p.add(right));
+        if (b) mesh.scale.setScalar((isNew ? 4.5 : 6.5) / Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)));
+    }
+}
+
+function refreshPaving() {
+    buildPaving();
+    updateViewDependentVisibility();
+    wakeRenderer();
+}
+
+function pavingHandleAt(clientX, clientY) {
+    if (activeTool !== 'SELECT' || !pavingHandles.length || !isPavingShown()) return null;
+    const found = pavingHandles.map(h => {
+        const s = projectToScreen({ x: h.mesh.position.x, y: groundLevel(projectData) + h.mesh.position.y, z: h.mesh.position.z });
+        return { ...h, d: s ? Math.hypot(s.x - clientX, s.y - clientY) + (h.isNew ? 3 : 0) : Infinity };
+    }).filter(h => h.d <= PAVING_HIT).sort((a, b) => a.d - b.d);
+    return found[0] || null;
+}
+
+/** Miejsce pod kursorem na terenie albo na wysokości height nad nim. */
+function groundPointAt(clientX, clientY, height = 0) {
+    mouseNDC.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+    raycaster.setFromCamera(mouseNDC, activeCamera);
+    const hit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -groundLevel(projectData) - height), new THREE.Vector3());
+    return hit && hit.distanceTo(raycaster.ray.origin) < 250 ? { x: hit.x, z: hit.z } : null;
+}
+
+/**
+ * Punkt nawierzchni pod kursorem. Najpierw narożniki domu i pól, potem krawędzie, na końcu siatka 5 cm i kąty proste
+ * względem sąsiednich punktów. `neighbours`: punkty, z którymi połączy się ten punkt. Shift wyłącza kąty proste.
+ */
+function pavingPointAt(clientX, clientY, shiftHeld, { neighbours = [], own = [], skipId = null, height = 0 } = {}) {
+    const raw = groundPointAt(clientX, clientY, height);
+    if (!raw) return null;
+    const y = groundLevel(projectData) + height, at = ([x, z]) => ({ x, y, z });
+    const edges = [
+        ...(projectData.floors[currentPlinth().index]?.walls.length ? storeyOutline(projectData.floors[currentPlinth().index]).edges.map(e => [[e.x0, e.z0], [e.x1, e.z1]]) : []),
+        ...pavingAreas().filter(a => a.id !== skipId && a.kind !== 'STRIP')
+            .flatMap(a => ['COVER', 'RAMP'].includes(a.kind) ? pavingShape(a).edges : a.points.map((p, i) => [[p.x, p.z], [a.points[(i + 1) % a.points.length].x, a.points[(i + 1) % a.points.length].z]]).slice(0, OPEN_KINDS.includes(a.kind) ? -1 : undefined))
+    ];
+    const segments = edges.map(e => e.map(at)), last = neighbours[0];
+    const snap = snapToGeometry({
+        cursor: { x: clientX, y: clientY }, project: projectToScreen, tolerance: PAVING_HIT, from: last ? { ...last, y } : null,
+        points: [...own.map(p => ({ ...p, y })), ...segments.flat()], segments
+    });
+    const round = v => Math.round(v * 20) / 20;
+    if (snap?.kind === 'POINT' || snap?.kind === 'FOOT') return { x: snap.p.x, z: snap.p.z, snapped: snap.kind };
+    if (snap) {
+        // Na ukośnej krawędzi zostaje dokładne miejsce, na prostej zaokrągla się tylko położenie wzdłuż niej
+        const line = segments.map(([a, b]) => ({ a, b, d: Math.abs((b.x - a.x) * (snap.p.z - a.z) - (b.z - a.z) * (snap.p.x - a.x)) / (Math.hypot(b.x - a.x, b.z - a.z) || 1) })).sort((p, q) => p.d - q.d)[0];
+        const isX = Math.abs(line.a.z - line.b.z) < 1e-4, isZ = Math.abs(line.a.x - line.b.x) < 1e-4;
+        return { x: isX ? round(snap.p.x) : snap.p.x, z: isZ ? round(snap.p.z) : snap.p.z, snapped: 'EDGE' };
+    }
+    const p = { x: round(raw.x), z: round(raw.z) };
+    if (shiftHeld) return p;
+    const reach = (k, value) => { // najbliższy sąsiad, z którym wyszłaby prosta linia
+        const near = neighbours.map(n => n[k]).filter(v => Math.abs(v - value) < Math.max(0.12, dist2D(raw, last || raw) * 0.06)).sort((a, b) => Math.abs(a - value) - Math.abs(b - value));
+        return near[0] ?? null;
+    };
+    return { x: reach('x', raw.x) ?? p.x, z: reach('z', raw.z) ?? p.z };
+}
+
+/** Pole z narysowanych dotąd punktów. Prostokąt to pole o czterech narożnikach. */
+function draftedPaving(points) {
+    const round3 = v => Math.round(v * 1000) / 1000, clean = points.map(p => ({ x: round3(p.x), z: round3(p.z) })), { finish, ...rest } = pavingDefaults();
+    const base = { ...rest, ...(finish && { finish: { ...finish } }) };
+    if (OPEN_KINDS.includes(pavingMode)) return { id: nextId('pav'), kind: pavingMode, points: clean, ...base };
+    const [a, b] = clean;
+    if (pavingMode === 'COVER') return { id: nextId('pav'), kind: 'COVER', points: clean, ...base };
+    if (pavingMode === 'TERRACE') base.level = groundFloorLevel();
+    return { id: nextId('pav'), kind: pavingMode === 'PLOT' ? 'PLOT' : 'AREA', points: CORNER_MODES.includes(pavingMode) && b ? [a, { x: b.x, z: a.z }, b, { x: a.x, z: b.z }] : clean, ...base };
+}
+
+const pavingNeighbours = () => CORNER_MODES.includes(pavingMode) ? [] : [pavingDraft.at(-1), ...(LOOP_KINDS.includes(pavingMode) && pavingDraft.length > 1 ? [pavingDraft[0]] : [])].filter(Boolean);
+const meters = v => `${v.toFixed(2).replace('.', ',')} m`;
+
+/** Drzwi albo brama pod kursorem: { wall, opening, place }. Na planie wystarczy kliknąć obok otworu. */
+function doorUnderCursor(clientX, clientY) {
+    const floor = projectData.floors[Math.max(0, currentPlinth().index)], house = houseOnGround(), raw = groundPointAt(clientX, clientY, groundFloorLevel() - groundLevel(projectData));
+    const isFit = op => pavingMode === 'RAMP' ? op.type === 'GARAGE_DOOR' : op.type !== 'WINDOW' || (op.sill <= 0.1 && op.height >= 1.9);
+    let hit = raycaster.intersectObjects(selectableObjects, true)[0]?.object;
+    while (hit && !hit.userData.kind) hit = hit.parent;
+    const aimed = hit?.userData.kind === 'OPENING' ? hit.userData.opening.id : null;
+    return floor.walls.flatMap(wall => (wall.openings || []).filter(isFit).map(opening => {
+        const place = outsideOfOpening(wall, opening, house);
+        if (!place) return null;
+        const { p, dir } = place, along = raw ? Math.abs((raw.x - p[0]) * dir[1] - (raw.z - p[1]) * dir[0]) : Infinity, away = raw ? Math.abs((raw.x - p[0]) * dir[0] + (raw.z - p[1]) * dir[1]) : Infinity;
+        return { wall, opening, place, d: aimed === opening.id ? -1 : Math.hypot(Math.max(0, along - opening.width / 2), Math.max(0, away - 0.5)) };
+    })).filter(c => c && c.d < 0.6).sort((a, b) => a.d - b.d)[0] || null;
+}
+
+/** Podest ze stopniami albo pochylnia przed wskazanym otworem. */
+function pavingAtDoor({ opening, place }) {
+    const { finish, ...rest } = pavingDefaults(), level = groundFloorLevel(), base = { id: nextId('pav'), ...rest, finish: { ...finish }, level };
+    return pavingMode === 'RAMP' ? { ...base, kind: 'RAMP', points: gateRamp(place, level - groundLevel(projectData)), width: opening.width }
+        : { ...base, kind: 'AREA', points: doorSteps(place, opening.width) };
+}
+
+const DOOR_HINTS = { STEPS: 'Wskaż drzwi zewnętrzne', RAMP: 'Wskaż bramę garażową' };
+
+function previewPavingAtDoor(clientX, clientY) {
+    const found = doorUnderCursor(clientX, clientY);
+    if (!found) { showFloatingBadge(clientX, clientY, DOOR_HINTS[pavingMode]); return; }
+    const area = pavingAtDoor(found), group = new THREE.Group();
+    group.position.y = groundLevel(projectData);
+    group.add(pavingLines(raisedEdges(pavingShape(area)), 0x4dabf7));
+    previewGroup.add(group);
+    showFloatingBadge(clientX, clientY, describeRaised(area, groundLevel(projectData)).text);
+}
+
+/** Wysokość nad terenem, na której leżą rysowane punkty: taras rysuje się na jego wierzchu, a zadaszenie na tym, co jest pod kursorem. */
+function drawingHeight(clientX, clientY) {
+    if (pavingDraft.length) return pavingDraft.height || 0;
+    const height = groundFloorLevel() - groundLevel(projectData), raw = pavingMode === 'COVER' && groundPointAt(clientX, clientY, height);
+    return pavingMode === 'TERRACE' || (raw && raisedHeight(raw.x, raw.z)) ? height : 0;
+}
+
+function previewPaving(clientX, clientY, shiftHeld) {
+    if (DOOR_MODES.includes(pavingMode)) { previewPavingAtDoor(clientX, clientY); return; }
+    const height = drawingHeight(clientX, clientY), p = pavingPointAt(clientX, clientY, shiftHeld, { neighbours: pavingNeighbours(), own: pavingDraft, height });
+    if (!p) return;
+    const group = new THREE.Group();
+    group.position.y = groundLevel(projectData) + height;
+    previewGroup.add(group);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(0.06, 12, 8), new THREE.MeshBasicMaterial({ color: p.snapped ? 0xff922b : 0x20c997, depthTest: false, transparent: true }));
+    dot.position.set(p.x, 0.06, p.z);
+    dot.renderOrder = 22;
+    group.add(dot);
+    if (!pavingDraft.length) { showFloatingBadge(clientX, clientY, p.snapped === 'POINT' ? 'Narożnik' : p.snapped ? 'Krawędź' : 'Pierwszy punkt'); return; }
+
+    const points = [...pavingDraft, p], last = pavingDraft.at(-1), isClosing = LOOP_KINDS.includes(pavingMode) && pavingDraft.length >= 3 && dist2D(p, pavingDraft[0]) < 0.02;
+    const area = draftedPaving(isClosing ? pavingDraft : points), shape = pavingShape(area), line = area.points.map(q => [q.x, q.z]);
+    const isBad = !!shape.error && points.length >= PAVING_POINTS[area.kind];
+    group.add(pavingLines(shape.edges.length ? [...shape.edges, ...shape.ends] : line.slice(1).map((q, i) => [line[i], q]), isBad ? 0xfa5252 : 0x4dabf7));
+    if (shape.pieces.length) {
+        const fill = groupedMesh(shape.pieces.map(q => { const r = [...q].reverse(); return { points: r.map(([x, z]) => ({ x, y: 0.03, z })), uv: r, material: MAT.previewValid }; }));
+        group.add(fill);
+    }
+    const size = CORNER_MODES.includes(pavingMode) ? `${meters(Math.abs(p.x - last.x))} × ${meters(Math.abs(p.z - last.z))}` : meters(dist2D(last, p));
+    showFloatingBadge(clientX, clientY, isClosing ? `Zamknij pole: ${formatArea(piecesArea(shape.pieces))}` : `${size}${shape.pieces.length ? ` | ${formatArea(piecesArea(shape.pieces))}` : ''}${isBad ? ` | ${shape.error}` : ''}`);
+}
+
+function commitPavingPoint(clientX, clientY, shiftHeld) {
+    if (DOOR_MODES.includes(pavingMode)) {
+        const found = doorUnderCursor(clientX, clientY);
+        if (found) addPaving(pavingAtDoor(found));
+        else setTelemetry(`${DOOR_HINTS[pavingMode]} na zewnętrznej ścianie.`, true);
+        return;
+    }
+    const height = drawingHeight(clientX, clientY), p = pavingPointAt(clientX, clientY, shiftHeld, { neighbours: pavingNeighbours(), own: pavingDraft, height });
+    if (!p) return;
+    const last = pavingDraft.at(-1), isClosing = LOOP_KINDS.includes(pavingMode) && pavingDraft.length >= 3 && dist2D(p, pavingDraft[0]) < 0.02;
+    if (isClosing || (last && dist2D(p, last) < 0.02)) { finishPaving(); return; }
+    pavingDraft.push({ x: p.x, z: p.z });
+    pavingDraft.height = height;
+    if (CORNER_MODES.includes(pavingMode) && pavingDraft.length === 2) { finishPaving(); return; }
+    syncPavingUI();
+    setTelemetry(CORNER_MODES.includes(pavingMode) ? 'Wskaż przeciwległy narożnik (Esc: zacznij od nowa).' : OPEN_KINDS.includes(pavingMode) ? `${PAVING_NAMES[pavingMode]}: kolejny punkt albo Enter, żeby zakończyć (Backspace: cofnij punkt).` : pavingMode === 'PLOT' ? 'Działka: kolejny narożnik. Kliknij pierwszy punkt albo naciśnij Enter, żeby zamknąć (Backspace: cofnij punkt).' : 'Pole: kolejny narożnik. Kliknij pierwszy punkt albo naciśnij Enter, żeby zamknąć (Backspace: cofnij punkt).');
+}
+
+function finishPaving() {
+    const least = CORNER_MODES.includes(pavingMode) ? 2 : PAVING_POINTS[pavingMode];
+    if (pavingDraft.length < least) { setTelemetry(`Potrzeba co najmniej ${least} punktów.`, true); return; }
+    const area = draftedPaving(pavingDraft), { error } = pavingShape(area);
+    if (error) {
+        setTelemetry(`${error}. Cofnij ostatni punkt klawiszem Backspace.`, true);
+        if (CORNER_MODES.includes(pavingMode)) pavingDraft.pop();
+        return;
+    }
+    pavingDraft = [];
+    addPaving(area);
+}
+
+function addPaving(area) {
+    selectTool('SELECT');
+    selectedItem = { type: 'PAVING', id: area.id };
+    executeWithUndo(`Dodaj: ${pavingName(area).toLowerCase()}`, () => { projectData.outdoor = { ...projectData.outdoor, areas: [...pavingAreas(), area] }; });
+    rebuildEntireScene();
+    updateActiveToolSummary();
+    if (isPlotArea(area)) {
+        setTelemetry(area.kind === 'PLOT' ? `Działka: ${formatArea(pavingItem(area.id).size)} | Kliknij jasny punkt na boku, który leży przy drodze. Długości wpiszesz w oknie „Działka”.` : 'Narysowano linię zabudowy.');
+        return;
+    }
+    const item = pavingItem(area.id), { text, warnings } = describeRaised(area, groundLevel(projectData));
+    const notes = [`${pavingName(area)}: ${formatArea(item?.size || 0)}`, text, ...warnings, area.kind === 'AREA' && text && 'Stopnie: kliknij jasny punkt na boku'].filter(Boolean);
+    setTelemetry(item?.size ? notes.join(' | ') : 'Całe pole leży pod domem albo pod innymi nawierzchniami, więc go nie widać.', !item?.size);
+}
+
+/** Rysowanie jest możliwe na planie kondygnacji stojącej na terenie i w widoku 3D. */
+function startPavingTool(mode) {
+    const plot = mode === 'PLOT' && currentPlot();
+    if (plot) {
+        showOutdoorForEditing();
+        selectTool('SELECT');
+        selectedItem = { type: 'PAVING', id: plot.id };
+        rebuildEntireScene();
+        updateActiveToolSummary();
+        setTelemetry('Granice już są. Przeciągnij narożnik albo wpisz długości boków w oknie „Działka”.');
+        return;
+    }
+    if (['TERRACE', ...DOOR_MODES].includes(mode) && groundFloorLevel() - groundLevel(projectData) < 0.03) {
+        setTelemetry('Podłoga parteru jest na poziomie terenu. Najpierw wpisz „Parter nad terenem”, np. 30 cm.', true);
+        document.getElementById('inp-ground').focus();
+        return;
+    }
+    showOutdoorForEditing();
+    pavingMode = mode;
+    selectTool('DRAW_PAVING');
+}
+
+function showOutdoorForEditing() {
+    if (isWallElevation2DMode) ensurePlanView();
+    const index = Math.max(0, currentPlinth().index);
+    if (is2DOrthoMode && projectData.activeFloorIndex !== index) switchFloor(index);
+    if (!isOutdoorOn()) projectData.showOutdoor = true;
+    if (selectedItem) { selectedItem = null; rebuildEntireScene(); }
+    syncOutdoorUI();
+    updateViewDependentVisibility();
+}
+
+function addHouseStrip() {
+    showOutdoorForEditing();
+    const existing = pavingAreas().find(a => a.kind === 'STRIP');
+    if (existing) {
+        selectTool('SELECT');
+        selectedItem = { type: 'PAVING', id: existing.id };
+        rebuildEntireScene();
+        updateActiveToolSummary();
+        setTelemetry('Opaska już jest. Szerokość i materiał zmienisz na pasku opcji.');
+        return;
+    }
+    if (!houseOnGround().length) { setTelemetry('Opaska biegnie wzdłuż ścian, a w projekcie nie ma jeszcze ścian.', true); return; }
+    addPaving({ id: nextId('pav'), kind: 'STRIP', ...newPaving.STRIP, finish: { ...newPaving.STRIP.finish } });
+}
+
+/** Zmiana zaznaczonego pola albo ustawień następnego, gdy nic nie jest zaznaczone. */
+function changePaving(description, change) {
+    const area = selectedPaving();
+    if (!area) {
+        Object.assign(pavingDefaults(), change);
+        syncPavingUI();
+        return true;
+    }
+    const { error } = area.kind === 'STRIP' ? {} : pavingShape({ ...area, ...change });
+    if (error) {
+        setTelemetry(`${error}.`, true);
+        refreshPaving();
+        syncPavingUI();
+        return false;
+    }
+    executeWithUndo(description, () => Object.assign(pavingAreas().find(a => a.id === area.id), change));
+    const defaults = pavingDefaults(area);
+    Object.assign(defaults, ...['finish', 'kerb', 'round', 'width', 'roof', 'height'].filter(k => k in defaults).filter(k => k in change).map(k => ({ [k]: change[k] })));
+    rebuildEntireScene();
+    return true;
+}
+
+function startPavingDrag(handle) {
+    const area = selectedPaving(), points = area.points.map(p => ({ ...p }));
+    if (handle.isNew) points.splice(handle.index, 0, { ...points[handle.index - 1], x: handle.mesh.position.x, z: handle.mesh.position.z }); // dzieli bok razem ze stopniami
+    pavingDrag = { id: area.id, index: handle.index, isNew: handle.isNew, points, moved: false, from: { ...prevMouse } };
+    canvas.style.cursor = 'grabbing';
+}
+
+function updatePavingDrag(clientX, clientY, shiftHeld) {
+    const drag = pavingDrag, area = pavingAreas().find(a => a.id === drag.id);
+    if (!drag.moved && Math.hypot(clientX - drag.from.x, clientY - drag.from.y) <= 4) return;
+    const n = drag.points.length, isLoop = LOOP_KINDS.includes(area.kind);
+    const neighbours = area.kind === 'COVER' ? [] : [drag.index - 1, drag.index + 1].map(i => isLoop ? (i + n) % n : i).map(i => drag.points[i]).filter(Boolean);
+    const p = pavingPointAt(clientX, clientY, shiftHeld, { neighbours, skipId: area.id, height: handleHeight(area) });
+    if (!p) return;
+    drag.moved = true;
+    drag.points[drag.index] = { ...drag.points[drag.index], x: Math.round(p.x * 1000) / 1000, z: Math.round(p.z * 1000) / 1000 };
+    pavingOverride = { ...area, points: drag.points.map(q => ({ ...q })) };
+    const item = pavingItem(area.id), r = area.kind === 'COVER' && coverRect(pavingOverride);
+    refreshPaving();
+    const size = r ? `${meters(r.x1 - r.x0)} × ${meters(r.z1 - r.z0)}` : neighbours.map(q => meters(dist2D(q, p))).join(' | ');
+    showFloatingBadge(clientX, clientY, item.error || `${size} | ${area.kind === 'RAMP' ? describeRaised(pavingOverride, groundLevel(projectData)).text : area.kind === 'LIMIT' ? 'linia zabudowy' : formatArea(item.size)}`);
+}
+
+function finishPavingDrag() {
+    const { id, index, isNew, points, moved } = pavingDrag;
+    pavingDrag = pavingOverride = null;
+    canvas.style.cursor = 'default';
+    clearPreviews();
+    pavingCorner = { id, index };
+    if (!moved) {
+        if (isNew) pavingCorner = null;
+        if (isNew && selectedPaving().kind === 'PLOT') { toggleRoad(index - 1); return; }
+        if (isNew && isHighPaving(selectedPaving())) { toggleSteps(index - 1); return; }
+        refreshPaving();
+        setTelemetry(isNew ? 'Przeciągnij jasny punkt, żeby dodać w tym miejscu narożnik.' : 'Wskazano narożnik. Delete usuwa go z pola.');
+        return;
+    }
+    const isPlot = isPlotArea(selectedPaving()), of = isPlot ? 'granicy' : 'nawierzchni';
+    if (changePaving(isNew ? `Dodaj narożnik ${of}` : `Przesuń narożnik ${of}`, { points })) setTelemetry(isPlot ? plotSummary() : 'Zmieniono kształt nawierzchni.');
+}
+
+/** Stopnie wzdłuż boku tarasu od punktu index do następnego. */
+function toggleSteps(index) {
+    const area = selectedPaving(), hasSteps = !area.points[index].steps, ground = groundLevel(projectData);
+    if (hasSteps && stepsFor(raisedBy(area, ground)).count < 2) {
+        refreshPaving();
+        setTelemetry('Taras nie jest wyższy niż jeden stopień (15 cm), więc stopnie nie są potrzebne.', true);
+        return;
+    }
+    const points = area.points.map(({ steps, ...p }, i) => ((i === index ? hasSteps : steps) ? { ...p, steps: true } : p));
+    if (!changePaving(hasSteps ? 'Dodaj stopnie' : 'Usuń stopnie', { points })) return;
+    const { text, warnings } = describeRaised(selectedPaving(), ground);
+    setTelemetry([hasSteps ? 'Dodano stopnie' : 'Usunięto stopnie', text, ...warnings].join(' | '));
+}
+
+function cancelPavingDrag() {
+    pavingDrag = pavingOverride = null;
+    canvas.style.cursor = 'default';
+    clearPreviews();
+    refreshPaving();
+}
+
+/** Usuwa wskazany narożnik; false, gdy żaden nie jest wskazany. */
+function removePavingCorner() {
+    const area = selectedPaving();
+    if (!area || pavingCorner?.id !== area.id || !area.points?.[pavingCorner.index]) return false;
+    const points = area.points.filter((_, i) => i !== pavingCorner.index);
+    if (points.length < PAVING_POINTS[area.kind]) { setTelemetry('Tego narożnika nie można usunąć, bo zostałoby za mało punktów.', true); return true; }
+    pavingCorner = null;
+    if (changePaving('Usuń narożnik nawierzchni', { points })) setTelemetry('Usunięto narożnik.');
+    return true;
+}
+
+function startMovingPaving() {
+    const area = selectedPaving();
+    if (!area) return;
+    if (area.kind === 'STRIP') { setTelemetry('Opaska zawsze biegnie wzdłuż ścian domu, więc nie można jej przesunąć.', true); return; }
+    movingObject = { type: 'PAVING', id: area.id, basePt: null };
+    selectTool('MOVE_OBJECT');
+    refreshPaving();
+    setTelemetry(`${area.kind === 'PLOT' ? 'Przesuwanie granic razem z linią zabudowy' : `Przesuwanie: ${pavingName(area).toLowerCase()}`}. Kliknij LPM w nowym miejscu (Esc: anuluj).`);
+}
+
+function movedPaving(clientX, clientY) {
+    const area = pavingAreas().find(a => a.id === movingObject.id), pt = area && groundPointAt(clientX, clientY, handleHeight(area));
+    if (!pt || !area) return null;
+    movingObject.basePt ??= pt;
+    const [dx, dz] = ['x', 'z'].map(k => Math.round((pt[k] - movingObject.basePt[k]) * 20) / 20), round3 = v => Math.round(v * 1000) / 1000;
+    return { dx, dz, area: { ...area, points: area.points.map(p => ({ ...p, x: round3(p.x + dx), z: round3(p.z + dz) })) } };
+}
+
+function syncPavingUI() {
+    const area = selectedPaving(), isDrawing = activeTool === 'DRAW_PAVING', kind = area?.kind || { TERRACE: 'AREA', STEPS: 'AREA', RECT: 'AREA' }[pavingMode] || pavingMode, value = area || pavingDefaults();
+    const isPlot = PLOT_KINDS.includes(kind), ground = groundLevel(projectData), isHigh = area ? isHighPaving(area) : ['TERRACE', ...DOOR_MODES].includes(pavingMode), isTerrace = isHigh && kind === 'AREA';
+    document.querySelectorAll('[data-paving-mode]').forEach(b => b.classList.toggle('active', isDrawing && b.dataset.pavingMode === pavingMode));
+    const box = document.getElementById('opt-paving');
+    box.classList.toggle('active', isDrawing || !!area);
+    if (!isDrawing && !area) return;
+    const show = (id, isShown) => { document.getElementById(id).style.display = isShown ? '' : 'none'; }, item = area && pavingItem(area.id);
+    document.getElementById('lbl-paving-kind').textContent = (area ? pavingName(area) : { RECT: 'Prostokąt', TERRACE: 'Taras', STEPS: 'Schody do drzwi' }[pavingMode] || PAVING_NAMES[kind]).toUpperCase();
+    show('box-paving-finish', !isPlot);
+    if (!isPlot) document.getElementById('box-paving-finish').replaceChildren(finishControls({
+        value: pavingFinish({ ...value, kind }), place: pavingPlace({ kind }), label: 'nawierzchnia', onChange: finish => changePaving('Materiał nawierzchni', { finish })
+    }));
+    show('fld-paving-width', value.width !== undefined);
+    show('fld-paving-round', !isHigh && ['AREA', 'PATH'].includes(kind));
+    show('fld-paving-kerb', !isHigh && !isPlot && kind !== 'COVER');
+    show('fld-paving-raised', !!area && kind === 'AREA' && groundFloorLevel() - ground >= 0.03);
+    show('fld-paving-drop', !!area && isTerrace);
+    show('fld-paving-tread', !!area && isTerrace && area.points.some(p => p.steps));
+    show('fld-paving-rail', !!area && isHigh);
+    show('fld-cover-roof', kind === 'COVER');
+    show('fld-cover-height', kind === 'COVER');
+    document.getElementById('chk-paving-raised').checked = isHigh;
+    if (area && isHigh) {
+        document.getElementById('inp-paving-drop').value = String(Math.round((groundFloorLevel() - area.level) * 1000) / 10);
+        document.getElementById('inp-paving-tread').value = String(Math.round((area.tread || DEFAULT_TREAD) * 100));
+        document.getElementById('sel-paving-rail').value = area.rail || '';
+    }
+    if (kind === 'COVER') {
+        document.getElementById('sel-cover-roof').value = value.roof;
+        document.getElementById('inp-cover-height').value = value.height.toFixed(2);
+    }
+    if (value.width !== undefined) document.getElementById('inp-paving-width').value = value.width.toFixed(2);
+    if (!isHigh) document.getElementById('inp-paving-round').value = (value.round || 0).toFixed(2);
+    document.getElementById('chk-paving-kerb').checked = !!value.kerb;
+    const { text, warnings } = area && isPlot ? { text: '', warnings: plotProblems().slice(0, 2) } : area ? describeRaised(area, ground) : { text: '', warnings: [] }, rail = item?.parts ? railLength(railRuns(item, getPavingLayout(), houseOnGround(), ground)) : 0;
+    document.getElementById('lbl-paving-size').textContent = item ? [kind !== 'LIMIT' && formatArea(item.size), text, item.kerbLength && `krawężnik ${meters(item.kerbLength)}`, rail && `balustrada ${meters(rail)}`].filter(Boolean).join(', ') : '';
+    document.getElementById('lbl-paving-warning').textContent = warnings.join('. ');
+    show('btn-paving-top', !!area && !['STRIP', 'COVER', ...PLOT_KINDS].includes(kind) && pavingAreas().filter(a => !isPlotArea(a)).at(-1) !== area);
+    show('btn-paving-plot', !!area && isPlot);
+    show('btn-paving-done', isDrawing && [...LOOP_KINDS, ...OPEN_KINDS].includes(pavingMode) && pavingDraft.length >= PAVING_POINTS[pavingMode]);
+    document.getElementById('lbl-paving-hint').textContent = !area ? (DOOR_MODES.includes(pavingMode) ? `${DOOR_HINTS[pavingMode]} | Esc: zakończ` : CORNER_MODES.includes(pavingMode) ? 'Wskaż dwa przeciwległe narożniki | Esc: zakończ' : 'Shift: dowolny kąt | Enter: zakończ pole | Backspace: cofnij punkt')
+        : kind === 'STRIP' ? 'Leży pod innymi polami | Del: usuń'
+        : kind === 'PLOT' ? 'Kliknij jasny punkt: bok przy drodze | Przeciągnij go: nowy narożnik | M: przesuń | Del: usuń'
+        : isTerrace ? 'Kliknij jasny punkt: stopnie na tym boku | Przeciągnij go: nowy narożnik | M: przesuń | Del: usuń'
+        : ['RAMP', 'COVER'].includes(kind) ? 'Przeciągnij punkt, żeby zmienić wielkość | M: przesuń | Del: usuń' : 'Przeciągnij narożnik albo jasny punkt między nimi | M: przesuń | Del: usuń';
+}
+
+// ---- Działka ----
+// Dom stoi w początku układu, więc przesunięcie domu na działce to przesunięcie granic i linii zabudowy w drugą stronę.
+
+const PLOT_COLORS = { side: 0xc2255c, road: 0x868e96, LIMIT: 0xe8590c, distance: 0x495057, bad: 0xe03131 };
+let plotMarks = null;             // odległości i litery narożników, tylko na planie
+let showPlotDistances = true;     // ustawienie widoku, nie zapisuje się
+let plotReport = null;            // odległości dla bieżącego stanu, liczone po każdym przerysowaniu nawierzchni
+
+/** Granica i linie zabudowy, także w trakcie przeciągania. */
+function shownPlotAreas() {
+    const areas = pavingAreas().filter(isPlotArea), shown = pavingOverride && isPlotArea(pavingOverride) ? pavingOverride : null;
+    if (!shown) return areas;
+    const before = areas.find(a => a.id === shown.id)?.points[0], isMoving = movingObject?.type === 'PAVING' && shown.kind === 'PLOT' && before;
+    const shift = isMoving ? { dx: shown.points[0].x - before.x, dz: shown.points[0].z - before.z } : null;
+    return areas.map(a => a.id === shown.id ? shown : shift ? { ...a, points: movePoints(a.points, shift) } : a);
+}
+
+const currentPlot = () => shownPlotAreas().find(a => a.kind === 'PLOT') || null;
+const cornerName = i => i < 26 ? String.fromCharCode(65 + i) : String(i + 1);
+const sideName = (i, count) => `${cornerName(i)}–${cornerName((i + 1) % count)}`;
+
+/** Wszystko, co musi stać w odpowiedniej odległości od granicy, w postaci dla plotDistances. */
+function plotElements() {
+    const loop = points => points.map((p, i) => [p, points[(i + 1) % points.length]]), roofs = projectData.roofs || [];
+    const towards = (roof, side, along) => { const [p, q] = [0, 1].map(d => pointOnRoof(roof, side, along, d)); return [p.x - q.x, p.z - q.z]; };
+    const storeys = projectData.floors.flatMap((floor, i) => {
+        if (isInGround(i)) return [];
+        const { edges, rects } = floor.walls.length ? storeyOutline(floor) : { edges: [], rects: [] }, name = floor.name.toLowerCase();
+        const openings = floor.walls.flatMap(wall => (wall.openings || []).flatMap(op => {
+            const place = outsideOfOpening(wall, op, rects);
+            if (!place) return [];
+            const { p, dir } = place, half = op.width / 2, at = s => [p[0] - dir[1] * s, p[1] + dir[0] * s];
+            return [{ kind: 'OPENING', name: `${{ DOOR: 'drzwi', GARAGE_DOOR: 'brama' }[op.type] || 'okno'} (${name})`, normal: dir, lines: [[at(-half), at(half)]] }];
+        }));
+        return [
+            ...edges.map(e => ({ kind: 'WALL', name: `ściana (${name})`, normal: [e.nx, e.nz], lines: [[[e.x0, e.z0], [e.x1, e.z1]]] })), ...openings,
+            ...allBalconies(floor).map(b => ({ kind: 'OTHER', name: 'balkon', lines: loop(rectLine(b)) }))
+        ];
+    });
+    const eaves = visibleRoofPieces(expandRoofs(roofs)).map(piece => ({ kind: 'EAVE', name: 'okap', lines: loop(piece.polygon.map(p => [p.x, p.z])) }));
+    const roofWindows = roofs.flatMap(roof => [
+        ...(roof.windows || []).map(w => ({ kind: 'ROOF_WINDOW', name: 'okno dachowe', normal: towards(roof, w.side, w.along), lines: loop(rectLine(roofWindowRect(roof, w))) })),
+        ...(roof.dormers || []).filter(d => dormerRoof(roof, d)).flatMap(d => {
+            const front = dormerFront(roof, d)?.wall, op = front?.openings[0];
+            if (!op) return [];
+            const ends = [-1, 1].map(s => pointOnRoof(roof, d.side, d.along + s * op.width / 2, d.setback));
+            return [{ kind: 'OPENING', name: 'okno lukarny', normal: towards(roof, d.side, d.along), lines: [ends.map(p => [p.x, p.z])] }];
+        })
+    ]);
+    const raised = getPavingLayout().filter(l => l.parts).map(l => ({ kind: 'OTHER', name: pavingName(l.area).toLowerCase(), lines: l.pieces.flatMap(loop) }));
+    const covers = coverAreas().map(area => ({ kind: 'OTHER', name: 'zadaszenie', lines: loop(rectLine(coverRect(area))) }));
+    return [...storeys, ...eaves, ...roofWindows, ...raised, ...covers];
+}
+
+/** { plot, sides, limits: [{ area, check }] }; bez granicy albo z błędną granicą plot to null. */
+function getPlotReport() {
+    if (plotReport) return plotReport;
+    const areas = shownPlotAreas(), plot = areas.find(a => a.kind === 'PLOT' && !plotShape(a).error) || null;
+    if (!plot) return plotReport = { plot: null, sides: [], limits: [] };
+    const ground = projectData.floors[Math.max(0, currentPlinth().index)], outline = ground.walls.length ? storeyOutline(ground) : { rects: [], edges: [] };
+    const walls = outline.edges.map(e => [[e.x0, e.z0], [e.x1, e.z1]]);
+    return plotReport = { plot, sides: plotDistances(plot, plotElements()), limits: areas.filter(a => a.kind === 'LIMIT').map(area => ({ area, check: limitCheck(plot, area, outline.rects, walls) })) };
+}
+
+/** Przekroczenia słowami, od największego. */
+function plotProblems() {
+    const { sides, limits } = getPlotReport();
+    const tooClose = sides.flatMap(s => s.items.filter(i => !i.isOk).map(i => ({ lack: i.isOutside ? Infinity : i.need - i.d, text: i.isOutside ? `Bok ${sideName(s.index, sides.length)}: ${i.name} wychodzi poza działkę` : `Bok ${sideName(s.index, sides.length)}: ${i.name} ${meters(i.d)}, wymagane ${meters(i.need)}` })));
+    return [
+        ...tooClose.sort((a, b) => b.lack - a.lack).map(p => p.text),
+        ...limits.filter(l => l.check && !l.check.isOk).map(l => `Dom wychodzi ${formatArea(l.check.over)} za linię zabudowy`)
+    ];
+}
+
+function plotSummary() {
+    const { plot, sides } = getPlotReport(), problems = plotProblems();
+    if (!plot) return 'Nie ma poprawnych granic działki, więc odległości się nie liczą';
+    return problems.length ? problems.slice(0, 2).join(' | ') : sides.some(s => s.items.length) ? 'Wymagane odległości od granic są zachowane' : 'Narysowano granice';
+}
+
+/** Pas o szerokości w wzdłuż odcinka, przedłużony na końcach; dashes to długość kreski i przerwy. */
+function plotStrip([a, b], w, dashes = null) {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length], h = w / 2;
+    const at = (t, s) => [a[0] + u[0] * t - u[1] * s, a[1] + u[1] * t + u[0] * s], quad = (s, e) => [at(s, -h), at(e, -h), at(e, h), at(s, h)];
+    if (!dashes) return [quad(-h, length + h)];
+    const out = [];
+    for (let t = 0; t < length; t += dashes[0] + dashes[1]) out.push(quad(t, Math.min(length, t + dashes[0])));
+    return out;
+}
+
+const plotMaterials = new Map();
+function plotMaterial(color) {
+    if (!plotMaterials.has(color)) {
+        const material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide });
+        material.userData.shared = true;
+        plotMaterials.set(color, material);
+    }
+    return plotMaterials.get(color);
+}
+
+/** Granice i linia zabudowy na terenie, a na planie także odległości. Wywoływane razem z nawierzchniami. */
+function buildPlot() {
+    plotReport = null;
+    if (plotMarks?.parent) { retireChildren(plotMarks); plotMarks.removeFromParent(); }
+    plotMarks = new THREE.Group();
+    buildingGroup.add(plotMarks);
+    if (isPlainScene) return;
+    const flat = (quads, material, y) => {
+        const mesh = groupedMesh(quads.map(q => ({ points: q.map(([x, z]) => ({ x, y, z })), uv: q, material })));
+        return mesh;
+    };
+    for (const area of shownPlotAreas()) {
+        const points = area.points.map(p => [p.x, p.z]), isPlot = area.kind === 'PLOT', { error } = plotShape(area);
+        const sides = points.map((p, i) => [p, points[(i + 1) % points.length]]).slice(0, isPlot ? undefined : -1), group = new THREE.Group();
+        sides.forEach((side, i) => group.add(flat(plotStrip(side, isPlot ? 0.1 : 0.12, isPlot ? null : [1, 0.5]), plotMaterial(isPlot ? area.points[i].road ? PLOT_COLORS.road : PLOT_COLORS.side : PLOT_COLORS.LIMIT), 0.05)));
+        // Linia jest cienka, więc klika się szerszy, niewidoczny pas
+        group.add(flat(sides.flatMap(side => plotStrip(side, 0.5)), plotPickMaterial, 0.05));
+        group.userData = { kind: 'PLOT', area };
+        pavingGroup.add(group);
+        selectableObjects.push(group);
+        if (isWalkthroughFPP || selectedPaving()?.id !== area.id) continue;
+        pavingGroup.add(pavingLines(sides, error ? 0xfa5252 : 0x4dabf7, true));
+        if (activeTool === 'SELECT') addPavingHandles(area);
+    }
+    if (isWalkthroughFPP) return;
+    const { plot, sides, limits } = getPlotReport();
+    if (!plot) return;
+    const add = ({ p, q, d }, color) => { if (d > 0.02) plotMarks.add(createDimension({ a: { x: p[0], z: p[1] }, b: { x: q[0], z: q[1] }, offset: 0, color })); };
+    for (const link of plotLinks(sides)) add(link, link.isOk ? PLOT_COLORS.distance : PLOT_COLORS.bad);
+    limits.forEach(({ check }) => check && add(check, check.isOk ? PLOT_COLORS.LIMIT : PLOT_COLORS.bad));
+    sides.forEach((side, i) => {
+        const before = sides[(i || sides.length) - 1].out, label = roomLabelMaterial([cornerName(i)], false), sprite = new THREE.Sprite(label.material);
+        sprite.scale.set(label.width * 0.018, label.height * 0.018, 1);
+        sprite.position.set(side.a[0] + (side.out[0] + before[0]) * 0.7, 19.9, side.a[1] + (side.out[1] + before[1]) * 0.7);
+        sprite.renderOrder = 8;
+        plotMarks.add(sprite);
+    });
+}
+const plotPickMaterial = new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide });
+plotPickMaterial.userData.shared = true;
+
+/** Odległości do pokazania: ściana od każdego boku, jeśli mierzy się ją prostopadle, i wszystko, co stoi za blisko. */
+const plotLinks = sides => sides.flatMap(s => s.items.filter(i => {
+    const slant = Math.abs((i.q[0] - i.p[0]) * (s.b[0] - s.a[0]) + (i.q[1] - i.p[1]) * (s.b[1] - s.a[1]));
+    return !i.isOk || (i.kind === 'WALL' && slant < 0.03 * i.d * s.length);
+}));
+
+/** Bok od punktu index do następnego leży przy drodze albo nie. */
+function toggleRoad(index) {
+    const isRoad = !selectedPaving().points[index].road;
+    if (setRoad(index, isRoad)) setTelemetry(`${isRoad ? 'Bok przy drodze: wymagane odległości go nie dotyczą' : 'Bok przy sąsiedniej działce'} | ${plotSummary()}`);
+}
+
+function setRoad(index, isRoad) {
+    return changePlot(isRoad ? 'Bok przy drodze' : 'Bok przy działce', plot => ({ points: plot.points.map(({ road, ...p }, i) => (i === index ? isRoad : road) ? { ...p, road: true } : p) }));
+}
+
+/** Zmiana granicy z możliwością cofnięcia; false, gdy wyszłaby z niej błędna działka. */
+function changePlot(description, change) {
+    const plot = currentPlot(), next = change(plot), { error } = plotShape({ ...plot, ...next });
+    if (error) { setTelemetry(`${error}.`, true); return false; }
+    executeWithUndo(description, () => Object.assign(pavingAreas().find(a => a.id === plot.id), next));
+    updateActiveToolSummary();
+    return true;
+}
+
+/** Przesuwa i obraca dom względem granic. Północ obraca się razem z działką. */
+function moveHouseOnPlot(dx, dz, deg) {
+    const { rects } = storeyOutline(projectData.floors[Math.max(0, currentPlinth().index)]), xs = rects.flatMap(r => [r.x0, r.x1]), zs = rects.flatMap(r => [r.z0, r.z1]);
+    const c = xs.length ? [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2] : [0, 0];
+    executeWithUndo('Przesuń dom na działce', () => {
+        // Najpierw przesunięcie wzdłuż obecnych osi rzutu, potem obrót wokół środka domu
+        pavingAreas().filter(isPlotArea).forEach(a => { a.points = movePoints(movePoints(a.points, { dx: -dx, dz: -dz }), { deg: -deg, c }); });
+        if (deg && projectData.north !== undefined) projectData.north = Math.round(((projectData.north - deg + 540) % 360 - 180) * 10) / 10;
+    });
+    updateActiveToolSummary();
+}
+
+const PLOT_COLUMNS = [['Ściana', ['WALL']], ['Okno, drzwi', ['OPENING', 'ROOF_WINDOW']], ['Okap', ['EAVE']], ['Taras, schody, balkon', ['OTHER']]];
+
+function renderPlotDialog() {
+    const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className }), byId = id => document.getElementById(id);
+    const { plot, sides, limits } = getPlotReport(), hasNorth = projectData.north !== undefined, comma = v => v.toFixed(2).replace('.', ',');
+    byId('box-plot-empty').style.display = plot ? 'none' : '';
+    byId('box-plot').style.display = plot ? '' : 'none';
+    if (!plot) return;
+    const numberInput = (value, label, attributes, onChange) => {
+        const input = Object.assign(el('input', '', 'dark-input'), { type: 'number', value, ...attributes });
+        input.setAttribute('aria-label', label);
+        input.dataset.focus = label;
+        input.addEventListener('change', () => { if (Number.isFinite(input.valueAsNumber)) onChange(input.valueAsNumber); renderPlotDialog(); });
+        return input;
+    };
+    const focused = document.activeElement?.dataset?.focus, table = el('table'), head = el('tr'), body = el('tbody');
+    ['Bok', 'Długość (m)', 'Azymut (°)', 'Przy drodze', ...PLOT_COLUMNS.map(([name]) => name)].forEach(name => head.append(el('th', name)));
+    for (const side of sides) {
+        const row = el('tr'), cell = content => { const td = el('td'); td.append(content); row.append(td); return td; }, name = sideName(side.index, sides.length);
+        cell(name);
+        cell(numberInput(side.length.toFixed(2), `Długość boku ${name}`, { min: 0.5, max: 500, step: 0.01 }, v => {
+            if (v >= 0.5 && v <= 500) changePlot('Długość boku działki', p => ({ points: resizeSide(p.points, side.index, v) }));
+        }));
+        const azimuth = hasNorth ? (planAngle(side.a, side.b) - projectData.north + 720) % 360 : null;
+        cell(numberInput(azimuth === null ? '' : azimuth.toFixed(1), `Azymut boku ${name}`, { min: 0, max: 360, step: 0.1, placeholder: '–' }, v => {
+            executeWithUndo('Północ z azymutu boku', () => { projectData.north = Math.round(northFor(side.a, side.b, v) * 10) / 10; });
+        }));
+        const road = Object.assign(el('input'), { type: 'checkbox', checked: side.isRoad });
+        road.setAttribute('aria-label', `Bok ${name} przy drodze`);
+        road.dataset.focus = `droga ${name}`;
+        road.addEventListener('change', () => { setRoad(side.index, road.checked); renderPlotDialog(); });
+        cell(road);
+        for (const [, kinds] of PLOT_COLUMNS) {
+            const item = side.items.find(i => kinds.includes(i.kind)); // pozycje są od najmniejszego zapasu
+            const td = cell(!item ? '–' : item.isOutside ? 'poza działką' : side.isRoad ? comma(item.d) : `${comma(item.d)} / ${comma(item.need).replace(/,?0+$/, '')}`);
+            if (item) td.title = item.name;
+            if (item && !item.isOk) td.className = 'bad';
+        }
+        body.append(row);
+    }
+    const thead = el('thead');
+    thead.append(head);
+    table.append(thead, body);
+    byId('tbl-plot').replaceChildren(table);
+
+    const problems = plotProblems(), lines = limits.map(({ check }) => !check ? 'Linia zabudowy nie łączy dwóch boków działki, więc nie da się jej sprawdzić.' : check.isOk ? `Dom stoi ${meters(check.d)} za linią zabudowy, licząc od drogi.` : null).filter(Boolean);
+    byId('box-plot-problems').replaceChildren(...(problems.length ? problems.map(p => el('p', p, 'bad')) : [el('p', 'Wymagane odległości są zachowane.')]), ...lines.map(l => el('p', l)));
+
+    const balance = getBuildingStats().house.plot, dl = el('dl'), limitOf = key => plot.limits?.[key];
+    const rows = [['Działka', balance.area, null, true], ['Zabudowa', balance.built, balance.builtShare, balance.builtOk], ['Teren utwardzony', balance.hard, balance.hardShare, true], ['Teren zielony', balance.green, balance.greenShare, balance.greenOk]];
+    dl.append(...rows.map(([label, area, share, isOk]) => { const row = el('div'); row.append(el('dt', label), el('dd', `${formatArea(area)}${share === null ? '' : ` (${share.toFixed(1).replace('.', ',')}%)`}`, isOk ? '' : 'bad')); return row; }));
+    byId('box-plot-balance').replaceChildren(dl);
+    for (const [id, key] of [['inp-plot-built', 'built'], ['inp-plot-green', 'green']]) byId(id).value = limitOf(key) ?? '';
+    if (focused) [...byId('cad-plot-dialog').querySelectorAll('[data-focus]')].find(e => e.dataset.focus === focused)?.focus();
+}
+
+function openPlotDialog() {
+    closeAllDropdownMenus();
+    ['x', 'z', 'deg'].forEach(k => { document.getElementById(`inp-house-${k}`).value = '0'; });
+    renderPlotDialog();
+    document.getElementById('cad-plot-dialog').classList.add('show');
+}
+
+/** Granice z długościami boków, linia zabudowy i odległości na wydruku rzutu. */
+function printedPlot() {
+    const { plot, sides, limits } = getPlotReport(), color = '#a61e4d', dimension = ({ p, q, isOk = true }) => ({ type: 'dimension', a: p, b: q, offset: 0, color: isOk ? '#495057' : '#c92a2a' });
+    if (!plot) return [];
+    const isLeft = ({ a, b, out }) => (b[0] - a[0]) * out[1] - (b[1] - a[1]) * out[0] > 0; // po tej stronie odsunięcie wymiaru jest dodatnie
+    return [
+        { type: 'lines', lines: [sides.map(s => s.a)], closed: true, width: 0.5, color, dash: [5, 1.2] },
+        ...limits.map(l => ({ type: 'lines', lines: [l.area.points.map(p => [p.x, p.z])], width: 0.6, color: '#d9480f', dash: [2.5, 1.2] })),
+        ...sides.map(s => ({ type: 'dimension', a: s.a, b: s.b, offsetMm: isLeft(s) ? 4 : -4, color })),
+        ...[...plotLinks(sides), ...limits.map(l => l.check).filter(Boolean)].filter(l => l.d > 0.02).map(dimension)
+    ];
+}
+
+/** Strzałka pochylni w dół spadku. */
+function rampArrow({ points, width }) {
+    const [a, b] = points.map(p => [p.x, p.z]), l = Math.hypot(b[0] - a[0], b[1] - a[1]), d = [(b[0] - a[0]) / l, (b[1] - a[1]) / l], k = Math.min(0.25, width / 4);
+    const tip = [b[0] - d[0] * 0.15, b[1] - d[1] * 0.15], wing = s => [tip[0] - d[0] * k - d[1] * s * k, tip[1] - d[1] * k + d[0] * s * k];
+    return [[[a[0] + d[0] * 0.15, a[1] + d[1] * 0.15], tip], [wing(1), tip], [wing(-1), tip]];
+}
+
+/** Tarasy, pochylnie i zadaszenia, które na wydruku rzutu są zawsze. */
+function printedTerraces() {
+    const ground = groundLevel(projectData), layout = getPavingLayout(), ink = '#5c636e';
+    const raised = layout.filter(l => l.parts && l.pieces.length).flatMap(item => {
+        const { area, parts } = item, isRamp = area.kind === 'RAMP', lines = raisedEdges(item).map(e => e.map(([x, z]) => [x, z]));
+        const outer = parts[0].pieces.reduce((best, p) => !best || piecesArea([p]) > piecesArea([best]) ? p : best, null), place = outer && labelPlace(outer, 0.9);
+        const rails = railRuns(item, layout, houseOnGround(), ground).map(r => [r.a, r.b]);
+        const rows = isRamp ? [describeRaised(area, ground).text] : [`${pavingName(area)} ${formatLevel(area.level)}`, formatArea(piecesArea(parts[0].pieces))];
+        return [
+            { type: 'area', polygons: item.pieces, fill: '#f4f2ee', color: '#f4f2ee', width: 0.05 }, { type: 'lines', lines, width: 0.18, color: ink },
+            ...(rails.length ? [{ type: 'lines', lines: rails, width: 0.3, color: ink }] : []), ...(isRamp ? [{ type: 'lines', lines: rampArrow(area), width: 0.13, color: ink }] : []),
+            ...(place ? [{ type: 'text', x: place.x + (isRamp ? 0.5 : 0), y: place.z + (isRamp ? 0.5 : 0), rows, size: 2.1, color: ink, maxWidth: place.width * 0.94 }] : [])
+        ];
+    });
+    const covers = coverAreas().flatMap(area => {
+        const r = coverRect(area), posts = coverPosts(r, houseOnGround()).map(([x, z]) => rectLine({ x0: x - 0.06, z0: z - 0.06, x1: x + 0.06, z1: z + 0.06 }));
+        return [{ type: 'lines', lines: [rectLine(r)], closed: true, width: 0.18, color: ink, dash: [1.5, 1] }, { type: 'area', polygons: posts, fill: ink, color: ink, width: 0.05 }];
+    });
+    return [...raised, ...covers];
+}
+
+/** Płaskie nawierzchnie, drukowane po włączeniu: jasne pola z obrysem i opisem. */
+function printedPaving() {
+    return getPavingLayout().filter(l => l.pieces.length && !l.parts).flatMap(({ area, pieces, outline, size }) => {
+        const finish = pavingFinish(area), fill = isGreen(finish) ? '#e3edd6' : '#eeece7', outer = pieces.reduce((best, p) => piecesArea([p]) > piecesArea([best]) ? p : best);
+        const place = area.kind === 'STRIP' ? null : labelPlace(outer, 0.6), items = [{ type: 'area', polygons: pieces, fill, color: fill, width: 0.05 }, { type: 'lines', lines: outline, width: 0.13, color: '#5c636e' }];
+        if (place) items.push({ type: 'text', x: place.x, y: place.z, rows: [MATERIALS[finish.id].name, formatArea(size)], size: 2.1, color: '#5c636e', maxWidth: place.width * 0.94 });
+        return items;
+    });
 }
 
 // ============================================================================
 // 5. SCENE REBUILDER (Walls, Openings, Roof, Furniture, MEP & Wiring)
 // ============================================================================
 let showAllFloorsInCad = false;
+let raisedBlueprintMesh = null; // podkład aktywnego piętra, jeśli nie jest ono najniższe
+let groundBlueprintMesh = null; // podkład najniższego piętra
+
+let roofSolidGroup = null; // bryła dachu: widok 3D, elewacja i spacer
+let planOnlyLines = [];    // strzałki schodów: tylko widok z góry
+let roomLabels = [];       // nazwy i powierzchnie pokoi: tylko widok z góry
+let showRoomLabels = true;
+let dimensionGroup = null; // linie wymiarowe: plan i przekrój
+let sectionGroup = null;   // wypełnienia i opisy oglądanego przekroju
+let sectionMarks = null;   // linie cięcia: tylko widok z góry
+let sectionOutline = [];   // krawędzie przeciętych brył { u, y }, do których przyciąga miarka
+let viewedSectionId = null;
+let builtSectionId = null; // przekrój, dla którego powstała scena
+let showDimensions = true;
+let mepSolids = [];        // bryły instalacji: wszędzie poza widokiem z góry
+let mepPlanItems = [];     // { group, layer }: symbole instalacji, tylko widok z góry
+let mepWires = [];         // połączenia włączników z lampami
+const mepLayersOn = new Set(Object.keys(MEP_LAYERS)); // warstwy instalacji widoczne na planie
+let highlightedRoom = null; // { floorId, outline } po wybraniu w statystykach, do następnego kliknięcia
+let roofPlanGroup = null;  // linie dachu: widok z góry, żeby nie zasłaniać rzutu
+
+let shadowsForPlan = null;
+
+function updateViewDependentVisibility() {
+    const isPlan = is2DOrthoMode && !isWallElevation2DMode && !isWalkthroughFPP;
+    if (raisedBlueprintMesh) raisedBlueprintMesh.visible = isPlan;
+    if (isPlan !== shadowsForPlan) { // na planie dach nie rzuca cienia
+        shadowsForPlan = isPlan;
+        invalidateShadows();
+    }
+    // Raycaster pomija obiekty po warstwach, a nie po .visible
+    const show = (group, isOn) => group?.traverse(o => { if (isOn) o.layers.set(0); else o.layers.disableAll(); });
+    show(roofSolidGroup, !isPlan);
+    show(roofPlanGroup, isPlan);
+    show(dimensionGroup, (isPlan || isSectionView()) && showDimensions);
+    show(sectionMarks, isPlan);
+    // Z boku siatka byłaby kreską przez opisy, a trawa zasłaniałaby piwnicę, gdy się ją projektuje
+    const isSpatial = isWalkthroughFPP || !(is2DOrthoMode || isWallElevation2DMode);
+    const hasGrass = isSpatial && isGrassOn() && (isWalkthroughFPP || showAllFloorsInCad || getActiveFloor().elevationY > groundLevel(projectData) - 0.05);
+    show(grass, hasGrass);
+    show(sky, isWalkthroughFPP || hasGrass);
+    show(pavingGroup, isPavingShown());
+    show(terraceGroup, isPavingShown() || (isOutdoorOn() && isSectionView()));
+    (isPlan ? coverSolids : coverPlans).forEach(g => show(g, false));
+    // Podkład leży na poziomie podłogi i rozjaśniałby teren: w 3D znika, a na planie nawierzchnie są nad nim
+    if (pavingGroup) terraceGroup.position.y = pavingGroup.position.y = isPlan ? Math.max(groundLevel(projectData), getActiveFloor().elevationY) : groundLevel(projectData);
+    if (groundBlueprintMesh) groundBlueprintMesh.visible = isPlan || !(hasGrass || (isPavingShown() && pavingAreas().some(a => !isPlotArea(a))));
+    show(plotMarks, isPlan && isPavingShown() && showPlotDistances);
+    show(gridHelper, !isSectionView() && !hasGrass);
+    mepSolids.forEach(g => show(g, !isPlan));
+    mepPlanItems.forEach(({ group, layer }) => show(group, isPlan && mepLayersOn.has(layer)));
+    mepWires.forEach(l => show(l, !isSectionView() && (!isPlan || mepLayersOn.has('POWER'))));
+    planOnlyLines.forEach(l => { l.visible = isPlan; });
+    roomLabels.forEach(l => { l.visible = isPlan && showRoomLabels; });
+}
+
+// Podkład ma kilkanaście MB, więc nie wczytuje się ponownie przy każdej przebudowie
+const blueprintTextures = new Map(); // dataUrl -> tekstura
+
+function blueprintTexture(dataUrl) {
+    let texture = blueprintTextures.get(dataUrl);
+    if (!texture) {
+        const used = new Set(projectData.floors.map(f => f.blueprint?.dataUrl));
+        for (const [url, old] of blueprintTextures) if (!used.has(url)) { old.dispose(); blueprintTextures.delete(url); }
+        texture = new THREE.TextureLoader().load(dataUrl, wakeRenderer);
+        blueprintTextures.set(dataUrl, texture);
+    }
+    return texture;
+}
 
 function rebuildEntireScene() {
-    while (buildingGroup.children.length > 0) {
-        buildingGroup.remove(buildingGroup.children[0]);
+    if (viewedSectionId && !viewedSection()) { // przekrój usunięty, cofnięty albo z poprzedniego projektu
+        viewedSectionId = builtSectionId = null;
+        if (isWallElevation2DMode && !elevationWall) {
+            isWallElevation2DMode = false;
+            is2DOrthoMode = true;
+            updateCameraTransform();
+        }
     }
+    builtSectionId = isSectionView() ? viewedSectionId : null;
+    retireChildren(buildingGroup);
+    sceneGeneration++;
+    isRebuilding = true;
+    invalidateShadows();
     wallPickMeshes = [];
     selectableObjects = [];
     wallEndpointHandles = [];
     walkthroughInteractables = [];
     animatedDoors = [];
+    openPassages.clear();
+    walkSolids = null;
     switchLightMap.clear();
+    lampRefs.clear();
+    switchTilts = [];
+    mepSolids = [];
+    mepPlanItems = [];
+    mepWires = [];
+    raisedBlueprintMesh = groundBlueprintMesh = null;
+    roofSolidGroup = null;
+    roofPlanGroup = null;
+    planOnlyLines = [];
+    roomLabels = [];
+    measureGeometryCache = null;
+    currentKnees = collectKneeWindows();
+    currentRoofFaces = roofFaces(expandRoofs(roofsWithoutMoving()));
+    syncFloorUI();
+    // Pasek opcji pokazuje stan z projektu także po cofnięciu
+    const roof = selectedRoof(), stair = selectedStair();
+    if (roof) loadRoofOptions(roof); else syncRoofUI();
+    if (stair) loadStairOptions(stair); else syncStairUI();
+    syncRoofItemUI();
+    syncBalconyUI();
+    syncDimensionUI();
+    syncSectionUI();
+    syncSunUI();
+    syncOpeningOptions();
+    syncOutdoorUI();
+    placeGround();
+    buildPaving();
+    syncPavingUI();
 
     const activeIdx = projectData.activeFloorIndex;
 
     projectData.floors.forEach((floor, fIdx) => {
         // Hide upper floor in CAD Design mode when editing Ground Floor (0) unless showAllFloorsInCad is enabled, and show all in Walkthrough FPP
-        if (!isWalkthroughFPP && !showAllFloorsInCad && fIdx > activeIdx) return;
+        if (!isWalkthroughFPP && !showAllFloorsInCad && !isSectionView() && fIdx > activeIdx) return;
 
         const floorGroup = new THREE.Group();
         floorGroup.position.y = floor.elevationY;
         buildingGroup.add(floorGroup);
 
         // 1. Blueprint Reference Quad
-        if (floor.blueprint && floor.blueprint.dataUrl && !isWalkthroughFPP) {
-            const tex = new THREE.TextureLoader().load(floor.blueprint.dataUrl);
+        if (fIdx === activeIdx && floor.blueprint && floor.blueprint.dataUrl && !isWalkthroughFPP) {
+            const tex = blueprintTexture(floor.blueprint.dataUrl);
             const wMeters = (floor.blueprint.widthPx || 1000) * floor.blueprint.metersPerPixel;
             const hMeters = (floor.blueprint.heightPx || 800) * floor.blueprint.metersPerPixel;
             const bpMesh = new THREE.Mesh(
@@ -932,11 +2219,14 @@ function rebuildEntireScene() {
             bpMesh.position.y = 0.005;
             bpMesh.position.z = floor.blueprint.offsetZ || 0;
             floorGroup.add(bpMesh);
+            // Arkusz zawieszony nad niższym piętrem zasłaniałby je w widoku 3D
+            if (fIdx > 0) raisedBlueprintMesh = bpMesh;
+            else groundBlueprintMesh = bpMesh;
+            updateViewDependentVisibility();
         }
 
-        // 2. Solve Miter Joins & Attic Roof Planes
+        // 2. Solve Miter Joins
         const miters = solveWallMiters(floor.walls);
-        const roofPlanes = buildAtticRoofPlanes(floor);
 
         // 3. Build Walls + Window/Door Frames
         for (const wall of floor.walls) {
@@ -944,9 +2234,10 @@ function rebuildEntireScene() {
             const miter = miters.get(wall.id);
             if (!miter) continue;
 
-            const geom = buildProceduralWallGeometry(wall, miter, roofPlanes);
+            const shape = computeWallShape(wall, miter, floor);
             const isSelected = selectedItem && selectedItem.type === 'WALL' && selectedItem.id === wall.id;
-            const wallMesh = new THREE.Mesh(geom, isSelected ? MAT.wallSelected : MAT.wallFront);
+            const wallMesh = paintedWall(wall, miter, shape, wallPaint(fIdx, wall));
+            if (isSelected) wallMesh.material = MAT.wallSelected;
             wallMesh.castShadow = true;
             wallMesh.receiveShadow = true;
             wallMesh.userData = { kind: 'WALL', floorIdx: fIdx, wall, miter };
@@ -960,24 +2251,17 @@ function rebuildEntireScene() {
             // Build 3D Window & Door Frames
             for (const op of (wall.openings || [])) {
                 if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'OPENING' && movingObject.id === op.id) continue;
-                const opGroup = createOpening3DAssembly(wall, op, miter);
-                opGroup.userData = { kind: 'OPENING', floorIdx: fIdx, wall, opening: op };
+                const opShape = shape.openings.get(op.id);
+                if (!opShape) continue;
+                const opGroup = createOpening3DAssembly(wall, op, miter, opShape);
+                Object.assign(opGroup.userData, { kind: 'OPENING', floorIdx: fIdx, wall, opening: op });
                 floorGroup.add(opGroup);
                 if (fIdx === activeIdx) selectableObjects.push(opGroup);
-            }
-
-            // Build Wall-mounted MEP Fixtures
-            for (const mep of (wall.mep || [])) {
-                if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'MEP' && movingObject.id === mep.id) continue;
-                const mepGroup = createMEP3DFixture(mep);
-                mepGroup.userData = { kind: 'MEP', floorIdx: fIdx, wall, mep };
-                floorGroup.add(mepGroup);
-                if (fIdx === activeIdx) selectableObjects.push(mepGroup);
             }
         }
 
         // 3b. Build Interactive Wall Endpoint Handles if a wall is selected on this floor
-        if (fIdx === activeIdx && selectedItem && selectedItem.type === 'WALL' && !isWalkthroughFPP) {
+        if (fIdx === activeIdx && selectedItem && selectedItem.type === 'WALL' && !isWalkthroughFPP && !isSectionView()) {
             const selWall = floor.walls.find(w => w.id === selectedItem.id);
             if (selWall) {
                 const wL = document.getElementById('inp-wall-length');
@@ -997,17 +2281,29 @@ function rebuildEntireScene() {
         }
 
         // 4. Build Floor Slab from Wall Bounding Footprint
-        buildFloorSlabAndStats(floor, floorGroup, fIdx === activeIdx);
+        buildFloorSlabAndStats(floor, floorGroup, fIdx);
+        if (fIdx === activeIdx && !isWalkthroughFPP) addRoomLabels(fIdx, floorGroup);
 
-        // 5. Build 3D Gable Roof Slabs on Attic
-        if (floor.isAttic && projectData.showRoofMesh && floor.walls.length > 0) {
-            buildAtticRoofSlabs3D(floor, floorGroup);
+        // 5. Build Stairs
+        for (const stair of (floor.stairs || [])) {
+            const stairGroup = createStair3D(stair, stairHeight(fIdx));
+            stairGroup.userData = { kind: 'STAIR', floorIdx: fIdx, stair };
+            floorGroup.add(stairGroup);
+            if (fIdx === activeIdx) selectableObjects.push(stairGroup);
+        }
+
+        // 5b. Build Balconies
+        for (const balcony of allBalconies(floor)) {
+            const balconyGroup = createBalcony3D(balcony, floor, slabThickness(projectData.floors, fIdx));
+            balconyGroup.userData = { kind: 'BALCONY', floorIdx: fIdx, balcony };
+            floorGroup.add(balconyGroup);
+            if (fIdx === activeIdx) selectableObjects.push(balconyGroup);
         }
 
         // 6. Build Kitchen Cabinets, Appliances & Custom GLTF Furniture
         for (const furn of (floor.furnitures || [])) {
             if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'FURNITURE' && movingObject.id === furn.id) continue;
-            const furnGroup = createFurniture3DInstance(furn);
+            const furnGroup = createFurniture3DInstance(furn, floor.elevationY);
             furnGroup.position.set(furn.pos.x, furn.pos.y, furn.pos.z);
             furnGroup.rotation.y = furn.rotY || 0;
             furnGroup.userData = { kind: 'FURNITURE', floorIdx: fIdx, furn };
@@ -1015,50 +2311,19 @@ function rebuildEntireScene() {
             if (fIdx === activeIdx) selectableObjects.push(furnGroup);
         }
 
-        // 7. Build Ceiling Light Points & Switch -> Light Wiring Links
-        const lightLookup = new Map();
-        for (const cl of (floor.ceilingLights || [])) {
-            if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'CEILING_LIGHT' && movingObject.id === cl.id) continue;
-            const lightObj = createMEP3DFixture(cl);
-            lightObj.userData = { kind: 'CEILING_LIGHT', floorIdx: fIdx, mep: cl };
-            floorGroup.add(lightObj);
-            if (fIdx === activeIdx) selectableObjects.push(lightObj);
-            if (lightObj.userData.lightRef) {
-                cl._lightRef = lightObj.userData.lightRef;
-                lightLookup.set(cl.id, lightObj.userData.lightRef);
-            }
-        }
-
-        for (const lnk of (floor.mepLinks || [])) {
-            const targetLightInfo = lightLookup.get(lnk.lightId);
-            if (targetLightInfo) {
-                if (!switchLightMap.has(lnk.switchId)) switchLightMap.set(lnk.switchId, []);
-                switchLightMap.get(lnk.switchId).push(targetLightInfo);
-            }
-
-            // Draw yellow electrical circuit line in CAD mode
-            if (!isWalkthroughFPP) {
-                let swPos = null;
-                for (const w of floor.walls) {
-                    const foundSw = (w.mep || []).find(m => m.id === lnk.switchId);
-                    if (foundSw) { swPos = foundSw.worldPos; break; }
-                }
-                const foundLt = (floor.ceilingLights || []).find(l => l.id === lnk.lightId);
-                if (swPos && foundLt) {
-                    const pts = [
-                        new THREE.Vector3(swPos.x, swPos.y, swPos.z),
-                        new THREE.Vector3(swPos.x, foundLt.worldPos.y - 0.02, swPos.z),
-                        new THREE.Vector3(foundLt.worldPos.x, foundLt.worldPos.y - 0.02, foundLt.worldPos.z)
-                    ];
-                    const wire = new THREE.Line(
-                        new THREE.BufferGeometry().setFromPoints(pts),
-                        new THREE.LineBasicMaterial({ color: 0xffd43b })
-                    );
-                    floorGroup.add(wire);
-                }
-            }
-        }
+        // 7. Instalacje: punkty, podłogówka i połączenia włączników z lampami
+        addMepFixtures(floor, fIdx, floorGroup);
     });
+
+    buildRoofs();
+    addMepPlan();
+    addSectionMarks();
+    buildSection();
+    addDimensions();
+    isRebuilding = false;
+    switchTilts.forEach(update => update());
+    applyTimeOfDay(projectData.timeOfDayHours ?? 14.5);
+    updateViewDependentVisibility();
 }
 
 function createColumn3DInstance(col, defaultHeight) {
@@ -1073,7 +2338,7 @@ function createColumn3DInstance(col, defaultHeight) {
     if (col.round) {
         geom = new THREE.CylinderGeometry(w * 0.5, w * 0.5, h, 28);
     } else {
-        geom = new THREE.BoxGeometry(w, h, d);
+        geom = boxGeometry(w, h, d);
     }
     const mesh = new THREE.Mesh(geom, mat);
     mesh.position.y = h * 0.5;
@@ -1122,75 +2387,151 @@ function createColumn3DInstance(col, defaultHeight) {
     return group;
 }
 
-function createOpening3DAssembly(wall, op, miter) {
+/** Okno albo drzwi o kształcie przyciętym do dachu: rama, szprosy i szyba lub skrzydło. */
+function addShapedOpening(group, op, shape, depth) {
+    const frame = 0.05, frameMat = frameMaterial(op);
+    const local = shape.map(p => ({ u: p.u - op.dist, y: p.y - op.sill }));
+    const inner = insetShape(local, frame);
+    const toShape = pts => new THREE.Shape(pts.map(p => new THREE.Vector2(p.u, p.y)));
+    const addSolid = (outline, thickness, mat) => {
+        const geom = new THREE.ExtrudeGeometry(outline, { depth: thickness, bevelEnabled: false });
+        geom.translate(0, 0, -thickness / 2);
+        const mesh = new THREE.Mesh(reuseGeometry(geom), mat);
+        mesh.castShadow = mat !== MAT.windowGlass;
+        group.add(mesh);
+    };
+    const ring = toShape(local);
+    ring.holes.push(new THREE.Path(inner.map(p => new THREE.Vector2(p.u, p.y))));
+    addSolid(ring, depth, frameMat);
+    addSolid(toShape(inner), op.type === 'DOOR' ? 0.042 : 0.016, op.type === 'DOOR' ? finishMaterial(openingFinish(op)) : MAT.windowGlass);
+
+    const panes = op.type === 'DOOR' || op.width < 0.95 ? 1 : Math.max(2, Math.round(op.width / 1.3));
+    const half = frame * 0.4;
+    // Wysokie przeszklenie: poprzeczka, a nad nią jedna szyba w szczycie
+    const apex = Math.max(...inner.map(p => p.y));
+    const transom = op.type !== 'DOOR' && apex > 3.2 ? Math.max(2.4, apex * 0.63) : Infinity;
+    if (transom < apex) {
+        // Boki szyby w szczycie są proste, więc koniec poprzeczki wyznacza przecięcie kształtu z jej wysokością
+        const crossings = inner.flatMap((p, i) => {
+            const q = inner[(i + 1) % inner.length];
+            return (p.y - transom) * (q.y - transom) < 0 ? [p.u + (q.u - p.u) * (transom - p.y) / (q.y - p.y)] : [];
+        });
+        const u0 = Math.min(...crossings), u1 = Math.max(...crossings);
+        addSolid(toShape([{ u: u0, y: transom - half }, { u: u1, y: transom - half }, { u: u1, y: transom + half }, { u: u0, y: transom + half }]), frame, frameMat);
+    }
+    for (let i = 1; i < panes; i++) {
+        const x = -op.width / 2 + op.width * i / panes;
+        const tops = [x - half, x + half].map(u => Math.min(transom, shapeTop(inner, u)));
+        if (Math.min(...tops) < frame * 2) continue;
+        addSolid(toShape([{ u: x - half, y: frame }, { u: x + half, y: frame }, { u: x + half, y: tops[1] }, { u: x - half, y: tops[0] }]), frame, frameMat);
+    }
+}
+
+function createOpening3DAssembly(wall, op, miter, shape = null) {
     const group = new THREE.Group();
     const cx = wall.start.x + miter.dir.x * op.dist;
     const cz = wall.start.z + miter.dir.z * op.dist;
     group.position.set(cx, op.sill, cz);
     group.rotation.y = Math.atan2(miter.normal.x, miter.normal.z);
 
-    const fThick = 0.05;
+    const fThick = 0.05, frameMat = frameMaterial(op);
     const depth = wall.thickness + 0.02;
 
     const addBox = (w, h, d, x, y, z, mat, parent = group) => {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        const m = new THREE.Mesh(boxGeometry(w, h, d), mat);
         m.position.set(x, y, z);
-        m.castShadow = true;
+        m.castShadow = mat !== MAT.windowGlass; // inaczej słońce nie wpadałoby do środka
         parent.add(m);
         return m;
     };
 
+    const knee = currentKnees.get(op.id);
+    if (knee) {
+        addKneeWindow(group, wall, op, knee, knee.top - projectData.floors[knee.floorIdx].elevationY - op.sill);
+        return group;
+    }
+
+    if (shape) {
+        const top = Math.max(...shape.map(p => p.y));
+        const isRectangle = shape.length === 4 && shape.filter(p => Math.abs(p.y - top) < 1e-3).length === 2;
+        if (!isRectangle && op.type !== 'GARAGE_DOOR') {
+            addShapedOpening(group, op, shape, depth);
+            // Ścięte drzwi nie mają ruchomego skrzydła, ale nie mogą zamykać pokoju
+            if (op.type === 'DOOR' || op.balconyDoor) openPassages.set(op.id, () => [-op.width / 2, op.width / 2]);
+            return group;
+        }
+        if (isRectangle && Math.abs(top - op.sill - op.height) > 1e-3) op = { ...op, height: top - op.sill };
+    }
+
+    if (op.type === 'WINDOW' && op.balconyDoor) {
+        addBalconyDoor(group, wall, op, miter, depth, addBox);
+        return group;
+    }
+    if (isTerraceDoor(wall, op)) {
+        addTerraceDoor(group, wall, op, miter, depth, addBox);
+        return group;
+    }
+
     // Frame jambs
-    addBox(fThick, op.height, depth, -op.width * 0.5 + fThick * 0.5, op.height * 0.5, 0, MAT.frameAnthracite);
-    addBox(fThick, op.height, depth, op.width * 0.5 - fThick * 0.5, op.height * 0.5, 0, MAT.frameAnthracite);
-    addBox(op.width, fThick, depth, 0, op.height - fThick * 0.5, 0, MAT.frameAnthracite);
+    addBox(fThick, op.height, depth, -op.width * 0.5 + fThick * 0.5, op.height * 0.5, 0, frameMat);
+    addBox(fThick, op.height, depth, op.width * 0.5 - fThick * 0.5, op.height * 0.5, 0, frameMat);
+    addBox(op.width, fThick, depth, 0, op.height - fThick * 0.5, 0, frameMat);
 
     if (op.type === 'WINDOW') {
-        addBox(op.width, fThick, depth, 0, fThick * 0.5, 0, MAT.frameAnthracite);
-        addBox(op.width + 0.06, 0.03, depth + 0.06, 0, -0.015, 0, MAT.frameAnthracite);
-        if (op.width >= 0.95) addBox(fThick * 0.8, op.height - fThick * 2, fThick, 0, op.height * 0.5, 0, MAT.frameAnthracite);
+        addBox(op.width, fThick, depth, 0, fThick * 0.5, 0, frameMat);
+        addBox(op.width + 0.06, 0.03, depth + 0.06, 0, -0.015, 0, frameMat);
+        if (op.width >= 0.95) addBox(fThick * 0.8, op.height - fThick * 2, fThick, 0, op.height * 0.5, 0, frameMat);
         addBox(op.width - fThick * 2, op.height - fThick * 2, 0.016, 0, op.height * 0.5, 0, MAT.windowGlass);
     } else if (op.type === 'GARAGE_DOOR') {
         // Sectional Overhead Garage Door (Brama garażowa segmentowa)
         const innerW = op.width - fThick * 2;
         const innerH = op.height - fThick;
 
-        let panelMat = MAT.garageAnthracite;
-        if (op.color === 'white') panelMat = MAT.garageWhite;
-        else if (op.color === 'wood' || op.color === 'oak') panelMat = MAT.garageOak;
-        else if (op.color === 'black') panelMat = MAT.garageBlack;
+        const panelMat = finishMaterial(openingFinish(op));
 
         // Top lintel / header trim
-        addBox(innerW, 0.04, depth + 0.02, 0, op.height - fThick - 0.02, 0, MAT.frameAnthracite);
+        addBox(innerW, 0.04, depth + 0.02, 0, op.height - fThick - 0.02, 0, frameMat);
 
         // Sectional panels (4 horizontal panels with groove reveals)
         const numPanels = 4;
-        const panelH = (innerH - 0.02) / numPanels;
+        const panelH = (innerH - 0.02) / numPanels, inside = insideOf(wall, op, miter);
+        const gate = new THREE.Group(), panels = [];
+        group.add(gate);
         for (let p = 0; p < numPanels; p++) {
-            const py = panelH * 0.5 + p * panelH;
+            const panel = new THREE.Group();
+            gate.add(panel);
+            panels.push(panel);
             // Panel body
-            addBox(innerW - 0.02, panelH - 0.016, 0.046, 0, py, 0, panelMat);
+            addBox(innerW - 0.02, panelH - 0.016, 0.046, 0, 0, 0, panelMat, panel);
             // Horizontal shadow joint reveal between panels
             if (p > 0) {
-                addBox(innerW - 0.02, 0.012, 0.050, 0, p * panelH, 0, MAT.darkTrim);
+                addBox(innerW - 0.02, 0.012, 0.050, 0, -panelH * 0.5, 0, MAT.darkTrim, panel);
             }
             // Horizontal embossed architectural ribbing
-            addBox(innerW - 0.08, 0.008, 0.048, 0, py, 0, MAT.darkTrim);
+            addBox(innerW - 0.08, 0.008, 0.048, 0, 0, 0, MAT.darkTrim, panel);
         }
 
         // Bottom rubber sealing strip
-        addBox(innerW, 0.035, 0.052, 0, 0.018, 0, MAT.darkTrim);
+        addBox(innerW, 0.035, 0.052, 0, 0.018 - panelH * 0.5, 0, MAT.darkTrim, panels[0]);
 
         // Inox handle / latch lock
-        addBox(0.24, 0.04, 0.065, 0, panelH * 0.9, 0, MAT.inoxMetal);
+        addBox(0.24, 0.04, 0.065, 0, panelH * 0.4, 0, MAT.inoxMetal, panels[0]);
+
+        // Segmenty jadą w górę, a nad otworem kładą się pod sufitem wzdłuż prowadnic
+        const bend = innerH - panelH * 0.5;
+        addMovingPart(wall, op, gate, 'bramę', [-op.width / 2, op.width / 2], open => panels.forEach((panel, p) => {
+            const y = panelH * (p + 0.5) + open * innerH, over = Math.max(0, y - bend);
+            panel.position.set(0, Math.min(y, bend) + Math.min(over, panelH * 0.5), inside * over);
+            panel.rotation.x = inside * Math.min(1, over / (panelH * 0.5)) * Math.PI / 2;
+        }));
 
         // Overhead ceiling guide tracks (prowadnice sufitowe) extending into room interior
         const trackLen = 2.40;
-        const trackZ = trackLen * 0.5;
+        const trackZ = inside * trackLen * 0.5;
         addBox(0.04, 0.04, trackLen, -(innerW * 0.5 - 0.06), op.height - 0.06, trackZ, MAT.inoxMetal);
         addBox(0.04, 0.04, trackLen, (innerW * 0.5 - 0.06), op.height - 0.06, trackZ, MAT.inoxMetal);
-        addBox(0.03, op.height, 0.03, -(innerW * 0.5 - 0.06), op.height * 0.5, 0.05, MAT.inoxMetal);
-        addBox(0.03, op.height, 0.03, (innerW * 0.5 - 0.06), op.height * 0.5, 0.05, MAT.inoxMetal);
+        addBox(0.03, op.height, 0.03, -(innerW * 0.5 - 0.06), op.height * 0.5, inside * 0.05, MAT.inoxMetal);
+        addBox(0.03, op.height, 0.03, (innerW * 0.5 - 0.06), op.height * 0.5, inside * 0.05, MAT.inoxMetal);
     } else {
         // Hinged Door Leaf (interactive in Walkthrough FPP!)
         const innerW = op.width - fThick * 2;
@@ -1200,7 +2541,7 @@ function createOpening3DAssembly(wall, op, miter) {
         hinge.position.set(sign * innerW * 0.5, 0, 0);
         group.add(hinge);
 
-        const leaf = addBox(innerW, innerH, 0.042, -sign * innerW * 0.5, innerH * 0.5, 0, MAT.doorWood, hinge);
+        const leaf = addBox(innerW, innerH, 0.042, -sign * innerW * 0.5, innerH * 0.5, 0, finishMaterial(openingFinish(op)), hinge);
         addBox(0.12, 0.025, 0.13, -sign * innerW * 0.82, innerH * 0.5, 0, MAT.inoxMetal, hinge);
 
         const animState = { hinge, isOpen: false, targetAngle: 0, maxAngle: -sign * (Math.PI * 0.48) };
@@ -1213,11 +2554,108 @@ function createOpening3DAssembly(wall, op, miter) {
             }
         };
         walkthroughInteractables.push(leaf);
+        openPassages.set(op.id, () => animState.isOpen ? [-op.width / 2, op.width / 2] : null);
     }
     return group;
 }
 
-function createFurniture3DInstance(furn) {
+/** Po której stronie ściany jest wnętrze: 1 w stronę normalnej, -1 przeciwnie. */
+function insideOf(wall, op, miter) {
+    const floor = floorOfWall(wall);
+    if (!floor) return 1;
+    const reach = wall.thickness / 2 + 0.3;
+    const at = s => [wall.start.x + miter.dir.x * op.dist + s * reach * miter.normal.x, wall.start.z + miter.dir.z * op.dist + s * reach * miter.normal.z];
+    const footprint = storeyOutline(floor);
+    return !footprint.contains(...at(1)) && footprint.contains(...at(-1)) ? -1 : 1;
+}
+
+/** Część otworu przesuwana klawiszem E. apply(0..1) ustawia ją od zamkniętej do otwartej, gap to przejście po otwarciu. */
+function addMovingPart(wall, op, object, name, gap, apply) {
+    const state = { isOpen: false, value: 0, apply };
+    apply(0);
+    animatedDoors.push(state);
+    object.userData.interactable = {
+        getPrompt: () => `[LPM / E] ${state.isOpen ? 'Zamknij' : 'Otwórz'} ${name}`,
+        interact: () => { state.isOpen = !state.isOpen; }
+    };
+    walkthroughInteractables.push(object);
+    openPassages.set(op.id, () => state.isOpen ? gap : null);
+}
+
+/** Szerokie okno do podłogi na poziomie terenu jest wyjściem na taras. Wyżej prowadziłoby w powietrze. */
+const currentPlinth = () => plinth(projectData.floors, groundLevel(projectData), slabThickness(projectData.floors, 0));
+const storeyOutline = floor => getFootprint(`${floor.id}:wnętrze`, floor.walls, []);
+
+function isTerraceDoor(wall, op) {
+    const floor = op.type === 'WINDOW' && op.sill <= 0.1 && op.height >= 1.9 && op.width >= 1.2 ? floorOfWall(wall) : null;
+    return !!floor && (Math.abs(floor.elevationY - groundLevel(projectData)) <= MAX_STEP || projectData.floors[currentPlinth().index] === floor);
+}
+
+/** Przeszklenie tarasowe: dwa skrzydła, jedno przesuwa się za drugie. */
+function addTerraceDoor(group, wall, op, miter, depth, addBox) {
+    const frameMat = frameMaterial(op), f = 0.05, stile = 0.07, inside = insideOf(wall, op, miter);
+    for (const s of [-1, 1]) addBox(f, op.height, depth, s * (op.width - f) / 2, op.height / 2, 0, frameMat);
+    addBox(op.width, f, depth, 0, op.height - f / 2, 0, frameMat);
+    addBox(op.width, 0.03, depth, 0, 0.005, 0, frameMat);
+
+    const leafW = (op.width - 2 * f + stile) / 2, leafH = op.height - f - 0.02, offset = (op.width - 2 * f - leafW) / 2;
+    const slide = op.flip ? 1 : -1;
+    const addLeaf = (x, z) => {
+        const leaf = new THREE.Group();
+        leaf.position.set(x, 0.02, z);
+        group.add(leaf);
+        for (const s of [-1, 1]) {
+            addBox(stile, leafH, 0.05, s * (leafW - stile) / 2, leafH / 2, 0, frameMat, leaf);
+            addBox(leafW - 2 * stile, stile, 0.05, 0, s < 0 ? stile / 2 : leafH - stile / 2, 0, frameMat, leaf);
+        }
+        addBox(leafW - 2 * stile, leafH - 2 * stile, 0.016, 0, leafH / 2, 0, MAT.windowGlass, leaf).castShadow = false;
+        return leaf;
+    };
+    addLeaf(-slide * offset, -inside * 0.03);
+    const leaf = addLeaf(slide * offset, inside * 0.03);
+    addBox(0.03, 0.3, 0.04, slide * (leafW - stile) / 2, 1.05, inside * 0.04, MAT.inoxMetal, leaf);
+    addMovingPart(wall, op, leaf, 'drzwi tarasowe', [slide * stile, slide * op.width / 2], open => { leaf.position.x = slide * offset * (1 - 2 * open); });
+}
+
+// Bez mapy otoczenia metaliczne powierzchnie wychodzą w pomieszczeniach czarne, dlatego meble mają materiały matowe
+const matte = (color, roughness = 0.75) => new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 });
+const FURNITURE_MATERIALS = {
+    wood: matte(0xc89b66), white: matte(0xf1f3f5), front: matte(0xb9c2cb, 0.6), metal: matte(0x495057, 0.5), inox: matte(0xced4da, 0.35), dark: matte(0x2b3035, 0.4),
+    fabric: matte(0x8796a8, 0.95), linen: MAT.linen, ceramic: MAT.mepWhite, glass: MAT.windowGlass, glow: MAT.glow
+};
+// Jedna geometria na wszystkie bryły mebli, wymiar nadaje skala
+const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1), UNIT_TUBE = new THREE.CylinderGeometry(0.5, 0.5, 1, 28);
+[UNIT_BOX, UNIT_TUBE, ...Object.values(FURNITURE_MATERIALS)].forEach(resource => { resource.userData.shared = true; });
+
+/** Model z katalogu furniture.js albo null. material zastępuje wszystkie materiały (podgląd wstawiania). */
+function createCatalogModel(assetId, size, material = null) {
+    const parts = furnitureParts(assetId, size);
+    if (!parts) return null;
+    const group = new THREE.Group();
+    for (const p of parts) {
+        const mesh = new THREE.Mesh(p.shape === 'tube' ? UNIT_TUBE : UNIT_BOX, material || FURNITURE_MATERIALS[p.mat]);
+        mesh.scale.set(p.w, p.h, p.d);
+        mesh.position.set(p.x, p.y + p.h / 2, p.z);
+        mesh.castShadow = !material && p.mat !== 'glass';
+        mesh.receiveShadow = !material;
+        group.add(mesh);
+    }
+    return group;
+}
+
+/** Wysokość mebla ograniczona połacią dachu nad nim. Zapisany wymiar się nie zmienia. */
+function heightUnderRoof(furn, size, elevation) {
+    const sin = Math.sin(furn.rotY || 0), cos = Math.cos(furn.rotY || 0), base = elevation + furn.pos.y;
+    const limits = [-1, 1].flatMap(s => [0, size.z].map(z => undersideAt(currentRoofFaces, furn.pos.x + s * size.x / 2 * cos + z * sin, furn.pos.z - s * size.x / 2 * sin + z * cos)))
+        .filter(hit => hit && hit.y > base + 0.2).map(hit => hit.y - base - 0.02);
+    return Math.min(size.y, ...limits);
+}
+
+function createFurniture3DInstance(furn, elevation = null) {
+    const size = furn.customSize || CATALOG_ITEMS[furn.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 };
+    const model = createCatalogModel(furn.assetId, elevation === null ? size : { ...size, y: heightUnderRoof(furn, size, elevation) });
+    if (model) return model;
+
     const group = new THREE.Group();
     if (furn.assetId.startsWith('custom_glb_') && customGltfCache.has(furn.assetId)) {
         const clone = customGltfCache.get(furn.assetId).clone(true);
@@ -1226,11 +2664,10 @@ function createFurniture3DInstance(furn) {
     }
 
     const cat = CATALOG_ITEMS[furn.assetId] || CATALOG_ITEMS.cabinet_base_60;
-    const size = furn.customSize || cat.size;
     const { x: w, y: h, z: d } = size;
 
     const addPart = (bw, bh, bd, px, py, pz, mat, parent = group) => {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), mat);
+        const m = new THREE.Mesh(boxGeometry(bw, bh, bd), mat);
         m.position.set(px, py, pz);
         m.castShadow = true;
         m.receiveShadow = true;
@@ -1326,146 +2763,1114 @@ function playSwitchClickSound() {
     } catch (_) {}
 }
 
-function createMEP3DFixture(mep) {
-    const group = new THREE.Group();
-    group.position.set(mep.worldPos.x, mep.worldPos.y, mep.worldPos.z);
+const footprintCache = new Map(); // id piętra -> { key, footprint }
 
-    const n = new THREE.Vector3(mep.normal.x, mep.normal.y, mep.normal.z).normalize();
-    const target = group.position.clone().add(n);
-    group.lookAt(target);
+function getFootprint(cacheId, walls, holes) {
+    const key = JSON.stringify([
+        walls.map(w => [w.start.x, w.start.z, w.end.x, w.end.z, w.thickness]),
+        holes.map(h => [h.x0, h.z0, h.x1, h.z1])
+    ]);
+    const cached = footprintCache.get(cacheId);
+    if (cached?.key === key) return cached.footprint;
+    const footprint = floorFootprint(walls, holes);
+    footprintCache.set(cacheId, { key, footprint });
+    return footprint;
+}
 
-    if (mep.category === 'CEILING_LIGHT') {
-        const housing = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, 0.04), MAT.mepWhite);
-        housing.position.z = 0.02;
-        const bulbMat = MAT.mepEmissiveOn.clone();
-        bulbMat.color.setHex(isRoomLightingOn ? 0xffffff : 0x212529);
-        bulbMat.emissive.setHex(isRoomLightingOn ? 0xffea75 : 0x000000);
-        bulbMat.emissiveIntensity = isRoomLightingOn ? 4.0 : 0.0;
-        const bulb = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.01), bulbMat);
-        bulb.position.z = 0.042;
-        group.add(housing, bulb);
+/** Płyta o zadanym obrysie: górna powierzchnia w materiale topMat, spód i krawędzie w edgeMat. */
+function buildSlabMesh(footprint, topY, thickness, topMat, edgeMat, outerEdgeMat = edgeMat, isOuterEdge = () => true, elevation = 0) {
+    const pos = [], uvs = [], indices = [];
+    const quad = (pts, uv) => {
+        const base = pos.length / 3;
+        pts.forEach((p, i) => { pos.push(...p); uvs.push(...uv[i]); });
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    const horizontal = (r, y, up) => {
+        const pts = [[r.x0, y, r.z0], [r.x0, y, r.z1], [r.x1, y, r.z1], [r.x1, y, r.z0]];
+        if (!up) pts.reverse();
+        quad(pts, pts.map(p => [p[0], p[2]]));
+    };
+    footprint.rects.forEach(r => horizontal(r, topY, true));
+    const topCount = indices.length;
+    footprint.rects.forEach(r => horizontal(r, topY - thickness, false));
+    const addEdge = e => {
+        const pts = [[e.x0, topY - thickness, e.z0], [e.x1, topY - thickness, e.z1], [e.x1, topY, e.z1], [e.x0, topY, e.z0]];
+        if (e.nx > 0 || e.nz < 0) pts.reverse();
+        quad(pts, pts.map(p => [e.nx ? p[2] : p[0], p[1] + elevation]));
+    };
+    footprint.edges.filter(e => !isOuterEdge(e)).forEach(addEdge);
+    const innerCount = indices.length;
+    footprint.edges.filter(isOuterEdge).forEach(addEdge);
 
-        const ptLight = new THREE.PointLight(0xffe8b5, isRoomLightingOn ? 7.5 : 0.0, 22.0, 1.0);
-        ptLight.position.set(0, 0, 0.15);
-        ptLight.visible = isRoomLightingOn;
-        group.add(ptLight);
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geom.setIndex(indices);
+    geom.addGroup(0, topCount, 0);
+    geom.addGroup(topCount, innerCount - topCount, 1);
+    geom.addGroup(innerCount, indices.length - innerCount, 2);
+    geom.computeVertexNormals();
+    const mesh = new THREE.Mesh(reuseGeometry(geom), [topMat, edgeMat, outerEdgeMat]);
+    mesh.receiveShadow = true;
+    return mesh;
+}
 
-        group.userData.lightRef = { light: ptLight, bulbMat, on: isRoomLightingOn };
-        return group;
+/** Otwory w podłodze piętra: narysowane oraz te nad schodami z piętra niżej. */
+function slabHoles(floorIdx) {
+    const own = projectData.floors[floorIdx]?.slabOpenings || [];
+    const stairs = projectData.floors[floorIdx - 1]?.stairs || [];
+    return [...own, ...stairs.map(({ x0, z0, x1, z1 }) => ({ x0, z0, x1, z1 }))];
+}
+
+// ---- Materiały i kolory: rysowanie ----
+// Ustawienia domu są w projectData.finishes, wyjątki przy elementach: floor.finishes ({ facade, rooms: [{ x, z, floors, walls }] }),
+// wall.finishes (jedna strona ściany w jednym pokoju) i wall.fields (prostokąty na licu), a także finish otworu, dachu i okna dachowego.
+const houseFinish = place => readFinish(projectData.finishes?.[place], place) || DEFAULT_FINISHES[place];
+/** Kondygnacja pod tą, która stoi na terenie: z jej ścian widać z zewnątrz tylko pas, który należy do cokołu. */
+const isInGround = floorIdx => { const { index, height } = currentPlinth(); return height > 0 && floorIdx < index; };
+const facadePlace = floorIdx => isInGround(floorIdx) ? 'plinth' : 'facade';
+const facadeFinish = floorIdx => {
+    const place = facadePlace(Math.max(0, floorIdx));
+    return readFinish(projectData.floors[Math.max(0, floorIdx)]?.finishes?.facade, place) || houseFinish(place);
+};
+const roomEntry = (floorIdx, room) => (projectData.floors[floorIdx].finishes?.rooms || []).find(r => polygonContains(room.outline, r.x, r.z));
+const roomFinish = (floorIdx, room, place) => readFinish(roomEntry(floorIdx, room)?.[place], place) || houseFinish(place);
+const GATE_FINISHES = { white: { id: 'lacquer', color: '#f8f9fa' }, wood: { id: 'veneer', color: '#936037' }, oak: { id: 'veneer', color: '#936037' }, black: { id: 'lacquer', color: '#1a1a1a' } };
+const OPENING_PLACES = { WINDOW: 'frames', DOOR: 'doors', GARAGE_DOOR: 'gates' };
+
+/** Wykończenie tego, co otwór ma własnego: ramy okna, skrzydła drzwi albo bramy. */
+const openingFinish = op => readFinish(op.finish, OPENING_PLACES[op.type]) || (op.type === 'GARAGE_DOOR' ? GATE_FINISHES[op.color] || DEFAULT_FINISHES.gates : houseFinish(OPENING_PLACES[op.type]));
+const frameMaterial = op => finishMaterial(op?.type === 'WINDOW' ? openingFinish(op) : houseFinish('frames'));
+const roofFinish = roof => readFinish(roof.parent ? roof.dormer.roofFinish : roof.finish, 'roof') || (roof.parent ? roofFinish(roof.parent) : houseFinish('roof'));
+
+const finishMaterials = new Map(); // klucz wykończenia -> { material, generation }
+const MAX_FINISHES = 40;           // tyle materiałów zostaje w pamięci na wypadek cofnięcia zmiany
+
+/** Mapowanie tonów ściemnia ciemne kolory dużo mocniej niż jasne, więc rozjaśnia je, żeby grafit nie wychodził czarny. */
+function toneLift(color) {
+    const base = new THREE.Color(color), lift = v => Math.pow(Math.max(v, 0.01), -0.22);
+    return new THREE.Color(lift(base.r), lift(base.g), lift(base.b));
+}
+
+function finishMaterial(finish) {
+    const key = finishKey(finish);
+    let entry = finishMaterials.get(key);
+    if (!entry) {
+        const spec = MATERIALS[finish.id], canvas = patternCanvas(finish);
+        const material = new THREE.MeshStandardMaterial({ color: canvas ? 0xffffff : finish.color, roughness: spec.roughness, metalness: spec.metalness || 0.02, side: THREE.DoubleSide });
+        material.color.multiply(toneLift(finish.color));
+        if (canvas) {
+            const { width, height } = patternTile(finish), map = new THREE.CanvasTexture(canvas);
+            map.wrapS = map.wrapT = THREE.RepeatWrapping;
+            map.repeat.set(1 / width, 1 / height); // współrzędne tekstury są wszędzie w metrach
+            map.colorSpace = THREE.SRGBColorSpace;
+            map.anisotropy = 8;
+            material.map = map;
+        }
+        material.userData.shared = true;
+        entry = { material };
+        finishMaterials.set(key, entry);
     }
+    entry.generation = sceneGeneration;
+    return entry.material;
+}
 
-    if (mep.category === 'SWITCH_SINGLE') {
-        const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.085, 0.016), MAT.mepWhite);
-        bezel.position.z = 0.008;
-        const rocker = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.052, 0.012), MAT.mepWhite);
-        rocker.position.z = 0.016;
-        rocker.rotation.x = isRoomLightingOn ? 0.12 : -0.12;
+function evictFinishes() {
+    for (const [key, { material, generation }] of finishMaterials) {
+        if (finishMaterials.size <= MAX_FINISHES) return;
+        if (generation === sceneGeneration) continue;
+        material.map?.dispose();
+        material.dispose();
+        finishMaterials.delete(key);
+    }
+}
 
-        // Generous invisible hit-box (32cm x 32cm) so crosshair/mouse easily detects the switch
-        const hitBox = new THREE.Mesh(
-            new THREE.BoxGeometry(0.32, 0.32, 0.16),
-            new THREE.MeshBasicMaterial({ visible: false, transparent: true, opacity: 0 })
-        );
-        hitBox.position.z = 0.05;
-        group.add(bezel, rocker, hitBox);
-
-        const interactObj = {
-            getPrompt: () => isRoomLightingOn ? '[LPM / E] Zgaś oświetlenie (Włącznik ścienny)' : '[LPM / E] Włącz oświetlenie (Włącznik ścienny)',
-            interact: () => {
-                isRoomLightingOn = !isRoomLightingOn;
-                rocker.rotation.x = isRoomLightingOn ? 0.12 : -0.12;
-
-                // 1. Linked lights from switchLightMap
-                let linked = switchLightMap.get(mep.id) || [];
-
-                // 2. Fallback: if switch has no explicit mepLinks, toggle all ceiling lights on this floor
-                if (linked.length === 0) {
-                    const fl = getActiveFloor();
-                    const allFloorLights = [];
-                    for (const cl of (fl.ceilingLights || [])) {
-                        if (cl._lightRef) allFloorLights.push(cl._lightRef);
-                    }
-                    linked = allFloorLights;
-                }
-
-                // 3. Apply state to all linked fixtures
-                for (const item of linked) {
-                    item.on = isRoomLightingOn;
-                    item.light.visible = isRoomLightingOn;
-                    item.light.intensity = isRoomLightingOn ? 7.5 : 0.0;
-                    item.bulbMat.emissive.setHex(isRoomLightingOn ? 0xffea75 : 0x000000);
-                    item.bulbMat.emissiveIntensity = isRoomLightingOn ? 4.0 : 0.0;
-                    item.bulbMat.color.setHex(isRoomLightingOn ? 0xffffff : 0x212529);
-                    item.bulbMat.needsUpdate = true;
-                }
-
-                playSwitchClickSound();
-                const count = linked.length;
-                setTelemetry(isRoomLightingOn ? `💡 Włącznik: Zaświecono oświetlenie (${count} ${count === 1 ? 'punkt' : 'punkty/ów'}).` : `🌑 Włącznik: Zgaszono oświetlenie (${count} ${count === 1 ? 'punkt' : 'punkty/ów'}).`);
+/** Kafel wzoru jako obraz albo null dla materiału gładkiego. pxPerMeter: najwyższa gęstość obrazu. */
+function patternCanvas(finish, pxPerMeter = 512, maxSize = 1024) {
+    const tile = patternTile(finish);
+    if (!tile) return null;
+    const scale = Math.min(pxPerMeter, maxSize / Math.max(tile.width, tile.height)), canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+    canvas.width = Math.round(tile.width * scale);
+    canvas.height = Math.round(tile.height * scale);
+    const base = new THREE.Color().setStyle(finish.color, THREE.LinearSRGBColorSpace);
+    const shaded = k => `rgb(${[base.r, base.g, base.b].map(v => Math.round(Math.max(0, Math.min(1, v * k)) * 255)).join()})`;
+    ctx.fillStyle = shaded(tile.joint);
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const sx = canvas.width / tile.width, sy = canvas.height / tile.height, isFlat = isGrainFlat(finish);
+    tile.cells.forEach((c, i) => {
+        const x = c.x * sx, y = canvas.height - (c.y + c.h) * sy, w = c.w * sx, h = c.h * sy;
+        if (c.part === 'grain') { // ziarna żwiru, kawałki kory i źdźbła, lekko obrócone i powtórzone na krawędziach kafla
+            ctx.fillStyle = shaded(c.shade);
+            const turn = (i * 2.399963) % Math.PI, reach = Math.max(w, h);
+            for (const dx of [-canvas.width, 0, canvas.width]) for (const dy of [-canvas.height, 0, canvas.height]) {
+                const cx = x + w / 2 + dx, cy = y + h / 2 + dy;
+                if (cx < -reach || cy < -reach || cx > canvas.width + reach || cy > canvas.height + reach) continue;
+                ctx.beginPath();
+                ctx.ellipse(cx, cy, w / 2, h / 2, turn, 0, 2 * Math.PI);
+                ctx.fill();
             }
-        };
+            return;
+        }
+        ctx.fillStyle = c.part === 'edge' ? `rgba(0, 0, 0, ${1 - c.shade})` : c.part === 'light' ? `rgba(255, 255, 255, ${c.shade - 1})` : shaded(c.shade);
+        ctx.fillRect(x, y, w, h);
+        if (c.part !== 'wood' || scale < 100) return;
+        // Słoje: cienkie pasy wzdłuż deski, zawsze takie same dla tej samej deski
+        const across = isFlat ? h : w, count = Math.round(across / 3), key = Math.round(c.shade * 1e6);
+        for (let k = 0; k < count; k++) {
+            const r = Math.abs(Math.sin(key + k * 78.233) * 43758.5453) % 1, at = (k + r) / count * across, size = 0.6 + r * 1.6;
+            if (at + size > across) continue;
+            ctx.fillStyle = k % 3 ? `rgba(40, 20, 5, ${0.05 + r * 0.13})` : `rgba(255, 235, 205, ${0.04 + r * 0.08})`;
+            if (isFlat) ctx.fillRect(x, y + at, w, size); else ctx.fillRect(x + at, y, size, h);
+        }
+    });
+    return canvas;
+}
 
-        hitBox.userData.interactable = interactObj;
-        bezel.userData.interactable = interactObj;
-        rocker.userData.interactable = interactObj;
-        group.userData.interactable = interactObj;
-
-        walkthroughInteractables.push(hitBox, bezel, rocker);
-        return group;
+/** Pokój w tym miejscu; przez pustkę w stropie sięga do pokoju piętro niżej. */
+function roomPlace(floorIdx, x, z) {
+    const floor = projectData.floors[floorIdx];
+    if (!floor) return null;
+    const rooms = getRooms(floorIdx), index = rooms.findIndex(r => polygonContains(r.outline, x, z));
+    if (index >= 0) return { key: `${floorIdx}:${index}`, kind: 'ROOM', floorIdx, room: rooms[index] };
+    const isVoid = (floor.slabOpenings || []).some(h => x > Math.min(h.x0, h.x1) && x < Math.max(h.x0, h.x1) && z > Math.min(h.z0, h.z1) && z < Math.max(h.z0, h.z1));
+    if (isVoid) return roomPlace(floorIdx - 1, x, z);
+    // Ściany przy schodach i nad nimi należą do pokoju, z którego się na nie wchodzi
+    const stair = [...(floor.stairs || []), ...(projectData.floors[floorIdx - 1]?.stairs || [])].find(s => x > s.x0 && x < s.x1 && z > s.z0 && z < s.z1);
+    if (!stair) return null;
+    const { x0, z0, x1, z1 } = stair, out = 0.1;
+    for (const [px, pz] of [[x0 - out, (z0 + z1) / 2], [x1 + out, (z0 + z1) / 2], [(x0 + x1) / 2, z0 - out], [(x0 + x1) / 2, z1 + out]]) {
+        const i = rooms.findIndex(r => polygonContains(r.outline, px, pz));
+        if (i >= 0) return { key: `${floorIdx}:${i}`, kind: 'ROOM', floorIdx, room: rooms[i] };
     }
+    return null;
+}
 
-    let mat = MAT.mepWhite;
-    let sz = 0.082;
-    if (mep.category === 'SOCKET_400') { mat = MAT.mepRed400; sz = 0.095; }
-    else if (mep.category === 'WATER_COLD') { mat = MAT.mepBlueCold; sz = 0.055; }
-    else if (mep.category === 'WATER_HOT') { mat = MAT.mepRedHot; sz = 0.055; }
-    else if (mep.category === 'SEWAGE_50') { mat = MAT.mepSewage; sz = 0.065; }
+const wallDirection = wall => {
+    const length = dist2D(wall.start, wall.end) || 1, x = (wall.end.x - wall.start.x) / length, z = (wall.end.z - wall.start.z) / length;
+    return { length, x, z, nx: -z, nz: x }; // strona 1 to lico „left”
+};
 
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(sz, sz, 0.025), mat);
-    mesh.position.z = 0.012;
-    group.add(mesh);
+let isPlainScene = false; // rysunek przekroju nie potrzebuje podziału ścian na materiały
+
+/** Wykończenie obu stron ściany: { elevation, spans: { 1: [...], -1: [...] }, fields }, gdzie odcinek ma { u0, u1, place, finish, own }. */
+function wallPaint(floorIdx, wall) {
+    const floor = projectData.floors[floorIdx], d = wallDirection(wall), others = floor.walls.filter(w => w !== wall), half = wall.thickness / 2;
+    const footprint = storeyOutline(floor);
+    const corners = [
+        ...projectData.floors.slice(0, floorIdx + 1).flatMap((f, i) => i === floorIdx || floor.slabOpenings?.length ? getRooms(i).flatMap(r => r.outline) : []),
+        ...others.flatMap(w => { const o = wallDirection(w), h = w.thickness / 2; return [w.start, w.end].flatMap(p => [1, -1].map(s => [p.x + o.nx * h * s, p.z + o.nz * h * s])); })
+    ];
+    const cuts = corners.map(([x, z]) => [x - wall.start.x, z - wall.start.z]).filter(([x, z]) => Math.abs(x * d.nx + z * d.nz) < half + 0.35).map(([x, z]) => x * d.x + z * d.z);
+    const spans = {};
+    for (const side of [1, -1]) {
+        const placeAt = u => {
+            const x = wall.start.x + d.x * u + d.nx * side * (half + 0.06), z = wall.start.z + d.z * u + d.nz * side * (half + 0.06);
+            if (insideWall(others, x, z)) return null;
+            // Lico bywa cofnięte względem obrysu pokoju albo pustki, więc drugi pomiar jest dalej od ściany
+            return roomPlace(floorIdx, x, z) || roomPlace(floorIdx, x + d.nx * side * 0.14, z + d.nz * side * 0.14) || (footprint.contains(x, z) ? { key: 'wnętrze', kind: 'INNER' } : { key: 'elewacja', kind: 'FACADE', floorIdx });
+        };
+        spans[side] = sideSpans(d.length, cuts, placeAt);
+        // Wąski pasek przy narożniku, którego nie obejmuje obrys pokoju, należy do sąsiedniego pokoju
+        spans[side].forEach((span, i, all) => {
+            if (span.place?.kind !== 'INNER' || Math.min(d.length, span.u1) - Math.max(0, span.u0) > 0.6) return;
+            const near = [all[i - 1]?.place, all[i + 1]?.place].filter(p => p && p.kind !== 'INNER');
+            span.place = near.find(p => p.kind === 'ROOM') || near[0] || span.place;
+        });
+        for (const span of spans[side]) {
+            const { place } = span;
+            if (!place) continue;
+            span.own = (wall.finishes || []).findLast(f => f.side === side && f.at >= span.u0 && f.at <= span.u1);
+            span.finish = readFinish(span.own?.finish, place.kind === 'FACADE' ? 'facade' : 'walls')
+                || (place.kind === 'FACADE' ? facadeFinish(floorIdx) : place.kind === 'ROOM' ? roomFinish(place.floorIdx, place.room, 'walls') : houseFinish('walls'));
+        }
+        // Miejsce zasłonięte inną ścianą dostaje materiał sąsiada, żeby nie dzielić bryły bez potrzeby
+        spans[side].forEach((span, i, all) => { span.finish ||= all[i - 1]?.finish || all.slice(i).find(s => s.finish)?.finish || houseFinish('walls'); });
+    }
+    return { elevation: floor.elevationY, spans, fields: readFields(wall.fields) };
+}
+
+const readFields = fields => {
+    const read = (fields || []).map(field => ({ ...field, source: field, finish: readFinish(field.finish) })).filter(f => f.finish);
+    return { 1: read.filter(f => f.side === 1), [-1]: read.filter(f => f.side === -1) };
+};
+
+/** Przednia ścianka lukarny: na zewnątrz elewacja albo własny materiał lukarny, w środku ściany. */
+function dormerPaint(own, wall, base) {
+    const { dormer, parent } = own, d = wallDirection(wall), near = pointOnRoof(parent, dormer.side, dormer.along, dormer.setback - 1);
+    const out = (near.x - wall.start.x) * d.nx + (near.z - wall.start.z) * d.nz > 0 ? 1 : -1;
+    const whole = (place, finish) => [{ u0: -Infinity, u1: Infinity, place, finish }];
+    return {
+        elevation: base, out, fields: readFields(dormer.fields),
+        spans: { [out]: whole({ key: 'lukarna', kind: 'DORMER', dormer }, dormerFinish(dormer)), [-out]: whole({ key: 'wnętrze', kind: 'INNER' }, houseFinish('walls')) }
+    };
+}
+const dormerFinish = dormer => readFinish(dormer.finish, 'facade') || facadeFinish(projectData.floors.length - 1);
+
+/** Prostopadłościan ze współrzędnymi tekstury w metrach. */
+const metricBox = (w, h, d) => cachedGeometry(`metry ${w} ${h} ${d}`, () => {
+    const geom = new THREE.BoxGeometry(w, h, d), { position, normal, uv } = geom.attributes;
+    for (let i = 0; i < position.count; i++) {
+        const [x, y, z] = [position.getX(i), position.getY(i), position.getZ(i)];
+        if (Math.abs(normal.getY(i)) > 0.5) uv.setXY(i, x, z); else uv.setXY(i, Math.abs(normal.getX(i)) > 0.5 ? z : x, y);
+    }
+    return geom;
+});
+
+/** Bryła z płaskich wielokątów pogrupowanych według materiału; kolejność grup jest w materials. */
+function groupedMesh(polygons) {
+    const groups = new Map(), pos = [], uvs = [];
+    for (const { points, uv, material } of polygons) {
+        const base = pos.length / 3, index = groups.get(material) || [];
+        points.forEach((p, i) => { pos.push(p.x, p.y, p.z); uvs.push(...uv[i]); });
+        for (let i = 1; i + 1 < points.length; i++) index.push(base, base + i, base + i + 1);
+        groups.set(material, index);
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    let from = 0;
+    [...groups.values()].forEach((index, i) => { geom.addGroup(from, index.length, i); from += index.length; });
+    geom.setIndex([...groups.values()].flat());
+    geom.computeVertexNormals();
+    return new THREE.Mesh(reuseGeometry(geom), [...groups.keys()]);
+}
+
+/** Podłogi pokoi z innym materiałem niż w całym domu, 3 mm nad płytą, oraz pasy w przejściach między nimi. */
+function addRoomFloors(floorIdx, footprint, floorGroup) {
+    const floor = projectData.floors[floorIdx];
+    if (!floor.finishes?.rooms?.length) return;
+    const common = finishKey(houseFinish('floors')), polygons = [];
+    const add = (outline, finish) => {
+        const triangles = THREE.ShapeUtils.triangulateShape(outline.map(([x, z]) => new THREE.Vector2(x, z)), []), material = finishMaterial(finish);
+        for (const t of triangles) {
+            const corners = t.map(i => outline[i]);
+            for (const r of footprint.rects) {
+                const part = clipToRect(corners, { u0: r.x0, u1: r.x1, y0: r.z0, y1: r.z1 });
+                if (!part) continue;
+                const isClockwise = part.reduce((s, p, i) => { const q = part[(i + 1) % part.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) > 0;
+                const points = isClockwise ? [...part].reverse() : part;
+                polygons.push({ points: points.map(([x, z]) => ({ x, y: 0.003, z })), uv: points, material });
+            }
+        }
+    };
+    const rooms = getRooms(floorIdx);
+    rooms.forEach(room => {
+        const finish = roomFinish(floorIdx, room, 'floors');
+        if (finishKey(finish) !== common) add(room.outline, finish);
+    });
+    for (const wall of floor.walls) {
+        const d = wallDirection(wall), half = wall.thickness / 2;
+        for (const op of (wall.openings || []).filter(o => o.type === 'DOOR' && o.sill < 0.05)) {
+            const at = (u, v) => [wall.start.x + d.x * u + d.nx * v, wall.start.z + d.z * u + d.nz * v];
+            const sides = [1, -1].map(s => rooms.find(r => polygonContains(r.outline, ...at(op.dist, s * (half + 0.1))))).map(r => r && roomFinish(floorIdx, r, 'floors'));
+            if (!sides[0] || !sides[1] || sides.some(f => finishKey(f) === common)) continue;
+            const [a, b] = [op.dist - op.width / 2, op.dist + op.width / 2];
+            add([at(a, -half), at(b, -half), at(b, half), at(a, half)], sides[0]);
+        }
+    }
+    if (!polygons.length) return;
+    const mesh = groupedMesh(polygons);
+    mesh.receiveShadow = true;
+    mesh.userData = { kind: 'FLOOR', floorIdx };
+    floorGroup.add(mesh);
+}
+
+/** Sufit pod połacią, gdy spód dachu ma na zewnątrz własny materiał. */
+function roofCeiling(roof, pieces) {
+    if (!projectData.finishes?.trim || isPlainScene) return null;
+    const floor = projectData.floors.findLast(f => f.elevationY < (roof.parent || roof).eave - 0.5);
+    if (!floor) return null;
+    const polygons = pieces.flatMap(piece => storeyOutline(floor).rects.flatMap(r => {
+        const part = clipToRect(piece.polygon.map(p => [p.x, p.z]), { u0: r.x0, u1: r.x1, y0: r.z0, y1: r.z1 });
+        return part ? [{ points: part.map(([x, z]) => ({ x, y: heightOn(piece, x, z) - piece.vt - 0.003, z })), uv: part, material: MAT.roofEdge }] : [];
+    }));
+    if (!polygons.length) return null;
+    const mesh = groupedMesh(polygons);
+    mesh.receiveShadow = true;
+    mesh.userData = { kind: 'CEILING' };
+    return mesh;
+}
+
+/** Powierzchnie materiałów; ściany i podłogi tylko w pokojach wliczanych do statystyk. */
+function getMaterialReport() {
+    const entries = [], add = (place, finish, amount, unit = 'm²') => entries.push({ place, finish, amount, unit });
+    const addWall = (wall, miter, shape, paint, inGround = false) => wallPieces(wall, miter, shape, paint).forEach(({ points, finish, place }) => {
+        if (!place || place.kind === 'INNER' || place.room?.unlisted || (inGround && place.kind === 'FACADE')) return; // pas nad ziemią jest w cokole
+        const normal = new THREE.Vector3(), v = p => new THREE.Vector3(p.x, p.y, p.z), origin = v(points[0]);
+        for (let i = 1; i + 1 < points.length; i++) normal.add(v(points[i]).sub(origin).cross(v(points[i + 1]).sub(origin)));
+        add(place.kind === 'ROOM' ? 'walls' : 'facade', finish, normal.length() / 2);
+    });
+    const base = currentPlinth();
+    if (base.height) add('plinth', houseFinish('plinth'), plinthArea(storeyOutline(projectData.floors[base.index]).edges, base));
+    projectData.floors.forEach((floor, floorIdx) => {
+        const miters = solveWallMiters(floor.walls);
+        for (const wall of floor.walls) {
+            const miter = miters.get(wall.id);
+            if (miter) addWall(wall, miter, computeWallShape(wall, miter, floor), wallPaint(floorIdx, wall), isInGround(floorIdx));
+            for (const op of wall.openings || []) add(OPENING_PLACES[op.type], openingFinish(op), 1, 'szt.');
+        }
+        if (floorIdx > 0) {
+            const outline = storeyOutline(floor);
+            if (floorIdx !== base.index || !base.height) add('facade', facadeFinish(floorIdx - 1), outline.edges.reduce((s, e) => s + Math.hypot(e.x1 - e.x0, e.z1 - e.z0), 0) * slabThickness(projectData.floors, floorIdx));
+        }
+        for (const room of getRooms(floorIdx).filter(r => !r.unlisted)) add('floors', roomFinish(floorIdx, room, 'floors'), room.area);
+    });
+    for (const { area, size, kerbLength } of getPavingLayout()) {
+        add('paving', pavingFinish(area), size);
+        add('kerb', houseFinish('kerb'), kerbLength, 'm');
+    }
+    const roofs = expandRoofs(projectData.roofs || []);
+    for (const piece of visibleRoofPieces(roofs)) add('roof', roofFinish(piece.roof), polygonArea(piece.polygon) * Math.hypot(1, piece.a, piece.b));
+    for (const roof of roofs) {
+        for (const win of roof.parent ? [] : roof.windows || []) add('frames', readFinish(win.finish, 'frames') || houseFinish('frames'), 1, 'szt.');
+        if (!roof.parent) continue;
+        for (const [outer] of dormerCheeks(roof)) {
+            const [a, b, c] = outer.map(p => new THREE.Vector3(p.x, p.y, p.z));
+            add('facade', dormerFinish(roof.dormer), b.sub(a).cross(c.sub(a)).length() / 2);
+        }
+        const front = dormerFront(roof.parent, roof.dormer);
+        if (!front) continue;
+        const miter = solveWallMiters([front.wall]).get(front.wall.id);
+        addWall(front.wall, miter, computeWallShape(front.wall, miter, { elevationY: front.base }, currentRoofFaces, true), dormerPaint(roof, front.wall, front.base));
+        add('frames', houseFinish('frames'), front.wall.openings.length, 'szt.');
+    }
+    return materialReport(entries);
+}
+
+/** Wysokość do pokonania: do podłogi następnego piętra, a bez niego do wysokości, na której powstanie. */
+function stairHeight(floorIdx) {
+    const floor = projectData.floors[floorIdx], above = projectData.floors[floorIdx + 1];
+    return above ? above.elevationY - floor.elevationY : floor.defaultHeight + STOREY_GAP;
+}
+
+function createStair3D(stair, height, material = null) {
+    const group = new THREE.Group();
+    const isSelected = selectedItem?.type === 'STAIR' && selectedItem.id === stair.id;
+    const treads = stairTreads(stair, height);
+    const rise = height / (treads.length + 1);
+    const addPrism = (polygon, top, bottom, mat) => {
+        const geom = new THREE.ExtrudeGeometry(new THREE.Shape(polygon.map(q => new THREE.Vector2(q.x, -q.z))), { depth: top - bottom, bevelEnabled: false });
+        geom.rotateX(-Math.PI / 2);
+        geom.translate(0, bottom, 0);
+        const mesh = new THREE.Mesh(reuseGeometry(geom), material || mat);
+        mesh.castShadow = mesh.receiveShadow = !material;
+        group.add(mesh);
+        if (!material) {
+            group.add(new THREE.LineSegments(reuseGeometry(new THREE.EdgesGeometry(geom)), new THREE.LineBasicMaterial({ color: isSelected ? 0x1971c2 : 0x5c4326 })));
+        }
+    };
+    const wood = isSelected ? MAT.wallSelected : MAT.doorWood;
+    treads.forEach(({ polygon, y }) => {
+        addPrism(polygon, y, y - 0.05, wood);
+        if (!stair.open) addPrism(polygon, y - 0.05, Math.max(0, y - rise - 0.18), isSelected ? MAT.wallSelected : MAT.concreteColumn);
+    });
+
+    // Linia biegu ze strzałką w górę, jak na rzucie
+    const centre = poly => new THREE.Vector3(poly.reduce((s, q) => s + q.x, 0) / poly.length, height + 0.05, poly.reduce((s, q) => s + q.z, 0) / poly.length);
+    const path = treads.map(tr => centre(tr.polygon));
+    if (!material && path.length > 1) {
+        const tip = path[path.length - 1], back = tip.clone().sub(path[path.length - 2]).normalize().multiplyScalar(-0.22);
+        const side = new THREE.Vector3(-back.z, 0, back.x).multiplyScalar(0.6);
+        path.push(tip.clone().add(back).add(side), tip, tip.clone().add(back).sub(side));
+        const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(path), new THREE.LineBasicMaterial({ color: 0xe8590c, depthTest: false }));
+        line.renderOrder = 5;
+        line.userData.planOnly = true;
+        planOnlyLines.push(line);
+        group.add(line);
+    }
     return group;
 }
 
-function buildFloorSlabAndStats(floor, floorGroup, isActiveFloor) {
-    if (floor.walls.length === 0) return;
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const w of floor.walls) {
-        minX = Math.min(minX, w.start.x, w.end.x);
-        maxX = Math.max(maxX, w.start.x, w.end.x);
-        minZ = Math.min(minZ, w.start.z, w.end.z);
-        maxZ = Math.max(maxZ, w.start.z, w.end.z);
+/** Cokół od spodu płyty podłogi do terenu, także pod słupami stojącymi poza domem. */
+function addPlinth({ height, isBuilt }, floor, outline, slab, floorGroup) {
+    const group = new THREE.Group(), material = finishMaterial(houseFinish('plinth'));
+    group.userData = { kind: 'PLINTH' };
+    if (isBuilt) group.add(buildSlabMesh(outline, -slab, height - slab, material, material, material, () => true, floor.elevationY));
+    for (const col of (floor.columns || []).filter(c => !outline.contains(c.pos.x, c.pos.z))) {
+        const width = col.width || 0.3, mesh = new THREE.Mesh(col.round ? new THREE.CylinderGeometry(width / 2, width / 2, height, 28) : boxGeometry(width, height, col.depth || width), MAT.concreteColumn);
+        mesh.position.set(col.pos.x, -height / 2, col.pos.z);
+        mesh.receiveShadow = true;
+        group.add(mesh);
     }
-    const wSpan = Math.max(0.5, maxX - minX);
-    const zSpan = Math.max(0.5, maxZ - minZ);
-    const area = wSpan * zSpan;
+    group.children.forEach(mesh => { mesh.castShadow = true; });
+    floorGroup.add(group);
+}
 
-    const slabGeom = new THREE.BoxGeometry(wSpan, 0.22, zSpan);
-    const slabMesh = new THREE.Mesh(slabGeom, [MAT.wallEdge, MAT.wallEdge, MAT.floorParquet, MAT.wallEdge, MAT.wallEdge, MAT.wallEdge]);
-    slabMesh.position.set((minX + maxX) * 0.5, -0.11, (minZ + maxZ) * 0.5);
-    slabMesh.receiveShadow = true;
-    floorGroup.add(slabMesh);
+/** Trawa i siatka na poziomie terenu. Nad piwnicą trawa ma otwór w kształcie domu. */
+function placeGround() {
+    const ground = groundLevel(projectData), { index, height } = currentPlinth();
+    gridHelper.position.y = ground - 0.002;
+    grass.position.y = height ? ground : ground - 0.01; // przy podłodze równo z terenem płaszczyzny nie mogą się pokrywać
+    const rects = index > 0 ? projectData.floors.slice(0, index + 1).flatMap(f => storeyOutline(f).rects) : [], key = JSON.stringify(rects);
+    if (key === grassKey) return;
+    grassKey = key;
+    const pos = [], uvs = [], normals = [], indices = [];
+    for (const r of groundAround(rects, GRASS_REACH)) {
+        const first = pos.length / 3;
+        for (const [x, z] of [[r.x0, r.z0], [r.x0, r.z1], [r.x1, r.z1], [r.x1, r.z0]]) { pos.push(x, 0, z); normals.push(0, 1, 0); uvs.push(x / GRASS_TILE, z / GRASS_TILE); }
+        indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
+    }
+    grass.geometry.dispose();
+    grass.geometry = new THREE.BufferGeometry();
+    grass.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    grass.geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    grass.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    grass.geometry.setIndex(indices);
+}
 
-    // Build realistic interior ceiling in Walkthrough FPP mode to block open sky and seal the room
-    if (isWalkthroughFPP) {
-        const ceilGeom = new THREE.BoxGeometry(wSpan + 0.3, 0.15, zSpan + 0.3);
-        const ceilMesh = new THREE.Mesh(ceilGeom, MAT.wallFront);
-        ceilMesh.position.set((minX + maxX) * 0.5, floor.defaultHeight + 0.075, (minZ + maxZ) * 0.5);
-        ceilMesh.castShadow = true;
-        ceilMesh.receiveShadow = true;
-        floorGroup.add(ceilMesh);
+function buildFloorSlabAndStats(floor, floorGroup, floorIdx) {
+    const isActiveFloor = floorIdx === projectData.activeFloorIndex;
+    const holes = floor.slabOpenings || [];
+    const footprint = getFootprint(floor.id, floor.walls, slabHoles(floorIdx));
+
+    if (footprint.area > 0) {
+        const thickness = slabThickness(projectData.floors, floorIdx);
+        // Na elewacji krawędź stropu ma kolor ściany, w pustkach i przy schodach zostaje widoczna
+        const outline = storeyOutline(floor);
+        const base = currentPlinth();
+        const isOuterEdge = e => !outline.contains((e.x0 + e.x1) / 2 + e.nx * 0.02, (e.z0 + e.z1) / 2 + e.nz * 0.02);
+        const slabMesh = buildSlabMesh(footprint, 0, thickness, finishMaterial(houseFinish('floors')), MAT.wallEdge, finishMaterial(base.index === floorIdx && base.height ? houseFinish('plinth') : facadeFinish(floorIdx - 1)), isOuterEdge, floor.elevationY);
+        slabMesh.castShadow = floorIdx > 0;
+        slabMesh.userData = { kind: 'SLAB', floorIdx };
+        floorGroup.add(slabMesh);
+        if (!isPlainScene) addRoomFloors(floorIdx, footprint, floorGroup);
+        if (base.index === floorIdx && base.height) addPlinth(base, floor, outline, thickness, floorGroup);
+
+        // Sufit w trybie spaceru, z otworami stropu piętra wyżej
+        const isUnderSlopes = floorIdx === projectData.floors.length - 1 && (projectData.roofs || []).some(r => r.type === 'GABLE');
+        if (isWalkthroughFPP && !isUnderSlopes) {
+            const holesAbove = slabHoles(floorIdx + 1);
+            const ceiling = getFootprint(`${floor.id}:sufit`, floor.walls, holesAbove);
+            // 5 mm poniżej spodu stropu, żeby płaszczyzny się nie pokrywały
+            const ceilMesh = buildSlabMesh(ceiling, floor.defaultHeight + 0.145, 0.15, MAT.wallFront, MAT.wallFront);
+            ceilMesh.castShadow = true;
+            floorGroup.add(ceilMesh);
+        }
+    }
+
+    // Obrysy otworów w stropie: widoczne i zaznaczalne tylko na aktywnym piętrze
+    if (isActiveFloor && !isWalkthroughFPP) {
+        holes.forEach(h => {
+            const isSelected = selectedItem?.type === 'SLAB_OPENING' && selectedItem.id === h.id;
+            const group = createSlabOpeningMarker(h, isSelected ? 0x4dabf7 : 0xffa94d, isSelected ? 0.4 : 0.14);
+            group.userData = { kind: 'SLAB_OPENING', floorIdx, slabOpening: h };
+            floorGroup.add(group);
+            selectableObjects.push(group);
+        });
     }
 
     if (isActiveFloor) {
         const statsEl = document.getElementById('lbl-floor-stats');
         if (statsEl) {
-            statsEl.textContent = `${floor.name} | Ściany: ${floor.walls.length} | Meble: ${(floor.furnitures || []).length} | Pow. obrysu: ${area.toFixed(1)} m²`;
+            statsEl.textContent = `${floor.name} | Ściany: ${floor.walls.length} | Meble: ${(floor.furnitures || []).length} | Pow. obrysu: ${footprint.area.toFixed(1)} m²`;
         }
     }
 }
 
-function buildAtticRoofSlabs3D(floor, floorGroup) {
-    // Roof building disabled
+const roomsCache = new Map(); // id piętra -> { key, rooms }
+
+/** Pomieszczenia piętra: z rzutu i z zamkniętych układów ścian. */
+function getRooms(floorIdx) {
+    const floor = projectData.floors[floorIdx], holes = slabHoles(floorIdx);
+    const key = JSON.stringify([
+        floor.walls.map(w => [w.start.x, w.start.z, w.end.x, w.end.z, w.thickness]), holes.map(h => [h.x0, h.z0, h.x1, h.z1]), floor.rooms || []
+    ]);
+    const cached = roomsCache.get(floor.id);
+    if (cached?.key === key) return cached.rooms;
+    const rooms = floorRooms(floor, holes);
+    roomsCache.set(floor.id, { key, rooms });
+    return rooms;
+}
+
+const formatArea = area => `${area.toFixed(2).replace('.', ',')} m²`;
+const roomLabelMaterials = new Map(); // treść podpisu -> { material, aspect }
+
+function roomLabelMaterial(lines, uncertain) {
+    const key = JSON.stringify([lines, uncertain]);
+    if (roomLabelMaterials.has(key)) return roomLabelMaterials.get(key);
+    const size = 44, gap = 8, canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+    const font = i => `${i < lines.length - 1 ? 600 : 400} ${size}px "Segoe UI", sans-serif`;
+    canvas.width = Math.ceil(Math.max(...lines.map((line, i) => { ctx.font = font(i); return ctx.measureText(line).width; }))) + 24;
+    canvas.height = lines.length * (size + gap) + 16;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    lines.forEach((line, i) => {
+        const y = 8 + (i + 0.5) * (size + gap);
+        ctx.font = font(i);
+        ctx.lineWidth = 10;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.strokeText(line, canvas.width / 2, y);
+        ctx.fillStyle = uncertain ? '#c92a2a' : '#1b1f27';
+        ctx.fillText(line, canvas.width / 2, y);
+    });
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const entry = { material: new THREE.SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false }), width: canvas.width, height: canvas.height };
+    roomLabelMaterials.set(key, entry);
+    return entry;
+}
+
+/** Nazwa i powierzchnia na środku pokoju, zmniejszone, gdy pokój jest wąski. */
+function addRoomLabels(floorIdx, floorGroup) {
+    if (highlightedRoom?.floorId === projectData.floors[floorIdx].id) {
+        const shape = new THREE.Shape(highlightedRoom.outline.map(([x, z]) => new THREE.Vector2(x, -z)));
+        const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: 0x339af0, transparent: true, opacity: 0.35, depthTest: false }));
+        fill.rotation.x = -Math.PI / 2;
+        fill.renderOrder = 4;
+        planOnlyLines.push(fill);
+        floorGroup.add(fill);
+    }
+    const PX = 0.006; // m na piksel podpisu: litery około 26 cm
+    for (const room of getRooms(floorIdx)) {
+        const place = labelPlace(room.outline, 0.9);
+        if (!place) continue;
+        const area = formatArea(room.area), words = room.name.split(' ');
+        let label = roomLabelMaterial([room.name, area], room.uncertain);
+        if (label.width * PX > place.width && words.length > 1) {
+            // Podział w miejscu, które daje najkrótszy dłuższy wiersz
+            const split = words.slice(1).map((_, i) => [words.slice(0, i + 1).join(' '), words.slice(i + 1).join(' ')])
+                .sort((a, b) => Math.max(a[0].length, a[1].length) - Math.max(b[0].length, b[1].length))[0];
+            label = roomLabelMaterial([...split, area], room.uncertain);
+        }
+        const scale = PX * Math.min(1, place.width * 0.94 / (label.width * PX));
+        const sprite = new THREE.Sprite(label.material);
+        sprite.scale.set(label.width * scale, label.height * scale, 1);
+        sprite.position.set(place.x, 0.1, place.z);
+        sprite.renderOrder = 6;
+        roomLabels.push(sprite);
+        floorGroup.add(sprite);
+    }
+}
+
+const shapeArea = points => Math.abs(points.reduce((s, p, i) => {
+    const q = points[(i + 1) % points.length];
+    return s + p.u * q.y - q.u * p.y;
+}, 0)) / 2;
+
+/** Statystyki bieżącego projektu; ściany i otwory mają kształt taki jak w modelu, razem ze ścięciem pod dachem. */
+function getBuildingStats() {
+    const roofs = projectData.roofs || [];
+    const floors = projectData.floors.map((floor, i) => {
+        const miters = solveWallMiters(floor.walls);
+        const walls = floor.walls.filter(w => miters.has(w.id) && dist2D(w.start, w.end) > 0.05).map(wall => {
+            const shape = computeWallShape(wall, miters.get(wall.id), floor, currentRoofFaces);
+            const average = s => (s.front[0] + s.front[1] + s.back[0] + s.back[1]) / 4;
+            const openings = (wall.openings || []).filter(op => shape.openings.get(op.id)).map(op => {
+                const knee = currentKnees.get(op.id);
+                const area = knee ? op.width * Math.max(0, Math.min(op.height, knee.top - floor.elevationY - op.sill)) : shapeArea(shape.openings.get(op.id));
+                return { type: op.type, dist: op.dist, area, glass: area + (knee ? knee.window.width * knee.window.height : 0) };
+            });
+            return { start: wall.start, end: wall.end, thickness: wall.thickness, area: shape.length * shape.top.reduce((s, part) => s + (part.t1 - part.t0) * average(part), 0), openings };
+        });
+        return { id: floor.id, name: floor.name, elevationY: floor.elevationY, height: floor.defaultHeight, rooms: getRooms(i), holes: slabHoles(i), voids: floor.slabOpenings || [], walls };
+    });
+    const roofWindows = roofs.flatMap(roof => [
+        ...(roof.windows || []).map(w => {
+            const r = roofWindowRect(roof, w);
+            return { x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2, area: w.width * w.height };
+        }),
+        ...(roof.dormers || []).filter(d => dormerRoof(roof, d)).flatMap(d => {
+            const opening = dormerFront(roof, d)?.wall.openings[0];
+            return opening ? [{ ...pointOnRoof(roof, d.side, d.along, d.setback + 0.3), area: opening.width * opening.height }] : [];
+        })
+    ]);
+    const stats = buildingStats({ floors, roofs, roofWindows, terrain: groundLevel(projectData), paving: pavingTotals(getPavingLayout(), finish => isGreen(pavingFinish({ finish }))) });
+    const plot = currentPlot();
+    if (plot && !pavingShape(plot).error) stats.house.plot = plotBalance(plot, stats.house.builtArea, getPavingLayout(), area => isGreen(pavingFinish(area)));
+    return stats;
+}
+
+function renderStatsDialog() {
+    const stats = getBuildingStats(), el = (tag, text, className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
+    const table = (head, rows) => {
+        const t = el('table', ''), tr = (cells, tag) => {
+            const row = el('tr', '');
+            row.append(...cells.map(c => { const td = el(tag, ''); td.append(c); return td; }));
+            return row;
+        };
+        const thead = el('thead', ''), tbody = el('tbody', '');
+        thead.append(tr(head, 'th'));
+        tbody.append(...rows.map(r => tr(r, 'td')));
+        t.append(thead, tbody);
+        return t;
+    };
+
+    const house = el('dl', '');
+    house.append(...houseRows(stats.house).map(([label, value, unit]) => {
+        const item = el('div', '');
+        item.append(el('dt', label), el('dd', `${value} ${unit}`));
+        return item;
+    }));
+    const rooms = stats.floors.map((floor, floorIdx) => {
+        const part = el('section', '');
+        part.append(el('h4', floor.name));
+        if (floor.rooms.length) {
+            const t = table(ROOM_COLUMNS, floor.rooms.map(room => {
+                const [number, name, ...rest] = roomCells(room), button = el('button', name, 'stats-room');
+                button.title = 'Pokaż na planie';
+                button.addEventListener('click', () => showRoomOnPlan(floorIdx, room));
+                return [number, button, ...rest];
+            }));
+            t.className = 'stats-rooms';
+            part.append(t);
+        } else part.append(el('p', 'Brak zamkniętych pomieszczeń.'));
+        if (floor.unlisted) part.append(el('p', 'Na tym piętrze jest przestrzeń, której rzut nie opisuje. Nie wlicza się do sum; nazwiesz ją w oknie „Pomieszczenia”.'));
+        return part;
+    });
+    const mep = getMepReport(), mepSections = [];
+    if (mep.counts.length) {
+        mepSections.push(table(['', ...stats.floors.map(f => f.name), 'Razem'], mep.counts.map(c => [`${c.name} (${c.unit})`, ...c.perFloor.map(v => formatAmount(v, c.unit)), formatAmount(c.total, c.unit)])));
+        for (const { floor, room, items } of mep.rooms) {
+            const t = table(MEP_ITEM_COLUMNS, items.map(mepItemCells));
+            t.className = 'stats-mep';
+            mepSections.push(el('h4', `${room} (${floor})`), t);
+        }
+    } else mepSections.push(el('p', 'Nie ma jeszcze punktów instalacji. Wstawisz je na karcie „Instalacje”.'));
+    document.getElementById('box-stats').replaceChildren(
+        el('h3', 'Cały dom'), house,
+        el('h3', 'Kondygnacje'), table(['', ...stats.floors.map(f => f.name)], floorRows(stats.floors)),
+        el('h3', 'Pomieszczenia'), ...rooms,
+        el('h3', 'Materiały'), Object.assign(table(MATERIAL_COLUMNS, materialCells(getMaterialReport(), PLACE_NAMES)), { className: 'materials-table' }),
+        el('p', 'Powierzchnie bez otworów, a dach razem z oknami. Ściany przy schodach należą do pokoju, z którego się na nie wchodzi. Glify okien i wierzchy ścian nie są liczone. Nawierzchnie zachodzące na siebie liczą się raz, bez miejsca pod domem.'),
+        el('h3', 'Instalacje'), ...mepSections
+    );
+    return stats;
+}
+
+/** Zamyka statystyki i pokazuje pokój na planie, z wypełnionym obrysem. */
+function showRoomOnPlan(floorIdx, room) {
+    document.getElementById('cad-stats-dialog').classList.remove('show');
+    isWallElevation2DMode = false;
+    is2DOrthoMode = true;
+    highlightedRoom = { floorId: projectData.floors[floorIdx].id, outline: room.outline };
+    switchFloor(floorIdx);
+    const xs = room.outline.map(p => p[0]), zs = room.outline.map(p => p[1]);
+    const width = Math.max(...xs) - Math.min(...xs), depth = Math.max(...zs) - Math.min(...zs);
+    camOrbit.target.set((Math.max(...xs) + Math.min(...xs)) / 2, projectData.floors[floorIdx].elevationY + 0.8, (Math.max(...zs) + Math.min(...zs)) / 2);
+    camOrbit.orthoScale = Math.max(4, depth * 1.3, width * 1.3 * window.innerHeight / window.innerWidth);
+    updateCameraTransform();
+    setTelemetry(`${room.number ? `${room.number} ` : ''}${room.name}: ${formatArea(room.area)}`);
+}
+
+function renderRoomsDialog() {
+    const list = document.getElementById('list-rooms');
+    const sections = projectData.floors.map((floor, floorIdx) => {
+        const rooms = getRooms(floorIdx), counted = rooms.filter(r => !r.unlisted), section = document.createElement('section');
+        const head = document.createElement('h3');
+        head.textContent = `${floor.name}: ${counted.length ? `${counted.length} pom., razem ${formatArea(counted.reduce((s, r) => s + r.area, 0))}` : 'brak zamkniętych pomieszczeń'}`;
+        section.append(head, ...rooms.map(room => roomRow(floor.id, room)));
+        return section;
+    });
+    list.replaceChildren(...sections.reverse());
+}
+
+function roomRow(floorId, room) {
+    const row = document.createElement('div');
+    row.className = 'room-row' + (room.uncertain ? ' uncertain' : '');
+    const number = document.createElement('span');
+    number.textContent = room.number || '–';
+    const name = document.createElement('input');
+    Object.assign(name, { type: 'text', value: room.name, maxLength: 40 });
+    name.setAttribute('aria-label', `Nazwa pomieszczenia ${room.number || room.name}`);
+    name.addEventListener('change', () => {
+        const value = name.value.trim();
+        if (!value || value === room.name) { name.value = room.name; return; }
+        executeWithUndo(`Zmień nazwę pomieszczenia „${room.name}”`, () => {
+            const floor = projectData.floors.find(f => f.id === floorId);
+            floor.rooms = floor.rooms || [];
+            const stored = floor.rooms.find(r => r.id === room.id);
+            if (stored) Object.assign(stored, { name: value }, stored.fromPlan && { renamed: true });
+            else {
+                const { x, z } = labelPlace(room.outline);
+                room.id = nextId('room');
+                floor.rooms.push({ id: room.id, name: value, x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 });
+            }
+        });
+        // Bez przerysowania, żeby Tab przechodził do następnego pola; nazwa nowego pokoju zmienia sumę
+        if (room.unlisted) renderRoomsDialog(); else room.name = value;
+    });
+    const area = document.createElement('span');
+    area.className = 'room-area';
+    area.textContent = formatArea(room.area);
+    const remove = document.createElement('button');
+    remove.className = 'cad-btn floor-remove';
+    remove.textContent = 'Usuń';
+    remove.title = room.fromPlan ? 'Usuń pomieszczenie odczytane z rzutu' : 'To pomieszczenie wynika ze ścian i znika razem z nimi';
+    remove.disabled = !room.fromPlan;
+    remove.addEventListener('click', () => {
+        executeWithUndo(`Usuń pomieszczenie „${room.name}”`, () => {
+            const floor = projectData.floors.find(f => f.id === floorId);
+            floor.rooms = floor.rooms.filter(r => r.id !== room.id);
+        });
+        renderRoomsDialog();
+    });
+    row.append(number, name, area, remove);
+    if (room.note) {
+        const note = document.createElement('small');
+        note.textContent = room.uncertain ? `Do sprawdzenia: ${room.note}` : room.note;
+        row.append(note);
+    }
+    return row;
+}
+
+function createSlabOpeningMarker(h, color, opacity) {
+    const group = new THREE.Group();
+    const x0 = Math.min(h.x0, h.x1), x1 = Math.max(h.x0, h.x1), z0 = Math.min(h.z0, h.z1), z1 = Math.max(h.z0, h.z1);
+    const fill = new THREE.Mesh(
+        new THREE.PlaneGeometry(x1 - x0, z1 - z0),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false })
+    );
+    fill.rotation.x = -Math.PI / 2;
+    fill.position.set((x0 + x1) * 0.5, 0.01, (z0 + z1) * 0.5);
+    const corners = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]].map(([x, z]) => new THREE.Vector3(x, 0.012, z));
+    const material = new THREE.LineBasicMaterial({ color });
+    group.add(
+        fill,
+        new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(corners), material),
+        new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([corners[0], corners[2], corners[1], corners[3]]), material)
+    );
+    return group;
+}
+
+/** Balkon albo taras: płyta na poziomie podłogi piętra i balustrada na krawędziach, przy których nie ma ściany. */
+function createBalcony3D(balcony, floor, thickness, material = null) {
+    const group = new THREE.Group();
+    const { x0, z0, x1, z1 } = balcony;
+    const isSelected = selectedItem?.type === 'BALCONY' && selectedItem.id === balcony.id;
+    const addBox = (w, h, d, x, y, z, mat) => {
+        const mesh = new THREE.Mesh(metricBox(w, h, d), material || mat);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = mesh.receiveShadow = !material && mat !== MAT.windowGlass;
+        group.add(mesh);
+        return mesh;
+    };
+    const finish = 0.03;
+    addBox(x1 - x0, finish, z1 - z0, (x0 + x1) / 2, -finish / 2, (z0 + z1) / 2, isSelected ? MAT.wallSelected : MAT.terrace);
+    addBox(x1 - x0, thickness - finish, z1 - z0, (x0 + x1) / 2, -finish - (thickness - finish) / 2, (z0 + z1) / 2, isSelected ? MAT.wallSelected : finishMaterial(facadeFinish(projectData.floors.indexOf(floor) - 1)));
+    if (balcony.rail === 'NONE') return group;
+
+    // Balustrada stoi 5 cm od krawędzi płyty
+    const inset = 0.05, height = balcony.railHeight, size = 0.04;
+    const metal = isSelected ? MAT.wallSelected : finishMaterial(houseFinish('frames'));
+    const others = (floor.balconies || []).filter(b => b.id !== balcony.id);
+    for (const edge of railingEdges(balcony, floor.walls, others)) {
+        const isX = edge.side === 'N' || edge.side === 'S';
+        const line = { N: z0 + inset, S: z1 - inset, W: x0 + inset, E: x1 - inset }[edge.side];
+        const [lo, hi] = isX ? [x0, x1] : [z0, z1];
+        const from = Math.max(isX ? edge.x0 : edge.z0, lo + inset), to = Math.min(isX ? edge.x1 : edge.z1, hi - inset);
+        const length = to - from, mid = (from + to) / 2;
+        const bar = (len, h, d, along, y, mat) => isX ? addBox(len, h, d, along, y, line, mat) : addBox(d, h, len, line, y, along, mat);
+
+        bar(length + size, size, size + 0.01, mid, height - size / 2, metal);
+        const posts = Math.max(1, Math.ceil(length / 1.5));
+        for (let i = 0; i <= posts; i++) bar(size, height - size, size, from + length * i / posts, (height - size) / 2, metal);
+        if (balcony.rail === 'GLASS') {
+            for (let i = 0; i < posts; i++) bar(length / posts - size - 0.02, height - 0.14, 0.012, from + length * (i + 0.5) / posts, height / 2, MAT.windowGlass);
+        } else {
+            const count = Math.max(1, Math.round((height - size) / 0.13) - 1); // prześwit poniżej 12 cm
+            for (let i = 1; i <= count; i++) bar(length, 0.018, 0.018, mid, (height - size) * i / (count + 1), metal);
+        }
+    }
+    return group;
+}
+
+const allBalconies = floor => floor?.balconies || [];
+
+/** Piętro, do którego należy ściana. */
+const floorOfWall = wall => projectData.floors.find(f => f.walls.some(w => w.id === wall.id));
+
+/** Przeszklone skrzydła drzwi balkonowych: w szerokich otwierane jest jedno z dwóch, zawsze do wnętrza. */
+function addBalconyDoor(group, wall, op, miter, depth, addBox) {
+    const frameMat = frameMaterial(op), f = 0.05, stile = 0.08;
+    const out = balconyDirection(wall, op, miter.normal, allBalconies(floorOfWall(wall))) || 1;
+    addBox(f, op.height, depth, -op.width / 2 + f / 2, op.height / 2, 0, frameMat);
+    addBox(f, op.height, depth, op.width / 2 - f / 2, op.height / 2, 0, frameMat);
+    addBox(op.width, f, depth, 0, op.height - f / 2, 0, frameMat);
+    addBox(op.width, 0.03, depth, 0, 0.005, 0, frameMat); // niski próg
+
+    const innerW = op.width - 2 * f, leafH = op.height - f - 0.025, leaves = innerW >= 1.2 ? 2 : 1, leafW = innerW / leaves;
+    for (let i = 0; i < leaves; i++) {
+        const s = leaves === 2 ? (i === 0 ? -1 : 1) : (op.flip ? 1 : -1); // strona zawiasów
+        const isMoving = leaves === 1 || (op.flip ? i === 1 : i === 0);
+        const hinge = new THREE.Group();
+        hinge.position.set(s * innerW / 2, 0.022, 0);
+        group.add(hinge);
+        const part = (w, h, d, x, y, mat) => addBox(w, h, d, -s * x, y, 0, mat, hinge);
+        part(stile, leafH, 0.06, stile / 2, leafH / 2, frameMat);
+        part(stile, leafH, 0.06, leafW - stile / 2, leafH / 2, frameMat);
+        part(leafW - 2 * stile, stile, 0.06, leafW / 2, stile / 2, frameMat);
+        part(leafW - 2 * stile, stile, 0.06, leafW / 2, leafH - stile / 2, frameMat);
+        const glass = part(leafW - 2 * stile, leafH - 2 * stile, 0.016, leafW / 2, leafH / 2, MAT.windowGlass);
+        glass.castShadow = false;
+        if (!isMoving) continue;
+
+        part(0.025, 0.14, 0.12, leafW - stile / 2, Math.min(1.05, leafH / 2), MAT.inoxMetal);
+        const state = { hinge, isOpen: false, targetAngle: 0 };
+        animatedDoors.push(state);
+        group.userData.interactable = {
+            getPrompt: () => state.isOpen ? '[LPM / E] Zamknij drzwi balkonowe' : '[LPM / E] Otwórz drzwi balkonowe',
+            interact: () => {
+                state.isOpen = !state.isOpen;
+                state.targetAngle = state.isOpen ? -out * s * Math.PI * 0.47 : 0;
+            }
+        };
+        walkthroughInteractables.push(group);
+        const edge = s * op.width / 2, gap = [edge, leaves === 1 ? -edge : 0];
+        openPassages.set(op.id, () => state.isOpen ? gap : null);
+    }
+}
+
+/** Pionowa część okna kolankowego, przy zewnętrznym licu ściany; nad załamaniem zaczyna się okno w połaci. */
+function addKneeWindow(group, wall, op, knee, height) {
+    const frameMat = frameMaterial(op), f = 0.07, z = knee.out * (wall.thickness / 2 - 0.05);
+    const addBox = (w, h, d, x, y, dz, mat) => {
+        const mesh = new THREE.Mesh(boxGeometry(w, h, d), mat);
+        mesh.position.set(x, y, z + dz);
+        mesh.castShadow = mat !== MAT.windowGlass;
+        group.add(mesh);
+    };
+    for (const s of [-1, 1]) addBox(f, height, 0.1, s * (op.width - f) / 2, height / 2, 0, frameMat);
+    addBox(op.width - 2 * f, f, 0.1, 0, f / 2, 0, frameMat);
+    addBox(op.width - 2 * f, f, 0.1, 0, height - f / 2, 0, frameMat);
+    addBox(op.width - 2 * f, height - 2 * f, 0.016, 0, height / 2, 0, MAT.windowGlass);
+    addBox(op.width + 0.06, 0.03, 0.16, 0, -0.015, knee.out * 0.03, frameMat);
+}
+
+/** Okna kolankowe całego projektu: id otworu → { roof, window, top, out, wall, opening, floorIdx }. */
+function collectKneeWindows() {
+    const knees = new Map(), roofs = projectData.roofs || [];
+    if (!roofs.length) return knees;
+    projectData.floors.forEach((floor, floorIdx) => {
+        for (const wall of floor.walls) {
+            for (const opening of (wall.openings || [])) {
+                if (!opening.knee || (activeTool === 'MOVE_OBJECT' && movingObject?.id === opening.id)) continue;
+                const knee = kneeWindow(roofs, wall, opening);
+                if (knee && knee.top - floor.elevationY - opening.sill > 0.3 && kneeWindowFits(roofs, knee)) {
+                    knees.set(opening.id, { ...knee, wall, opening, floorIdx });
+                }
+            }
+        }
+    });
+    return knees;
+}
+
+/** Dachy projektu razem z oknami, które należą do okien kolankowych w ścianach. */
+const roofsWithKnees = (roofs = projectData.roofs || []) => currentKnees.size === 0 ? roofs : roofs.map(r => ({
+    ...r, windows: [...(r.windows || []), ...[...currentKnees.values()].filter(k => k.roof.id === r.id).map(k => k.window)]
+}));
+
+/** Dach należy do całego budynku; w projekcie widać go razem z piętrem, które przykrywa. */
+function isRoofShown(roof) {
+    if (isWalkthroughFPP || isSectionView()) return true;
+    if (!projectData.showRoofMesh) return false;
+    const hiddenFloor = showAllFloorsInCad ? null : projectData.floors[projectData.activeFloorIndex + 1];
+    return !hiddenFloor || roof.eave <= hiddenFloor.elevationY + 0.5;
+}
+
+/** Dachy bez przesuwanego właśnie okna albo lukarny (te rysuje podgląd). */
+function roofsWithoutMoving() {
+    const roofs = roofsWithKnees();
+    if (activeTool !== 'MOVE_OBJECT' || !ROOF_ITEMS[movingObject?.type]) return roofs;
+    const { list } = ROOF_ITEMS[movingObject.type];
+    return roofs.map(r => ({ ...r, [list]: (r[list] || []).filter(x => x.id !== movingObject.id) }));
+}
+
+function buildRoofs() {
+    const roofs = expandRoofs(roofsWithoutMoving());
+    if (!roofs.length) return;
+    const pieces = cutRoofWindows(visibleRoofPieces(roofs)).filter(p => isRoofShown(p.roof.parent || p.roof));
+    roofSolidGroup = new THREE.Group();
+    roofPlanGroup = new THREE.Group();
+    buildingGroup.add(roofSolidGroup, roofPlanGroup);
+    const add = (object, parent, userData) => {
+        object.userData = userData;
+        parent.add(object);
+        if (!isWalkthroughFPP) selectableObjects.push(object);
+    };
+
+    for (const roof of roofs) {
+        const own = pieces.filter(p => p.roof === roof);
+        if (!isRoofShown(roof.parent || roof) || (!own.length && !roof.parent)) continue;
+        const isSelected = selectedItem?.id === roof.id;
+        const mesh = new THREE.Mesh(buildRoofGeometry(own), [isSelected ? MAT.roofSelected : finishMaterial(roofFinish(roof)), finishMaterial(houseFinish('trim'))]);
+        const ceiling = roofCeiling(roof, own);
+        if (ceiling) roofSolidGroup.add(ceiling);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+
+        if (roof.parent) {
+            const group = createDormerWalls(roof, currentRoofFaces);
+            mesh.userData = { isRoof: true };
+            group.add(mesh);
+            const info = { kind: 'DORMER', roofItem: roof.dormer, roof: roof.parent };
+            add(group, roofSolidGroup, info);
+            // Na rzucie pas przy licu zostaje wolny, żeby dało się zaznaczyć ścianę i okna pod lukarną
+            const { dormer } = roof, depth = roof.parent.ridge === 'X' ? roof.z1 - roof.z0 : roof.x1 - roof.x0;
+            const near = Math.max(dormer.setback, 0.5), far = dormer.setback + depth;
+            if (far - near > 0.1) {
+                const a = pointOnRoof(roof.parent, dormer.side, dormer.along - dormer.width / 2, near);
+                const b = pointOnRoof(roof.parent, dormer.side, dormer.along + dormer.width / 2, far);
+                add(createPlanMarker(a, b, isSelected ? 0x339af0 : 0xffa94d, isSelected ? 0.4 : 0.15), roofPlanGroup, info);
+            }
+            continue;
+        }
+
+        add(mesh, roofSolidGroup, { kind: 'ROOF', roof });
+        for (const win of (roof.windows || [])) {
+            const isWinSelected = selectedItem?.id === win.id || (selectedItem?.type === 'OPENING' && win.id === `${selectedItem.id}:skos`);
+            const knee = win.knee && [...currentKnees.values()].find(k => k.window === win);
+            const isKneeActive = knee && knee.floorIdx === projectData.activeFloorIndex;
+            const info = isKneeActive ? { kind: 'OPENING', floorIdx: knee.floorIdx, wall: knee.wall, opening: knee.opening }
+                : knee ? { kind: 'ROOF', roof } : { kind: 'ROOF_WINDOW', roofItem: win, roof };
+            add(createRoofWindow3D(roof, win, isWinSelected ? MAT.roofSelected : knee ? frameMaterial(knee.opening) : finishMaterial(readFinish(win.finish, 'frames') || houseFinish('frames'))), roofSolidGroup, info);
+            const r = roofWindowRect(roof, win);
+            add(createPlanMarker({ x: r.x0, z: r.z0 }, { x: r.x1, z: r.z1 }, isWinSelected ? 0x339af0 : 0x74c0fc, isWinSelected ? 0.6 : 0.4), roofPlanGroup, info);
+        }
+    }
+
+    const points = roofLines(pieces).flatMap(([p, q]) => [p, q]).map(p => new THREE.Vector3(p.x, 20, p.z));
+    const lines = new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(points),
+        new THREE.LineBasicMaterial({ color: 0xe8590c, depthTest: false })
+    );
+    lines.renderOrder = 5;
+    roofPlanGroup.add(lines);
+}
+
+/** Pole widoczne z góry, nad wszystkim innym. */
+function createPlanMarker(a, b, color, opacity) {
+    const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(Math.abs(b.x - a.x), Math.abs(b.z - a.z)),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set((a.x + b.x) / 2, 19.9, (a.z + b.z) / 2);
+    return mesh;
+}
+
+function createRoofWindow3D(roof, win, material = null) {
+    const group = new THREE.Group();
+    const slopeAngle = roof.pitch * Math.PI / 180;
+    const depth = win.height * Math.cos(slopeAngle);
+    const at = dist => {
+        const p = pointOnRoof(roof, win.side, win.along, dist);
+        return new THREE.Vector3(p.x, roof.eave + dist * Math.tan(slopeAngle), p.z);
+    };
+    // Oś Y okna biegnie w górę połaci, a Z na zewnątrz
+    const up = at(1).sub(at(0)).normalize();
+    const along = new THREE.Vector3(up.z, 0, -up.x).normalize();
+    const out = new THREE.Vector3().crossVectors(along, up);
+    if (out.y < 0) { along.negate(); out.negate(); }
+    group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(along, up, out));
+    group.position.copy(at(win.dist + depth / 2));
+
+    const addBox = (w, h, d, x, y, z, mat) => {
+        const mesh = new THREE.Mesh(boxGeometry(w, h, d), mat);
+        mesh.position.set(x, y, z);
+        mesh.castShadow = mat !== MAT.windowGlass;
+        group.add(mesh);
+    };
+    const f = 0.07, frame = material || finishMaterial(houseFinish('frames'));
+    for (const s of [-1, 1]) {
+        addBox(f, win.height, 0.16, s * (win.width - f) / 2, 0, 0, frame);
+        addBox(win.width - 2 * f, f, 0.16, 0, s * (win.height - f) / 2, 0, frame);
+    }
+    addBox(win.width - 2 * f, win.height - 2 * f, 0.02, 0, 0, 0.02, material === MAT.previewInvalid ? material : MAT.windowGlass);
+    return group;
+}
+
+/** Ściana czołowa lukarny cofniętej od ściany domu, z oknem, gdy się mieści; null, gdy lukarna stoi na ścianie. */
+function dormerFront(roof, dormer) {
+    if (dormer.setback < 0.05) return null;
+    const tan = Math.tan(roof.pitch * Math.PI / 180), drop = roof.thickness * Math.hypot(1, tan);
+    const base = roof.eave + dormer.setback * tan - drop;
+    const at = s => pointOnRoof(roof, dormer.side, dormer.along + s * dormer.width / 2, dormer.setback + DORMER_WALL / 2);
+    const sill = drop + 0.12, height = dormer.top - 0.45 - base - sill;
+    return {
+        base,
+        wall: {
+            id: dormer.id, start: at(-1), end: at(1), thickness: DORMER_WALL, height: 1,
+            openings: height >= 0.3 && dormer.width >= 0.9
+                ? [{ id: 'okno', type: 'WINDOW', dist: dormer.width / 2, width: dormer.width - 0.5, height, sill }] : []
+        }
+    };
+}
+
+/** Ścianki boczne lukarny, a gdy jest cofnięta od lica ściany, także ściana czołowa z oknem. */
+function createDormerWalls(own, faces, material = null) {
+    const { parent: roof, dormer } = own;
+    const group = new THREE.Group();
+    const addMesh = (mesh, parent = group) => {
+        if (material) mesh.material = material;
+        mesh.castShadow = mesh.receiveShadow = !material;
+        parent.add(mesh);
+        return mesh;
+    };
+    const outside = finishMaterial(dormerFinish(dormer)), inside = finishMaterial(houseFinish('walls')), alongX = roof.ridge !== 'X';
+
+    for (const [outer, inner] of dormerCheeks(own)) {
+        const polygons = [];
+        const tri = (mat, ...points) => polygons.push({ points, uv: points.map(p => [alongX ? p.x : p.z, p.y]), material: mat });
+        // Kierunek ścianek zależy od strony dachu, więc obie strony trójkątów są rysowane
+        const both = (mat, a, b, c) => { tri(mat, a, b, c); tri(mat, a, c, b); };
+        both(outside, ...outer);
+        both(inside, ...inner);
+        for (let i = 0; i < 3; i++) {
+            const k = (i + 1) % 3;
+            both(outside, outer[i], outer[k], inner[k]);
+            both(outside, outer[i], inner[k], inner[i]);
+        }
+        addMesh(groupedMesh(polygons));
+    }
+
+    const frontWall = dormerFront(roof, dormer);
+    if (frontWall) {
+        const { wall, base } = frontWall;
+        const miter = solveWallMiters([wall]).get(wall.id);
+        const shape = computeWallShape(wall, miter, { elevationY: base }, faces, true);
+        const front = new THREE.Group();
+        front.position.y = base;
+        const paint = dormerPaint(own, wall, base);
+        addMesh(paintedWall(wall, miter, shape, paint), front).userData.front = { wall, base, dormer, paint };
+        const opShape = shape.openings.get('okno');
+        if (opShape && !material) front.add(createOpening3DAssembly(wall, wall.openings[0], miter, opShape));
+        group.add(front);
+    }
+    return group;
+}
+
+/** Grupa 0: wierzch z dachówką, grupa 1: spód i krawędzie. */
+function buildRoofGeometry(pieces) {
+    const pos = [], uvs = [], topIdx = [], bottomIdx = [], edgeIdx = [];
+    const push = (x, y, z, u, v) => { pos.push(x, y, z); uvs.push(u, v); return pos.length / 3 - 1; };
+    for (const piece of pieces) {
+        const { polygon, a, b, vt } = piece;
+        const stretch = Math.hypot(1, a, b);
+        const uv = p => Math.abs(a) > Math.abs(b) ? [p.z, p.x * stretch * Math.sign(a)] : [p.x, p.z * stretch * (Math.sign(b) || 1)];
+        const top = polygon.map(p => push(p.x, heightOn(piece, p.x, p.z), p.z, ...uv(p)));
+        const bottom = polygon.map(p => push(p.x, heightOn(piece, p.x, p.z) - vt, p.z, ...uv(p)));
+        // Wielokąty są prawoskrętne w układzie (x, z), więc przy osi Y w górę kolejność trzeba odwrócić
+        for (let i = 1; i + 1 < polygon.length; i++) {
+            topIdx.push(top[0], top[i + 1], top[i]);
+            bottomIdx.push(bottom[0], bottom[i], bottom[i + 1]);
+        }
+        polygon.forEach((p, i) => {
+            const q = polygon[(i + 1) % polygon.length];
+            const yp = heightOn(piece, p.x, p.z), yq = heightOn(piece, q.x, q.z);
+            const side = r => Math.abs(q.x - p.x) > Math.abs(q.z - p.z) ? r.x : r.z;
+            const v = [push(p.x, yp - vt, p.z, side(p), yp - vt), push(q.x, yq - vt, q.z, side(q), yq - vt), push(q.x, yq, q.z, side(q), yq), push(p.x, yp, p.z, side(p), yp)];
+            edgeIdx.push(v[0], v[2], v[1], v[0], v[3], v[2]);
+        });
+    }
+    const geom = new THREE.BufferGeometry();
+    geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geom.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geom.setIndex([...topIdx, ...bottomIdx, ...edgeIdx]);
+    geom.addGroup(0, topIdx.length, 0);
+    geom.addGroup(topIdx.length, bottomIdx.length + edgeIdx.length, 1);
+    geom.computeVertexNormals();
+    return reuseGeometry(geom);
 }
 
 // ============================================================================
@@ -1477,14 +3882,22 @@ let activeMepCategory = 'SOCKET_230';
 let freeFurnitureYaw = 0;
 
 let wallChainStart = null;
+let slabOpeningStart = null;
+let roofStart = null;
+let stairStart = null;
+let balconyStart = null;
+let currentKnees = new Map(); // okna kolankowe wyliczone przy ostatniej przebudowie sceny
 let calibrationPtA = null;
 let calibrationPtB = null;
-let pendingSwitchId = null;
+let pendingSwitchId = null, pendingSwitchKey = 0;
+let heatingStart = null;
+let sectionStart = null;
 let selectedItem = null;
 let movingObject = null;
 let lastHoveredWallInfo = null;
 
 const raycaster = new THREE.Raycaster();
+raycaster.params.Line.threshold = 0.03; // domyślny 1 m zaznaczałby obiekty, obok których się klika
 const mouseNDC = new THREE.Vector2();
 
 function getFloorIntersectionXZ(clientX, clientY) {
@@ -1532,7 +3945,7 @@ function resolveWallEndpointSnap(rawXZ, anchorStart, shiftHeld) {
 }
 
 function clearPreviews() {
-    while (previewGroup.children.length > 0) previewGroup.remove(previewGroup.children[0]);
+    retireChildren(previewGroup);
     dimLineHoriz.visible = false;
     dimLineVert.visible = false;
     document.getElementById('floating-dim-badge').style.display = 'none';
@@ -1564,12 +3977,16 @@ canvas.addEventListener('mousedown', e => {
             triggerWalkthroughInteraction(e.clientX, e.clientY);
         }
         if (document.pointerLockElement !== canvas) {
-            canvas.requestPointerLock();
+            lockPointer();
         }
         return;
     }
 
     closeAllDropdownMenus();
+    if (highlightedRoom && e.button === 0) {
+        highlightedRoom = null;
+        rebuildEntireScene();
+    }
     prevMouse = { x: e.clientX, y: e.clientY };
     mouseDownPos = { x: e.clientX, y: e.clientY };
     hasDraggedSinceDown = false;
@@ -1590,6 +4007,12 @@ canvas.addEventListener('mousedown', e => {
 
     // Right-Click cancels active wall chain immediately, otherwise orbits on drag or deletes on stationary click
     if (e.button === 2) {
+        if (pavingDrag) { cancelPavingDrag(); return; }
+        if (pavingDraft.length) {
+            if (!CORNER_MODES.includes(pavingMode) && pavingDraft.length >= PAVING_POINTS[pavingMode]) finishPaving();
+            else { pavingDraft = []; clearPreviews(); syncPavingUI(); }
+            return;
+        }
         if (isDraggingWallEndpoint) {
             cancelDraggingWallEndpoint();
             return;
@@ -1611,6 +4034,8 @@ canvas.addEventListener('mousedown', e => {
     }
 
     if (e.button === 0) {
+        const pavingHandle = pavingHandleAt(e.clientX, e.clientY);
+        if (pavingHandle) { startPavingDrag(pavingHandle); return; }
         // 1. Check if clicking on Wall Endpoint Handle
         if (wallEndpointHandles.length > 0) {
             mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
@@ -1647,6 +4072,10 @@ window.addEventListener('mousemove', e => {
         return;
     }
 
+    if (pavingDrag) {
+        updatePavingDrag(e.clientX, e.clientY, e.shiftKey);
+        return;
+    }
     if (isDraggingWallEndpoint) {
         updateDraggingWallEndpoint(e.clientX, e.clientY, e.shiftKey);
         return;
@@ -1691,6 +4120,10 @@ window.addEventListener('mousemove', e => {
 });
 
 window.addEventListener('mouseup', e => {
+    if (pavingDrag) {
+        if (e.button === 0) finishPavingDrag();
+        return;
+    }
     if (isDraggingWallEndpoint) {
         finishDraggingWallEndpoint();
         return;
@@ -1713,9 +4146,9 @@ canvas.addEventListener('wheel', e => {
     e.preventDefault();
     const factor = e.deltaY > 0 ? 1.1 : 0.9;
     if (is2DOrthoMode || isWallElevation2DMode) {
-        camOrbit.orthoScale = Math.max(1.2, Math.min(35, camOrbit.orthoScale * factor));
+        camOrbit.orthoScale = Math.max(1.2, Math.min(zoomLimits.orthoScale, camOrbit.orthoScale * factor));
     } else {
-        camOrbit.distance = Math.max(2.0, Math.min(45, camOrbit.distance * factor));
+        camOrbit.distance = Math.max(2.0, Math.min(zoomLimits.distance, camOrbit.distance * factor));
     }
     updateCameraTransform();
 }, { passive: false });
@@ -1723,6 +4156,17 @@ canvas.addEventListener('wheel', e => {
 function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     clearPreviews();
     const floor = getActiveFloor();
+
+    const pavingHandle = pavingHandleAt(clientX, clientY);
+    canvas.style.cursor = pavingHandle ? 'grab' : 'default';
+    if (pavingHandle) {
+        showFloatingBadge(clientX, clientY, pavingHandle.isNew ? (isHighPaving(selectedPaving()) ? 'Kliknij: stopnie na tym boku | Przeciągnij: nowy narożnik' : 'Przeciągnij, żeby dodać narożnik') : 'Przeciągnij narożnik');
+        return;
+    }
+    if (activeTool === 'DRAW_PAVING') {
+        previewPaving(clientX, clientY, shiftHeld);
+        return;
+    }
 
     // Check hover over wall endpoint handles when selecting
     if (wallEndpointHandles.length > 0 && !isDraggingOrbit && !isDraggingPan) {
@@ -1759,7 +4203,75 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         }
         hoveredWallHandle = null;
         canvas.style.cursor = 'default';
-        hideFloatingBadge();
+    }
+
+    if (activeTool === 'PAINT') {
+        hoverPaint(clientX, clientY);
+        return;
+    }
+
+    if (MEASURE_TOOLS.includes(activeTool)) {
+        previewMeasure(clientX, clientY, shiftHeld);
+        return;
+    }
+
+    if (activeTool === 'DRAW_SLAB_OPENING') {
+        const pt = getFloorIntersectionXZ(clientX, clientY);
+        if (!pt) return;
+        const corner = snapToWallFaces(pt, floor.walls);
+        const from = slabOpeningStart || { x: corner.x - 0.06, z: corner.z - 0.06 };
+        const to = slabOpeningStart ? corner : { x: corner.x + 0.06, z: corner.z + 0.06 };
+        const marker = createSlabOpeningMarker({ x0: from.x, z0: from.z, x1: to.x, z1: to.z }, 0x20c997, 0.45);
+        marker.position.y = floor.elevationY + 0.01;
+        previewGroup.add(marker);
+        if (slabOpeningStart) showFloatingBadge(clientX, clientY, `${Math.abs(to.x - from.x).toFixed(2)} × ${Math.abs(to.z - from.z).toFixed(2)} m`);
+        return;
+    }
+
+    if (activeTool === 'DRAW_BALCONY') {
+        previewBalcony(clientX, clientY);
+        return;
+    }
+
+    if (roofItemTypeOfTool()) {
+        previewRoofItem(clientX, clientY);
+        return;
+    }
+
+    if (activeTool === 'DRAW_STAIRS') {
+        const pt = getFloorIntersectionXZ(clientX, clientY);
+        if (!pt) return;
+        const corner = snapToWallFaces(pt, floor.walls);
+        if (!stairStart) {
+            const marker = createSlabOpeningMarker({ x0: corner.x - 0.06, z0: corner.z - 0.06, x1: corner.x + 0.06, z1: corner.z + 0.06 }, 0x20c997, 0.45);
+            marker.position.y = floor.elevationY + 0.01;
+            previewGroup.add(marker);
+            return;
+        }
+        const stair = readNewStair(stairStart, corner);
+        if (stair) {
+            const ghost = createStair3D(stair, stairHeight(projectData.activeFloorIndex), MAT.previewValid);
+            ghost.position.y = floor.elevationY;
+            previewGroup.add(ghost);
+        }
+        showFloatingBadge(clientX, clientY, `${Math.abs(corner.x - stairStart.x).toFixed(2)} × ${Math.abs(corner.z - stairStart.z).toFixed(2)} m${stair ? ` | ${describeStair(stair)}` : ''}`);
+        return;
+    }
+
+    if (activeTool === 'DRAW_ROOF') {
+        const pt = getFloorIntersectionXZ(clientX, clientY);
+        if (!pt) return;
+        const corner = snapToWallFaces(pt, floor.walls);
+        const from = roofStart || { x: corner.x - 0.06, z: corner.z - 0.06 };
+        const to = roofStart ? corner : { x: corner.x + 0.06, z: corner.z + 0.06 };
+        const marker = createSlabOpeningMarker({ x0: from.x, z0: from.z, x1: to.x, z1: to.z }, 0xff922b, 0.35);
+        marker.position.y = floor.elevationY + 0.01;
+        previewGroup.add(marker);
+        if (roofStart) {
+            const roof = readRoofOptions(from, to);
+            showFloatingBadge(clientX, clientY, `${(roof.x1 - roof.x0).toFixed(2)} × ${(roof.z1 - roof.z0).toFixed(2)} m | ${roof.type === 'GABLE' ? 'kalenica' : 'wierzch'} ${formatElevation(ridgeHeight(roof))}`);
+        }
+        return;
     }
 
     if (activeTool === 'DRAW_WALL') {
@@ -1774,7 +4286,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
             const thick = parseFloat(document.getElementById('inp-wall-thickness').value) || 0.24;
             const h = parseFloat(document.getElementById('inp-wall-height').value) || floor.defaultHeight;
             if (len >= 0.12) {
-                const tempW = { start: wallChainStart, end: snapped, thickness: thick, height: h, openings: [], clipRoof: false };
+                const tempW = { start: wallChainStart, end: snapped, thickness: thick, height: h, openings: [] };
                 const dir = normalize2D({ x: snapped.x - wallChainStart.x, z: snapped.z - wallChainStart.z });
                 const n = { x: -dir.z, z: dir.x };
                 const ht = thick * 0.5;
@@ -1784,7 +4296,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
                     endLeft: { x: snapped.x + n.x * ht, z: snapped.z + n.z * ht },
                     endRight: { x: snapped.x - n.x * ht, z: snapped.z - n.z * ht }
                 };
-                const mesh = new THREE.Mesh(buildProceduralWallGeometry(tempW, miter, []), MAT.previewValid);
+                const mesh = new THREE.Mesh(buildProceduralWallGeometry(tempW, miter), MAT.previewValid);
                 mesh.position.y = floor.elevationY;
                 previewGroup.add(mesh);
                 showFloatingBadge(clientX, clientY, `${len.toFixed(2)} m (${(len * 100).toFixed(0)} cm)`);
@@ -1795,6 +4307,25 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     }
 
     if (activeTool === 'MOVE_OBJECT' && movingObject) {
+        if (movingObject.type === 'PAVING') {
+            const moved = movedPaving(clientX, clientY);
+            if (!moved) return;
+            pavingOverride = moved.area;
+            refreshPaving();
+            showFloatingBadge(clientX, clientY, `${meters(Math.abs(moved.dx))} × ${meters(Math.abs(moved.dz))}`);
+            return;
+        }
+        if (movingObject.type === 'SECTION') {
+            previewSectionLine(clientX, clientY, shiftHeld);
+            return;
+        }
+        if (movingObject.type === 'DIMENSION') {
+            const pt = dimensionPointAt(clientX, clientY), { a, b } = flatDimension(movingObject.dimension);
+            if (!pt) return;
+            movingObject.dimension.offset = dimensionOffset(a, b, pt);
+            previewGroup.add(createDimension(movingObject.dimension, true));
+            return;
+        }
         if (movingObject.type === 'FURNITURE') {
             const snap = computeCabinetSnapping(clientX, clientY, movingObject.furnRef);
             if (!snap) return;
@@ -1826,7 +4357,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
             else along = Math.round(along / 0.05) * 0.05;
 
             const valid = along - op.width * 0.5 >= 0.10 && along + op.width * 0.5 <= wallLen - 0.10;
-            const box = new THREE.Mesh(new THREE.BoxGeometry(op.width, op.height, wall.thickness + 0.06), valid ? MAT.previewValid : MAT.previewInvalid);
+            const box = new THREE.Mesh(boxGeometry(op.width, op.height, wall.thickness + 0.06), valid ? MAT.previewValid : MAT.previewInvalid);
             box.position.set(
                 wall.start.x + miter.dir.x * along,
                 getActiveFloor().elevationY + op.sill + op.height * 0.5,
@@ -1845,31 +4376,13 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
             return;
         }
 
-        if (movingObject.type === 'MEP') {
-            const mepSnap = computeMEPSnapping(clientX, clientY);
-            if (!mepSnap) return;
-            movingObject.currentMepSnap = mepSnap;
-            const previewCube = new THREE.Mesh(
-                new THREE.BoxGeometry(0.11, 0.11, 0.04),
-                mepSnap.hasHazard ? MAT.previewInvalid : MAT.previewValid
-            );
-            previewCube.position.copy(mepSnap.worldPos);
-            previewCube.lookAt(mepSnap.worldPos.clone().add(mepSnap.normal));
-            previewGroup.add(previewCube);
-            setTelemetry(`✥ Przesuwanie MEP: Od narożnika = ${(mepSnap.cornerDist * 100).toFixed(0)} cm | Wys = ${(mepSnap.elev * 100).toFixed(0)} cm (LPM = postaw, Esc = anuluj)`);
+        if (isMepItem(movingObject)) {
+            previewMep(clientX, clientY);
             return;
         }
 
-        if (movingObject.type === 'CEILING_LIGHT') {
-            const pt = getFloorIntersectionXZ(clientX, clientY);
-            if (!pt) return;
-            movingObject.currentClPos = pt;
-            const fl = getActiveFloor();
-            const elev = fl.defaultHeight - 0.02;
-            const previewCube = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.04, 16), MAT.previewValid);
-            previewCube.position.set(Math.round(pt.x / 0.1) * 0.1, fl.elevationY + elev, Math.round(pt.z / 0.1) * 0.1);
-            previewGroup.add(previewCube);
-            setTelemetry(`✥ Przesuwanie lampy sufitowej: X = ${(pt.x).toFixed(2)} m, Z = ${(pt.z).toFixed(2)} m (LPM = postaw, Esc = anuluj)`);
+        if (movingObject.type === 'HEATING_FIELD') {
+            previewHeating(clientX, clientY);
             return;
         }
 
@@ -1896,8 +4409,8 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
                 endLeft: { x: newEnd.x + n.x * ht, z: newEnd.z + n.z * ht },
                 endRight: { x: newEnd.x - n.x * ht, z: newEnd.z - n.z * ht }
             };
-            const tempW = { start: newStart, end: newEnd, thickness: w.thickness, height: w.height, openings: [], clipRoof: false };
-            const mesh = new THREE.Mesh(buildProceduralWallGeometry(tempW, miter, []), MAT.previewValid);
+            const tempW = { start: newStart, end: newEnd, thickness: w.thickness, height: w.height, openings: [] };
+            const mesh = new THREE.Mesh(buildProceduralWallGeometry(tempW, miter), MAT.previewValid);
             mesh.position.y = getActiveFloor().elevationY;
             previewGroup.add(mesh);
             setTelemetry(`✥ Przesuwanie ściany: Przesunięcie ΔX = ${(delta.x).toFixed(2)} m, ΔZ = ${(delta.z).toFixed(2)} m (LPM = zatwierdź, Esc = anuluj)`);
@@ -1937,7 +4450,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         } else {
             w = parseFloat(document.getElementById('inp-open-width').value) || 1.20;
             h = parseFloat(document.getElementById('inp-open-height').value) || 1.50;
-            sill = activeTool === 'PLACE_DOOR' ? 0.0 : (parseFloat(document.getElementById('inp-open-sill').value) || 0.85);
+            sill = activeTool === 'PLACE_DOOR' ? 0.0 : readSill();
         }
 
         let along = (hit.point.x - wall.start.x) * miter.dir.x + (hit.point.z - wall.start.z) * miter.dir.z;
@@ -1945,7 +4458,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         else along = Math.round(along / 0.05) * 0.05;
 
         const valid = along - w * 0.5 >= 0.10 && along + w * 0.5 <= wallLen - 0.10;
-        const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, wall.thickness + 0.08), valid ? MAT.previewValid : MAT.previewInvalid);
+        const box = new THREE.Mesh(boxGeometry(w, h, wall.thickness + 0.08), valid ? MAT.previewValid : MAT.previewInvalid);
         box.position.set(
             wall.start.x + miter.dir.x * along,
             floor.elevationY + sill + h * 0.5,
@@ -1966,10 +4479,15 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         const snap = computeCabinetSnapping(clientX, clientY);
         if (!snap) return;
         const cat = CATALOG_ITEMS[activeCatalogId] || CATALOG_ITEMS.cabinet_base_60;
-        const box = new THREE.Mesh(new THREE.BoxGeometry(cat.size.x, cat.size.y, cat.size.z), MAT.previewValid);
-        box.position.set(0, cat.size.y * 0.5, cat.size.z * 0.5);
         const holder = new THREE.Group();
-        holder.add(box);
+        const model = createCatalogModel(activeCatalogId, cat.size, MAT.previewValid);
+        if (model) {
+            holder.add(model);
+        } else {
+            const box = new THREE.Mesh(boxGeometry(cat.size.x, cat.size.y, cat.size.z), MAT.previewValid);
+            box.position.set(0, cat.size.y * 0.5, cat.size.z * 0.5);
+            holder.add(box);
+        }
         holder.position.copy(snap.pos);
         holder.rotation.y = snap.rotY;
         previewGroup.add(holder);
@@ -1979,31 +4497,18 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     }
 
     if (activeTool === 'PLACE_MEP') {
-        const mepSnap = computeMEPSnapping(clientX, clientY);
-        if (!mepSnap) return;
+        previewMep(clientX, clientY);
+        return;
+    }
 
-        lastHoveredWallInfo = mepSnap;
-        const previewCube = new THREE.Mesh(
-            new THREE.BoxGeometry(0.11, 0.11, 0.04),
-            mepSnap.hasHazard ? MAT.previewInvalid : MAT.previewValid
-        );
-        previewCube.position.copy(mepSnap.worldPos);
-        previewCube.lookAt(mepSnap.worldPos.clone().add(mepSnap.normal));
-        previewGroup.add(previewCube);
+    if (activeTool === 'DRAW_SECTION') {
+        previewSectionLine(clientX, clientY, shiftHeld);
+        return;
+    }
 
-        if (mepSnap.cornerWorld) {
-            dimLineHoriz.geometry.setFromPoints([mepSnap.worldPos, mepSnap.cornerWorld]);
-            dimLineHoriz.visible = true;
-            dimLineVert.geometry.setFromPoints([mepSnap.worldPos, mepSnap.floorProjWorld]);
-            dimLineVert.visible = true;
-            showFloatingBadge(clientX, clientY, `Narożnik: ${(mepSnap.cornerDist * 100).toFixed(0)} cm | Wys: ${(mepSnap.elev * 100).toFixed(0)} cm`);
-        }
-
-        setTelemetry(
-            `MEP [${activeMepCategory}] | Od narożnika: ${(mepSnap.cornerDist * 100).toFixed(0)} cm | Od podłogi: ${(mepSnap.elev * 100).toFixed(0)} cm` +
-            (mepSnap.hasHazard ? ' ⚠️ UWAGA: KOLIZJA ZE STREFĄ ZMYWARKI/ZLEWU LUB SKOSEM DACHU!' : ' | [V = Widok 2D Ściany]'),
-            mepSnap.hasHazard
-        );
+    if (activeTool === 'DRAW_HEATING') {
+        previewHeating(clientX, clientY);
+        return;
     }
 
     if (activeTool === 'PLACE_COLUMN') {
@@ -2016,7 +4521,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         const snapX = Math.round(pt.x / 0.05) * 0.05;
         const snapZ = Math.round(pt.z / 0.05) * 0.05;
 
-        const geom = isRound ? new THREE.CylinderGeometry(colW * 0.5, colW * 0.5, colH, 24) : new THREE.BoxGeometry(colW, colH, colD);
+        const geom = isRound ? new THREE.CylinderGeometry(colW * 0.5, colW * 0.5, colH, 24) : boxGeometry(colW, colH, colD);
         const mesh = new THREE.Mesh(geom, MAT.previewValid);
         mesh.position.set(snapX, floor.elevationY + colH * 0.5, snapZ);
         previewGroup.add(mesh);
@@ -2085,76 +4590,2982 @@ function computeCabinetSnapping(clientX, clientY, customFurn = null) {
     };
 }
 
-function computeMEPSnapping(clientX, clientY) {
-    const floor = getActiveFloor();
+// Elementy osadzone w połaci: gdzie są zapisane, czy się mieszczą i jak się nazywają
+const ROOF_ITEMS = {
+    ROOF_WINDOW: { list: 'windows', tool: 'PLACE_ROOF_WINDOW', prefix: 'rw', fits: roofWindowFits, name: 'okno dachowe', add: 'Wstaw okno dachowe', move: 'Przesuń okno dachowe' },
+    DORMER: { list: 'dormers', tool: 'PLACE_DORMER', prefix: 'do', fits: dormerFits, name: 'lukarna', add: 'Wstaw lukarnę', move: 'Przesuń lukarnę' }
+};
+const ROOF_ITEM_ERROR = 'Tu się nie zmieści: element musi leżeć w całości na jednej połaci, poza innymi oknami i lukarnami, a lukarna poniżej kalenicy.';
+const roofItemTypeOfTool = () => activeTool === 'MOVE_OBJECT'
+    ? (ROOF_ITEMS[movingObject?.type] ? movingObject.type : null)
+    : Object.keys(ROOF_ITEMS).find(k => ROOF_ITEMS[k].tool === activeTool) || null;
+
+/** Punkt połaci dachu dwuspadowego pod kursorem. */
+function roofPointAt(clientX, clientY) {
+    if (is2DOrthoMode && !isWallElevation2DMode) {
+        const pt = getFloorIntersectionXZ(clientX, clientY);
+        const hit = pt && undersideAt(currentRoofFaces, pt.x, pt.z);
+        return hit && hit.roof.type === 'GABLE' && !hit.roof.parent ? { roofId: hit.roof.id, x: pt.x, z: pt.z } : null;
+    }
+    if (!roofSolidGroup) return null;
     mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
     mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouseNDC, activeCamera);
+    const [hit] = raycaster.intersectObjects(roofSolidGroup.children, true);
+    let object = hit?.object;
+    while (object && !object.userData.kind) object = object.parent;
+    if (object?.userData.kind !== 'ROOF' || object.userData.roof.type !== 'GABLE') return null;
+    return { roofId: object.userData.roof.id, x: hit.point.x, z: hit.point.z };
+}
 
-    if (activeMepCategory === 'CEILING_LIGHT') {
-        const pt = getFloorIntersectionXZ(clientX, clientY);
-        if (!pt) return null;
-        const elev = floor.defaultHeight - 0.02;
-        return {
-            isCeiling: true,
-            worldPos: new THREE.Vector3(Math.round(pt.x / 0.1) * 0.1, floor.elevationY + elev, Math.round(pt.z / 0.1) * 0.1),
-            normal: new THREE.Vector3(0, -1, 0),
-            elev,
-            cornerDist: 0,
-            hasHazard: false
+/** Okno albo lukarna ustawione pod kursorem, z przyciąganiem do siatki 5 cm i do rzędu sąsiednich okien. */
+function resolveRoofItem(clientX, clientY) {
+    const type = roofItemTypeOfTool();
+    const hit = type && roofPointAt(clientX, clientY);
+    if (!hit) return null;
+    const roofs = projectData.roofs || [];
+    const roof = roofs.find(r => r.id === hit.roofId);
+    const { side, along, dist } = locateOnRoof(roof, hit.x, hit.z);
+    const grid = v => Math.round(v * 20) / 20;
+    const base = activeTool === 'MOVE_OBJECT' ? movingObject.item : type === 'DORMER' ? readDormerOptions() : readRoofWindowOptions();
+    const item = { ...base, side, along: grid(along) };
+    if (type === 'ROOF_WINDOW') {
+        item.dist = grid(dist - item.height * Math.cos(roof.pitch * Math.PI / 180) / 2);
+        const row = roofs.flatMap(r => (r.windows || []).filter(w => w.id !== item.id && r.eave === roof.eave && r.pitch === roof.pitch))
+            .find(w => Math.abs(w.dist - item.dist) < 0.15);
+        if (row) item.dist = row.dist;
+    }
+    return { type, roof, item, valid: ROOF_ITEMS[type].fits(roofsWithKnees(), roof, item) };
+}
+
+function previewRoofItem(clientX, clientY) {
+    const target = resolveRoofItem(clientX, clientY);
+    if (!target) {
+        setTelemetry('Najedź na połać dachu dwuspadowego.');
+        return;
+    }
+    const { type, roof, item, valid } = target;
+    const mat = valid ? MAT.previewValid : MAT.previewInvalid;
+    const own = type === 'DORMER' ? dormerRoof(roof, item) : null;
+    if (is2DOrthoMode && !isWallElevation2DMode) {
+        const r = own || (type === 'ROOF_WINDOW' ? roofWindowRect(roof, item) : null);
+        if (r) previewGroup.add(createPlanMarker({ x: r.x0, z: r.z0 }, { x: r.x1, z: r.z1 }, valid ? 0x20c997 : 0xfa5252, 0.6));
+    } else if (type === 'ROOF_WINDOW') {
+        previewGroup.add(createRoofWindow3D(roof, item, mat));
+    } else if (own) {
+        const faces = roofFaces([roof, own]);
+        previewGroup.add(new THREE.Mesh(buildRoofGeometry(faces.filter(f => f.roof === own)), [mat, mat]), createDormerWalls(own, faces, mat));
+    }
+    const from = roof.ridge === 'X' ? roof.x0 : roof.z0, to = roof.ridge === 'X' ? roof.x1 : roof.z1;
+    const left = item.along - item.width / 2 - from, right = to - item.along - item.width / 2;
+    showFloatingBadge(clientX, clientY, `Do szczytów: ${left.toFixed(2)} / ${right.toFixed(2)} m${type === 'ROOF_WINDOW' ? ` | dół ${sillAboveFloor(roof, item).toFixed(2)} m nad podłogą` : ''}`);
+    setTelemetry(valid ? describeRoofItem(type, roof, item) : ROOF_ITEM_ERROR, !valid);
+}
+
+function commitRoofItem(clientX, clientY) {
+    const target = resolveRoofItem(clientX, clientY);
+    if (!target) return;
+    if (!target.valid) {
+        setTelemetry(ROOF_ITEM_ERROR, true);
+        return;
+    }
+    const { type, roof, item } = target;
+    const { list, prefix, add, move } = ROOF_ITEMS[type];
+    const isMove = activeTool === 'MOVE_OBJECT';
+    const saved = { ...item, id: item.id || nextId(prefix) };
+    movingObject = null;
+    clearPreviews();
+    if (isMove || type === 'DORMER') selectedItem = { type, id: saved.id };
+    executeWithUndo(isMove ? move : add, () => {
+        projectData.roofs.forEach(r => { r[list] = (r[list] || []).filter(x => x.id !== saved.id); });
+        projectData.roofs.find(r => r.id === roof.id)[list].push(saved);
+    });
+    // Okna wstawia się zwykle po kilka, więc narzędzie zostaje włączone
+    if (isMove || type === 'DORMER') {
+        selectTool('SELECT');
+        rebuildEntireScene();
+    }
+    setTelemetry(`${isMove ? 'Przesunięto' : 'Wstawiono'}: ${describeRoofItem(type, roof, saved)}`);
+}
+
+const topFloorLevel = () => projectData.floors[projectData.floors.length - 1].elevationY;
+const sillAboveFloor = (roof, win) => roofWindowSill(roof, win) - topFloorLevel();
+
+function describeRoofItem(type, roof, item) {
+    if (type === 'ROOF_WINDOW') return `Okno dachowe ${Math.round(item.width * 100)}×${Math.round(item.height * 100)} cm, dół ${sillAboveFloor(roof, item).toFixed(2)} m nad podłogą`;
+    return `Lukarna ${item.type === 'GABLE' ? 'dwuspadowa' : 'płaska'}, szerokość ${item.width.toFixed(2)} m, ${item.type === 'GABLE' ? 'okap' : 'wierzch'} ${formatElevation(item.top)}`;
+}
+
+function selectedRoofItem() {
+    const spec = ROOF_ITEMS[selectedItem?.type];
+    if (!spec) return null;
+    for (const roof of (projectData.roofs || [])) {
+        const item = (roof[spec.list] || []).find(x => x.id === selectedItem.id);
+        if (item) return { roof, item, type: selectedItem.type };
+    }
+    return null;
+}
+
+const numberFrom = (id, min, max) => Math.max(min, Math.min(max, parseFloat(document.getElementById(id).value.replace(',', '.')) || 0));
+const readRoofWindowOptions = () => ({ width: numberFrom('inp-rw-width', 0.4, 2.5), height: numberFrom('inp-rw-height', 0.4, 3) });
+const readDormerOptions = () => ({
+    type: document.getElementById('sel-dormer-type').value,
+    width: numberFrom('inp-dormer-width', 0.6, 15), setback: numberFrom('inp-dormer-setback', 0, 6),
+    top: numberFrom('inp-dormer-top', 0, 30), pitch: numberFrom('inp-dormer-pitch', 5, 70)
+});
+
+/** Pola okna dachowego i lukarny pokazują zaznaczony element, także po cofnięciu. */
+function syncRoofItemUI() {
+    const found = selectedRoofItem();
+    const sill = document.getElementById('inp-rw-sill');
+    if (!sill) return;
+    sill.disabled = found?.type !== 'ROOF_WINDOW';
+    if (found?.type === 'ROOF_WINDOW') {
+        document.getElementById('inp-rw-width').value = found.item.width.toFixed(2);
+        document.getElementById('inp-rw-height').value = found.item.height.toFixed(2);
+        sill.value = sillAboveFloor(found.roof, found.item).toFixed(2);
+    } else if (found) {
+        document.getElementById('sel-dormer-type').value = found.item.type;
+        for (const key of ['width', 'setback', 'top']) document.getElementById(`inp-dormer-${key}`).value = found.item[key].toFixed(2);
+        document.getElementById('inp-dormer-pitch').value = found.item.pitch;
+    }
+    document.getElementById('inp-dormer-pitch').disabled = document.getElementById('sel-dormer-type').value === 'FLAT';
+}
+
+function editSelectedRoofItem(description, type, change) {
+    const found = selectedRoofItem();
+    if (found?.type === type) {
+        const next = { ...found.item, ...change(found) };
+        if (ROOF_ITEMS[type].fits(roofsWithKnees(), found.roof, next)) {
+            executeWithUndo(description, () => Object.assign(selectedRoofItem().item, next));
+            setTelemetry(describeRoofItem(type, found.roof, next));
+        } else {
+            setTelemetry(ROOF_ITEM_ERROR, true);
+        }
+    }
+    syncRoofItemUI();
+}
+
+for (const id of ['inp-rw-width', 'inp-rw-height']) {
+    document.getElementById(id)?.addEventListener('change', () => editSelectedRoofItem('Zmień wymiary okna dachowego', 'ROOF_WINDOW', readRoofWindowOptions));
+}
+document.getElementById('inp-rw-sill')?.addEventListener('change', () => {
+    editSelectedRoofItem('Zmień wysokość okna dachowego', 'ROOF_WINDOW', ({ roof }) => ({
+        dist: roofWindowDist(roof, numberFrom('inp-rw-sill', 0, 10) + topFloorLevel())
+    }));
+});
+for (const id of ['sel-dormer-type', 'inp-dormer-width', 'inp-dormer-setback', 'inp-dormer-top', 'inp-dormer-pitch']) {
+    document.getElementById(id)?.addEventListener('change', () => editSelectedRoofItem('Zmień lukarnę', 'DORMER', readDormerOptions));
+}
+
+// ---- Balkon ----
+const selectedBalcony = () => selectedItem?.type === 'BALCONY' ? allBalconies(getActiveFloor()).find(b => b.id === selectedItem.id) : null;
+const readBalconyOptions = () => ({ rail: document.getElementById('sel-balcony-rail').value, railHeight: numberFrom('inp-balcony-height', 0.3, 2) });
+const describeBalcony = b => `Balkon ${(b.x1 - b.x0).toFixed(2)} × ${(b.z1 - b.z0).toFixed(2)} m, ${((b.x1 - b.x0) * (b.z1 - b.z0)).toFixed(1)} m²`;
+
+/** Balkon często leży na ścianach piętra niżej, więc narożniki przyciągają się też do nich. */
+function balconyCorner(pt) {
+    const idx = projectData.activeFloorIndex;
+    return snapToWallFaces(pt, [...projectData.floors[idx].walls, ...(projectData.floors[idx - 1]?.walls || [])]);
+}
+
+function balconyFromCorners(a, b) {
+    const balcony = { x0: Math.min(a.x, b.x), z0: Math.min(a.z, b.z), x1: Math.max(a.x, b.x), z1: Math.max(a.z, b.z), ...readBalconyOptions() };
+    return balcony.x1 - balcony.x0 >= 0.4 && balcony.z1 - balcony.z0 >= 0.4 ? balcony : null;
+}
+
+function previewBalcony(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt) return;
+    const floor = getActiveFloor(), corner = balconyCorner(pt);
+    const balcony = balconyStart && balconyFromCorners(balconyStart, corner);
+    if (balcony) {
+        const ghost = createBalcony3D(balcony, floor, slabThickness(projectData.floors, projectData.activeFloorIndex), MAT.previewValid);
+        ghost.position.y = floor.elevationY;
+        previewGroup.add(ghost);
+    } else {
+        const marker = createSlabOpeningMarker({ x0: corner.x - 0.06, z0: corner.z - 0.06, x1: corner.x + 0.06, z1: corner.z + 0.06 }, 0x20c997, 0.45);
+        marker.position.y = floor.elevationY + 0.01;
+        previewGroup.add(marker);
+    }
+    if (balconyStart) showFloatingBadge(clientX, clientY, `${Math.abs(corner.x - balconyStart.x).toFixed(2)} × ${Math.abs(corner.z - balconyStart.z).toFixed(2)} m`);
+}
+
+/** Okno od podłogi, wychodzące na balkon, staje się drzwiami balkonowymi. */
+function markBalconyDoors(floor) {
+    let count = 0;
+    for (const wall of floor.walls) {
+        const dir = normalize2D({ x: wall.end.x - wall.start.x, z: wall.end.z - wall.start.z }), normal = { x: -dir.z, z: dir.x };
+        for (const op of (wall.openings || [])) {
+            if (op.type !== 'WINDOW' || op.sill > 0.05 || op.height < 1.9 || op.width > 3 || op.toRoof || op.knee) continue;
+            if (!balconyDirection(wall, op, normal, allBalconies(floor))) continue;
+            op.balconyDoor = true;
+            count++;
+        }
+    }
+    return count;
+}
+
+function commitBalcony(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt) return;
+    const corner = balconyCorner(pt);
+    if (!balconyStart) {
+        balconyStart = corner;
+        return;
+    }
+    const balcony = balconyFromCorners(balconyStart, corner);
+    if (!balcony) return;
+    balcony.id = nextId('ba');
+    balconyStart = null;
+    selectedItem = { type: 'BALCONY', id: balcony.id };
+    let doors = 0;
+    executeWithUndo('Dodaj balkon', () => {
+        const fl = getActiveFloor();
+        fl.balconies = [...allBalconies(fl), balcony];
+        doors = markBalconyDoors(fl);
+    });
+    selectTool('SELECT');
+    setTelemetry(`Dodano: ${describeBalcony(balcony)}. ${doors ? `Drzwi balkonowe: ${doors}.` : 'Nie ma na niego wyjścia: zaznacz okno przy balkonie i włącz „Drzwi balkonowe”.'}`);
+}
+
+function editSelectedBalcony(description) {
+    if (selectedBalcony()) executeWithUndo(description, () => Object.assign(selectedBalcony(), readBalconyOptions()));
+    syncBalconyUI();
+}
+
+function syncBalconyUI() {
+    const balcony = selectedBalcony();
+    if (balcony) {
+        document.getElementById('sel-balcony-rail').value = balcony.rail;
+        document.getElementById('inp-balcony-height').value = balcony.railHeight.toFixed(2);
+    }
+    document.getElementById('inp-balcony-height').disabled = document.getElementById('sel-balcony-rail').value === 'NONE';
+}
+
+document.getElementById('sel-balcony-rail')?.addEventListener('change', () => editSelectedBalcony('Zmień balustradę'));
+document.getElementById('inp-balcony-height')?.addEventListener('change', () => editSelectedBalcony('Zmień wysokość balustrady'));
+
+// ---- Instalacje: punkty na ścianie, suficie i podłodze, podłogówka, warstwy na planie ----
+// Punkty na ścianach są w wall.mep, lampy sufitowe w floor.ceilingLights, pozostałe w floor.mepPoints.
+const MEP_PLAN_Y = 19.9; // m, nad ścianami i dachem, tuż pod liniami wymiarowymi
+const mepInputs = { elev: document.getElementById('inp-mep-elevation'), w: document.getElementById('inp-mep-width'), h: document.getElementById('inp-mep-height') };
+const mountSelect = document.getElementById('sel-mep-mount');
+const isMepItem = item => ['MEP', 'CEILING_LIGHT'].includes(item?.type);
+
+/** Wszystkie punkty piętra z aktualnym położeniem. Punkt na ścianie trzyma się jej lica, także gdy ściana się przesunie lub zmieni grubość. */
+function floorPoints(floor) {
+    const full = mep => {
+        const type = typeOf(mep.category), size = mep.size || defaultSize(mep.category, mep.mount);
+        return { ...mep, elev: mep.elev ?? mep.worldPos.y, size: type.fullHeight ? { ...size, d: floor.defaultHeight } : size };
+    };
+    return [
+        ...floor.walls.flatMap(wall => (wall.mep || []).map(mep => {
+            const at = facePosition(wall, mep.worldPos, mep.normal);
+            return { kind: 'MEP', wall, mep: full({ ...mep, mount: 'WALL', worldPos: { x: at.x, y: mep.elev, z: at.z }, normal: { x: at.normal.x, y: 0, z: at.normal.z } }) };
+        })),
+        ...(floor.ceilingLights || []).map(mep => ({ kind: 'CEILING_LIGHT', wall: null, mep: full({ ...mep, mount: 'CEILING' }) })),
+        ...(floor.mepPoints || []).map(mep => ({ kind: 'MEP', wall: null, mep: full(mep) }))
+    ];
+}
+
+const pointLists = floor => [...floor.walls.map(w => (w.mep ||= [])), (floor.ceilingLights ||= []), (floor.mepPoints ||= [])];
+const storedPoint = (floor, id) => pointLists(floor).flat().find(m => m.id === id);
+const currentPoint = id => floorPoints(getActiveFloor()).find(p => p.mep.id === id);
+
+function removePoint(floor, id) {
+    for (const list of pointLists(floor)) {
+        const i = list.findIndex(m => m.id === id);
+        if (i >= 0) return list.splice(i, 1)[0];
+    }
+    return null;
+}
+
+const mepCylinder = (r, d) => cachedGeometry(`mep walec ${r} ${d}`, () => new THREE.CylinderGeometry(r, r, d, 20).rotateX(Math.PI / 2));
+
+/** Bryła punktu. Oś Z wychodzi ze ściany, sufitu lub podłogi. */
+function createMepFixture(mep, floorIdx, isSelected = false) {
+    const { category, mount, worldPos, size: { w, h, d } } = mep, type = typeOf(category);
+    const group = new THREE.Group(), solid = new THREE.Group();
+    group.position.set(worldPos.x, worldPos.y, worldPos.z);
+    if (mount === 'WALL') group.rotation.y = Math.atan2(mep.normal.x, mep.normal.z);
+    else group.rotation.x = mount === 'FLOOR' ? -Math.PI / 2 : Math.PI / 2;
+    if (mount === 'WALL' && type.fromBottom) solid.position.y = h / 2;
+    group.add(solid);
+    mepSolids.push(solid);
+
+    const add = (geometry, mat, x = 0, y = 0, z = 0) => {
+        const mesh = new THREE.Mesh(geometry, mat);
+        mesh.position.set(x, y, z);
+        solid.add(mesh);
+        return mesh;
+    };
+    const bodyMat = { SOCKET_400: MAT.mepRed400, WATER_COLD: MAT.mepBlueCold, WATER_HOT: MAT.mepRedHot, SWITCHBOARD: MAT.mepWhite, RADIATOR: MAT.mepWhite }[category]
+        || (type.layer === 'SEWAGE' ? MAT.mepSewage : MAT.mepWhite);
+
+    if (type.isLamp) {
+        const bulbMat = MAT.mepEmissiveOn.clone();
+        bulbMat.userData = {}; // własny materiał lampy, zwalniany razem z nią
+        if (mount === 'CEILING') {
+            add(boxGeometry(w, h, d), MAT.mepWhite, 0, 0, d / 2);
+            add(boxGeometry(w - 0.06, h - 0.06, 0.01), bulbMat, 0, 0, d + 0.002);
+        } else {
+            add(boxGeometry(w * 0.7, h * 0.5, 0.02), MAT.mepWhite, 0, 0, 0.01);
+            add(boxGeometry(w, h, d - 0.02), bulbMat, 0, 0, 0.02 + (d - 0.02) / 2);
+        }
+        const light = new THREE.PointLight(0xffe8b5, 0, mount === 'CEILING' ? 22 : 9, 1);
+        light.position.z = d + 0.11;
+        group.add(light); // poza bryłą: światło nie znika, gdy plan ukrywa bryły
+        const ref = { light, bulbMat, power: mount === 'CEILING' ? 7.5 : 2.5, floorIdx, id: mep.id, on: true };
+        setLamp(ref, !lampsOff.has(mep.id));
+        lampRefs.set(mep.id, ref);
+        return group;
+    }
+    if (type.keys) {
+        addSwitchKeys(solid, mep, floorIdx, type.keys);
+    } else {
+        add(type.round ? mepCylinder(w / 2, d) : boxGeometry(w, h, d), bodyMat, 0, 0, d / 2);
+        const dark = MAT.frameAnthracite, front = d + 0.0015;
+        if (category.startsWith('SOCKET') && mount === 'WALL') {
+            const twin = category === 'SOCKET_230_DOUBLE';
+            for (const x of twin ? [-w / 4, w / 4] : [0]) add(mepCylinder(0.02, 0.003), category === 'SOCKET_400' ? dark : MAT.mepSewage, x, 0, front);
+        } else if (category === 'SOCKET_FLOOR' || category === 'FLOOR_DRAIN') add(boxGeometry(w * 0.7, h * 0.7, 0.003), dark, 0, 0, front);
+        else if (category === 'LAN') add(boxGeometry(0.022, 0.018, 0.003), dark, 0, 0, front);
+        else if (category === 'TV') for (const x of [-0.014, 0.014]) add(mepCylinder(0.007, 0.006), dark, x, 0, front);
+        else if (type.layer === 'VENT' && type.round) add(mepCylinder(w * 0.3, 0.012), MAT.mepSewage, 0, 0, d + 0.006);
+        else if (category === 'RADIATOR') add(boxGeometry(w - 0.04, 0.004, d - 0.04), MAT.mepSewage, 0, h / 2 + 0.002, d / 2);
+        else if (['SWITCHBOARD', 'MANIFOLD', 'RECUPERATOR'].includes(category)) add(boxGeometry(w - 0.06, h - 0.06, 0.003), MAT.mepSewage, 0, 0, front);
+        else if (category === 'HEAT_SOURCE') {
+            if (mount === 'WALL') add(boxGeometry(w * 0.5, h * 0.12, 0.003), dark, 0, -h * 0.3, front);
+            else add(boxGeometry(w * 0.5, 0.003, d * 0.08), dark, 0, -h / 2 - 0.0015, d * 0.75);
+        }
+    }
+    if (isSelected) {
+        const lift = 0.02, edges = new THREE.LineSegments(
+            new THREE.EdgesGeometry(new THREE.BoxGeometry(w + lift, h + lift, d + lift)), new THREE.LineBasicMaterial({ color: 0x4dabf7 })
+        );
+        edges.position.z = d / 2;
+        solid.add(edges);
+    }
+    return group;
+}
+
+/** Lampy zgaszone w spacerze. Nie zapisują się w projekcie. */
+function setLamp(ref, on) {
+    ref.on = on;
+    ref.light.intensity = on ? ref.power : 0;
+    ref.bulbMat.color.setHex(on ? 0xffffff : 0x212529);
+    ref.bulbMat.emissive.setHex(on ? 0xffea75 : 0x000000);
+    ref.bulbMat.emissiveIntensity = on ? 4 : 0;
+    if (on) lampsOff.delete(ref.id); else lampsOff.add(ref.id);
+}
+
+const MAX_LAMPS = 8;
+const lampPos = new THREE.Vector3();
+const spareLamps = Array.from({ length: MAX_LAMPS }, () => new THREE.PointLight(0xffffff, 0)); // bez blasku, tylko do stałej liczby świateł
+scene.add(...spareLamps);
+
+/**
+ * Każda lampa spowalnia rysowanie, więc świeci najwyżej MAX_LAMPS najbliższych zapalonych.
+ * Od pierwszej lampy świateł jest zawsze tyle samo, bo zmiana ich liczby wymusza kompilację materiałów, która trwa kilka sekund.
+ */
+function limitLamps() {
+    spareLamps.forEach((light, i) => { light.visible = lampRefs.size > 0 && i >= lampRefs.size; });
+    if (lampRefs.size <= MAX_LAMPS) return;
+    const from = isWalkthroughFPP ? activeCamera.position : camOrbit.target;
+    // Lampa na innym piętrze liczy się jako dalsza, niż wynika z odległości
+    const rank = ref => {
+        ref.light.getWorldPosition(lampPos);
+        return Math.hypot(lampPos.x - from.x, 4 * (lampPos.y - from.y), lampPos.z - from.z) + (ref.on ? 0 : 1000);
+    };
+    [...lampRefs.values()].map(ref => [rank(ref), ref]).sort((a, b) => a[0] - b[0]).forEach(([, { light }], i) => { light.visible = i < MAX_LAMPS; });
+}
+
+/** Klawisze włącznika. Włącznik bez połączeń obsługuje wszystkie lampy piętra, a schodowy działa z każdego miejsca. */
+function addSwitchKeys(solid, mep, floorIdx, count) {
+    const { w, h } = mep.size;
+    const frame = new THREE.Mesh(boxGeometry(w, h, 0.012), MAT.mepWhite);
+    frame.position.z = 0.006;
+    solid.add(frame);
+    for (let key = 0; key < count; key++) {
+        const keyW = (w - 0.022) / count, x = (key - (count - 1) / 2) * (keyW + 0.002);
+        const rocker = new THREE.Mesh(boxGeometry(keyW, h - 0.022, 0.012), MAT.mepWhite);
+        rocker.position.set(x, 0, 0.014);
+        // Niewidoczne pole większe od klawisza, żeby dało się w niego trafić
+        const hitBox = new THREE.Mesh(boxGeometry(0.32 / count, 0.32, 0.16), new THREE.MeshBasicMaterial({ visible: false }));
+        hitBox.position.set((key - (count - 1) / 2) * 0.32 / count, 0, 0.05);
+        const linked = () => {
+            const links = switchLightMap.get(mep.id) || [];
+            return links.length ? links.filter(l => l.key === key).map(l => l.ref) : [...lampRefs.values()].filter(r => r.floorIdx === floorIdx);
         };
+        const isLit = () => lampRefs.size ? linked().some(l => l.on) : isRoomLightingOn;
+        const tilt = () => { rocker.rotation.x = isLit() ? 0.12 : -0.12; };
+        switchTilts.push(tilt);
+        const which = count > 1 ? (key ? ' (prawy klawisz)' : ' (lewy klawisz)') : '';
+        const interactable = {
+            getPrompt: () => `[LPM / E] ${isLit() ? 'Zgaś' : 'Zapal'} światło${which}`,
+            interact: () => {
+                const on = !isLit(), lamps = linked();
+                lamps.forEach(l => setLamp(l, on));
+                isRoomLightingOn = lampRefs.size ? [...lampRefs.values()].some(l => l.on) : on;
+                switchTilts.forEach(update => update());
+                playSwitchClickSound();
+                setTelemetry(lamps.length || !lampRefs.size ? `Włącznik${which}: ${on ? 'światło zapalone' : 'światło zgaszone'}. Lampy: ${lamps.length}.` : `Ten klawisz${which} nie ma połączonej lampy. Połączysz go narzędziem „Łącz Obwód”.`);
+            }
+        };
+        for (const mesh of [hitBox, rocker]) {
+            mesh.userData.interactable = interactable;
+            walkthroughInteractables.push(mesh);
+            solid.add(mesh);
+        }
+    }
+}
+
+// ---- Symbole na planie ----
+
+const mepPlanMaterials = new Map();
+function mepPlanMaterial(color, opacity = 1) {
+    const key = `${color} ${opacity}`;
+    if (!mepPlanMaterials.has(key)) {
+        const material = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthTest: false, depthWrite: false, toneMapped: false });
+        material.userData.shared = true;
+        mepPlanMaterials.set(key, material);
+    }
+    return mepPlanMaterials.get(key);
+}
+
+/** Łamane [[x, z], ...] jako płaskie paski o stałej grubości. */
+function strokeGeometry(lines, width) {
+    const pos = [], index = [];
+    for (const line of lines) for (let i = 0; i + 1 < line.length; i++) {
+        const [[ax, az], [bx, bz]] = [line[i], line[i + 1]], l = Math.hypot(bx - ax, bz - az);
+        if (l < 1e-6) continue;
+        const ux = (bx - ax) / l * width / 2, uz = (bz - az) / l * width / 2, n = pos.length / 3;
+        pos.push(ax - ux - uz, 0, az - uz + ux, ax - ux + uz, 0, az - uz - ux, bx + ux + uz, 0, bz + uz - ux, bx + ux - uz, 0, bz + uz + ux);
+        index.push(n, n + 1, n + 2, n, n + 2, n + 3);
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geometry.setIndex(index);
+    return geometry;
+}
+
+function createMepSymbol(mep, shift, isSelected) {
+    const group = new THREE.Group(), lines = symbolLines(mep.category, mep.mount, mep.size), b = symbolBox(lines);
+    const add = (geometry, material, order) => {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.renderOrder = order;
+        group.add(mesh);
+        return mesh;
+    };
+    const color = isSelected ? 0x1971c2 : colorOf(mep.category), margin = 0.025;
+    const back = add(cachedGeometry(`mep tło ${b.u1 - b.u0} ${b.v1 - b.v0}`, () => new THREE.PlaneGeometry(b.u1 - b.u0 + 2 * margin, b.v1 - b.v0 + 2 * margin).rotateX(-Math.PI / 2)),
+        mepPlanMaterial(isSelected ? 0xa5d8ff : 0xffffff, 0.88), 7);
+    back.position.set((b.u0 + b.u1) / 2, 0, (b.v0 + b.v1) / 2 + shift);
+    const key = `mep symbol ${mep.category} ${mep.mount} ${mep.size.w} ${mep.size.h} ${mep.size.d}`;
+    add(cachedGeometry(key, () => strokeGeometry(lines, 0.02)), mepPlanMaterial(color), 8).position.z = shift;
+    if (shift) add(strokeGeometry([[[0, 0], [0, shift + b.v0]]], 0.008), mepPlanMaterial(color), 8);
+    group.position.set(mep.worldPos.x, MEP_PLAN_Y, mep.worldPos.z);
+    group.rotation.y = mep.mount === 'WALL' ? Math.atan2(mep.normal.x, mep.normal.z) : Math.PI;
+    group.userData.growing = !typeOf(mep.category).resizable;
+    scaleMepSymbol(group);
+    return group;
+}
+
+/** Przy oddaleniu symbol rośnie od ściany do pokoju, żeby dało się go rozpoznać. Elementy rysowane w skali zostają. */
+function scaleMepSymbol(group) {
+    if (group.userData.growing) group.scale.setScalar(Math.max(1, Math.min(1.8, camOrbit.orthoScale / 5.5)));
+}
+
+const heatingOf = (floorIdx, rect) => heatingField(rect, getRooms(floorIdx))
+    || { room: null, outline: [[rect.x0, rect.z0], [rect.x1, rect.z0], [rect.x1, rect.z1], [rect.x0, rect.z1]], area: (rect.x1 - rect.x0) * (rect.z1 - rect.z0) };
+
+function createHeatingMesh(outline, color, depthTest) {
+    const group = new THREE.Group(), shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, -z)));
+    const materials = depthTest
+        ? [0.16, 0.75].map(opacity => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false }))
+        : [mepPlanMaterial(color, 0.12), mepPlanMaterial(color, 0.6)];
+    const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), materials[0]);
+    const pipes = new THREE.Mesh(strokeGeometry([...hatch(outline), [...outline, outline[0]]], 0.014), materials[1]);
+    pipes.position.y = 0.002;
+    fill.renderOrder = pipes.renderOrder = 5;
+    group.add(fill, pipes);
+    return group;
+}
+
+function addMepFixtures(floor, floorIdx, floorGroup) {
+    const isActive = floorIdx === projectData.activeFloorIndex, isMoved = id => activeTool === 'MOVE_OBJECT' && movingObject?.id === id;
+    for (const { kind, wall, mep } of floorPoints(floor)) {
+        if (isMoved(mep.id)) continue;
+        const fixture = createMepFixture(mep, floorIdx, isActive && selectedItem?.id === mep.id);
+        fixture.userData = { kind, floorIdx, wall, mep };
+        floorGroup.add(fixture);
+        if (isActive) selectableObjects.push(fixture);
+    }
+    for (const field of isWalkthroughFPP ? [] : floor.floorHeating || []) {
+        if (isMoved(field.id)) continue;
+        const mesh = createHeatingMesh(heatingOf(floorIdx, field).outline, selectedItem?.id === field.id ? 0x1971c2 : colorOf('FLOOR_HEATING'), true);
+        mesh.position.y = 0.012;
+        mesh.userData = { kind: 'HEATING_FIELD', floorIdx, field };
+        floorGroup.add(mesh);
+        mepSolids.push(mesh);
+        if (isActive) selectableObjects.push(mesh);
+    }
+    const lamps = floorPoints(floor).filter(p => typeOf(p.mep.category).isLamp);
+    for (const link of floor.mepLinks || []) {
+        const ref = lampRefs.get(link.lightId);
+        if (!ref) continue;
+        if (!switchLightMap.has(link.switchId)) switchLightMap.set(link.switchId, []);
+        switchLightMap.get(link.switchId).push({ key: link.key || 0, ref });
+        const from = floorPoints(floor).find(p => p.mep.id === link.switchId)?.mep.worldPos, to = lamps.find(p => p.mep.id === link.lightId)?.mep.worldPos;
+        if (isWalkthroughFPP || !from || !to) continue;
+        const top = Math.max(to.y, from.y) - 0.02;
+        const wire = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints([[from.x, from.y, from.z], [from.x, top, from.z], [to.x, top, to.z], [to.x, to.y, to.z]].map(p => new THREE.Vector3(...p))),
+            new THREE.LineBasicMaterial({ color: 0xffd43b })
+        );
+        floorGroup.add(wire);
+        mepWires.push(wire);
+    }
+}
+
+/** Symbole aktywnego piętra nad rzutem; w 3D wyłączone warstwą, więc nie przeszkadzają we wskazywaniu. */
+function addMepPlan() {
+    if (isWalkthroughFPP) return;
+    const floor = getActiveFloor(), floorIdx = projectData.activeFloorIndex, isMoved = id => activeTool === 'MOVE_OBJECT' && movingObject?.id === id;
+    const add = (group, layer, userData) => {
+        Object.assign(group.userData, { floorIdx, ...userData });
+        buildingGroup.add(group);
+        selectableObjects.push(group);
+        mepPlanItems.push({ group, layer });
+    };
+    for (const field of floor.floorHeating || []) {
+        if (isMoved(field.id)) continue;
+        const group = createHeatingMesh(heatingOf(floorIdx, field).outline, selectedItem?.id === field.id ? 0x1971c2 : colorOf('FLOOR_HEATING'), false);
+        group.position.y = MEP_PLAN_Y - 0.1;
+        add(group, 'HEATING', { kind: 'HEATING_FIELD', field });
+    }
+    const points = floorPoints(floor).filter(p => !isMoved(p.mep.id));
+    // Odsuwają się od siebie tylko symbole, które są naraz widoczne
+    const visible = points.filter(p => mepLayersOn.has(typeOf(p.mep.category).layer));
+    const shifts = symbolShifts(visible.map(({ mep }) => ({
+        x: mep.worldPos.x, z: mep.worldPos.z, normal: mep.mount === 'WALL' ? mep.normal : null, box: symbolBox(symbolLines(mep.category, mep.mount, mep.size))
+    })));
+    visible.forEach(({ kind, wall, mep }, i) => add(createMepSymbol(mep, shifts[i], selectedItem?.id === mep.id), typeOf(mep.category).layer, { kind, wall, mep }));
+}
+
+// ---- Wstawianie i przesuwanie ----
+
+const roomAt = (floorIdx, x, z) => getRooms(floorIdx).find(r => polygonContains(r.outline, x, z));
+const numberIn = (input, min, max, fallback) => {
+    const value = parseFloat(input.value);
+    return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
+};
+
+/** Miejsce pod kursorem dla wybranego rodzaju: { point, wall, problem, warning, label, guides } albo null. */
+function computeMepSnap(clientX, clientY) {
+    const floor = getActiveFloor(), type = typeOf(activeMepCategory), mount = mountSelect.value;
+    const size = defaultSize(activeMepCategory, mount);
+    if (type.resizable) { size.w = numberIn(mepInputs.w, 0.1, 4, size.w); size.h = numberIn(mepInputs.h, 0.1, 3, size.h); }
+    const point = { category: activeMepCategory, mount, ...(type.resizable && { size }) };
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    const snap = { point, size, wall: null, problem: '', warning: '', label: '', guides: [] };
+
+    if (mount !== 'WALL') {
+        if (!pt) return null;
+        const x = Math.round(pt.x / 0.05) * 0.05, z = Math.round(pt.z / 0.05) * 0.05;
+        const slope = undersideAt(currentRoofFaces, x, z);
+        const elev = mount === 'FLOOR' ? 0 : Math.max(0.5, Math.min(floor.defaultHeight, slope ? slope.y - floor.elevationY : Infinity) - 0.02);
+        Object.assign(point, { elev, worldPos: { x, y: elev, z }, normal: { x: 0, y: mount === 'FLOOR' ? 1 : -1, z: 0 } });
+        snap.label = MOUNTS[mount];
+        return snap;
     }
 
-    const hits = raycaster.intersectObjects(wallPickMeshes, false);
-    if (hits.length === 0) return null;
+    let face = null;
+    if (is2DOrthoMode) face = pt && nearestFace(floor.walls, pt);
+    else {
+        const hit = raycaster.intersectObjects(wallPickMeshes, false)[0];
+        if (hit) face = facePosition(hit.object.userData.wall, hit.point);
+    }
+    if (!face) return null;
+    const elev = numberIn(mepInputs.elev, 0, floor.defaultHeight, type.elev), { wall, normal, x, z } = face;
+    Object.assign(point, { elev, dist: Math.min(face.along, dist2D(wall.start, wall.end) - face.along), worldPos: { x, y: elev, z }, normal: { x: normal.x, y: 0, z: normal.z } });
+    snap.wall = wall;
 
-    const hit = hits[0];
-    const { wall, miter } = hit.object.userData;
-    const elev = parseFloat(document.getElementById('inp-mep-elevation').value) || 0.30;
-    const worldY = floor.elevationY + elev;
+    const top = elev + (type.fromBottom ? size.h : size.h / 2), slope = undersideAt(currentRoofFaces, x, z);
+    if (openingUnder(wall, face.along, elev, size, type.fromBottom)) snap.problem = 'w tym miejscu jest okno albo drzwi';
+    else if (slope && floor.elevationY + top > slope.y) snap.problem = 'ponad skosem dachu';
+    const room = roomAt(projectData.activeFloorIndex, x + normal.x * 0.1, z + normal.z * 0.1);
+    if (category230(activeMepCategory) && elev <= 0.85 && (floor.furnitures || []).some(f => f.hazard && dist2D({ x, z }, f.pos) < 0.42)) snap.warning = 'blisko zlewu albo zmywarki';
+    const corner = cornerDistance({ x, z, normal, wall }, room?.outline);
+    snap.label = `${Math.round(corner.distance * 100)} cm od narożnika, wysokość ${Math.round(elev * 100)} cm`;
+    const sign = corner.side === 'prawego' ? 1 : -1, y = floor.elevationY + elev, at = new THREE.Vector3(x, y, z);
+    snap.guides = [[at, new THREE.Vector3(x + normal.z * sign * corner.distance, y, z - normal.x * sign * corner.distance)], [at, new THREE.Vector3(x, floor.elevationY, z)]];
+    return snap;
+}
 
-    const faceSign = ((hit.point.x - wall.start.x) * miter.normal.x + (hit.point.z - wall.start.z) * miter.normal.z) >= 0 ? 1 : -1;
-    const normal = new THREE.Vector3(miter.normal.x * faceSign, 0, miter.normal.z * faceSign);
-    const worldPos = new THREE.Vector3(hit.point.x, worldY, hit.point.z).addScaledVector(normal, 0.005);
+const category230 = category => ['SOCKET_230', 'SOCKET_230_DOUBLE', 'SOCKET_400'].includes(category);
 
-    const dStart = dist2D({ x: worldPos.x, z: worldPos.z }, wall.start);
-    const dEnd = dist2D({ x: worldPos.x, z: worldPos.z }, wall.end);
-    const nearestCorner = dStart <= dEnd ? wall.start : wall.end;
-    const cornerDist = Math.min(dStart, dEnd);
+function previewMep(clientX, clientY) {
+    const snap = computeMepSnap(clientX, clientY), floor = getActiveFloor();
+    if (movingObject) movingObject.snap = snap;
+    if (!snap) return;
+    if (snap.wall) lastHoveredWallInfo = { wall: snap.wall, normal: new THREE.Vector3(snap.point.normal.x, 0, snap.point.normal.z) };
+    const { mount, worldPos, normal } = snap.point, { w, h } = snap.size, type = typeOf(activeMepCategory);
+    const d = type.fullHeight ? floor.defaultHeight : snap.size.d;
+    const holder = new THREE.Group();
+    const box = new THREE.Mesh(boxGeometry(Math.max(w, 0.1), Math.max(h, 0.1), Math.max(d, 0.04)), snap.problem ? MAT.previewInvalid : MAT.previewValid);
+    box.position.set(0, mount === 'WALL' && type.fromBottom ? h / 2 : 0, Math.max(d, 0.04) / 2);
+    holder.add(box);
+    holder.position.set(worldPos.x, floor.elevationY + worldPos.y, worldPos.z);
+    if (mount === 'WALL') holder.rotation.y = Math.atan2(normal.x, normal.z);
+    else holder.rotation.x = mount === 'FLOOR' ? -Math.PI / 2 : Math.PI / 2;
+    previewGroup.add(holder);
+    if (is2DOrthoMode) {
+        const symbol = createMepSymbol({ ...snap.point, size: snap.size }, 0, false);
+        if (snap.problem) symbol.children.forEach(m => { m.material = mepPlanMaterial(0xff6b6b, m.renderOrder === 7 ? 0.5 : 1); });
+        previewGroup.add(symbol);
+    }
+    [dimLineHoriz, dimLineVert].forEach((line, i) => {
+        line.visible = !!snap.guides[i];
+        if (snap.guides[i]) line.geometry.setFromPoints(snap.guides[i]);
+    });
+    showFloatingBadge(clientX, clientY, snap.problem ? `Nie można wstawić: ${snap.problem}` : snap.label + (snap.warning ? ` | Uwaga: ${snap.warning}` : ''));
+    setTelemetry(`${type.name}: ${snap.problem || snap.label}${snap.warning ? `. Uwaga: ${snap.warning}` : ''} (LPM: ${movingObject ? 'postaw' : 'wstaw'}, Esc: zakończ)`, !!(snap.problem || snap.warning));
+}
 
-    // Collision Check: Appliance Hazard Zone (Dishwasher / Sink) & Attic Roof Slope
-    let hasHazard = false;
-    if (activeMepCategory === 'SOCKET_230' || activeMepCategory === 'SOCKET_400') {
-        for (const f of (floor.furnitures || [])) {
-            if (!f.hazard) continue;
-            if (dist2D({ x: worldPos.x, z: worldPos.z }, f.pos) < 0.42 && elev <= 0.85) {
-                hasHazard = true;
+/** Zapisuje punkt w miejscu wskazanym przez snap i zachowuje identyfikator, żeby połączenia z lampami zostały. */
+function storePoint(floor, snap, id) {
+    const { mount, ...point } = snap.point;
+    if (snap.wall) (floor.walls.find(w => w.id === snap.wall.id).mep ||= []).push({ id, ...point });
+    else if (point.category === 'CEILING_LIGHT') (floor.ceilingLights ||= []).push({ id, category: point.category, worldPos: point.worldPos, normal: point.normal });
+    else (floor.mepPoints ||= []).push({ id, mount, ...point });
+}
+
+function commitMep(clientX, clientY) {
+    const snap = computeMepSnap(clientX, clientY);
+    if (!snap) return;
+    if (snap.problem) {
+        setTelemetry(`Nie można wstawić: ${snap.problem}.`, true);
+        return;
+    }
+    const { name, layer } = typeOf(activeMepCategory), id = movingObject?.id;
+    executeWithUndo(`${id ? 'Przesuń' : 'Wstaw'}: ${name}`, () => {
+        const floor = getActiveFloor();
+        if (id) removePoint(floor, id);
+        storePoint(floor, snap, id || nextId('mep'));
+    });
+    showMepLayer(layer);
+    if (id) finishMovingMep();
+    setTelemetry(`${id ? 'Przesunięto' : 'Wstawiono'}: ${name}, ${snap.label}.`);
+}
+
+function finishMovingMep() {
+    movingObject = null;
+    clearPreviews();
+    rebuildEntireScene();
+    selectTool('SELECT');
+}
+
+function startMovingMep(id) {
+    const found = currentPoint(id);
+    if (!found) return;
+    const { mep } = found;
+    movingObject = { type: selectedItem.type, id, snap: null };
+    selectTool('MOVE_OBJECT');
+    setMepType(mep.category, mep);
+    rebuildEntireScene();
+    setTelemetry(`Przesuwanie: ${typeOf(mep.category).name}. Wskaż nowe miejsce (LPM: postaw, Esc: anuluj).`);
+}
+
+// ---- Podłogówka ----
+
+const rectFrom = (a, b) => ({ x0: Math.min(a.x, b.x), z0: Math.min(a.z, b.z), x1: Math.max(a.x, b.x), z1: Math.max(a.z, b.z) });
+
+/** Prostokąt pola: rysowany dwoma narożnikami albo przesuwany. */
+function heatingRect(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt) return null;
+    if (movingObject) {
+        movingObject.basePt ||= { ...pt };
+        const { rect, basePt } = movingObject, dx = pt.x - basePt.x, dz = pt.z - basePt.z;
+        return { x0: rect.x0 + dx, z0: rect.z0 + dz, x1: rect.x1 + dx, z1: rect.z1 + dz };
+    }
+    return rectFrom(heatingStart || { x: pt.x - 0.06, z: pt.z - 0.06 }, heatingStart ? pt : { x: pt.x + 0.06, z: pt.z + 0.06 });
+}
+
+function previewHeating(clientX, clientY) {
+    const rect = heatingRect(clientX, clientY), floor = getActiveFloor();
+    if (!rect) return;
+    const field = heatingField(rect, getRooms(projectData.activeFloorIndex));
+    const marker = createSlabOpeningMarker(rect, field ? 0xc2255c : 0xff6b6b, field ? 0.08 : 0.25);
+    marker.position.y = floor.elevationY + 0.02;
+    previewGroup.add(marker);
+    if (!field) return;
+    const mesh = createHeatingMesh(field.outline, colorOf('FLOOR_HEATING'), !is2DOrthoMode);
+    mesh.position.y = is2DOrthoMode ? MEP_PLAN_Y : floor.elevationY + 0.03;
+    previewGroup.add(mesh);
+    showFloatingBadge(clientX, clientY, `${field.room.name}: ${field.area.toFixed(2).replace('.', ',')} m²`);
+}
+
+function commitHeating(clientX, clientY) {
+    if (!movingObject && !heatingStart) {
+        heatingStart = getFloorIntersectionXZ(clientX, clientY);
+        return;
+    }
+    const rect = heatingRect(clientX, clientY), field = rect && heatingField(rect, getRooms(projectData.activeFloorIndex));
+    if (!field) {
+        setTelemetry('Pole podłogówki musi zajmować część pokoju. Pokój wymaga zamkniętych ścian.', true);
+        return;
+    }
+    const moved = movingObject?.id, mm = v => Math.round(v * 1000) / 1000;
+    const stored = { x0: mm(rect.x0), z0: mm(rect.z0), x1: mm(rect.x1), z1: mm(rect.z1) };
+    heatingStart = null;
+    clearPreviews();
+    executeWithUndo(moved ? 'Przesuń pole podłogówki' : 'Dodaj pole podłogówki', () => {
+        const floor = getActiveFloor();
+        if (moved) Object.assign(floor.floorHeating.find(f => f.id === moved), stored);
+        else (floor.floorHeating ||= []).push({ id: nextId('fh'), ...stored });
+    });
+    showMepLayer('HEATING');
+    if (moved) finishMovingMep();
+    setTelemetry(`Ogrzewanie podłogowe: ${field.room.name}, ${field.area.toFixed(2).replace('.', ',')} m².`);
+}
+
+// ---- Łączenie włączników z lampami ----
+
+function linkMep(clientX, clientY) {
+    mouseNDC.set(clientX / window.innerWidth * 2 - 1, -clientY / window.innerHeight * 2 + 1);
+    raycaster.setFromCamera(mouseNDC, activeCamera);
+    for (const hit of raycaster.intersectObjects(selectableObjects, true)) {
+        let owner = hit.object;
+        while (owner && !owner.userData.kind) owner = owner.parent;
+        const mep = owner?.userData.mep;
+        if (!mep) continue;
+        const { keys, isLamp, name } = typeOf(mep.category);
+        if (keys) {
+            // Ponowne kliknięcie podwójnego włącznika wybiera drugi klawisz
+            const key = pendingSwitchId === mep.id ? (pendingSwitchKey + 1) % keys : 0;
+            pendingSwitchId = mep.id;
+            pendingSwitchKey = key;
+            setTelemetry(`${name}${keys > 1 ? `, ${key ? 'prawy' : 'lewy'} klawisz (kliknij ponownie, aby zmienić)` : ''}. Teraz wskaż lampy; wskazanie połączonej lampy ją rozłącza.`);
+            return;
+        }
+        if (isLamp && pendingSwitchId) {
+            const switchId = pendingSwitchId, key = pendingSwitchKey, isSame = l => l.switchId === switchId && l.lightId === mep.id && (l.key || 0) === key;
+            const isLinked = (getActiveFloor().mepLinks || []).some(isSame);
+            executeWithUndo(isLinked ? 'Rozłącz włącznik i lampę' : 'Połącz włącznik z lampą', () => {
+                const floor = getActiveFloor();
+                floor.mepLinks = isLinked ? floor.mepLinks.filter(l => !isSame(l)) : [...(floor.mepLinks || []), { id: nextId('lnk'), switchId, lightId: mep.id, ...(key && { key }) }];
+            });
+            setTelemetry(isLinked ? 'Rozłączono włącznik i lampę.' : 'Połączono włącznik z lampą. Wskaż następną lampę albo inny włącznik.');
+            return;
+        }
+        if (isLamp) {
+            setTelemetry('Najpierw wskaż włącznik, potem lampę.', true);
+            return;
+        }
+    }
+}
+
+// ---- Pasek opcji, menu rodzajów i warstwy ----
+
+/** Ustawia rodzaj i pola paska opcji; `mep` to istniejący punkt, z którego biorą się wartości. */
+function setMepType(category, mep = null, elev = null) {
+    const type = typeOf(category), mount = mep?.mount || type.mounts[0], size = mep?.size || defaultSize(category, mount);
+    activeMepCategory = category;
+    mountSelect.replaceChildren(...type.mounts.map(m => new Option(MOUNTS[m], m)));
+    mountSelect.value = mount;
+    mepInputs.elev.value = (mep?.elev ?? elev ?? type.elev ?? 0).toFixed(2);
+    if (size.w) { mepInputs.w.value = size.w.toFixed(2); mepInputs.h.value = size.h.toFixed(2); }
+    syncMepOptions();
+}
+
+function syncMepOptions() {
+    const type = typeOf(activeMepCategory), isField = !!type.isField || selectedItem?.type === 'HEATING_FIELD', isLinking = activeTool === 'LINK_MEP';
+    const isEditing = isMepItem(selectedItem) && activeTool === 'SELECT', show = (id, isOn) => { document.getElementById(id).style.display = isOn ? '' : 'none'; };
+    const isPoint = !isField && !isLinking;
+    show('fld-mep-mount', isPoint && !isEditing && type.mounts.length > 1);
+    show('fld-mep-elevation', isPoint && mountSelect.value === 'WALL');
+    show('fld-mep-width', isPoint && !!type.resizable);
+    show('fld-mep-height', isPoint && !!type.resizable);
+    document.getElementById('lbl-mep-height').textContent = mountSelect.value === 'WALL' ? 'Wysokość elementu:' : 'Głębokość:';
+    document.getElementById('lbl-mep-elevation').textContent = type.fromBottom ? 'Dół nad podłogą:' : 'Nad podłogą:';
+    document.getElementById('opt-mep-type-label').textContent = isLinking ? 'Włącznik i lampa' : isField ? typeOf('FLOOR_HEATING').name : type.name;
+    const hint = document.getElementById('lbl-mep-hint');
+    if (isLinking) hint.textContent = 'Wskaż włącznik, potem lampy. Ponowne wskazanie lampy ją rozłącza';
+    else if (isField) hint.textContent = isEditing || selectedItem ? 'Klawisz M: przesuń | Del: usuń' : 'Wskaż dwa przeciwległe narożniki. Pole samo kończy się na ścianach pokoju';
+    else hint.textContent = isEditing ? 'Klawisz M: przesuń | Del: usuń' : `Wskaż miejsce: ${MOUNTS[mountSelect.value]} | Klawisz V: widok 2D ściany`;
+}
+
+mountSelect.addEventListener('change', () => {
+    const size = defaultSize(activeMepCategory, mountSelect.value);
+    mepInputs.w.value = size.w.toFixed(2);
+    mepInputs.h.value = size.h.toFixed(2);
+    syncMepOptions();
+    mountSelect.blur();
+});
+for (const [field, min, max] of [['elev', 0, 6], ['w', 0.1, 4], ['h', 0.1, 3]]) mepInputs[field].addEventListener('change', () => {
+    const type = typeOf(activeMepCategory), value = numberIn(mepInputs[field], min, max, field === 'elev' ? type.elev : type.size[field]);
+    mepInputs[field].value = value.toFixed(2);
+    if (!isMepItem(selectedItem) || activeTool !== 'SELECT') return;
+    const { id } = selectedItem, { mep, wall } = currentPoint(id), next = { elev: mep.elev, size: { ...mep.size } };
+    if (field === 'elev') next.elev = value; else next.size[field] = value;
+    const along = wall && facePosition(wall, mep.worldPos, mep.normal).along;
+    if (wall && openingUnder(wall, along, next.elev, next.size, type.fromBottom)) {
+        setMepType(mep.category, mep);
+        setTelemetry('Nie można zmienić: w tym miejscu jest okno albo drzwi.', true);
+        return;
+    }
+    executeWithUndo(field === 'elev' ? 'Zmień wysokość punktu' : 'Zmień wymiary punktu', () => {
+        const stored = storedPoint(getActiveFloor(), id);
+        if (field === 'elev') { stored.elev = value; stored.worldPos.y = value; } else stored.size = next.size;
+    });
+});
+
+function chooseMepType(category, elev = null) {
+    selectedItem = null;
+    setMepType(category, null, elev);
+    showMepLayer(typeOf(category).layer);
+    selectTool(typeOf(category).isField ? 'DRAW_HEATING' : 'PLACE_MEP');
+    rebuildEntireScene();
+}
+
+/** Symbol z planu jako mały rysunek do menu. Ściana jest u góry. */
+function symbolSvg(category) {
+    const mount = typeOf(category).mounts[0], lines = symbolLines(category, mount), b = symbolBox(lines), side = Math.max(b.u1 - b.u0, b.v1 - b.v0, 0.26) + 0.04;
+    const flip = mount === 'WALL' ? 1 : -1, cv = (b.v0 + b.v1) / 2 * flip, cu = (b.u0 + b.u1) / 2;
+    const paths = lines.map(l => `<polyline points="${l.map(([u, v]) => `${u.toFixed(3)},${(v * flip).toFixed(3)}`).join(' ')}"/>`).join('');
+    const color = `#${colorOf(category).toString(16).padStart(6, '0')}`;
+    return `<svg viewBox="${cu - side / 2} ${cv - side / 2} ${side} ${side}" width="26" height="26" fill="none" stroke="${color}" stroke-width="${side / 15}" stroke-linecap="round" aria-hidden="true">${paths}</svg>`;
+}
+
+const MEP_PRESETS = { SOCKET_230: [{ name: 'Gniazdo 230 V nad blatem', elev: 1.1 }] };
+
+function buildMepRibbon() {
+    const bar = document.getElementById('mep-type-menus'), toggles = document.getElementById('mep-layer-toggles');
+    const columns = [0, 1, 2].map(() => Object.assign(document.createElement('div'), { className: 'ribbon-btn-column' }));
+    Object.entries(MEP_LAYERS).forEach(([layer, { name, color, icon }], i) => {
+        const button = document.createElement('button'), menu = document.createElement('div');
+        button.className = 'ribbon-tool-btn lg mep-menu-btn';
+        button.title = `Wstaw punkt: ${name}`;
+        button.setAttribute('aria-haspopup', 'menu');
+        button.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#i-${icon}"/></svg><span class="ribbon-label">${name} ▾</span>`;
+        menu.className = 'dropdown-panel mep-menu';
+        menu.setAttribute('role', 'menu');
+        const entries = Object.entries(MEP_TYPES).filter(([, t]) => t.layer === layer).flatMap(([category, t]) => [{ category, name: t.name, elev: null }, ...(MEP_PRESETS[category] || []).map(p => ({ category, ...p }))]);
+        for (const { category, name: label, elev } of entries) {
+            const item = document.createElement('button'), type = typeOf(category);
+            const height = type.mounts[0] === 'WALL' ? `${Math.round((elev ?? type.elev) * 100)} cm` : MOUNTS[type.mounts[0]];
+            item.className = 'mep-menu-item';
+            item.setAttribute('role', 'menuitem');
+            item.innerHTML = `${symbolSvg(category)}<span>${label}</span><small>${height}</small>`;
+            item.addEventListener('click', () => { closeAllDropdownMenus(); chooseMepType(category, elev); });
+            menu.append(item);
+        }
+        menu.addEventListener('click', e => e.stopPropagation());
+        button.addEventListener('click', e => {
+            e.stopPropagation();
+            const wasOpen = menu.classList.contains('show');
+            closeAllDropdownMenus();
+            if (wasOpen) return;
+            const { left, bottom } = button.getBoundingClientRect();
+            menu.style.left = `${Math.max(4, Math.min(left, window.innerWidth - 290))}px`;
+            menu.style.top = `${bottom + 4}px`;
+            menu.classList.add('show');
+        });
+        button.dataset.mepLayer = layer;
+        bar.append(button);
+        document.body.append(menu);
+
+        const toggle = document.createElement('button');
+        toggle.className = 'ribbon-tool-btn sm active';
+        toggle.dataset.mepToggle = layer;
+        toggle.title = `Pokaż / ukryj na planie: ${name}`;
+        toggle.setAttribute('aria-pressed', 'true');
+        toggle.innerHTML = `<span class="layer-dot" style="background:#${color.toString(16).padStart(6, '0')}"></span><span class="ribbon-label">${name}</span>`;
+        toggle.addEventListener('click', () => setMepLayer(layer, !mepLayersOn.has(layer)));
+        columns[Math.floor(i / 2)].append(toggle);
+    });
+    toggles.append(...columns);
+}
+
+function setMepLayer(layer, isOn) {
+    if (isOn) mepLayersOn.add(layer); else mepLayersOn.delete(layer);
+    const toggle = document.querySelector(`[data-mep-toggle="${layer}"]`);
+    toggle.classList.toggle('active', isOn);
+    toggle.setAttribute('aria-pressed', String(isOn));
+    rebuildEntireScene();
+}
+
+/** Nowy punkt nie może trafić na ukrytą warstwę, bo na planie nie byłoby go widać. */
+const showMepLayer = layer => { if (!mepLayersOn.has(layer)) setMepLayer(layer, true); };
+
+buildMepRibbon();
+setMepType('SOCKET_230');
+
+function getMepReport() {
+    return mepReport(projectData.floors.map((floor, i) => ({
+        name: floor.name, rooms: getRooms(i), voids: floor.slabOpenings || [],
+        points: floorPoints(floor).map(({ mep, wall }) => ({ ...mep, wall, x: mep.worldPos.x, z: mep.worldPos.z })),
+        fields: (floor.floorHeating || []).map(f => heatingOf(i, f))
+    })));
+}
+
+// ---- Słońce: miejsce, data, kierunek północy i godziny słońca w pokojach ----
+const SUN_STEP = 1 / 6;      // h, co ile sprawdzany jest cień
+const MIN_SUNLIT_GLASS = 0.1; // m² szyby w słońcu, od których pokój liczy się jako nasłoneczniony
+
+const sunPlace = () => projectData.place || DEFAULT_PLACE;
+const sunNorth = () => projectData.north ?? 0;
+const sunDate = () => projectData.sunDate || `${new Date().getFullYear()}-06-21`;
+
+function syncSunUI() {
+    syncHudNavigationUI(); // kompas zależy od kierunku północy
+    const times = sunTimes(sunDate(), sunPlace());
+    document.getElementById('lbl-sun-times').textContent = times ? `${formatHour(times.rise)} – ${formatHour(times.set)}` : 'bez wschodu i zachodu';
+    document.querySelectorAll('.sun-date-input').forEach(input => { if (document.activeElement !== input) input.value = sunDate(); });
+    document.querySelectorAll('[data-sun-day]').forEach(btn => btn.classList.toggle('active', sunDate().endsWith(btn.dataset.sunDay)));
+}
+
+/** Data jest ustawieniem widoku, jak godzina: zapisuje się w projekcie, ale nie liczy się jako zmiana. */
+function setSunDate(date) {
+    if (!/^\d{4}-\d\d-\d\d$/.test(date) || Number.isNaN(Date.parse(date))) return;
+    projectData.sunDate = date;
+    syncSunUI();
+    applyTimeOfDay(projectData.timeOfDayHours);
+    if (document.getElementById('cad-sun-dialog').classList.contains('show')) renderSunDialog();
+}
+
+document.querySelectorAll('.sun-date-input').forEach(input => input.addEventListener('change', () => setSunDate(input.value)));
+document.querySelectorAll('[data-sun-day]').forEach(btn => btn.addEventListener('click', () => setSunDate(`${sunDate().slice(0, 4)}-${btn.dataset.sunDay}`)));
+
+/** Szyby z próbkami i wszystko, co rzuca na nie cień, w gotowym domu ze wszystkimi piętrami i dachem. */
+function collectSunModel() {
+    const panes = [], blockers = [];
+    withWholeHouse(() => {
+        const solid = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+        buildingGroup.traverse(mesh => {
+            if (!mesh.isMesh) return;
+            let owner = mesh;
+            while (owner && !owner.userData.kind) owner = owner.parent;
+            const kind = owner?.userData.kind;
+            if (mesh.material === MAT.windowGlass && ['OPENING', 'ROOF', 'ROOF_WINDOW', 'DORMER'].includes(kind)) {
+                const pane = glassPane(mesh, owner.userData);
+                if (pane) panes.push(pane);
+            } else if (mesh.castShadow && !mesh.userData.isRail && !['OPENING', 'ROOF_WINDOW', 'FURNITURE', 'STAIR', 'MEP', 'CEILING_LIGHT'].includes(kind)) {
+                const blocker = new THREE.Mesh(mesh.geometry, solid);
+                blocker.matrixWorld.copy(mesh.matrixWorld);
+                blockers.push(blocker);
+            }
+        });
+    });
+    return { panes, blockers };
+}
+
+/** Wykonuje read(), gdy na scenie są wszystkie piętra i dach, po czym przywraca poprzedni widok. */
+function withWholeHouse(read, isPlain = false) {
+    const { showRoofMesh } = projectData, wereAllFloorsShown = showAllFloorsInCad;
+    projectData.showRoofMesh = true;
+    showAllFloorsInCad = true;
+    isPlainScene = isPlain;
+    try {
+        rebuildEntireScene();
+        buildingGroup.updateMatrixWorld(true);
+        return read();
+    } finally {
+        projectData.showRoofMesh = showRoofMesh;
+        showAllFloorsInCad = wereAllFloorsShown;
+        isPlainScene = false;
+        rebuildEntireScene();
+    }
+}
+
+/** Szyba jako próbki z polem powierzchni, z pokojem po jednej stronie; null, gdy nie oświetla żadnego pokoju. */
+function glassPane(mesh, { kind, floorIdx, roof, roofItem }) {
+    const pos = mesh.geometry.attributes.position, index = mesh.geometry.index;
+    const at = i => new THREE.Vector3().fromBufferAttribute(pos, index ? index.getX(i) : i).applyMatrix4(mesh.matrixWorld);
+    const triangles = [];
+    for (let i = 0; i < (index ? index.count : pos.count); i += 3) {
+        const [a, b, c] = [at(i), at(i + 1), at(i + 2)], normal = b.clone().sub(a).cross(c.clone().sub(a));
+        const area = normal.length() / 2;
+        if (area > 1e-6) triangles.push({ a, b, c, area, normal: normal.normalize() });
+    }
+    const { normal: out } = triangles.reduce((best, t) => t.area > best.area ? t : best);
+    const samples = [];
+    const split = (a, b, c, area, depth) => {
+        if (!depth) { samples.push({ p: a.clone().add(b).add(c).divideScalar(3), area }); return; }
+        const ab = a.clone().lerp(b, 0.5), bc = b.clone().lerp(c, 0.5), ca = c.clone().lerp(a, 0.5);
+        for (const t of [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]) split(...t, area / 4, depth - 1);
+    };
+    triangles.filter(t => t.normal.dot(out) > 0.99).forEach(t => split(t.a, t.b, t.c, t.area, t.area > 0.4 ? 2 : 1));
+    const middle = samples.reduce((s, q) => s.addScaledVector(q.p, 1 / samples.length), new THREE.Vector3());
+
+    const isRoofGlass = kind !== 'OPENING' || Math.abs(out.y) > 0.1;
+    const roomBehind = direction => sunlitRoom(middle.clone().addScaledVector(direction, -0.5), isRoofGlass ? projectData.floors.length - 1 : floorIdx, isRoofGlass);
+    let room;
+    if (Math.abs(out.y) > 0.1) {
+        if (out.y < 0) out.negate();
+        room = roomBehind(out);
+    } else if (kind === 'DORMER') {
+        const [eave, inner] = [0, 1].map(dist => pointOnRoof(roof, roofItem.side, roofItem.along, dist));
+        if (out.x * (eave.x - inner.x) + out.z * (eave.z - inner.z) < 0) out.negate();
+        room = roomBehind(out);
+    } else {
+        const front = roomBehind(out), back = roomBehind(out.clone().negate());
+        if (!front === !back) return null; // szyba między pokojami albo bez pokoju
+        if (back) out.negate();
+        room = front || back;
+    }
+    return room && { out, samples, room };
+}
+
+/** Pokój w tym miejscu. Okno w ścianie należy do jej piętra albo przez pustkę do niższego, okno w dachu do tego, co jest pod nim. */
+function sunlitRoom({ x, y, z }, fromFloor, isRoofGlass) {
+    for (let i = fromFloor; i >= 0; i--) {
+        const floor = projectData.floors[i];
+        const isVoid = (floor.slabOpenings || []).some(h => x > h.x0 && x < h.x1 && z > h.z0 && z < h.z1);
+        if (floor.elevationY > y || isVoid) continue;
+        if (storeyOutline(floor).contains(x, z)) {
+            const room = getRooms(i).find(r => !r.unlisted && polygonContains(r.outline, x, z));
+            return room ? { floorIdx: i, room } : null;
+        }
+        if (!isRoofGlass) return null;
+    }
+    return null;
+}
+
+let sunHoursCache = null;
+
+/** Dla każdego pokoju { floorIdx, room, hasWindow, spans } w wybranym dniu. */
+function getSunHours() {
+    const { floors, roofs } = projectData;
+    const model = JSON.stringify([roofs, floors.map(({ blueprint, furnitures, dimensions, ...rest }) => rest), groundLevel(projectData), pavingAreas().filter(a => a.kind === 'COVER' || isHighPaving(a))]);
+    const key = JSON.stringify([sunDate(), sunPlace(), sunNorth()]);
+    if (sunHoursCache?.model !== model) sunHoursCache = { model, ...collectSunModel(), results: new Map() };
+    const { panes, blockers, results } = sunHoursCache;
+    if (results.has(key)) return results.get(key);
+
+    const ray = new THREE.Raycaster(), hits = [];
+    ray.near = 0.02;
+    ray.far = 80;
+    let last = null; // to, co zasłaniało poprzednią próbkę, zwykle zasłania i następną
+    const isShaded = (p, direction) => {
+        ray.set(p, direction);
+        const test = blocker => { hits.length = 0; ray.intersectObject(blocker, false, hits); return hits.length > 0; };
+        if (last && test(last)) return true;
+        last = blockers.find(b => b !== last && test(b)) || null;
+        return !!last;
+    };
+    const isSunlit = (own, d) => {
+        const direction = new THREE.Vector3(d.x, d.y, d.z);
+        let area = 0;
+        for (const { out, samples } of own) {
+            if (out.dot(direction) < 0.02) continue;
+            for (const s of samples) {
+                if (!isShaded(s.p, direction)) area += s.area;
+                if (area >= MIN_SUNLIT_GLASS) return true;
+            }
+        }
+        return false;
+    };
+    const rooms = floors.flatMap((floor, floorIdx) => getRooms(floorIdx).filter(r => !r.unlisted).map(room => {
+        const own = panes.filter(p => p.room.floorIdx === floorIdx && p.room.room.outline === room.outline);
+        return { floorIdx, room, hasWindow: own.length > 0, spans: own.length ? litHours(sunDate(), sunPlace(), sunNorth(), d => isSunlit(own, d), SUN_STEP) : [] };
+    }));
+    results.set(key, rooms);
+    return rooms;
+}
+
+const formatDuration = hours => {
+    const minutes = Math.round(hours * 60);
+    return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, '0')} min`;
+};
+
+function renderSunDialog() {
+    const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
+    const rooms = getSunHours(), times = sunTimes(sunDate(), sunPlace());
+    const { name } = CITIES.find(c => c.lat === sunPlace().lat && c.lon === sunPlace().lon) || {};
+    document.getElementById('lbl-sun-place').textContent = `${name || `${sunPlace().lat.toFixed(2)}° N, ${sunPlace().lon.toFixed(2)}° E`}. ${times ? `Wschód ${formatHour(times.rise)}, zachód ${formatHour(times.set)}.` : ''}`;
+    document.getElementById('lbl-sun-no-north').style.display = projectData.north === undefined ? '' : 'none';
+    const sections = projectData.floors.map((floor, floorIdx) => {
+        const section = el('section'), own = rooms.filter(r => r.floorIdx === floorIdx);
+        section.append(el('h3', floor.name));
+        if (!own.length) section.append(el('p', 'Brak zamkniętych pomieszczeń.'));
+        for (const { room, hasWindow, spans } of own) {
+            const row = el('div', '', 'sun-row'), button = el('button', room.name, 'stats-room'), bar = el('div', '', 'sun-bar');
+            button.title = 'Pokaż na planie';
+            button.addEventListener('click', () => {
+                document.getElementById('cad-sun-dialog').classList.remove('show');
+                showRoomOnPlan(floorIdx, room);
+            });
+            for (const [from, to] of times ? spans : []) {
+                const part = el('span'), day = times.set - times.rise;
+                part.style.left = `${(from - times.rise) / day * 100}%`;
+                part.style.width = `${(to - from) / day * 100}%`;
+                bar.append(part);
+            }
+            const total = spans.reduce((s, [from, to]) => s + to - from, 0);
+            const hours = spans.map(([from, to]) => `${formatHour(from)}–${formatHour(to)}`).join(', ');
+            row.append(button, bar, el('span', hours || (hasWindow ? 'bez słońca' : 'bez okien'), 'sun-hours'), el('span', total ? formatDuration(total) : '–', 'sun-total'));
+            section.append(row);
+        }
+        return section;
+    });
+    document.getElementById('list-sun').replaceChildren(...sections.reverse());
+}
+
+document.getElementById('btn-sun-rooms').addEventListener('click', () => {
+    closeAllDropdownMenus();
+    renderSunDialog();
+    syncSunUI();
+    document.getElementById('cad-sun-dialog').classList.add('show');
+});
+['btn-close-sun-dialog', 'btn-done-sun-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('cad-sun-dialog').classList.remove('show')));
+
+const placeInputs = { lat: document.getElementById('inp-place-lat'), lon: document.getElementById('inp-place-lon'), north: document.getElementById('inp-place-north'), slider: document.getElementById('rng-place-north') };
+const citySelect = document.getElementById('sel-place-city');
+citySelect.append(new Option('Własne współrzędne', ''), ...CITIES.map(c => new Option(c.name, c.name)));
+
+function syncPlaceDialog() {
+    const lat = parseFloat(placeInputs.lat.value), lon = parseFloat(placeInputs.lon.value);
+    citySelect.value = CITIES.find(c => c.lat === lat && c.lon === lon)?.name || '';
+    document.getElementById('place-north-arrow').setAttribute('transform', `rotate(${parseFloat(placeInputs.north.value) || 0} 60 60)`);
+}
+
+function openPlaceDialog() {
+    closeAllDropdownMenus();
+    placeInputs.lat.value = sunPlace().lat;
+    placeInputs.lon.value = sunPlace().lon;
+    placeInputs.north.value = placeInputs.slider.value = sunNorth();
+    document.getElementById('lbl-place-error').style.display = 'none';
+    syncPlaceDialog();
+    document.getElementById('cad-place-dialog').classList.add('show');
+}
+
+citySelect.addEventListener('change', () => {
+    const city = CITIES.find(c => c.name === citySelect.value);
+    if (!city) return;
+    placeInputs.lat.value = city.lat;
+    placeInputs.lon.value = city.lon;
+});
+['lat', 'lon'].forEach(k => placeInputs[k].addEventListener('input', syncPlaceDialog));
+placeInputs.slider.addEventListener('input', () => { placeInputs.north.value = placeInputs.slider.value; syncPlaceDialog(); });
+placeInputs.north.addEventListener('input', () => { placeInputs.slider.value = placeInputs.north.value; syncPlaceDialog(); });
+['btn-place', 'btn-sun-place'].forEach(id => document.getElementById(id).addEventListener('click', openPlaceDialog));
+['btn-close-place-dialog', 'btn-cancel-place-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('cad-place-dialog').classList.remove('show')));
+document.getElementById('btn-save-place-dialog').addEventListener('click', () => {
+    const [lat, lon, north] = ['lat', 'lon', 'north'].map(k => parseFloat(placeInputs[k].value));
+    const isValid = lat >= 49 && lat <= 55 && lon >= 14 && lon <= 24.5 && Math.abs(north) <= 180;
+    document.getElementById('lbl-place-error').style.display = isValid ? 'none' : '';
+    if (!isValid) return;
+    document.getElementById('cad-place-dialog').classList.remove('show');
+    executeWithUndo('Ustaw miejsce i północ', () => Object.assign(projectData, { place: { lat, lon }, north }));
+    updateCameraTransform();
+    if (document.getElementById('cad-sun-dialog').classList.contains('show')) renderSunDialog();
+    setTelemetry(`Słońce liczone dla ${lat.toFixed(2)}°, ${lon.toFixed(2)}°, północ ${north}° od góry rzutu.`);
+});
+
+// ---- Przekrój pionowy ----
+// Widok przekroju to widok 2D z boku: kamera stoi na linii cięcia, więc wszystko przed nią znika,
+// a przecięte bryły dostają wypełnienie policzone z tej samej geometrii, którą rysuje scena.
+const CUT_COLORS = {
+    WALL: 0x4a4f57, SLAB: 0x646b74, BALCONY: 0x646b74, COLUMN: 0x343a40, STAIR: 0x8a7560, ROOF: 0x7b4a3c, DORMER: 0x4a4f57,
+    PLINTH: 0x646b74, TERRACE: 0x8a8f96, OPENING: 0x26292e, ROOF_WINDOW: 0x26292e, GLASS: 0x74c0fc, FURNITURE: 0xd8cfc2
+};
+const STRUCTURE = ['WALL', 'SLAB', 'BALCONY', 'COLUMN', 'ROOF', 'DORMER', 'ROOF_WINDOW']; // wyznaczają wysokość w świetle
+const CUT_DEPTH = 0.002; // m za płaszczyzną cięcia, żeby kamera nie obcięła wypełnienia
+
+const allSections = () => projectData.sections || [];
+const viewedSection = () => allSections().find(s => s.id === viewedSectionId) || null;
+const isSectionView = () => isWallElevation2DMode && !isWalkthroughFPP && !!viewedSection();
+const currentSection = () => selectedItem?.type === 'SECTION' ? allSections().find(s => s.id === selectedItem.id) : isSectionView() ? viewedSection() : null;
+
+/** Narożniki domu na planie, z których bierze się zasięg linii cięcia. */
+const housePoints = () => [
+    ...projectData.floors.flatMap(f => [...f.walls.flatMap(w => [w.start, w.end]), ...allBalconies(f).flatMap(b => [{ x: b.x0, z: b.z0 }, { x: b.x1, z: b.z1 }])]),
+    ...(projectData.roofs || []).flatMap(r => [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]].map(([x, z]) => ({ x, z }))),
+    ...(isOutdoorOn() ? [...getPavingLayout().filter(l => l.parts).flatMap(l => l.pieces), ...coverAreas().map(a => rectLine(coverRect(a)))].flat().map(([x, z]) => ({ x, z })) : [])
+];
+
+/** Ustawia obiekt w układzie przekroju: X w prawo, Y w górę, Z do patrzącego. */
+function placeOnSection(object, frame, depth = CUT_DEPTH) {
+    const { x, z } = fromSection(frame, { u: 0, depth });
+    object.position.set(x, 0, z);
+    object.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(frame.right.x, 0, frame.right.z), new THREE.Vector3(0, 1, 0), new THREE.Vector3(-frame.look.x, 0, -frame.look.z)
+    ));
+    return object;
+}
+
+/** Przecięte bryły: [{ owner, kind, floorIdx, color, outline, fills }]. */
+function cutHouse(frame) {
+    const toPlane = placeOnSection(new THREE.Object3D(), frame, 0);
+    toPlane.updateMatrix();
+    const inverse = toPlane.matrix.clone().invert(), matrix = new THREE.Matrix4(), box = new THREE.Box3(), v = new THREE.Vector3(), cuts = [];
+    buildingGroup.updateMatrixWorld(true);
+    const visit = (object, owner) => {
+        if (object === roofPlanGroup || object.userData.isPlanMark) return; // znaczniki na rzut wiszą nad domem
+        if (object.userData.kind) owner = object;
+        const kind = owner?.userData.kind;
+        if (object.isMesh && CUT_COLORS[kind] && object.material.visible !== false && object.geometry.attributes.position) {
+            const { geometry } = object, { position } = geometry.attributes;
+            matrix.multiplyMatrices(inverse, object.matrixWorld);
+            if (!geometry.boundingBox) geometry.computeBoundingBox();
+            box.copy(geometry.boundingBox).applyMatrix4(matrix);
+            if (box.min.z < 0 && box.max.z > 0) {
+                const points = new Float64Array(position.count * 3);
+                for (let i = 0; i < position.count; i++) {
+                    v.fromBufferAttribute(position, i).applyMatrix4(matrix);
+                    points.set([v.x, v.y, -v.z], i * 3);
+                }
+                const outline = outlineOf(cutTriangles(points, geometry.index?.array));
+                const color = CUT_COLORS[object.material === MAT.windowGlass ? 'GLASS' : kind === 'DORMER' && object.userData.isRoof ? 'ROOF' : kind];
+                if (outline.length) cuts.push({ owner, kind, floorIdx: owner.userData.floorIdx, color, outline, fills: fillOutline(outline) });
+            }
+        }
+        object.children.forEach(child => visit(child, owner));
+    };
+    visit(buildingGroup, null);
+    return cuts;
+}
+
+const SECTION_PX = 0.0045; // m na piksel podpisu
+
+/** Napis w układzie przekroju; align: -1 zaczyna się w punkcie, 0 jest na nim wyśrodkowany. */
+function sectionText(text, { u, y, align = 0, maxScale = 1.2 }) {
+    const label = roomLabelMaterial([text, ''], false), width = label.width * SECTION_PX, height = label.height * SECTION_PX;
+    const mesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(width, height).translate(-align * width / 2, -height / 4, 0), // drugi wiersz jest pusty
+        new THREE.MeshBasicMaterial({ map: label.material.map, transparent: true, depthTest: false, depthWrite: false })
+    );
+    mesh.position.set(u, y, 0);
+    mesh.userData.maxScale = maxScale;
+    mesh.renderOrder = 8;
+    scaleDimensionCaption(mesh);
+    return mesh;
+}
+
+/** Odcinki [[{ u, y }, { u, y }], ...] w układzie przekroju. */
+function sectionLines(segments, color, { dashed = false, isOnTop = true } = {}) {
+    const geometry = new THREE.BufferGeometry().setFromPoints(segments.flat().map(p => new THREE.Vector3(p.u, p.y, 0)));
+    const options = { color, depthTest: !isOnTop, transparent: isOnTop };
+    const lines = new THREE.LineSegments(geometry, dashed ? new THREE.LineDashedMaterial({ ...options, dashSize: 0.14, gapSize: 0.08 }) : new THREE.LineBasicMaterial(options));
+    if (dashed) lines.computeLineDistances();
+    lines.renderOrder = isOnTop ? 7 : 0;
+    return lines;
+}
+
+/** Wypełnienia, wysokości pomieszczeń i poziomy oglądanego przekroju. */
+function buildSection() {
+    sectionGroup = null;
+    sectionOutline = [];
+    if (!isSectionView()) return;
+    const section = viewedSection(), frame = sectionFrame(section), cuts = cutHouse(frame);
+    sectionGroup = placeOnSection(new THREE.Group(), frame);
+
+    // Jedno wypełnienie na obiekt i kolor, żeby przeciętą ścianę dało się zaznaczyć
+    const byOwner = new Map();
+    for (const cut of cuts) {
+        if (!byOwner.has(cut.owner)) byOwner.set(cut.owner, new Map());
+        const byColor = byOwner.get(cut.owner);
+        if (!byColor.has(cut.color)) byColor.set(cut.color, []);
+        byColor.get(cut.color).push(cut);
+    }
+    for (const [owner, byColor] of byOwner) {
+        const group = new THREE.Group(), info = owner.userData;
+        const item = info.kind === 'WALL' ? info.wall : info.opening || info.roofItem || info.roof || info.stair || info.balcony || info.column || info.furn;
+        const isSelected = !!item && selectedItem?.id === item.id;
+        for (const [color, parts] of byColor) {
+            const pos = parts.flatMap(p => p.fills).flatMap(f => [f.u0, f.b0, 0, f.u1, f.b1, 0, f.u1, f.t1, 0, f.u0, f.b0, 0, f.u1, f.t1, 0, f.u0, f.t0, 0]);
+            const geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            group.add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: isSelected ? 0x4dabf7 : color, side: THREE.DoubleSide, toneMapped: false })));
+        }
+        const outlines = [...byColor.values()].flat().flatMap(p => p.outline);
+        const edges = sectionLines(outlines, 0x16191e, { isOnTop: false });
+        edges.position.z = CUT_DEPTH / 2;
+        group.add(edges);
+        sectionOutline.push(...outlines);
+        group.userData = { ...info, isCut: true };
+        sectionGroup.add(group);
+        // Stropu nie da się zaznaczyć, a ściany i meble tylko na aktywnym piętrze
+        if (info.kind !== 'SLAB' && (info.floorIdx === undefined || info.floorIdx === projectData.activeFloorIndex)) selectableObjects.push(group);
+    }
+
+    addSectionNotes(section, frame, cuts, {
+        gap: 0.32,
+        text: (text, { width, ...place }) => {
+            const fit = width ? Math.min(1.2, width / (roomLabelMaterial([text, ''], false).width * SECTION_PX)) : 1;
+            if (fit > 0.5) sectionGroup.add(sectionText(text, width ? { ...place, maxScale: fit } : place));
+        },
+        lines: (segments, color, options) => sectionGroup.add(sectionLines(segments, color, options)),
+        dimension: (a, b) => sectionGroup.add(createDimension({ a, b, offset: 0 }, false, true))
+    });
+    buildingGroup.add(sectionGroup);
+}
+
+/** Nazwy i wysokości pomieszczeń oraz poziomy. out rysuje je w widoku albo na wydruku: { gap, text, lines, dimension }. */
+function addSectionNotes(section, frame, cuts, out) {
+    const structure = cuts.filter(c => STRUCTURE.includes(c.kind)).flatMap(c => c.fills);
+    projectData.floors.forEach((floor, floorIdx) => {
+        const slab = cuts.filter(c => c.kind === 'SLAB' && c.floorIdx === floorIdx).flatMap(c => c.fills), y = floor.elevationY;
+        for (const room of getRooms(floorIdx)) {
+            for (const span of outlineSpans(frame, room.outline)) addRoomHeights(room, roomHeights(structure, span, y, slab), y, structure, out);
+        }
+    });
+    if (hasTerrain(projectData)) addGroundLine(section, frame, out);
+    addSectionLevels(section, out);
+}
+
+function addRoomHeights(room, groups, floorY, structure, out) {
+    const wide = groups.filter(g => g.u1 - g.u0 >= 0.4);
+    if (!wide.length) return;
+    if (!room.unlisted) {
+        const from = Math.min(...wide.map(g => g.u0)), to = Math.max(...wide.map(g => g.u1));
+        out.text(room.name, { u: (from + to) / 2, y: floorY + out.gap * 0.94, width: (to - from) * 0.94 });
+    }
+    const measured = [];
+    const measure = u => {
+        const height = clearAbove(structure, u, floorY);
+        // Dwa prawie równe wymiary obok siebie tylko by się zasłaniały
+        if (height < 0.3 || !Number.isFinite(height) || measured.some(m => Math.abs(m.u - u) < 0.8 && Math.abs(m.height - height) < 0.1)) return;
+        measured.push({ u, height });
+        out.dimension({ u, y: floorY }, { u, y: floorY + height });
+    };
+    for (const { u0, u1, low, high, isSloped } of wide) {
+        const inset = Math.min(0.35, (u1 - u0) / 3);
+        if (!isSloped) {
+            measure(u0 + inset);
+            continue;
+        }
+        measure(Math.max(u0 + 0.12, Math.min(u1 - 0.12, high.u)));
+        // Najniższe miejsce jest przy samej ścianie
+        if (high.h - low.h > 0.3 && Math.abs(high.u - low.u) > 1) measure(Math.max(u0 + 0.12, Math.min(u1 - 0.12, low.u)));
+    }
+    if (!groups.some(g => g.isSloped && g.low.h < HEADROOM)) return;
+    // Na krawędzi okna dachowego wysokość skacze, ale powierzchnia od 1,90 m jest dalej jedna
+    const spans = [];
+    for (const [a, b] of groups.flatMap(g => g.usable)) {
+        if (spans.length && a - spans.at(-1)[1] < 0.01) spans.at(-1)[1] = b; else spans.push([a, b]);
+    }
+    const y = floorY + HEADROOM;
+    for (const [a, b] of spans) {
+        out.lines([[{ u: a, y }, { u: b, y }]], 0x1971c2, { dashed: true });
+        out.lines([[{ u: a, y: floorY }, { u: a, y }], [{ u: b, y: floorY }, { u: b, y }]], 0x74c0fc, { dashed: true });
+        if (b - a > 1.4) out.text(`od 1,90 m: ${formatLength(b - a)}`, { u: (a + b) / 2, y: floorY + out.gap * 1.94, maxScale: 1 });
+    }
+}
+
+const levelsOf = section => sectionLevels(section, projectData.floors, projectData.roofs || [], hasTerrain(projectData) ? groundLevel(projectData) : null);
+
+/** Linia terenu z kreskami gruntu, przerwana tam, gdzie stoi dom. */
+function addGroundLine(section, frame, out) {
+    const y = groundLevel(projectData), { index } = currentPlinth();
+    const house = projectData.floors.slice(0, index + 1).flatMap(f => storeyOutline(f).rects).map(rectLine)
+        .concat(isOutdoorOn() ? getPavingLayout().filter(l => l.parts).flatMap(l => l.pieces) : []).flatMap(r => outlineSpans(frame, r));
+    const spans = openSpans(...sectionSpan(section, housePoints(), 0.45), house);
+    out.lines(spans.map(([a, b]) => [{ u: a, y }, { u: b, y }]), 0x2b2f36);
+    out.lines(groundHatch(spans, y), 0x868e96);
+}
+
+function addSectionLevels(section, out) {
+    const levels = levelsOf(section), [, to] = sectionSpan(section, housePoints(), 0.45);
+    const places = spreadLabels(levels.map(l => l.y), out.gap + 0.02);
+    levels.forEach(({ y, name }, i) => {
+        out.lines([[{ u: to, y }, { u: to + 0.5, y }], [{ u: to + 0.5, y }, { u: to + 0.75, y: places[i] }]], 0x343a40);
+        out.text(`${formatLevel(y)}  ${name}`, { u: to + 0.75, y: places[i], align: -1, maxScale: 1.05 });
+    });
+}
+
+/** Linia cięcia na planie: gruba na końcach, ze strzałkami w stronę, w którą się patrzy. */
+function createSectionMark(section, isActive) {
+    const group = new THREE.Group(), frame = sectionFrame(section), [from, to] = sectionSpan(section, housePoints(), 0.7);
+    const at = (u, depth = 0) => { const { x, z } = fromSection(frame, { u, depth }); return [x, z]; };
+    const material = mepPlanMaterial(isActive ? 0x1971c2 : 0xc92a2a), dashes = [];
+    for (let u = from + 0.6; u < to - 0.6; u += 0.75) {
+        dashes.push([at(u), at(Math.min(u + 0.5, to - 0.6))]);
+        if (u + 0.65 < to - 0.6) dashes.push([at(u + 0.6), at(u + 0.65)]);
+    }
+    const add = (geometry, mat, order = 9) => {
+        const mesh = new THREE.Mesh(geometry, mat);
+        mesh.renderOrder = order;
+        group.add(mesh);
+        return mesh;
+    };
+    add(strokeGeometry(dashes, 0.025), material);
+    for (const [end, inner] of [[from, from + 0.6], [to, to - 0.6]]) {
+        add(strokeGeometry([[at(end), at(inner)], [at(end), at(end, 0.35)]], 0.06), material);
+        const tip = new THREE.Shape([at(end - 0.15, 0.3), at(end + 0.15, 0.3), at(end, 0.65)].map(([x, z]) => new THREE.Vector2(x, -z)));
+        add(new THREE.ShapeGeometry(tip).rotateX(-Math.PI / 2), material);
+        const label = roomLabelMaterial([section.name, ''], false), height = label.height * 0.008, [x, z] = at(end, -0.35);
+        const caption = add(new THREE.PlaneGeometry(label.width * 0.008, height).translate(0, -height / 4, 0).rotateX(-Math.PI / 2),
+            new THREE.MeshBasicMaterial({ map: label.material.map, transparent: true, depthTest: false, depthWrite: false }), 10);
+        caption.position.set(x, 0, z);
+    }
+    add(strokeGeometry([[at(from), at(to)]], 0.16), new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }));
+    group.position.y = 19.93;
+    return group;
+}
+
+function addSectionMarks() {
+    sectionMarks = null;
+    if (isWalkthroughFPP || isSectionView()) return;
+    sectionMarks = new THREE.Group();
+    buildingGroup.add(sectionMarks);
+    for (const section of allSections()) {
+        if (movingObject?.id === section.id) continue;
+        const group = createSectionMark(section, selectedItem?.id === section.id);
+        group.userData = { kind: 'SECTION', section };
+        sectionMarks.add(group);
+        selectableObjects.push(group);
+    }
+}
+
+/** Przekrój jest rysunkiem, więc ma jasne tło i równe światło zamiast słońca i lamp. */
+function lightSection() {
+    const { look, right } = sectionFrame(viewedSection());
+    scene.background.setHex(0xf1f3f5);
+    sunLight.intensity = 0;
+    hemiLight.intensity = 1.5;
+    interiorLight.intensity = 0.9;
+    interiorSideLight.intensity = 1.1;
+    interiorSideLight.position.set(-look.x * 6 - right.x * 3, 5, -look.z * 6 - right.z * 3);
+    lampRefs.forEach(ref => { ref.light.intensity = 0; });
+}
+
+/** Kamera na linii cięcia, na wprost miejsca, na które patrzy użytkownik. */
+function placeSectionCamera() {
+    const frame = sectionFrame(viewedSection()), { u, y } = toSection(frame, camOrbit.target), p = fromSection(frame, { u, y });
+    camOrbit.target.set(p.x, y, p.z);
+    orthoCamera.near = 0;
+    orthoCamera.position.copy(camOrbit.target);
+    orthoCamera.lookAt(p.x + frame.look.x, y, p.z + frame.look.z);
+}
+
+function enterSection(id) {
+    viewedSectionId = id;
+    elevationWall = null;
+    selectedItem = null;
+    isWallElevation2DMode = true;
+    is2DOrthoMode = false;
+    selectTool('SELECT');
+    updateCameraTransform();
+    resetCameraCenterFit();
+    updateActiveToolSummary();
+    const { name } = viewedSection();
+    setTelemetry(`Przekrój ${name}–${name}. Położenie linii zmienisz suwakiem; miarka i linie wymiarowe działają też tutaj.`);
+}
+
+/** Odświeża sam przekrój, bez przebudowy całego domu, np. przy przeciąganiu suwaka. */
+function refreshSection() {
+    const old = [sectionGroup, dimensionGroup].filter(Boolean);
+    selectableObjects = selectableObjects.filter(o => !old.includes(o.parent));
+    old.forEach(o => o.removeFromParent());
+    retiredObjects.push(...old);
+    measureGeometryCache = null;
+    buildSection();
+    addDimensions();
+    updateCameraTransform();
+    wakeRenderer();
+}
+
+/** Punkt płaszczyzny cięcia pod kursorem. */
+function sectionPointAt(clientX, clientY) {
+    raycaster.setFromCamera(mouseNDC.set(clientX / window.innerWidth * 2 - 1, 1 - clientY / window.innerHeight * 2), activeCamera);
+    const frame = sectionFrame(viewedSection()), { u, y } = toSection(frame, raycaster.ray.origin);
+    return fromSection(frame, { u, y });
+}
+
+/** Najmniejsza i największa głębokość domu względem linii. */
+function sectionDepths(section) {
+    const frame = sectionFrame(section), depths = housePoints().map(p => toSection(frame, p).depth);
+    return depths.length ? [Math.min(...depths), Math.max(...depths)] : [-5, 5];
+}
+
+function previewSectionLine(clientX, clientY, shiftHeld) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt) return;
+    if (movingObject) {
+        movingObject.section = moveSection(movingObject.section, toSection(sectionFrame(movingObject.section), pt).depth);
+        previewGroup.add(createSectionMark(movingObject.section, true));
+        return;
+    }
+    if (!sectionStart) {
+        showFloatingBadge(clientX, clientY, 'Wskaż początek linii cięcia');
+        return;
+    }
+    const b = straightEnd(sectionStart, pt, shiftHeld);
+    if (dist2D(sectionStart, b) < 0.5) return;
+    previewGroup.add(createSectionMark({ name: nextSectionName(allSections()), a: sectionStart, b }, true));
+}
+
+function commitSectionLine(clientX, clientY, shiftHeld) {
+    if (!ensurePlanView()) return; // to samo miejsce ekranu jest teraz innym punktem domu
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt) return;
+    if (!sectionStart) {
+        sectionStart = { x: pt.x, z: pt.z };
+        setTelemetry('Wskaż koniec linii. Strzałki pokazują, w którą stronę będzie się patrzeć (Shift: dowolny kąt).');
+        return;
+    }
+    const b = straightEnd(sectionStart, pt, shiftHeld);
+    if (dist2D(sectionStart, b) < 0.5) return;
+    const section = { id: nextId('sec'), name: nextSectionName(allSections()), a: roundXZ(sectionStart), b: roundXZ(b) };
+    sectionStart = null;
+    clearPreviews();
+    executeWithUndo(`Dodaj przekrój ${section.name}`, () => { (projectData.sections ||= []).push(section); });
+    enterSection(section.id);
+}
+
+const sectionInputs = { name: document.getElementById('inp-section-name'), slider: document.getElementById('rng-section-depth'), depth: document.getElementById('inp-section-depth') };
+let slidSection = null; // przekrój sprzed przeciągania suwaka, potrzebny do cofania
+
+function syncSectionUI() {
+    const section = currentSection(), isShown = isSectionView(), picker = document.getElementById('sel-section');
+    document.querySelectorAll('[data-section-field]').forEach(e => { e.style.display = section ? '' : 'none'; });
+    document.getElementById('lbl-section-hint').textContent = !section ? 'Wskaż dwa punkty na planie. Strzałki pokazują kierunek patrzenia | Shift: dowolny kąt | Esc: zakończ'
+        : isShown ? '' : 'M: przesuń | Del: usuń';
+    picker.style.display = allSections().length > 1 && section ? '' : 'none';
+    picker.replaceChildren(...allSections().map(s => new Option(`Przekrój ${s.name}`, s.id)));
+    if (!section) return;
+    picker.value = section.id;
+    sectionInputs.name.value = section.name;
+    document.getElementById('btn-section-view').textContent = isShown ? 'Wróć na plan' : 'Pokaż przekrój';
+    if (slidSection) return;
+    const [min, max] = sectionDepths(section);
+    Object.assign(sectionInputs.slider, { min: 0, max: (max - min).toFixed(2) });
+    sectionInputs.slider.value = sectionInputs.depth.value = (-min).toFixed(2);
+}
+
+/** Ustawia linię w podanej odległości od bliższej krawędzi domu. */
+function setSectionDepth(value) {
+    const section = currentSection();
+    if (!section || !Number.isFinite(value)) return;
+    slidSection ||= structuredClone(section);
+    Object.assign(section, moveSection(slidSection, value + sectionDepths(slidSection)[0]));
+    sectionInputs.depth.value = value.toFixed(2);
+    if (isSectionView()) refreshSection();
+}
+
+function commitSectionDepth(value) {
+    setSectionDepth(value);
+    const before = slidSection, section = currentSection();
+    slidSection = null;
+    if (!before || !section) {
+        syncSectionUI();
+        return;
+    }
+    const { a, b } = section;
+    Object.assign(section, before);
+    executeWithUndo(`Przesuń przekrój ${section.name}`, () => { Object.assign(allSections().find(s => s.id === before.id), { a, b }); });
+}
+
+sectionInputs.slider.addEventListener('input', e => setSectionDepth(parseFloat(e.target.value)));
+sectionInputs.slider.addEventListener('change', e => commitSectionDepth(parseFloat(e.target.value)));
+sectionInputs.depth.addEventListener('change', e => commitSectionDepth(parseFloat(e.target.value)));
+sectionInputs.name.addEventListener('change', e => {
+    const section = currentSection(), name = e.target.value.trim();
+    if (section && name && name !== section.name) executeWithUndo('Zmień nazwę przekroju', () => { currentSection().name = name; });
+    syncSectionUI();
+});
+document.getElementById('sel-section').addEventListener('change', e => {
+    if (isSectionView()) enterSection(e.target.value);
+    else {
+        selectedItem = { type: 'SECTION', id: e.target.value };
+        rebuildEntireScene();
+    }
+    e.target.blur();
+});
+document.getElementById('btn-section-flip').addEventListener('click', () => {
+    const { id } = currentSection() || {};
+    if (!id) return;
+    executeWithUndo('Odwróć kierunek przekroju', () => { projectData.sections = allSections().map(s => s.id === id ? flipSection(s) : s); });
+    if (isSectionView()) resetCameraCenterFit();
+});
+document.getElementById('btn-section-view').addEventListener('click', () => {
+    const section = currentSection();
+    if (isSectionView()) ensurePlanView();
+    else if (section) enterSection(section.id);
+});
+document.getElementById('btn-section-delete').addEventListener('click', () => {
+    const section = currentSection();
+    if (!section) return;
+    selectedItem = { type: 'SECTION', id: section.id };
+    requestDeleteSelectedItemWithConfirm();
+});
+document.getElementById('qs-view-section').addEventListener('click', () => {
+    if (isSectionView()) {
+        ensurePlanView();
+        return;
+    }
+    const section = currentSection() || viewedSection() || allSections()[0];
+    if (section) enterSection(section.id);
+    else selectTool('DRAW_SECTION');
+});
+
+// ---- Miarka, linie wymiarowe i wymiary pokoju ----
+const MEASURE_TOOLS = ['MEASURE', 'DRAW_DIMENSION', 'ROOM_SIZE'];
+const SNAP_NAMES = { POINT: 'narożnik', FOOT: 'prostopadle', EDGE: 'krawędź' };
+let measurePoints = [];        // wskazane dotąd punkty { x, y, z } bieżącego pomiaru
+let pinnedMeasure = null;      // { lines, at, text } gotowy pomiar, widoczny do następnego kliknięcia
+let replacedDimension = null;  // id linii wymiarowej, której punkty są wskazywane od nowa
+let measureGeometryCache = null;
+
+const allDimensions = floor => floor.dimensions || [];
+const dimensionOwner = () => isSectionView() ? viewedSection() : getActiveFloor(); // w przekroju wymiary należą do niego
+const selectedDimension = () => selectedItem?.type === 'DIMENSION' ? allDimensions(dimensionOwner()).find(d => d.id === selectedItem.id) : null;
+
+// Wymiar z przekroju ma punkty { u, y }; rysuje się go tak samo jak na planie, tylko w płaszczyźnie cięcia
+const flatPoint = p => 'u' in p ? { x: p.u, z: -p.y } : p;
+const flatDimension = d => ({ ...d, a: flatPoint(d.a), b: flatPoint(d.b) });
+
+/** Punkt domu jako punkt linii wymiarowej w bieżącym widoku. */
+function toDimensionPoint(p) {
+    if (!isSectionView()) return roundXZ(p);
+    const { u, y } = toSection(sectionFrame(viewedSection()), p);
+    return { u: Math.round(u * 1000) / 1000, y: Math.round(y * 1000) / 1000 };
+}
+
+const dimensionPointAt = (clientX, clientY) => isSectionView() ? flatPoint(toDimensionPoint(sectionPointAt(clientX, clientY))) : getFloorIntersectionXZ(clientX, clientY);
+const measureView = () => is2DOrthoMode ? 'PLAN' : isWallElevation2DMode ? 'WALL' : '3D';
+const cameraRight = () => new THREE.Vector3().setFromMatrixColumn(activeCamera.matrixWorld, 0);
+
+/** Punkty i krawędzie, do których przyciąga miarka. Na planie tylko aktywne piętro, bo reszta jest pod spodem albo zasłania rzut. */
+function measureGeometry() {
+    const view = measureView() === 'PLAN' ? 'PLAN' : '3D';
+    if (measureGeometryCache?.view === view) return measureGeometryCache;
+    const points = new Map(), segments = new Map(), doubled = new Set();
+    const key = v => `${v.x.toFixed(3)} ${v.y.toFixed(3)} ${v.z.toFixed(3)}`;
+    const add = (a, b, isWall = false) => {
+        const ka = key(a), kb = key(b), id = ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+        points.set(ka, a).set(kb, b);
+        // Wspólna krawędź dwóch ścian to skos ich połączenia, a nie widoczna linia
+        if (isWall && segments.has(id) && Math.abs(a.y - b.y) < 0.001) doubled.add(id);
+        segments.set(id, [a, b]);
+    };
+    const addEdges = (object, isWall) => object.traverse(mesh => {
+        if (!mesh.isMesh) return;
+        const edges = new THREE.EdgesGeometry(mesh.geometry), pos = edges.attributes.position;
+        const at = i => new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+        for (let i = 0; i < pos.count; i += 2) add(at(i), at(i + 1), isWall);
+        edges.dispose();
+    });
+    const addBox = (object, box) => {
+        const corner = i => new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).applyMatrix4(object.matrixWorld);
+        for (let i = 0; i < 8; i++) for (const bit of [1, 2, 4]) if (!(i & bit)) add(corner(i), corner(i | bit));
+    };
+
+    buildingGroup.updateMatrixWorld(true);
+    buildingGroup.traverse(object => {
+        const { kind, floorIdx, furn } = object.userData;
+        if (!kind || object.userData.isCut || (view === 'PLAN' && floorIdx !== projectData.activeFloorIndex)) return;
+        if (isPavingKind(kind)) return;
+        if (['WALL', 'BALCONY', 'STAIR', 'COLUMN', 'ROOF', 'DORMER', 'ROOF_WINDOW'].includes(kind)) addEdges(object, kind === 'WALL');
+        else if (kind === 'FURNITURE') {
+            // Mebel ma wymiary z katalogu: bez wystających uchwytów i kranów
+            const size = furn.customSize || CATALOG_ITEMS[furn.assetId]?.size;
+            if (!size) return;
+            const height = heightUnderRoof(furn, size, projectData.floors[floorIdx].elevationY);
+            addBox(object, new THREE.Box3(new THREE.Vector3(-size.x / 2, 0, 0), new THREE.Vector3(size.x / 2, height, size.z)));
+        } else if (kind === 'MEP' || kind === 'CEILING_LIGHT') {
+            const { x, y, z } = object.userData.mep.worldPos;
+            const p = new THREE.Vector3(x, y + projectData.floors[floorIdx].elevationY, z);
+            points.set(key(p), p);
+        }
+    });
+    projectData.floors.forEach((floor, floorIdx) => {
+        if (view === 'PLAN' ? floorIdx !== projectData.activeFloorIndex : !showAllFloorsInCad && !isSectionView() && floorIdx > projectData.activeFloorIndex) return;
+        for (const { x, z, height } of wallCorners(floor.walls)) {
+            const p = new THREE.Vector3(x, floor.elevationY, z);
+            points.set(key(p), p);
+            segments.set(`${key(p)}|`, [p, new THREE.Vector3(x, floor.elevationY + height, z)]);
+        }
+        for (const h of slabHoles(floorIdx)) {
+            const c = [[h.x0, h.z0], [h.x1, h.z0], [h.x1, h.z1], [h.x0, h.z1]].map(([x, z]) => new THREE.Vector3(x, floor.elevationY, z));
+            c.forEach((p, i) => add(p, c[(i + 1) % 4]));
+        }
+    });
+    if (isPavingShown()) {
+        const y = groundLevel(projectData);
+        for (const item of getPavingLayout()) (item.parts ? raisedEdges(item) : item.outline).forEach(e => add(...e.map(([x, z, h = 0]) => new THREE.Vector3(x, y + h, z))));
+    }
+    doubled.forEach(id => segments.delete(id));
+    if (isSectionView()) { // tylko to, co leży na płaszczyźnie cięcia albo za nią
+        const frame = sectionFrame(viewedSection()), depth = p => toSection(frame, p).depth;
+        const at = ({ u, y }) => new THREE.Vector3().copy(fromSection(frame, { u, y }));
+        const behind = [...segments.values()].flatMap(([a, b]) => {
+            const da = depth(a), db = depth(b);
+            if (da < -0.001 && db < -0.001) return [];
+            if (da >= -0.001 && db >= -0.001) return [[a, b]];
+            const cut = new THREE.Vector3().lerpVectors(a, b, da / (da - db));
+            return [da < db ? [cut, b] : [a, cut]];
+        });
+        const cut = sectionOutline.map(([p, q]) => [at(p), at(q)]);
+        measureGeometryCache = { view, points: [...cut.flat(), ...[...points.values()].filter(p => depth(p) >= -0.001)], segments: [...cut, ...behind] };
+        return measureGeometryCache;
+    }
+    const { walls } = getActiveFloor();
+    const shown = [...points.values()].filter(p => view !== 'PLAN' || !insideWall(walls, p.x, p.z));
+    measureGeometryCache = { view, points: shown, segments: [...segments.values()] };
+    return measureGeometryCache;
+}
+
+/** Położenie punktu na ekranie w pikselach; null za kamerą. */
+function projectToScreen(p) {
+    const v = new THREE.Vector4(p.x, p.y, p.z, 1).applyMatrix4(activeCamera.matrixWorldInverse).applyMatrix4(activeCamera.projectionMatrix);
+    if (v.w <= 0.01) return null;
+    return { x: (v.x / v.w + 1) * window.innerWidth / 2, y: (1 - v.y / v.w) * window.innerHeight / 2, w: v.w };
+}
+
+const visibleHit = () => raycaster.intersectObjects(buildingGroup.children, true)
+    .find(h => h.object.isMesh && h.object.visible && [h.object.material].flat().every(m => m.visible));
+
+/** Punkt pod kursorem przyciągnięty do geometrii domu: { p, kind }; kind = null w pustym miejscu. */
+function measurePointAt(clientX, clientY, shiftHeld) {
+    activeCamera.updateMatrixWorld();
+    const view = measureView(), from = measurePoints[0] || null;
+    const { points, segments } = measureGeometry();
+    let raw = null, feet = [];
+    if (view === 'PLAN') raw = getFloorIntersectionXZ(clientX, clientY);
+    else {
+        mouseNDC.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+        raycaster.setFromCamera(mouseNDC, activeCamera);
+        const hit = visibleHit();
+        raw = hit ? hit.point : isSectionView() ? sectionPointAt(clientX, clientY) : getFloorIntersectionXZ(clientX, clientY);
+        if (hit && from) {
+            const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+            const foot = normal.clone().multiplyScalar(hit.point.clone().sub(from).dot(normal));
+            if (foot.length() > 0.01) feet = [foot.add(from)];
+        }
+    }
+    // Na planie nie przyciąga wnętrze muru, a w widokach z boku to, co jest za ścianą
+    const { walls } = getActiveFloor();
+    const isVisible = p => {
+        if (view === 'PLAN') return !insideWall(walls, p.x, p.z);
+        const s = projectToScreen(p);
+        raycaster.setFromCamera(mouseNDC.set(s.x / window.innerWidth * 2 - 1, 1 - s.y / window.innerHeight * 2), activeCamera);
+        const hit = visibleHit();
+        return !hit || hit.distance > raycaster.ray.direction.dot(new THREE.Vector3().copy(p).sub(raycaster.ray.origin)) - 0.03;
+    };
+    const found = snapToGeometry({ cursor: { x: clientX, y: clientY }, project: projectToScreen, points, segments, feet, from, isVisible }) || (raw && { p: raw, kind: null });
+    if (!found) return null;
+    const { x, y, z } = found.p;
+    let p = { x, y: view === 'PLAN' ? getActiveFloor().elevationY : y, z };
+    if (shiftHeld && from && view !== '3D') {
+        p = lockToAxis(from, p, view === 'PLAN' ? [{ x: 1, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }] : [cameraRight(), { x: 0, y: 1, z: 0 }]);
+    }
+    return { p, kind: found.kind };
+}
+
+const measuredText = (a, b) => measureText(measureBetween(a, b, measureView(), cameraRight()));
+
+/** Odcinki pomiaru z punktami na końcach, widoczne także przez ściany. */
+function addMeasureLines(lines, color = 0xe64980) {
+    const vertices = lines.flat().map(p => new THREE.Vector3(p.x, p.y, p.z));
+    const make = (Type, material) => {
+        const object = new Type(new THREE.BufferGeometry().setFromPoints(vertices), material);
+        object.renderOrder = 10;
+        previewGroup.add(object);
+    };
+    make(THREE.LineSegments, new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }));
+    make(THREE.Points, new THREE.PointsMaterial({ color, size: 7, sizeAttenuation: false, depthTest: false, transparent: true }));
+}
+
+/** Gotowy pomiar zostaje na ekranie; napis idzie za kamerą. */
+function placeMeasureLabel() {
+    const label = document.getElementById('measure-label');
+    const s = pinnedMeasure && !isWalkthroughFPP ? projectToScreen(pinnedMeasure.at) : null;
+    label.style.display = s ? 'block' : 'none';
+    if (!s) return;
+    label.textContent = pinnedMeasure.text;
+    label.style.left = `${s.x}px`;
+    label.style.top = `${s.y}px`;
+}
+
+function showPinnedMeasure() {
+    if (pinnedMeasure) addMeasureLines(pinnedMeasure.lines);
+    placeMeasureLabel();
+}
+
+function resetMeasure() {
+    measurePoints = [];
+    pinnedMeasure = null;
+    placeMeasureLabel();
+}
+
+function roomSizeAt(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY), floor = getActiveFloor();
+    const span = pt && clearSpan(floor.walls, pt.x, pt.z);
+    if (!span) return null;
+    const y = floor.elevationY, width = span.x1 - span.x0, depth = span.z1 - span.z0;
+    const room = getRooms(projectData.activeFloorIndex).find(r => polygonContains(r.outline, pt.x, pt.z));
+    const size = `${width.toFixed(2)} × ${depth.toFixed(2)} m`.replaceAll('.', ',');
+    return {
+        lines: [[{ x: span.x0, y, z: pt.z }, { x: span.x1, y, z: pt.z }], [{ x: pt.x, y, z: span.z0 }, { x: pt.x, y, z: span.z1 }]],
+        at: { x: pt.x, y, z: pt.z },
+        text: room ? `${room.name}: ${size}, ${formatArea(room.area)}` : size
+    };
+}
+
+/** Linie wymiarowe leżą na rzucie, więc rysuje się je tylko z góry. Zwraca false, gdy widok dopiero się zmienił. */
+function ensurePlanView() {
+    if (is2DOrthoMode) return true;
+    const wasSection = isSectionView();
+    isWallElevation2DMode = false;
+    is2DOrthoMode = true;
+    updateCameraTransform();
+    if (wasSection) resetCameraCenterFit(); // środek przekroju może leżeć daleko od środka planu
+    return false;
+}
+
+const roundXZ = ({ x, z }) => ({ x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 });
+
+function previewMeasure(clientX, clientY, shiftHeld) {
+    showPinnedMeasure();
+    if (activeTool === 'ROOM_SIZE') {
+        const size = roomSizeAt(clientX, clientY);
+        if (!size) return;
+        addMeasureLines(size.lines, 0x339af0);
+        showFloatingBadge(clientX, clientY, size.text);
+        return;
+    }
+    if (activeTool === 'DRAW_DIMENSION' && !is2DOrthoMode && !isSectionView()) return;
+    if (activeTool === 'DRAW_DIMENSION' && measurePoints.length === 2) {
+        const pt = dimensionPointAt(clientX, clientY), [a, b] = measurePoints.map(toDimensionPoint);
+        if (pt) previewGroup.add(createDimension({ a, b, offset: dimensionOffset(flatPoint(a), flatPoint(b), pt) }, true));
+        return;
+    }
+    const found = measurePointAt(clientX, clientY, shiftHeld);
+    if (!found) return;
+    const [from] = measurePoints;
+    addMeasureLines([[from || found.p, found.p]], found.kind ? 0x2f9e44 : 0xe64980);
+    const snap = SNAP_NAMES[found.kind];
+    showFloatingBadge(clientX, clientY, [from && measuredText(from, found.p), snap].filter(Boolean).join(' | ') || 'Wskaż punkt');
+}
+
+function commitMeasure(clientX, clientY, shiftHeld) {
+    if (activeTool === 'ROOM_SIZE') {
+        pinnedMeasure = roomSizeAt(clientX, clientY);
+        setTelemetry(pinnedMeasure ? `Wymiary w świetle ścian: ${pinnedMeasure.text}` : 'Tu nie da się zmierzyć: wskaż wnętrze pokoju, który z każdej strony ma ścianę.', !pinnedMeasure);
+    } else if (activeTool === 'DRAW_DIMENSION' && !isSectionView() && !ensurePlanView()) {
+        return; // to samo miejsce ekranu jest teraz innym punktem domu
+    } else if (activeTool === 'DRAW_DIMENSION' && measurePoints.length === 2) {
+        const pt = dimensionPointAt(clientX, clientY);
+        if (!pt) return;
+        const [a, b] = measurePoints.map(toDimensionPoint);
+        saveDimension({ a, b, offset: dimensionOffset(flatPoint(a), flatPoint(b), pt) });
+        return;
+    } else {
+        const found = measurePointAt(clientX, clientY, shiftHeld);
+        if (!found) return;
+        const [from] = measurePoints;
+        if (from && measureBetween(from, found.p, measureView(), cameraRight()).total < 0.005) return;
+        pinnedMeasure = null;
+        measurePoints.push(found.p);
+        if (from && activeTool === 'MEASURE') {
+            const text = measuredText(from, found.p);
+            pinnedMeasure = { lines: [[from, found.p]], text, at: { x: (from.x + found.p.x) / 2, y: (from.y + found.p.y) / 2, z: (from.z + found.p.z) / 2 } };
+            measurePoints = [];
+            setTelemetry(`Zmierzono: ${text}. Kliknij, aby zacząć następny pomiar (Esc: zakończ).`);
+        } else if (from) setTelemetry(`Długość ${measuredText(from, found.p)}. Wskaż, gdzie ma przebiegać linia wymiarowa (PPM: od nowa).`);
+        else setTelemetry('Wskaż drugi punkt (Shift: tylko w poziomie albo w pionie, PPM: od nowa).');
+    }
+    clearPreviews();
+    showPinnedMeasure();
+}
+
+function saveDimension(dimension) {
+    const replaced = replacedDimension, id = replaced || nextId('dim');
+    measurePoints = [];
+    replacedDimension = null;
+    clearPreviews();
+    if (replaced) selectedItem = { type: 'DIMENSION', id };
+    executeWithUndo(replaced ? 'Popraw linię wymiarową' : 'Dodaj linię wymiarową', () => {
+        const owner = dimensionOwner();
+        owner.dimensions = [...allDimensions(owner).filter(d => d.id !== id), { id, ...dimension }];
+    });
+    if (!showDimensions) document.getElementById('btn-toggle-dimensions').click();
+    if (replaced) selectTool('SELECT');
+    setTelemetry(`Linia wymiarowa: ${formatLength(dimensionDrawing(flatDimension(dimension)).length)}. ${replaced ? 'Poprawiono.' : 'Wskaż początek następnej albo naciśnij Esc.'}`);
+}
+
+/** Linia wymiarowa nad rzutem albo w płaszczyźnie przekroju (`isLocal`: jako część grupy w jego układzie). */
+function createDimension(dimension, isActive = false, isLocal = false) {
+    const group = new THREE.Group();
+    let color = isActive ? 0x1971c2 : 0x343a40;
+    const { length, lines, middle, angle } = dimensionDrawing(flatDimension(dimension));
+    if (dimension.color) color = dimension.color;
+    const drawn = new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(lines.flat().map(p => new THREE.Vector3(p.x, 0, p.z))),
+        new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true })
+    );
+    const label = roomLabelMaterial([formatLength(length).replace(' m', '')], false), PX = 0.0045; // m na piksel: cyfry około 14 cm
+    const width = label.width * PX, height = label.height * PX;
+    const caption = new THREE.Mesh(
+        new THREE.PlaneGeometry(width, height).translate(0, height / 2, 0),
+        new THREE.MeshBasicMaterial({ map: label.material.map, transparent: true, depthTest: false, depthWrite: false })
+    );
+    caption.position.set(middle.x, 0, middle.z);
+    caption.userData.maxScale = length / width;
+    scaleDimensionCaption(caption);
+    caption.rotation.set(-Math.PI / 2, 0, angle);
+    const pick = new THREE.Mesh(new THREE.PlaneGeometry(length, 0.3), new THREE.MeshBasicMaterial({ visible: false }));
+    pick.position.set(middle.x, 0, middle.z);
+    pick.rotation.set(-Math.PI / 2, 0, angle);
+    drawn.renderOrder = 7;
+    caption.renderOrder = 8;
+    group.add(drawn, caption, pick);
+    if ('u' in dimension.a) {
+        group.rotation.x = Math.PI / 2;
+        return isLocal ? group : placeOnSection(new THREE.Group().add(group), sectionFrame(viewedSection()));
+    }
+    group.position.y = 19.95;
+    return group;
+}
+
+/** Przy oddaleniu napis rośnie, żeby dało się go przeczytać, ale nie wychodzi poza swoją linię. */
+function scaleDimensionCaption(caption) {
+    const readable = camOrbit.orthoScale / 5.5;
+    caption.scale.setScalar(Math.max(1, Math.min(readable, caption.userData.maxScale)));
+}
+
+function addDimensions() {
+    dimensionGroup = new THREE.Group();
+    buildingGroup.add(dimensionGroup);
+    if (isWalkthroughFPP) return;
+    for (const dimension of allDimensions(dimensionOwner())) {
+        if (dimension.id === replacedDimension || movingObject?.id === dimension.id) continue;
+        const group = createDimension(dimension, selectedItem?.id === dimension.id);
+        group.userData = { kind: 'DIMENSION', dimension };
+        dimensionGroup.add(group);
+        selectableObjects.push(group);
+    }
+}
+
+function syncDimensionUI() {
+    const dimension = selectedDimension();
+    document.getElementById('lbl-dimension-length').textContent = dimension ? `Długość: ${formatLength(dimensionDrawing(flatDimension(dimension)).length)}` : '';
+    document.getElementById('inp-dimension-offset').value = (dimension?.offset ?? 0).toFixed(2);
+    for (const id of ['fld-dimension-offset', 'btn-dimension-points']) document.getElementById(id).style.display = dimension ? '' : 'none';
+}
+
+document.getElementById('inp-dimension-offset').addEventListener('change', e => {
+    const offset = parseFloat(e.target.value);
+    if (selectedDimension() && Number.isFinite(offset)) executeWithUndo('Odsuń linię wymiarową', () => { selectedDimension().offset = offset; });
+    syncDimensionUI();
+});
+document.getElementById('btn-dimension-points').addEventListener('click', () => {
+    const dimension = selectedDimension();
+    if (!dimension) return;
+    selectTool('DRAW_DIMENSION');
+    replacedDimension = dimension.id;
+    rebuildEntireScene();
+    setTelemetry('Wskaż od nowa początek, koniec i odsunięcie tej linii wymiarowej (Esc: zostaw bez zmian).');
+});
+
+// ---- Wydruk do PDF ----
+// Rysunki powstają z danych projektu (rzut, instalacje) albo z geometrii sceny (przekrój) jako elementy z drawing.js.
+const hexColor = color => `#${color.toString(16).padStart(6, '0')}`;
+const PRINT_WALL = '#8d939c', PRINT_PARTITION = '#d3d7dc', BEHIND_COLOR = '#7b828c';
+const PRINT_CUTS = new Map([
+    ['WALL', '#8d939c'], ['SLAB', '#a9aeb6'], ['COLUMN', '#5c636e'], ['STAIR', '#cbbfae'], ['ROOF', '#b9968a'], ['OPENING', '#41464e'], ['GLASS', '#9fd0f5'], ['FURNITURE', '#ece6dc'], ['TERRACE', '#c6c2ba']
+].map(([kind, color]) => [CUT_COLORS[kind], color]));
+
+const printState = { sheets: new Set(), shown: null, scale: 100, format: 'A4', isPortrait: false, furniture: true, chains: true, dimensions: true, marks: true, paving: false, plot: false, layers: new Set(Object.keys(MEP_LAYERS)) };
+let printSections = new Map(), isPrinting = false;
+
+const rectLine = r => [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]];
+const storedDimensions = owner => allDimensions(owner).map(flatDimension).map(({ a, b, offset }) => ({ type: 'dimension', a: [a.x, a.z], b: [b.x, b.z], offset }));
+
+/** Symbol otworu zgodny z tym, jak otwiera się jego model. */
+function printedOpening(wall, op, miter, floor) {
+    const { dir, normal } = miter, hinge = op.flip ? 1 : -1;
+    const place = { x: wall.start.x + dir.x * op.dist, z: wall.start.z + dir.z * op.dist, dir, normal, width: op.width, thickness: wall.thickness, hinge };
+    if (op.type !== 'WINDOW') return { ...place, kind: op.type, swing: op.type === 'DOOR' ? -1 : insideOf(wall, op, miter) };
+    if (op.balconyDoor && !op.knee) {
+        const out = balconyDirection(wall, op, normal, allBalconies(floor)) || 1;
+        return { ...place, kind: 'BALCONY', swing: -out, moving: op.width - 0.1 >= 1.2 ? hinge : null };
+    }
+    return { ...place, kind: isTerraceDoor(wall, op) ? 'SLIDING' : 'WINDOW' };
+}
+
+function printedFurniture(floor, color) {
+    const v = new THREE.Vector3();
+    return (floor.furnitures || []).flatMap(furn => {
+        const model = createFurniture3DInstance(furn, floor.elevationY), parts = [];
+        model.position.set(furn.pos.x, furn.pos.y, furn.pos.z);
+        model.rotation.y = furn.rotY || 0;
+        model.updateMatrixWorld(true);
+        model.traverse(mesh => {
+            const position = mesh.isMesh && mesh.geometry.attributes.position;
+            if (!position) return;
+            if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+            const { min, max } = mesh.geometry.boundingBox, points = [];
+            let top = -Infinity, bottom = Infinity;
+            const add = () => {
+                v.applyMatrix4(mesh.matrixWorld);
+                points.push([v.x, v.z]);
+                top = Math.max(top, v.y);
+                bottom = Math.min(bottom, v.y);
+            };
+            // Wczytany model może mieć dziesiątki tysięcy wierzchołków; do obrysu wystarczy wtedy jego prostopadłościan
+            if (position.count > 600) for (let i = 0; i < 8; i++) { v.set(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z); add(); }
+            else for (let i = 0; i < position.count; i++) { v.fromBufferAttribute(position, i); add(); }
+            parts.push({ points, top, bottom, isGlass: mesh.material === MAT.windowGlass });
+        });
+        return furnitureItems(parts, color);
+    });
+}
+
+function printedStair(stair, height, color) {
+    const polygons = stairTreads(stair, height).map(t => t.polygon.map(p => [p.x, p.z]));
+    const middle = polygon => [0, 1].map(i => polygon.reduce((s, p) => s + p[i], 0) / polygon.length), path = polygons.map(middle);
+    const items = [{ type: 'lines', lines: polygons, closed: true, width: 0.13, color }];
+    if (path.length < 2) return items;
+    const [tip, before] = [path.at(-1), path.at(-2)], l = Math.hypot(tip[0] - before[0], tip[1] - before[1]) || 1;
+    const back = [(before[0] - tip[0]) / l * 0.2, (before[1] - tip[1]) / l * 0.2], side = [-back[1] * 0.6, back[0] * 0.6];
+    const wing = s => [tip[0] + back[0] + s * side[0], tip[1] + back[1] + s * side[1]];
+    return [...items, { type: 'lines', lines: [path, [wing(1), tip, wing(-1)]], width: 0.18, color }];
+}
+
+/** Ściany, otwory, schody, balkony i reszta rzutu; tło dla instalacji jest jaśniejsze. */
+function printedFloor(floorIdx, isBackground) {
+    const floor = projectData.floors[floorIdx], ink = isBackground ? '#8a919b' : '#1b1f27', thin = isBackground ? '#b4bac3' : '#5c636e';
+    const miters = solveWallMiters(floor.walls), bearing = [], partitions = [], openings = [], items = [];
+
+    for (const b of allBalconies(floor)) {
+        const others = allBalconies(floor).filter(o => o !== b), rail = { N: [0, 1], S: [0, -1], W: [1, 0], E: [-1, 0] };
+        items.push({ type: 'lines', lines: [rectLine(b)], closed: true, width: 0.18, color: ink });
+        if (b.rail !== 'NONE') items.push({ type: 'lines', width: 0.13, color: ink, lines: railingEdges(b, floor.walls, others).map(e => {
+            const [dx, dz] = rail[e.side].map(s => s * 0.08);
+            return [[e.x0 + dx, e.z0 + dz], [e.x1 + dx, e.z1 + dz]];
+        }) });
+    }
+    const voids = (floor.slabOpenings || []).map(rectLine);
+    items.push({ type: 'lines', lines: voids, closed: true, width: 0.15, color: thin, dash: [1.6, 1] },
+        { type: 'lines', lines: voids.flatMap(([a, b, c, d]) => [[a, c], [b, d]]), width: 0.1, color: thin, dash: [1.6, 1] });
+    const stairs = floor.stairs || [], below = projectData.floors[floorIdx - 1];
+    const isCovered = s => stairs.some(o => s.x0 < o.x1 && s.x1 > o.x0 && s.z0 < o.z1 && s.z1 > o.z0);
+    stairs.forEach(s => items.push(...printedStair(s, stairHeight(floorIdx), thin)));
+    (below?.stairs || []).filter(s => !isCovered(s)).forEach(s => items.push(...printedStair(s, stairHeight(floorIdx - 1), thin)));
+    if (printState.furniture) items.push(...printedFurniture(floor, isBackground ? '#c5cad1' : '#6b727c'));
+
+    for (const wall of floor.walls) {
+        const miter = miters.get(wall.id), { openings: shapes } = computeWallShape(wall, miter, floor), cut = (wall.openings || []).filter(o => shapes.has(o.id));
+        (wall.thickness >= 0.2 ? bearing : partitions).push(...wallPolygons(wall, miter, cut));
+        openings.push(...cut.map(o => printedOpening(wall, o, miter, floor)));
+    }
+    const round = (floor.columns || []).map(c => {
+        const w = (c.width || 0.3) / 2, d = (c.depth || c.width || 0.3) / 2;
+        return c.round ? Array.from({ length: 24 }, (_, i) => [c.pos.x + w * Math.cos(i * Math.PI / 12), c.pos.z + w * Math.sin(i * Math.PI / 12)])
+            : rectLine({ x0: c.pos.x - w, x1: c.pos.x + w, z0: c.pos.z - d, z1: c.pos.z + d });
+    });
+    items.push({
+        type: 'walls', width: isBackground ? 0.15 : 0.3, color: ink,
+        groups: [{ fill: isBackground ? '#dfe2e6' : PRINT_PARTITION, polygons: partitions }, { fill: isBackground ? '#c5cad1' : PRINT_WALL, polygons: [...bearing, ...round] }]
+    }, ...openings.flatMap(o => openingItems(o, ink)));
+
+    // Okna w połaci i lukarny nad tym piętrem, kreską przerywaną, bo leżą nad płaszczyzną rzutu
+    const top = projectData.floors[floorIdx + 1]?.elevationY ?? Infinity, isHere = y => y > floor.elevationY && y < top, roofs = roofsWithKnees();
+    const overhead = [
+        ...roofs.flatMap(r => (r.windows || []).filter(w => isHere(roofWindowSill(r, w))).map(w => roofWindowRect(r, w))), ...expandRoofs(roofs).filter(r => r.parent && isHere(r.eave))
+    ].map(rectLine);
+    items.push({ type: 'lines', lines: overhead, closed: true, width: 0.15, color: isBackground ? thin : '#1971c2', dash: [1.4, 0.9] });
+    return { items, openings };
+}
+
+const printedRooms = (floorIdx, color) => getRooms(floorIdx).flatMap(room => {
+    const place = labelPlace(room.outline, 0.9), words = room.name.split(' ');
+    if (!place) return [];
+    const isLong = room.name.length > 9 && room.name.length * 0.0013 * printState.scale > place.width && words.length > 1, half = Math.ceil(words.length / 2);
+    const name = isLong ? [words.slice(0, half).join(' '), words.slice(half).join(' ')] : [room.name];
+    return [{ type: 'text', x: place.x, y: place.z, rows: [...name, formatArea(room.area)], size: 2.4, bold: true, color, maxWidth: place.width * 0.94 }];
+});
+
+function printedSectionMarks() {
+    return allSections().flatMap(section => {
+        const frame = sectionFrame(section), [from, to] = sectionSpan(section, housePoints(), 0.45);
+        const at = (u, depth = 0) => { const { x, z } = fromSection(frame, { u, depth }); return [x, z]; };
+        return [
+            { type: 'lines', lines: [[at(from), at(to)]], width: 0.13, color: '#c92a2a', dash: [4, 1, 0.4, 1] },
+            { type: 'lines', lines: [[from, from + 0.4], [to, to - 0.4]].flatMap(([end, inner]) => [[at(end), at(inner)], [at(end), at(end, 0.4)], [at(end - 0.1, 0.28), at(end, 0.4), at(end + 0.1, 0.28)]]), width: 0.4, color: '#c92a2a' },
+            ...[from, to].map(end => { const [x, y] = at(end, -0.25); return { type: 'text', x, y, rows: [section.name], size: 3, bold: true, color: '#c92a2a' }; })
+        ];
+    });
+}
+
+function planDrawing(floorIdx) {
+    const floor = projectData.floors[floorIdx], { items, openings } = printedFloor(floorIdx, false);
+    items.push(...printedRooms(floorIdx, '#1b1f27'));
+    const isOnGround = floorIdx === Math.max(0, currentPlinth().index);
+    if (isOnGround) items.unshift(...printedTerraces()); // linie wymiarowe stają dalej niż taras
+    if (printState.marks) items.push(...printedSectionMarks());
+    if (printState.dimensions) items.push(...storedDimensions(floor));
+    const chains = printState.chains && floor.walls.length ? outerChains(storeyOutline(floor).edges, openings, floor.walls) : [];
+    items.push(...chainItems(chains, itemBounds(items)));
+    if (printState.paving && isOnGround) items.unshift(...printedPaving());
+    const pad = chainPad(chains, 4), plotItems = printState.plot && isOnGround ? printedPlot() : [];
+    if (plotItems.length) { // łańcuchy wymiarów mieszczą się między domem a granicą, więc nie potrzebują miejsca za nią
+        const house = itemBounds(items), all = itemBounds([...items, ...plotItems]), spare = { top: house.y0 - all.y0, bottom: all.y1 - house.y1, left: house.x0 - all.x0, right: all.x1 - house.x1 };
+        for (const side of Object.keys(pad)) pad[side] = Math.max(9, pad[side] - spare[side] * 1000 / printState.scale);
+        items.push(...plotItems);
+    }
+    return { title: `Rzut: ${floor.name} (${formatLevel(floor.elevationY)})`, items, pad, isPlan: true };
+}
+
+/** Punkty instalacji na jaśniejszym rzucie. W legendzie jest liczba punktów i ich najczęstsza wysokość, inne są dopisane przy symbolach. */
+function mepDrawing(floorIdx) {
+    const floor = projectData.floors[floorIdx], { items } = printedFloor(floorIdx, true), { layers, scale } = printState, legend = [];
+    items.push(...printedRooms(floorIdx, '#8a919b'));
+    const fields = layers.has('HEATING') ? (floor.floorHeating || []).map(f => heatingOf(floorIdx, f)) : [], heat = hexColor(colorOf('FLOOR_HEATING'));
+    if (fields.length) {
+        items.push({ type: 'lines', lines: fields.flatMap(f => hatch(f.outline)), width: 0.1, color: heat }, { type: 'lines', lines: fields.map(f => f.outline), closed: true, width: 0.2, color: heat });
+    }
+    const points = floorPoints(floor).filter(p => layers.has(typeOf(p.mep.category).layer)).map(p => p.mep), byId = new Map(points.map(m => [m.id, m]));
+    const wires = (floor.mepLinks || []).map(l => [byId.get(l.switchId), byId.get(l.lightId)]).filter(([a, b]) => a && b).map(ends => ends.map(m => [m.worldPos.x, m.worldPos.z]));
+    items.push({ type: 'lines', lines: wires, width: 0.13, color: '#e8a33d', dash: [1.2, 0.8] });
+
+    const groups = new Map();
+    points.forEach(m => groups.set(m.category, [...(groups.get(m.category) || []), m]));
+    const heightOf = m => m.mount === 'WALL' ? Math.round(m.elev * 100) : null, usual = new Map();
+    for (const category of Object.keys(MEP_TYPES).filter(c => groups.has(c))) {
+        const group = groups.get(category), counts = new Map(), [first] = group, flip = first.mount === 'WALL' ? -1 : 1;
+        group.map(heightOf).filter(h => h !== null).forEach(h => counts.set(h, (counts.get(h) || 0) + 1));
+        const height = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+        usual.set(category, height);
+        legend.push({
+            lines: symbolLines(category, first.mount, first.size).map(l => l.map(([u, v]) => [u, v * flip])), color: hexColor(colorOf(category)),
+            rows: [typeOf(category).name, `${height === null ? '' : `wysokość ${height} cm, `}${group.length} szt.`]
+        });
+    }
+    if (fields.length) legend.push({ lines: [[[0, 0], [1, 0], [1, 0.6], [0, 0.6], [0, 0]], [[0, 0.2], [1, 0.2]], [[0, 0.4], [1, 0.4]]], color: heat, rows: ['Ogrzewanie podłogowe', formatArea(fields.reduce((s, f) => s + f.area, 0))] });
+
+    const shifts = symbolShifts(points.map(m => ({ x: m.worldPos.x, z: m.worldPos.z, normal: m.mount === 'WALL' ? m.normal : null, box: symbolBox(symbolLines(m.category, m.mount, m.size)) })));
+    points.forEach((m, i) => {
+        const lines = symbolLines(m.category, m.mount, m.size), b = symbolBox(lines), shift = shifts[i], color = hexColor(colorOf(m.category));
+        // W małej skali symbol musi być większy niż w rzeczywistości, żeby dało się go odczytać
+        const size = typeOf(m.category).resizable ? 1 : Math.max(1, Math.min(1.8, scale / 90)), [sin, cos] = m.mount === 'WALL' ? [m.normal.x, m.normal.z] : [0, -1];
+        const at = ([u, v]) => [m.worldPos.x + size * (u * cos + (v + shift) * sin), m.worldPos.z + size * ((v + shift) * cos - u * sin)];
+        items.push({ type: 'area', polygons: [[[b.u0, b.v0], [b.u1, b.v0], [b.u1, b.v1], [b.u0, b.v1]].map(at)], fill: '#fff', opacity: 0.85 });
+        if (shift) items.push({ type: 'lines', lines: [[at([0, -shift]), at([0, b.v0])]], width: 0.1, color });
+        items.push({ type: 'lines', lines: lines.map(l => l.map(at)), width: 0.22, color });
+        if (heightOf(m) !== null && heightOf(m) !== usual.get(m.category)) {
+            const [x, y] = at([0, b.v1 + 0.0011 * scale / size]);
+            items.push({ type: 'text', x, y, rows: [String(heightOf(m))], size: 1.7, color });
+        }
+    });
+    return { title: `Instalacje: ${floor.name} (${formatLevel(floor.elevationY)})`, items, pad: { left: 4, right: 4, top: 4, bottom: 4 }, legend, isPlan: true };
+}
+
+/** Przecięcie i krawędzie widoczne za nim, policzone z całego domu na scenie. Nie zależą od skali, więc wystarczy raz na otwarcie okna. */
+function measureSection(section) {
+    if (printSections.has(section.id)) return printSections.get(section.id);
+    const frame = sectionFrame(section), triangles = [], edges = new Map(), v = new THREE.Vector3();
+    const cuts = withWholeHouse(() => {
+        const result = cutHouse(frame);
+        const flat = (attribute, i, matrix) => { v.fromBufferAttribute(attribute, i).applyMatrix4(matrix); const p = toSection(frame, v); return [p.u, p.y, p.depth]; };
+        const visit = (object, kind) => {
+            if (object.userData.isCut || object === roofPlanGroup) return;
+            kind = object.userData.kind || kind;
+            if (object.isMesh && CUT_COLORS[kind] && object.material !== MAT.windowGlass && object.material.visible !== false && object.geometry.attributes.position) {
+                const { attributes: { position }, index } = object.geometry, points = Array.from({ length: position.count }, (_, i) => flat(position, i, object.matrixWorld));
+                if (points.some(p => p[2] > 0)) {
+                    for (let i = 0; i < (index ? index.count : position.count); i++) triangles.push(...points[index ? index.getX(i) : i]);
+                    const lines = new THREE.EdgesGeometry(object.geometry, 20), ends = lines.attributes.position;
+                    for (let i = 0; i < ends.count; i += 2) {
+                        const pair = [flat(ends, i, object.matrixWorld), flat(ends, i + 1, object.matrixWorld)];
+                        edges.set(pair.map(p => p.slice(0, 2).map(c => c.toFixed(3)).join()).sort().join(' ') + pair[0][2].toFixed(2), pair);
+                    }
+                    lines.dispose();
+                }
+            }
+            object.children.forEach(child => visit(child, kind));
+        };
+        visit(buildingGroup, null);
+        return result.map(({ owner, ...cut }) => cut);
+    }, true);
+    const [u0, u1] = sectionSpan(section, housePoints(), 1.5), ys = triangles.filter((_, i) => i % 3 === 1);
+    const range = ys.reduce((r, y) => [Math.min(r[0], y), Math.max(r[1], y)], [0, 0]);
+    const behind = visibleEdges([...edges.values()], depthMap(triangles, { u0, u1, y0: range[0] - 0.1, y1: range[1] + 0.1 }));
+    const measured = { frame, cuts, behind };
+    printSections.set(section.id, measured);
+    return measured;
+}
+
+function sectionDrawing(section) {
+    const { frame, cuts, behind } = measureSection(section), flip = line => line.map(([u, y]) => [u, -y]), items = [];
+    items.push({ type: 'lines', lines: behind.map(flip), width: 0.1, color: BEHIND_COLOR });
+    for (const { color, fills, outline } of cuts) {
+        const fill = PRINT_CUTS.get(color);
+        items.push({ type: 'area', polygons: fills.map(f => [[f.u0, -f.b0], [f.u1, -f.b1], [f.u1, -f.t1], [f.u0, -f.t0]]), fill, color: fill, width: 0.05 });
+        items.push({ type: 'lines', lines: outline.map(([p, q]) => [[p.u, -p.y], [q.u, -q.y]]), width: 0.25 });
+    }
+    let labelWidth = 0;
+    const notes = {
+        gap: Math.max(0.32, 0.0031 * printState.scale),
+        text: (text, { u, y, align = 0, width = null }) => {
+            if (align) labelWidth = Math.max(labelWidth, text.length * 1.3);
+            items.push({ type: 'text', x: u, y: -y, rows: [text], size: 2.3, anchor: align ? 'start' : 'middle', shift: [align ? 1 : 0, 0], maxWidth: width });
+        },
+        lines: (segments, color, { dashed = false } = {}) => items.push({ type: 'lines', lines: segments.map(s => s.map(p => [p.u, -p.y])), width: 0.13, color: hexColor(color), dash: dashed ? [1.2, 0.8] : null }),
+        dimension: (a, b) => items.push({ type: 'dimension', a: [a.u, -a.y], b: [b.u, -b.y], offset: 0 })
+    };
+    addSectionNotes(section, frame, cuts, notes);
+    if (printState.dimensions) items.push(...storedDimensions(section));
+    return { title: `Przekrój ${section.name}–${section.name}`, items, pad: { left: 5, right: labelWidth + 3, top: 5, bottom: 5 } };
+}
+
+/** Rysunki, które można wydrukować: rzut każdego piętra, instalacje tam, gdzie są, i przekroje. */
+const printChoices = () => [
+    ...projectData.floors.map((f, i) => ({ id: `plan:${f.id}`, name: `Rzut: ${f.name}`, file: f.name, make: () => planDrawing(i) })),
+    ...projectData.floors.map((f, i) => ({ id: `mep:${f.id}`, name: `Instalacje: ${f.name}`, file: `${f.name} instalacje`, hasPoints: floorPoints(f).length + (f.floorHeating || []).length > 0, make: () => mepDrawing(i) })).filter(c => c.hasPoints),
+    ...allSections().map(s => ({ id: `section:${s.id}`, name: `Przekrój ${s.name}–${s.name}`, file: `przekrój ${s.name}`, make: () => sectionDrawing(s) }))
+];
+
+const printSheet = (drawing, id) => buildSheet(drawing, {
+    ...printState, id, project: projectData.name || 'Nowy projekt', date: new Date().toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+    north: drawing.isPlan ? projectData.north ?? null : null
+});
+
+const printElement = id => document.getElementById(id);
+
+function renderPrintDialog() {
+    const choices = printChoices(), { sheets, scale, format, isPortrait } = printState;
+    if (!choices.some(c => c.id === printState.shown)) printState.shown = [...sheets][0] || choices[0].id;
+    const list = printElement('list-print-sheets'), focused = document.activeElement?.dataset?.printFocus;
+    list.replaceChildren(...choices.map(({ id, name }) => {
+        const row = document.createElement('div'), box = document.createElement('input'), show = document.createElement('button');
+        row.className = `print-choice${id === printState.shown ? ' shown' : ''}`;
+        Object.assign(box, { type: 'checkbox', checked: sheets.has(id) });
+        box.setAttribute('aria-label', `Drukuj: ${name}`);
+        box.dataset.printFocus = `box ${id}`;
+        box.addEventListener('change', () => {
+            if (box.checked) { sheets.add(id); printState.shown = id; } else sheets.delete(id);
+            renderPrintDialog();
+        });
+        Object.assign(show, { type: 'button', textContent: name, title: 'Pokaż podgląd' });
+        show.dataset.printFocus = `show ${id}`;
+        show.addEventListener('click', () => { printState.shown = id; renderPrintDialog(); });
+        row.append(box, show);
+        return row;
+    }));
+    if (focused) [...list.querySelectorAll('[data-print-focus]')].find(e => e.dataset.printFocus === focused)?.focus();
+
+    printElement('sel-print-scale').value = String(scale);
+    printElement('sel-print-format').value = format;
+    printElement('sel-print-orientation').value = isPortrait ? 'PORTRAIT' : 'LANDSCAPE';
+    document.querySelectorAll('[data-print-option]').forEach(box => { box.checked = printState[box.dataset.printOption]; });
+    printElement('box-print-layers').style.display = choices.some(c => c.id.startsWith('mep:') && (sheets.has(c.id) || c.id === printState.shown)) ? '' : 'none';
+
+    const drawings = choices.filter(c => sheets.has(c.id) || c.id === printState.shown).map(c => ({ ...c, drawing: c.make() }));
+    const shown = drawings.find(c => c.id === printState.shown), printed = drawings.filter(c => sheets.has(c.id));
+    printElement('box-print-preview').innerHTML = printSheet(shown.drawing, 'podglad').svg;
+
+    const measured = printed.map(c => ({ name: c.name, bounds: itemBounds(c.drawing.items), pad: c.drawing.pad, hasLegend: !!c.drawing.legend?.length }));
+    const tooBig = measured.filter(m => !fitsSheet(m, printState)), status = printElement('box-print-fit');
+    status.replaceChildren();
+    status.classList.toggle('error', tooBig.length > 0);
+    if (!printed.length) status.textContent = 'Zaznacz co najmniej jeden rysunek.';
+    else if (!tooBig.length) status.textContent = printed.length === 1 ? 'Rysunek mieści się na kartce.' : `Wszystkie rysunki mieszczą się na kartkach (${printed.length}).`;
+    else {
+        const suggestions = suggestSheets(measured, printState);
+        status.append(`W skali 1:${scale} na ${format} nie mieści się: ${tooBig.map(m => m.name).join(', ')}.`, ...suggestions.map(s => {
+            const button = document.createElement('button');
+            button.className = 'cad-btn';
+            button.textContent = `Ustaw 1:${s.scale}, ${s.format}, ${s.isPortrait ? 'pionowo' : 'poziomo'}`;
+            button.addEventListener('click', () => { Object.assign(printState, s); renderPrintDialog(); });
+            return button;
+        }));
+        if (!suggestions.length) status.append(' Dom jest za duży nawet na A3 w skali 1:200.');
+    }
+    const isPlanShown = printed.some(c => c.drawing.isPlan);
+    printElement('lbl-print-north').style.display = isPlanShown && projectData.north === undefined ? '' : 'none';
+    printElement('btn-save-pdf').disabled = isPrinting || !printed.length || tooBig.length > 0;
+}
+
+function openPrintDialog() {
+    closeAllDropdownMenus();
+    selectTool('SELECT');
+    printSections = new Map();
+    const current = isSectionView() ? `section:${viewedSectionId}` : `plan:${getActiveFloor().id}`, known = new Set(printChoices().map(c => c.id));
+    printState.sheets = new Set([...printState.sheets].filter(id => known.has(id)));
+    if (!printState.sheets.size) printState.sheets.add(current);
+    printState.shown = printState.sheets.has(current) ? current : [...printState.sheets][0];
+    printElement('lbl-print-status').textContent = '';
+    renderPrintDialog();
+    printElement('cad-print-dialog').classList.add('show');
+}
+
+/** Arkusze trafiają do osobnego elementu, który jako jedyny jest widoczny w druku; resztę robi PrintToPdfAsync w programie. */
+function savePdf() {
+    const choices = printChoices().filter(c => printState.sheets.has(c.id)), sheets = choices.map((c, i) => printSheet(c.make(), `arkusz${i}`));
+    if (isPrinting || !sheets.length || sheets.some(s => !s.fits)) return;
+    const [{ width, height }] = sheets, name = projectData.name || 'Dom';
+    const root = document.createElement('div'), style = document.createElement('style');
+    root.id = 'print-root';
+    // Kartka niższa o ułamek milimetra, żeby zaokrąglenie nie dodało pustej strony
+    style.textContent = `@page { size: ${width}mm ${height}mm; margin: 0; } #print-root > div { width: ${width}mm; height: ${height - 0.2}mm; overflow: hidden; }`;
+    root.append(style, ...sheets.map(({ svg }) => Object.assign(document.createElement('div'), { innerHTML: svg })));
+    document.body.append(root);
+    isPrinting = true;
+    printElement('btn-save-pdf').disabled = true;
+    printElement('lbl-print-status').classList.remove('error');
+    printElement('lbl-print-status').textContent = 'Zapisywanie…';
+    postToHost({ type: 'PRINT_PDF', name: `${name} ${choices.length === 1 ? choices[0].file : 'rysunki'} 1-${printState.scale}`, width, height });
+}
+
+function finishPdf({ filePath, error }) {
+    printElement('print-root')?.remove();
+    isPrinting = false;
+    const text = error || (filePath ? `Zapisano: ${filePath}` : 'Anulowano zapis.');
+    printElement('lbl-print-status').textContent = text;
+    printElement('lbl-print-status').classList.toggle('error', !!error);
+    printElement('btn-save-pdf').disabled = false;
+    setTelemetry(filePath ? `Zapisano wydruk: ${filePath}` : text, !!error);
+    wakeRenderer();
+}
+
+function initPrintDialog() {
+    const close = () => printElement('cad-print-dialog').classList.remove('show');
+    ['btn-print', 'btn-print-section'].forEach(id => printElement(id).addEventListener('click', openPrintDialog));
+    ['btn-close-print-dialog', 'btn-done-print-dialog'].forEach(id => printElement(id).addEventListener('click', close));
+    printElement('btn-save-pdf').addEventListener('click', savePdf);
+    printElement('sel-print-scale').append(...SCALES.map(s => new Option(`1:${s}`, s)));
+    printElement('sel-print-format').append(...Object.keys(FORMATS).map(f => new Option(f, f)));
+    printElement('sel-print-scale').addEventListener('change', e => { printState.scale = Number(e.target.value); renderPrintDialog(); });
+    printElement('sel-print-format').addEventListener('change', e => { printState.format = e.target.value; renderPrintDialog(); });
+    printElement('sel-print-orientation').addEventListener('change', e => { printState.isPortrait = e.target.value === 'PORTRAIT'; renderPrintDialog(); });
+    document.querySelectorAll('[data-print-option]').forEach(box => box.addEventListener('change', () => { printState[box.dataset.printOption] = box.checked; renderPrintDialog(); }));
+    printElement('box-print-preview').addEventListener('click', e => {
+        const box = e.currentTarget, before = box.querySelector('svg').getBoundingClientRect();
+        const [u, v] = [(e.clientX - before.left) / before.width, (e.clientY - before.top) / before.height];
+        if (!box.classList.toggle('zoomed')) return;
+        const after = box.querySelector('svg').getBoundingClientRect(); // kliknięte miejsce trafia na środek podglądu
+        box.scrollTo(u * after.width - box.clientWidth / 2, v * after.height - box.clientHeight / 2);
+    });
+    for (const [layer, { name }] of Object.entries(MEP_LAYERS)) {
+        const label = document.createElement('label'), box = Object.assign(document.createElement('input'), { type: 'checkbox', checked: true });
+        box.addEventListener('change', () => { if (box.checked) printState.layers.add(layer); else printState.layers.delete(layer); renderPrintDialog(); });
+        label.append(box, ` ${name}`);
+        printElement('list-print-layers').append(label);
+    }
+}
+initPrintDialog();
+
+// ---- Materiały i kolory: narzędzie „Maluj” i okno „Materiały” ----
+const paint = { finish: { ...DEFAULT_FINISHES.facade }, scope: 'SIDE', start: null }; // finish = null przywraca ustawienie domyślne
+const FIELD_SNAP = 0.08, WALL_TOP = 50; // m; pole dociągnięte do góry ściany sięga dalej niż jej wierzch, także pod skosem
+
+const setOrDelete = (object, key, value) => { if (value) object[key] = value; else delete object[key]; };
+const setHouseFinish = (place, finish) => setOrDelete(projectData.finishes ||= {}, place, finish);
+
+function setRoomFinish(floorIdx, room, place, finish) {
+    const finishes = projectData.floors[floorIdx].finishes ||= {}, rooms = finishes.rooms ||= [];
+    let entry = roomEntry(floorIdx, room);
+    if (!entry) {
+        const { x, z } = labelPlace(room.outline);
+        rooms.push(entry = { x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 });
+    }
+    setOrDelete(entry, place, finish);
+    finishes.rooms = rooms.filter(r => r.floors || r.walls);
+}
+
+/** Usuwa wykończenia pojedynczych stron ścian w danym pokoju albo na elewacji piętra; prostokąty zostają. */
+function clearSideFinishes(key, floorIdx) {
+    projectData.floors.forEach((floor, i) => {
+        if (key === 'elewacja' && i !== floorIdx) return;
+        for (const wall of floor.walls.filter(w => w.finishes?.length)) {
+            const { spans } = wallPaint(i, wall), own = [...spans[1], ...spans[-1]].filter(s => s.own && s.place?.key === key).map(s => s.own);
+            wall.finishes = wall.finishes.filter(f => !own.includes(f));
+        }
+    });
+}
+
+/** To, co jest pod kursorem: { place, label, current, apply(zakres, wykończenie), face? } albo { error }. */
+function paintTargetAt(clientX, clientY) {
+    mouseNDC.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+    raycaster.setFromCamera(mouseNDC, activeCamera);
+    for (const hit of raycaster.intersectObjects(buildingGroup.children, true)) {
+        if (!hit.object.isMesh || ![hit.object.material].flat().every(m => m.visible)) continue;
+        let owner = hit.object;
+        while (owner && !owner.userData.kind) owner = owner.parent;
+        const info = owner?.userData, normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+        if (info?.kind === 'WALL') {
+            if (Math.abs(normal.y) > 0.7) return { error: is2DOrthoMode ? 'Ściany maluje się w widoku 3D albo w elewacji ściany' : 'Wskaż bok ściany' };
+            const { wall, miter, floorIdx } = info, floor = projectData.floors[floorIdx];
+            return wallTarget({ wall, miter, floorIdx, holder: wall, base: floor.elevationY, shape: computeWallShape(wall, miter, floor), paint: wallPaint(floorIdx, wall) }, hit.point);
+        }
+        if (info?.kind === 'DORMER' && !hit.object.userData.isRoof) {
+            const { front } = hit.object.userData, dormer = info.roofItem;
+            if (!front) return hit.object.parent === owner ? dormerTarget(dormer) : { error: 'Okno lukarny ma kolor ram całego domu' };
+            const miter = solveWallMiters([front.wall]).get(front.wall.id);
+            return wallTarget({ wall: front.wall, miter, holder: dormer, base: front.base, shape: computeWallShape(front.wall, miter, { elevationY: front.base }, currentRoofFaces, true), paint: front.paint }, hit.point);
+        }
+        if (info?.kind === 'SLAB' || info?.kind === 'FLOOR') {
+            if (normal.y < -0.5) return { error: 'Sufity są zawsze białe' };
+            if (normal.y < 0.5 && info.floorIdx === currentPlinth().index && currentPlinth().height) return plinthTarget();
+            return normal.y > 0.5 ? floorTarget(info.floorIdx, hit.point) : facadeTarget(Math.max(0, info.floorIdx - 1));
+        }
+        if (info?.kind === 'ROOF' || info?.kind === 'DORMER') {
+            if (hit.face.materialIndex === 1) return { place: 'trim', label: PLACE_NAMES.trim, current: houseFinish('trim'), apply: (scope, finish) => setHouseFinish('trim', finish) };
+            const isDormer = info.kind === 'DORMER', item = isDormer ? info.roofItem : info.roof;
+            return {
+                place: 'roof', label: isDormer ? 'Dach lukarny' : 'Dach', current: roofFinish(isDormer ? { parent: info.roof, dormer: item } : item),
+                apply: (scope, finish) => {
+                    const roof = projectData.roofs.find(r => r.id === info.roof.id), target = isDormer ? roof.dormers.find(d => d.id === item.id) : roof;
+                    setOrDelete(target, isDormer ? 'roofFinish' : 'finish', scope === 'HOUSE' ? null : finish);
+                    if (scope === 'HOUSE') setHouseFinish('roof', finish);
+                }
+            };
+        }
+        if (info?.kind === 'PLOT') return { error: 'Granicy nie można pomalować' };
+        if (isPavingKind(info?.kind)) {
+            if (hit.object.userData.isRail) return { error: 'Balustrada ma kolor ram okien. Zmienisz go w oknie materiałów' };
+            if (hit.object.userData.isKerb) return { place: 'kerb', label: PLACE_NAMES.kerb, current: houseFinish('kerb'), apply: (scope, finish) => setHouseFinish('kerb', finish) };
+            const { area } = info;
+            return { place: pavingPlace(area), label: pavingName(area), current: pavingFinish(area), apply: (scope, finish) => { pavingAreas().find(a => a.id === area.id).finish = finish || { ...DEFAULT_FINISHES[pavingPlace(area)] }; } };
+        }
+        if (info?.kind === 'PLINTH') return hit.object.material === MAT.concreteColumn ? { error: 'Tego elementu nie można pomalować' } : plinthTarget();
+        if (info?.kind === 'OPENING') return openingTarget(info.opening);
+        if (info?.kind === 'ROOF_WINDOW') {
+            return {
+                place: 'frames', label: 'Rama okna dachowego', current: readFinish(info.roofItem.finish, 'frames') || houseFinish('frames'),
+                apply: (scope, finish) => { setOrDelete(info.roofItem, 'finish', scope === 'HOUSE' ? null : finish); if (scope === 'HOUSE') setHouseFinish('frames', finish); }
+            };
+        }
+        if (['BALCONY', 'STAIR', 'COLUMN'].includes(info?.kind)) return { error: 'Tego elementu nie można pomalować' };
+    }
+    return null;
+}
+
+const plinthTarget = () => ({ place: 'plinth', label: PLACE_NAMES.plinth, current: houseFinish('plinth'), apply: (scope, finish) => setHouseFinish('plinth', finish) });
+
+const facadeTarget = floorIdx => ({
+    place: facadePlace(floorIdx), label: `${isInGround(floorIdx) ? PLACE_NAMES.plinth : 'Elewacja'}: ${projectData.floors[floorIdx].name}`, current: facadeFinish(floorIdx),
+    apply(scope, finish) {
+        if (scope === 'HOUSE') setHouseFinish(facadePlace(floorIdx), finish);
+        setOrDelete(projectData.floors[floorIdx].finishes ||= {}, 'facade', scope === 'HOUSE' ? null : finish);
+    }
+});
+
+const dormerTarget = dormer => ({
+    place: 'facade', label: 'Ściana lukarny', current: dormerFinish(dormer),
+    apply(scope, finish) {
+        if (scope === 'HOUSE') setHouseFinish('facade', finish);
+        setOrDelete(dormer, 'finish', scope === 'HOUSE' ? null : finish);
+    }
+});
+
+function openingTarget(opening) {
+    const place = OPENING_PLACES[opening.type], all = floors => floors.flatMap(f => f.walls).flatMap(w => w.openings || []).filter(o => o.type === opening.type);
+    return {
+        place, label: { WINDOW: 'Rama okna', DOOR: 'Skrzydło drzwi', GARAGE_DOOR: 'Brama garażowa' }[opening.type], current: openingFinish(opening),
+        apply(scope, finish) {
+            const floor = projectData.floors.find(f => f.walls.some(w => w.openings?.includes(opening)));
+            if (scope === 'HOUSE' && place !== 'gates') { // bramy nie mają ustawienia wspólnego dla domu
+                setHouseFinish(place, finish);
+                delete opening.finish;
+            } else (scope === 'HOUSE' ? all(projectData.floors) : scope === 'ROOM' ? all([floor]) : [opening]).forEach(op => setOrDelete(op, 'finish', finish));
+        }
+    };
+}
+
+function floorTarget(floorIdx, point) {
+    const place = roomPlace(floorIdx, point.x, point.z);
+    return {
+        place: 'floors', label: place ? `Podłoga: ${place.room.name}` : 'Podłoga w całym domu', current: place ? roomFinish(place.floorIdx, place.room, 'floors') : houseFinish('floors'), room: place,
+        apply(scope, finish) {
+            if (place) setRoomFinish(place.floorIdx, place.room, 'floors', scope === 'HOUSE' ? null : finish);
+            if (scope === 'HOUSE' || !place) setHouseFinish('floors', finish);
+        }
+    };
+}
+
+function wallTarget(face, point) {
+    const { wall, holder, floorIdx } = face, d = wallDirection(wall), across = (point.x - wall.start.x) * d.nx + (point.z - wall.start.z) * d.nz, side = across >= 0 ? 1 : -1;
+    const u = (point.x - wall.start.x) * d.x + (point.z - wall.start.z) * d.z, y = point.y - face.base, span = face.paint.spans[side].find(s => u <= s.u1);
+    const field = face.paint.fields[side].findLast(f => u >= f.u0 && u <= f.u1 && y >= f.y0 && y <= f.y1), { place } = span;
+    Object.assign(face, { side, span, field });
+    if (!place) return { error: 'Wskaż bok ściany' };
+    const isOutside = place.kind === 'FACADE' || place.kind === 'DORMER';
+    const label = field ? 'Prostokąt na ścianie' : place.kind === 'ROOM' ? `Ściana: ${place.room.name}`
+        : place.kind === 'DORMER' ? 'Ściana lukarny' : isOutside ? `Elewacja: ${projectData.floors[floorIdx].name}` : 'Ściana w środku';
+    return {
+        place: isOutside ? 'facade' : 'walls', label, current: (field || span).finish, face,
+        apply(scope, finish) {
+            if (scope === 'SIDE' && field) {
+                if (finish) field.source.finish = finish; else holder.fields = holder.fields.filter(f => f !== field.source);
+                return;
+            }
+            if (place.kind === 'DORMER') { dormerTarget(place.dormer).apply(scope, finish); return; }
+            if (span.own) wall.finishes = wall.finishes.filter(f => f !== span.own);
+            if (scope === 'ROOM' && place.kind !== 'INNER') {
+                clearSideFinishes(place.key, floorIdx);
+                if (isOutside) facadeTarget(floorIdx).apply(scope, finish); else setRoomFinish(place.floorIdx, place.room, 'walls', finish);
+            } else if (scope === 'HOUSE' || holder !== wall) { // wnętrze lukarny nie ma własnego ustawienia
+                if (isOutside) facadeTarget(floorIdx).apply('HOUSE', finish); else setHouseFinish('walls', finish);
+                if (place.room) setRoomFinish(place.floorIdx, place.room, 'walls', null);
+            } else if (finish) (wall.finishes ||= []).push({ side, at: Math.round(Math.max(0, Math.min(d.length, u)) * 1000) / 1000, finish });
+        }
+    };
+}
+
+/** Punkt kursora na płaszczyźnie lica, dociągnięty do krawędzi okien, pól i końców ściany. */
+function fieldPoint(face, clientX, clientY) {
+    const { wall, side, shape, base } = face, d = wallDirection(wall), normal = new THREE.Vector3(d.nx * side, 0, d.nz * side);
+    const on = new THREE.Vector3(wall.start.x, base, wall.start.z).addScaledVector(normal, wall.thickness / 2), p = new THREE.Vector3();
+    mouseNDC.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+    raycaster.setFromCamera(mouseNDC, activeCamera);
+    if (!raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(normal, on), p)) return null;
+    const line = side === 1 ? [face.miter.startLeft, face.miter.endLeft] : [face.miter.startRight, face.miter.endRight];
+    const ends = line.map(q => (q.x - wall.start.x) * d.x + (q.z - wall.start.z) * d.z), top = Math.max(...shape.top.flatMap(t => [...t.front, ...t.back]));
+    const u = (p.x - wall.start.x) * d.x + (p.z - wall.start.z) * d.z, y = p.y - base;
+    const openings = [...shape.openings.values()], fields = face.paint.fields[side], spans = face.paint.spans[side].flatMap(s => [s.u0, s.u1]).filter(Number.isFinite);
+    const snap = (v, marks) => { const [near] = marks.sort((a, b) => Math.abs(a - v) - Math.abs(b - v)); return Math.abs(near - v) < FIELD_SNAP ? near : Math.round(v * 100) / 100; };
+    return {
+        u: Math.max(Math.min(...ends), Math.min(Math.max(...ends), snap(u, [...ends, ...spans, ...openings.flatMap(o => o.map(q => q.u)), ...fields.flatMap(f => [f.u0, f.u1])]))),
+        y: Math.max(0, Math.min(top, snap(y, [0, top, ...openings.flatMap(o => o.map(q => Math.min(q.y, top))), ...fields.flatMap(f => [f.y0, Math.min(f.y1, top)])]))), top
+    };
+}
+
+const fieldBetween = (face, a, b) => {
+    const y1 = Math.max(a.y, b.y);
+    return { side: face.side, u0: Math.min(a.u, b.u), u1: Math.max(a.u, b.u), y0: Math.min(a.y, b.y), y1: y1 > a.top - 1e-6 ? WALL_TOP : y1 };
+};
+
+/** Podgląd: wybrany materiał na wskazanym miejscu, tuż nad jego powierzchnią. */
+function previewPaint(target, field = null) {
+    const finish = paint.finish || target.current, material = finishMaterial(finish), lift = 0.006, polygons = [];
+    if (target.face) {
+        const { wall, miter, shape, side, base, span } = target.face, d = wallDirection(wall), own = target.face.paint.fields;
+        const fields = field ? { ...own, [side]: [...own[side], { ...field, finish }] } : own, chosen = field ? fields[side].at(-1) : target.face.field;
+        for (const p of wallPieces(wall, miter, shape, { ...target.face.paint, fields })) {
+            if (p.side !== side || (chosen ? p.field !== chosen : p.field || p.span !== span)) continue;
+            polygons.push({ points: p.points.map(q => ({ x: q.x + d.nx * side * lift, y: q.y + base, z: q.z + d.nz * side * lift })), uv: p.uv, material });
+        }
+    } else if (target.room) {
+        const { floorIdx, room } = target.room, { elevationY } = projectData.floors[floorIdx];
+        for (const t of THREE.ShapeUtils.triangulateShape(room.outline.map(([x, z]) => new THREE.Vector2(x, z)), [])) {
+            const points = t.map(i => room.outline[i]);
+            polygons.push({ points: points.map(([x, z]) => ({ x, y: elevationY + lift, z })), uv: points, material });
+        }
+    }
+    if (!polygons.length) return;
+    const mesh = groupedMesh(polygons);
+    mesh.receiveShadow = true;
+    previewGroup.add(mesh);
+}
+
+const isFaceAlive = face => projectData.floors.some(f => f.walls.includes(face.holder)) || (projectData.roofs || []).some(r => r.dormers?.includes(face.holder));
+
+function paintError(target) {
+    if (target.error) return target.error;
+    if (paint.finish && !readFinish(paint.finish, target.place)) return `${MATERIALS[paint.finish.id].name} nie pasuje w tym miejscu (${PLACE_NAMES[target.place].toLowerCase()})`;
+    return paint.scope === 'FIELD' && !target.face ? 'Prostokąt można narysować tylko na ścianie' : '';
+}
+
+function hoverPaint(clientX, clientY) {
+    if (paint.start && !isFaceAlive(paint.start.target.face)) paint.start = null; // ściana zniknęła albo zmianę cofnięto
+    if (paint.start) {
+        const { target, from } = paint.start, to = fieldPoint(target.face, clientX, clientY);
+        if (!to) return;
+        const field = fieldBetween(target.face, from, to);
+        if (field.u1 - field.u0 > 0.02 && field.y1 - field.y0 > 0.02) previewPaint(target, field);
+        showFloatingBadge(clientX, clientY, `${formatLength(Math.abs(to.u - from.u))} × ${formatLength(Math.abs(to.y - from.y))}`);
+        return;
+    }
+    const target = paintTargetAt(clientX, clientY);
+    if (!target) return;
+    const error = paintError(target);
+    if (!error && paint.scope !== 'FIELD') previewPaint(target);
+    if (!error && paint.scope === 'FIELD') {
+        const at = fieldPoint(target.face, clientX, clientY);
+        if (at) previewPaint(target, { side: target.face.side, u0: at.u - 0.04, u1: at.u + 0.04, y0: at.y - 0.04, y1: at.y + 0.04 });
+    }
+    showFloatingBadge(clientX, clientY, error || `${target.label} | teraz: ${finishName(target.current)}`);
+}
+
+function commitPaint(clientX, clientY, shiftHeld) {
+    if (paint.start && isFaceAlive(paint.start.target.face)) {
+        const { target, from } = paint.start, to = fieldPoint(target.face, clientX, clientY), field = to && fieldBetween(target.face, from, to);
+        if (!field || field.u1 - field.u0 < 0.05 || field.y1 - field.y0 < 0.05) { setTelemetry('Prostokąt jest za mały. Wskaż przeciwległy narożnik.', true); return; }
+        paint.start = null;
+        clearPreviews();
+        executeWithUndo('Pomaluj prostokąt na ścianie', () => {
+            const { holder } = target.face;
+            const covers = f => f.side === field.side && f.u0 >= field.u0 - 1e-3 && f.u1 <= field.u1 + 1e-3 && f.y0 >= field.y0 - 1e-3 && f.y1 <= field.y1 + 1e-3;
+            holder.fields = [...(holder.fields || []).filter(f => !covers(f)), { ...field, finish: { ...paint.finish } }];
+        });
+        setTelemetry(`Prostokąt: ${finishName(paint.finish)}. Aby go usunąć, wybierz „Przywróć domyślny” i kliknij go z zakresem „Tylko to miejsce”.`);
+        return;
+    }
+    paint.start = null;
+    const target = paintTargetAt(clientX, clientY);
+    if (!target) return;
+    if (shiftHeld && target.current) {
+        paint.finish = { ...target.current };
+        syncPaintOptions();
+        setTelemetry(`Pobrano materiał: ${finishName(target.current)}`);
+        return;
+    }
+    const error = paintError(target);
+    if (error) { setTelemetry(error, true); return; }
+    if (paint.scope === 'FIELD') {
+        if (!paint.finish) { setTelemetry('Wybierz materiał prostokąta', true); return; }
+        const from = fieldPoint(target.face, clientX, clientY);
+        if (from) paint.start = { target, from };
+        setTelemetry('Prostokąt: wskaż przeciwległy narożnik (Esc: zakończ). Przyciąga do krawędzi okien, drzwi i końców ściany.');
+        return;
+    }
+    clearPreviews();
+    executeWithUndo(`Zmień materiał: ${target.label}`, () => target.apply(paint.scope, paint.finish && { ...paint.finish }));
+    setTelemetry(`${target.label}: ${paint.finish ? finishName(paint.finish) : 'materiał domyślny'}${paint.scope === 'HOUSE' ? ' w całym domu. Inne miejsca z własnym materiałem zostały bez zmian' : ''}`);
+}
+
+/** Lista materiałów, rozmiar, obrót i kolor. place ogranicza listę, emptyLabel dodaje wybór „bez własnego materiału”. */
+function finishControls({ value, place = null, emptyLabel = '', label, onChange }) {
+    const box = Object.assign(document.createElement('div'), { className: 'finish-controls' }), select = document.createElement('select');
+    select.setAttribute('aria-label', `Materiał: ${label}`);
+    if (emptyLabel) select.append(new Option(emptyLabel, ''));
+    const groups = new Map();
+    for (const [id, spec] of Object.entries(MATERIALS)) {
+        if (place && !spec.where.includes(place)) continue;
+        if (!groups.has(spec.group)) groups.set(spec.group, Object.assign(document.createElement('optgroup'), { label: spec.group }));
+        groups.get(spec.group).append(new Option(spec.name, id));
+    }
+    select.append(...groups.values());
+    select.value = value?.id || '';
+    select.addEventListener('change', () => onChange(select.value ? readFinish({ id: select.value }) : null));
+    const swatch = Object.assign(document.createElement('span'), { className: 'finish-swatch' });
+    box.append(swatch, select);
+    if (!value) { swatch.classList.add('empty'); return box; }
+
+    const spec = MATERIALS[value.id], image = patternCanvas(value, 64, 256);
+    swatch.style.background = image ? `url(${image.toDataURL()})` : value.color;
+    if (spec.sizes) {
+        const size = document.createElement('select');
+        size.setAttribute('aria-label', `Rozmiar: ${label}`);
+        size.append(...spec.sizes.map(s => new Option(/\d/.test(s) ? `${s.replace('x', '×').replace('.', ',')} cm` : s, s)));
+        size.value = value.size;
+        size.addEventListener('change', () => onChange({ ...value, size: size.value }));
+        box.append(size);
+    }
+    const color = Object.assign(document.createElement('input'), { type: 'color', value: value.color, title: 'Kolor' });
+    color.setAttribute('aria-label', `Kolor: ${label}`);
+    color.setAttribute('list', 'finish-colors');
+    color.addEventListener('change', () => onChange({ ...value, color: color.value }));
+    box.append(color);
+    if (spec.pattern) {
+        const turn = Object.assign(document.createElement('label'), { className: 'finish-turn', title: 'Obróć wzór o 90°' }), check = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!value.turn });
+        check.setAttribute('aria-label', `Obróć wzór: ${label}`);
+        check.addEventListener('change', () => onChange(readFinish({ ...value, turn: check.checked })));
+        turn.append(check, 'Obróć');
+        box.append(turn);
+    }
+    return box;
+}
+
+function syncPaintOptions() {
+    document.getElementById('box-paint-finish').replaceChildren(finishControls({
+        value: paint.finish, emptyLabel: 'Przywróć domyślny', label: 'malowanie',
+        onChange: finish => { paint.finish = finish; syncPaintOptions(); }
+    }));
+    document.getElementById('sel-paint-scope').value = paint.scope;
+}
+
+function renderMaterialsDialog() {
+    const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className }), box = document.getElementById('box-materials');
+    const focused = document.activeElement?.getAttribute('aria-label'), scroll = box.scrollTop;
+    const controls = (place, own, label, save, emptyLabel) => finishControls({
+        value: readFinish(own, place), place, emptyLabel, label,
+        onChange: finish => { executeWithUndo(`Zmień materiał: ${label}`, () => save(finish)); renderMaterialsDialog(); }
+    });
+    const house = el('div', '', 'materials-house');
+    for (const place of Object.keys(PLACE_NAMES).filter(p => p !== 'gates' && p !== 'paving' && (p !== 'plinth' || currentPlinth().height) && (p !== 'kerb' || pavingAreas().some(a => a.kerb)))) {
+        house.append(el('span', PLACE_NAMES[place]), controls(place, houseFinish(place), PLACE_NAMES[place], finish => setHouseFinish(place, finish)));
+    }
+    const floors = projectData.floors.flatMap((floor, floorIdx) => {
+        const grid = el('div', '', 'materials-floor'), rooms = getRooms(floorIdx);
+        grid.append(el('span', 'Elewacja'), controls('facade', floor.finishes?.facade, `elewacja, ${floor.name}`, finish => facadeTarget(floorIdx).apply('ROOM', finish), 'Jak cały dom'), el('span'));
+        if (rooms.length) grid.append(el('b'), el('b', 'Podłoga'), el('b', 'Ściany'));
+        for (const room of rooms) {
+            const entry = roomEntry(floorIdx, room);
+            grid.append(el('span', [room.number, room.name].filter(Boolean).join(' ')));
+            for (const [place, name] of [['floors', 'podłoga'], ['walls', 'ściany']]) {
+                grid.append(controls(place, entry?.[place], `${name}, ${room.number || ''} ${room.name} (${floor.name})`, finish => setRoomFinish(floorIdx, room, place, finish), 'Jak cały dom'));
+            }
+        }
+        return [el('h3', floor.name), grid];
+    });
+    box.replaceChildren(el('h3', 'Cały dom'), house, ...floors);
+    box.scrollTop = scroll;
+    if (focused) [...box.querySelectorAll('[aria-label]')].find(e => e.getAttribute('aria-label') === focused)?.focus({ preventScroll: true });
+}
+
+function initMaterials() {
+    const dialog = document.getElementById('cad-materials-dialog');
+    document.getElementById('finish-colors').append(...COLORS.map(([name, value]) => new Option(name, value)));
+    document.getElementById('sel-paint-scope').addEventListener('change', e => { paint.scope = e.target.value; paint.start = null; clearPreviews(); });
+    document.getElementById('btn-materials').addEventListener('click', () => {
+        closeAllDropdownMenus();
+        renderMaterialsDialog();
+        dialog.classList.add('show');
+    });
+    ['btn-close-materials-dialog', 'btn-done-materials-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => dialog.classList.remove('show')));
+    syncPaintOptions();
+}
+initMaterials();
+
+// ---- Otoczenie domu: teren ----
+function syncOutdoorUI() {
+    const input = document.getElementById('inp-ground'), { height } = currentPlinth();
+    if (document.activeElement !== input) input.value = String(Math.round(-groundLevel(projectData) * 100));
+    document.getElementById('btn-toggle-grass').classList.toggle('active', isGrassOn());
+    document.getElementById('btn-plinth-finish').disabled = !height;
+    document.getElementById('btn-toggle-outdoor').classList.toggle('active', isOutdoorOn());
+    document.getElementById('btn-plot-distances').classList.toggle('active', showPlotDistances);
+}
+
+document.getElementById('inp-ground').addEventListener('change', () => {
+    if (!document.getElementById('inp-ground').value) { syncOutdoorUI(); return; }
+    const ground = -Math.round(numberFrom('inp-ground', 0, 150)) / 100;
+    document.getElementById('inp-ground').value = String(Math.round(-ground * 100));
+    if (hasTerrain(projectData) && ground === groundLevel(projectData)) return;
+    executeWithUndo('Poziom terenu', () => { projectData.outdoor = { ...projectData.outdoor, ground: ground || 0 }; });
+    setTelemetry(`Teren: ${formatLevel(ground)} m względem podłogi parteru.${-ground > MAX_STEP ? ` Przy drzwiach potrzebne są stopnie (przycisk „Schody”): w spacerze wejście wyższe niż ${MAX_STEP * 100} cm zatrzymuje.` : ''}`);
+});
+document.getElementById('btn-toggle-grass').addEventListener('click', () => {
+    projectData.showGrass = !isGrassOn();
+    syncOutdoorUI();
+    updateViewDependentVisibility();
+});
+document.getElementById('btn-toggle-outdoor').addEventListener('click', () => {
+    projectData.showOutdoor = !isOutdoorOn();
+    if (selectedPaving()) selectedItem = null;
+    measureGeometryCache = null;
+    rebuildEntireScene();
+    updateActiveToolSummary();
+});
+document.querySelectorAll('[data-paving-mode]').forEach(b => b.addEventListener('click', () => startPavingTool(b.dataset.pavingMode)));
+document.getElementById('btn-house-strip').addEventListener('click', addHouseStrip);
+['btn-plot-dialog', 'btn-paving-plot'].forEach(id => document.getElementById(id).addEventListener('click', openPlotDialog));
+['btn-close-plot-dialog', 'btn-done-plot-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('cad-plot-dialog').classList.remove('show')));
+document.getElementById('btn-plot-distances').addEventListener('click', () => {
+    showPlotDistances = !showPlotDistances;
+    syncOutdoorUI();
+    updateViewDependentVisibility();
+    wakeRenderer();
+});
+document.getElementById('btn-move-house').addEventListener('click', () => {
+    const [dx, dz, deg] = ['x', 'z', 'deg'].map(k => document.getElementById(`inp-house-${k}`).valueAsNumber || 0);
+    if (!dx && !dz && !deg) return;
+    moveHouseOnPlot(dx, dz, deg);
+    ['x', 'z', 'deg'].forEach(k => { document.getElementById(`inp-house-${k}`).value = '0'; });
+    renderPlotDialog();
+});
+for (const [id, key, name] of [['inp-plot-built', 'built', 'Największa zabudowa'], ['inp-plot-green', 'green', 'Najmniejszy teren zielony']]) {
+    document.getElementById(id).addEventListener('change', e => {
+        const value = e.target.valueAsNumber, { [key]: _, ...rest } = currentPlot().limits || {};
+        changePlot(name, () => ({ limits: value > 0 && value <= 100 ? { ...rest, [key]: value } : rest }));
+        renderPlotDialog();
+    });
+}
+document.getElementById('btn-paving-done').addEventListener('click', finishPaving);
+document.getElementById('btn-paving-top').addEventListener('click', () => {
+    const { id } = selectedPaving();
+    executeWithUndo('Nawierzchnia na wierzch', () => { const areas = pavingAreas(); projectData.outdoor.areas = [...areas.filter(a => a.id !== id), areas.find(a => a.id === id)]; });
+    rebuildEntireScene();
+});
+document.getElementById('inp-paving-width').addEventListener('change', () => {
+    const isStrip = selectedPaving()?.kind === 'STRIP', width = Math.round(numberFrom('inp-paving-width', isStrip ? 0.1 : 0.2, isStrip ? 5 : 15) * 1000) / 1000;
+    changePaving(isStrip ? 'Szerokość opaski' : 'Szerokość ścieżki', { width });
+});
+document.getElementById('inp-paving-round').addEventListener('change', () => changePaving('Zaokrąglenie nawierzchni', { round: numberFrom('inp-paving-round', 0, 30) }));
+document.getElementById('chk-paving-kerb').addEventListener('change', e => changePaving('Krawężnik', { kerb: e.target.checked }));
+document.getElementById('chk-paving-raised').addEventListener('change', e => changePaving(e.target.checked ? 'Podnieś nawierzchnię' : 'Połóż nawierzchnię na terenie',
+    e.target.checked ? { level: groundFloorLevel(), round: 0 } : { level: undefined }));
+document.getElementById('inp-paving-drop').addEventListener('change', () => {
+    const highest = (groundFloorLevel() - groundLevel(projectData)) * 100 - 3;
+    changePaving('Wysokość tarasu', { level: Math.round((groundFloorLevel() - numberFrom('inp-paving-drop', 0, highest) / 100) * 1000) / 1000 });
+});
+document.getElementById('inp-paving-tread').addEventListener('change', () => changePaving('Głębokość stopni', { tread: Math.round(numberFrom('inp-paving-tread', 20, 100)) / 100 }));
+document.getElementById('sel-paving-rail').addEventListener('change', e => changePaving('Balustrada', { rail: e.target.value || undefined }));
+document.getElementById('sel-cover-roof').addEventListener('change', e => changePaving('Rodzaj zadaszenia', { roof: e.target.value }));
+document.getElementById('inp-cover-height').addEventListener('change', () => changePaving('Wysokość zadaszenia', { height: Math.round(numberFrom('inp-cover-height', 1.8, 6) * 100) / 100 }));
+document.getElementById('btn-plinth-finish').addEventListener('click', () => document.getElementById('btn-materials').click());
+
+// ---- Okno kolankowe i drzwi balkonowe ----
+const selectedOpening = () => selectedItem?.type === 'OPENING'
+    ? getActiveFloor().walls.find(w => w.id === selectedItem.wallId)?.openings?.find(o => o.id === selectedItem.id) : null;
+
+function syncOpeningOptions() {
+    const op = selectedOpening();
+    if (op && op.type !== 'GARAGE_DOOR') {
+        for (const key of ['width', 'height', 'sill']) document.getElementById(`inp-open-${key}`).value = op[key].toFixed(2);
+        document.getElementById('chk-open-to-roof').checked = !!op.toRoof;
+        document.getElementById('inp-open-low').value = (op.lowHeight || 0).toFixed(2);
+        document.getElementById('chk-open-balcony').checked = !!op.balconyDoor;
+        document.getElementById('chk-open-knee').checked = !!op.knee;
+        if (op.knee) document.getElementById('inp-open-knee').value = op.knee.toFixed(2);
+    }
+    const isWindow = op ? op.type === 'WINDOW' : activeTool === 'PLACE_WINDOW';
+    const knee = document.getElementById('chk-open-knee').checked, balcony = document.getElementById('chk-open-balcony').checked;
+    document.getElementById('chk-open-knee').disabled = !isWindow || balcony;
+    document.getElementById('chk-open-balcony').disabled = !isWindow || knee;
+    document.getElementById('chk-open-to-roof').disabled = !isWindow || knee || balcony;
+    document.getElementById('inp-open-knee').disabled = !isWindow || !knee;
+    document.getElementById('inp-open-low').disabled = !op || !isWindow || knee || balcony || !!op.toRoof;
+}
+
+const KNEE_ERROR = 'Okno kolankowe pasuje tylko do ściany pod okapem dachu dwuspadowego, w miejscu, gdzie połać nad nią jest wolna.';
+
+/** Okno zamienione na kolankowe: szczyt w miejscu załamania dachu, height to wysokość części pionowej. null, gdy się nie mieści. */
+function fitKneeOpening(wall, op, floor, change = {}) {
+    const next = { ...op, knee: numberFrom('inp-open-knee', 0.4, 3), ...change };
+    const found = kneeWindow(projectData.roofs || [], wall, next);
+    if (!found) return null;
+    const top = found.top - floor.elevationY;
+    if (change.sill === undefined) next.height = Math.min(next.height, top);
+    next.sill = change.sill ?? top - next.height;
+    next.height = top - next.sill;
+    if (next.height < 0.3) return null;
+
+    // Okno dachowe narysowane wcześniej tuż nad ścianą staje się częścią okna kolankowego
+    const absorbed = (found.roof.windows || []).filter(w => w.side === found.window.side && Math.abs(w.along - found.window.along) < (w.width + next.width) / 2 && w.dist < 0.8);
+    if (absorbed.length === 1 && !op.knee) {
+        next.knee = absorbed[0].height;
+        document.getElementById('inp-open-knee').value = next.knee.toFixed(2);
+    }
+    const roofs = roofsWithKnees().map(r => ({ ...r, windows: (r.windows || []).filter(w => !absorbed.includes(w)) }));
+    const roof = roofs.find(r => r.id === found.roof.id);
+    if (!kneeWindowFits(roofs, { roof, window: { ...found.window, height: next.knee } })) return null;
+    return { opening: next, absorbed: absorbed.map(w => w.id) };
+}
+
+/** Usuwa okna dachowe, które weszły w skład okna kolankowego. */
+function dropRoofWindows(ids) {
+    if (ids.length) projectData.roofs.forEach(r => { r.windows = (r.windows || []).filter(w => !ids.includes(w.id)); });
+}
+
+function editKneeOpening(description, change = {}) {
+    const op = selectedOpening();
+    const wall = op && getActiveFloor().walls.find(w => w.id === selectedItem.wallId);
+    const fitted = op && fitKneeOpening(wall, op, getActiveFloor(), change);
+    if (op && !fitted) setTelemetry(KNEE_ERROR, true);
+    if (fitted) {
+        executeWithUndo(description, () => {
+            dropRoofWindows(fitted.absorbed);
+            Object.assign(selectedOpening(), fitted.opening, { toRoof: false });
+            delete selectedOpening().kneeToFit;
+        });
+        const { width, height, knee } = fitted.opening, cm = v => Math.round(v * 100);
+        setTelemetry(`Okno kolankowe: w ścianie ${cm(width)}×${cm(height)} cm, w połaci ${cm(width)}×${cm(knee)} cm${fitted.absorbed.length ? '. Połączono z oknem dachowym nad nim' : ''}`);
+    }
+    syncOpeningOptions();
+}
+
+/**
+ * Okna odczytane z rzutu poddasza czekają w floor.plannedRoofWindows, aż powstanie nad nimi dach.
+ * Wywoływać wewnątrz executeWithUndo. Zwraca liczbę wstawionych okien dachowych i kolankowych.
+ */
+function placePlannedWindows() {
+    let count = 0;
+    const roofs = projectData.roofs || [];
+    for (const floor of projectData.floors) {
+        for (const wall of floor.walls) {
+            for (const op of (wall.openings || []).filter(o => o.kneeToFit)) {
+                // Rzut nie podaje parapetu: wynika z wysokości okna i miejsca, w którym ściana spotyka dach
+                const found = op.knee && kneeWindow(roofs, wall, op);
+                const sill = found ? found.top - floor.elevationY - op.height : -1;
+                if (sill < 0) continue;
+                op.sill = Math.round(sill * 1000) / 1000;
+                delete op.kneeToFit;
+                count++;
             }
         }
     }
-    if (floor.isAttic) {
-        const planes = buildAtticRoofPlanes(floor);
-        for (const p of planes) {
-            const d = p.nx * (worldPos.x - p.ox) + p.ny * (elev - p.oy) + p.nz * (worldPos.z - p.oz);
-            if (d < 0.05) hasHazard = true;
-        }
+    currentKnees = collectKneeWindows();
+    for (const floor of projectData.floors) {
+        floor.plannedRoofWindows = (floor.plannedRoofWindows || []).filter(plan => {
+            const found = roofWindowFromPlan(roofs, plan);
+            if (!found) return true;
+            const { roof, window } = found, rect = roofWindowRect(roof, window);
+            // Okno z wcześniejszego importu tego samego rzutu już tu jest
+            const isPlaced = (roof.windows || []).some(w => {
+                const r = roofWindowRect(roof, w);
+                return r.x0 < rect.x1 && rect.x0 < r.x1 && r.z0 < rect.z1 && rect.z0 < r.z1;
+            });
+            if (isPlaced) return false;
+            if (!roofWindowFits(roofsWithKnees(), roof, window)) return true;
+            roof.windows = [...(roof.windows || []), { id: nextId('rw'), ...window }];
+            count++;
+            return false;
+        });
     }
+    return count;
+}
 
-    return {
-        isCeiling: false,
-        wall,
-        worldPos,
-        normal,
-        elev,
-        cornerDist,
-        cornerWorld: new THREE.Vector3(nearestCorner.x, worldY, nearestCorner.z),
-        floorProjWorld: new THREE.Vector3(worldPos.x, floor.elevationY, worldPos.z),
-        hasHazard
-    };
+const plannedRoofWindowCount = () => projectData.floors.reduce((n, f) => n + (f.plannedRoofWindows || []).length, 0);
+
+document.getElementById('chk-open-knee')?.addEventListener('change', e => {
+    if (!selectedOpening()) {
+        syncOpeningOptions();
+    } else if (e.target.checked) {
+        editKneeOpening('Zmień na okno kolankowe', { height: 1.35 });
+    } else {
+        executeWithUndo('Wyłącz okno kolankowe', () => { delete selectedOpening().knee; });
+    }
+});
+document.getElementById('inp-open-low')?.addEventListener('change', () => {
+    if (selectedOpening()) executeWithUndo('Zmień niższy bok okna', () => { selectedOpening().lowHeight = numberFrom('inp-open-low', 0, 5); });
+});
+document.getElementById('inp-open-knee')?.addEventListener('change', () => {
+    if (selectedOpening()?.knee) editKneeOpening('Zmień część okna w połaci');
+});
+document.getElementById('chk-open-balcony')?.addEventListener('change', e => {
+    if (!selectedOpening()) {
+        if (e.target.checked) {
+            document.getElementById('inp-open-sill').value = '0.00';
+            document.getElementById('inp-open-height').value = '2.40';
+        }
+        syncOpeningOptions();
+        return;
+    }
+    executeWithUndo(e.target.checked ? 'Zmień na drzwi balkonowe' : 'Zmień na okno', () => {
+        const op = selectedOpening();
+        op.balconyDoor = e.target.checked;
+        if (e.target.checked) Object.assign(op, { sill: 0, height: Math.max(op.height, 2), toRoof: false });
+    });
+});
+
+function startRoofItemTool(toolName) {
+    selectedItem = null;
+    const hasGable = (projectData.roofs || []).some(r => r.type === 'GABLE');
+    if (hasGable) {
+        // Dach musi być widoczny, żeby dało się w niego kliknąć
+        projectData.showRoofMesh = true;
+        if (!showAllFloorsInCad) projectData.activeFloorIndex = projectData.floors.length - 1;
+    }
+    if (toolName === 'PLACE_DORMER') document.getElementById('inp-dormer-top').value = (topFloorLevel() + 3).toFixed(2);
+    rebuildEntireScene();
+    if (!hasGable) setTelemetry('Najpierw dodaj dach dwuspadowy przyciskiem „Dach”.', true);
+    else if (toolName === 'PLACE_DORMER') setTelemetry('Narzędzie: Lukarna (LPM: wskaż miejsce na połaci, Esc: zakończ). Odsunięcie 0 stawia ją na ścianie zewnętrznej.');
+    else setTelemetry('Narzędzie: Okno dachowe (LPM: wstaw na połaci, Esc: zakończ). Kolejne okna wyrównują się do tego samego rzędu.');
 }
 
 function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
     const floor = getActiveFloor();
+
+    if (activeTool === 'PAINT') {
+        commitPaint(clientX, clientY, shiftHeld);
+        return;
+    }
+
+    if (MEASURE_TOOLS.includes(activeTool)) {
+        commitMeasure(clientX, clientY, shiftHeld);
+        return;
+    }
 
     if (activeTool === 'DRAW_WALL') {
         const pt = getFloorIntersectionXZ(clientX, clientY);
@@ -2174,7 +7585,6 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
                     end: endPt,
                     thickness: thick,
                     height: h,
-                    clipRoof: false,
                     openings: [],
                     mep: []
                 });
@@ -2182,6 +7592,92 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
             wallChainStart = snapped.snappedNode ? null : endPt;
             clearPreviews();
         }
+        return;
+    }
+
+    if (activeTool === 'DRAW_SLAB_OPENING') {
+        const pt = getFloorIntersectionXZ(clientX, clientY);
+        if (!pt) return;
+        const corner = snapToWallFaces(pt, floor.walls);
+        if (!slabOpeningStart) {
+            slabOpeningStart = corner;
+            return;
+        }
+        const hole = {
+            id: nextId('so'),
+            x0: Math.min(slabOpeningStart.x, corner.x), z0: Math.min(slabOpeningStart.z, corner.z),
+            x1: Math.max(slabOpeningStart.x, corner.x), z1: Math.max(slabOpeningStart.z, corner.z)
+        };
+        if (hole.x1 - hole.x0 < 0.2 || hole.z1 - hole.z0 < 0.2) return;
+        slabOpeningStart = null;
+        clearPreviews();
+        executeWithUndo('Wytnij otwór w stropie', () => {
+            const fl = getActiveFloor();
+            fl.slabOpenings = [...(fl.slabOpenings || []), hole];
+        });
+        setTelemetry(`Wycięto otwór w stropie: ${(hole.x1 - hole.x0).toFixed(2)} × ${(hole.z1 - hole.z0).toFixed(2)} m (${floor.name})`);
+        return;
+    }
+
+    if (activeTool === 'DRAW_BALCONY') {
+        commitBalcony(clientX, clientY);
+        return;
+    }
+
+    if (roofItemTypeOfTool()) {
+        commitRoofItem(clientX, clientY);
+        return;
+    }
+
+    if (activeTool === 'DRAW_STAIRS') {
+        const pt = getFloorIntersectionXZ(clientX, clientY);
+        if (!pt) return;
+        const corner = snapToWallFaces(pt, floor.walls);
+        if (!stairStart) {
+            stairStart = corner;
+            return;
+        }
+        const stair = readNewStair(stairStart, corner);
+        if (!stair) return;
+        stair.id = nextId('st');
+        stairStart = null;
+        selectedItem = { type: 'STAIR', id: stair.id };
+        executeWithUndo('Wstaw schody', () => {
+            const fl = getActiveFloor();
+            fl.stairs = [...(fl.stairs || []), stair];
+        });
+        selectTool('SELECT');
+        loadStairOptions(stair);
+        setTelemetry(`Wstawiono schody: ${describeStair(stair)}. Otwór w stropie nad nimi powstaje sam.`);
+        return;
+    }
+
+    if (activeTool === 'DRAW_ROOF') {
+        const pt = getFloorIntersectionXZ(clientX, clientY);
+        if (!pt) return;
+        const corner = snapToWallFaces(pt, floor.walls);
+        if (!roofStart) {
+            roofStart = corner;
+            return;
+        }
+        const roof = { id: nextId('roof'), ...readRoofOptions(roofStart, corner) };
+        if (roof.x1 - roof.x0 < 0.5 || roof.z1 - roof.z0 < 0.5) return;
+        roofStart = null;
+        selectedItem = { type: 'ROOF', id: roof.id };
+        let planned = 0;
+        executeWithUndo('Dodaj dach', () => {
+            projectData.roofs = [...(projectData.roofs || []), roof];
+            projectData.showRoofMesh = true;
+            planned = placePlannedWindows();
+        });
+        selectTool('SELECT');
+        loadRoofOptions(roof);
+        setTelemetry(`Dodano dach ${roof.type === 'GABLE' ? 'dwuspadowy' : 'płaski'}: ${(roof.x1 - roof.x0).toFixed(2)} × ${(roof.z1 - roof.z0).toFixed(2)} m, ${roof.type === 'GABLE' ? 'kalenica' : 'wierzch'} ${formatElevation(ridgeHeight(roof))}. ${planned ? `Wstawiono okna odczytane z rzutu: ${planned}. ` : ''}Parametry zmienisz w pasku opcji.`);
+        return;
+    }
+
+    if (activeTool === 'DRAW_PAVING') {
+        commitPavingPoint(clientX, clientY, shiftHeld);
         return;
     }
 
@@ -2234,7 +7730,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         } else {
             w = parseFloat(document.getElementById('inp-open-width').value) || 1.20;
             h = parseFloat(document.getElementById('inp-open-height').value) || 1.50;
-            sill = activeTool === 'PLACE_DOOR' ? 0.0 : (parseFloat(document.getElementById('inp-open-sill').value) || 0.85);
+            sill = activeTool === 'PLACE_DOOR' ? 0.0 : readSill();
             opType = activeTool === 'PLACE_DOOR' ? 'DOOR' : 'WINDOW';
             opColor = 'anthracite';
         }
@@ -2244,21 +7740,33 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         else along = Math.round(along / 0.05) * 0.05;
 
         if (along - w * 0.5 < 0.10 || along + w * 0.5 > wallLen - 0.10) return;
+        const toRoof = opType === 'WINDOW' && document.getElementById('chk-open-to-roof').checked;
+        const probe = { id: 'probe', dist: along, width: w, height: h, sill, toRoof };
+        if (!computeWallShape({ ...wall, openings: [probe] }, miter, floor).openings.get('probe')) {
+            setTelemetry('W tym miejscu otwór wystawałby w całości ponad dach. Obniż parapet albo wybierz wyższy fragment ściany.', true);
+            return;
+        }
+
+        let placed = {
+            id: nextId('op'), type: opType, dist: along, width: w, height: h, sill, color: opColor, flip: false,
+            ...(toRoof && { toRoof }),
+            ...(opType === 'WINDOW' && document.getElementById('chk-open-balcony').checked && { balconyDoor: true })
+        }, absorbed = [];
+        if (opType === 'WINDOW' && document.getElementById('chk-open-knee').checked) {
+            const fitted = fitKneeOpening(wall, placed, floor);
+            if (!fitted) {
+                setTelemetry(KNEE_ERROR, true);
+                return;
+            }
+            ({ opening: placed, absorbed } = fitted);
+        }
 
         const actionName = opType === 'GARAGE_DOOR' ? 'Wstaw bramę garażową' : opType === 'DOOR' ? 'Wstaw drzwi' : 'Wstaw okno';
         executeWithUndo(actionName, () => {
             const targetW = getActiveFloor().walls.find(x => x.id === wall.id);
             if (targetW) {
-                targetW.openings.push({
-                    id: nextId('op'),
-                    type: opType,
-                    dist: along,
-                    width: w,
-                    height: h,
-                    sill,
-                    color: opColor,
-                    flip: false
-                });
+                dropRoofWindows(absorbed);
+                targetW.openings.push(placed);
             }
         });
         return;
@@ -2282,59 +7790,22 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
     }
 
     if (activeTool === 'PLACE_MEP') {
-        const mepSnap = computeMEPSnapping(clientX, clientY);
-        if (!mepSnap) return;
-        executeWithUndo(`Osadź MEP: ${activeMepCategory}`, () => {
-            const fl = getActiveFloor();
-            if (mepSnap.isCeiling) {
-                fl.ceilingLights.push({
-                    id: nextId('light'),
-                    category: 'CEILING_LIGHT',
-                    worldPos: { x: mepSnap.worldPos.x, y: mepSnap.worldPos.y - fl.elevationY, z: mepSnap.worldPos.z },
-                    normal: { x: 0, y: -1, z: 0 }
-                });
-            } else {
-                const targetW = fl.walls.find(x => x.id === mepSnap.wall.id);
-                if (targetW) {
-                    targetW.mep.push({
-                        id: nextId('mep'),
-                        category: activeMepCategory,
-                        dist: mepSnap.cornerDist,
-                        elev: mepSnap.elev,
-                        worldPos: { x: mepSnap.worldPos.x, y: mepSnap.worldPos.y - fl.elevationY, z: mepSnap.worldPos.z },
-                        normal: { x: mepSnap.normal.x, y: 0, z: mepSnap.normal.z }
-                    });
-                }
-            }
-        });
+        commitMep(clientX, clientY);
+        return;
+    }
+
+    if (activeTool === 'DRAW_SECTION') {
+        commitSectionLine(clientX, clientY, shiftHeld);
+        return;
+    }
+
+    if (activeTool === 'DRAW_HEATING') {
+        commitHeating(clientX, clientY);
         return;
     }
 
     if (activeTool === 'LINK_MEP') {
-        mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
-        mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
-        raycaster.setFromCamera(mouseNDC, activeCamera);
-        const hits = raycaster.intersectObjects(selectableObjects, true);
-        for (const h of hits) {
-            let curr = h.object;
-            while (curr && !curr.userData.kind) curr = curr.parent;
-            if (!curr) continue;
-            if (curr.userData.kind === 'MEP' && curr.userData.mep.category === 'SWITCH_SINGLE') {
-                pendingSwitchId = curr.userData.mep.id;
-                setTelemetry(`Wybrano Włącznik [${pendingSwitchId}]. Teraz kliknij LPM na Lampę Sufitową LED!`);
-                return;
-            }
-            if (pendingSwitchId && curr.userData.kind === 'CEILING_LIGHT') {
-                const swId = pendingSwitchId;
-                const ltId = curr.userData.mep.id;
-                pendingSwitchId = null;
-                executeWithUndo('Połącz włącznik z lampą', () => {
-                    getActiveFloor().mepLinks.push({ id: nextId('lnk'), switchId: swId, lightId: ltId });
-                });
-                setTelemetry('Połączono włącznik ścienny z punktem świetlnym! Sprawdź działanie w trybie Spaceru FPP (Tab).');
-                return;
-            }
-        }
+        linkMep(clientX, clientY);
         return;
     }
 
@@ -2358,8 +7829,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         raycaster.setFromCamera(mouseNDC, activeCamera);
         const hits = raycaster.intersectObjects(selectableObjects, true);
         if (hits.length > 0) {
-            let curr = hits[0].object;
-            while (curr && !curr.userData.kind) curr = curr.parent;
+            const curr = pickedObject(hits[0]);
             if (curr) {
                 handleSelectionByObject(curr);
                 return;
@@ -2369,6 +7839,17 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         rebuildEntireScene();
         updateActiveToolSummary();
     }
+}
+
+/** Obiekt trafiony kliknięciem. Na rzucie ściana zasłania swoje okna i drzwi, więc w ich miejscu liczy się otwór. */
+function pickedObject(hit) {
+    let object = hit.object;
+    while (object && !object.userData.kind) object = object.parent;
+    if (object?.userData.kind !== 'WALL' || !is2DOrthoMode || isWallElevation2DMode) return object;
+    const { wall } = object.userData, length = dist2D(wall.start, wall.end);
+    const along = ((hit.point.x - wall.start.x) * (wall.end.x - wall.start.x) + (hit.point.z - wall.start.z) * (wall.end.z - wall.start.z)) / length;
+    const opening = (wall.openings || []).find(o => Math.abs(along - o.dist) <= o.width / 2);
+    return selectableObjects.find(o => opening && o.userData.kind === 'OPENING' && o.userData.opening?.id === opening.id) || object;
 }
 
 function handleSelectionByObject(curr) {
@@ -2400,7 +7881,7 @@ function handleSelectionByObject(curr) {
             if (wInput) wInput.value = opening.width;
             if (hInput) hInput.value = opening.height;
             if (sInput) sInput.value = opening.sill;
-            setTelemetry(`Zaznaczono stolarkę (${opening.type === 'DOOR' ? 'Drzwi' : 'Okno'}) [${opening.id}] | Wymiar: ${(opening.width * 100).toFixed(0)}×${(opening.height * 100).toFixed(0)} cm (Wymiary możesz edytować w pasku opcji lub Delete)`);
+            setTelemetry(`Zaznaczono stolarkę (${opening.type === 'DOOR' ? 'Drzwi' : opening.balconyDoor ? 'Drzwi balkonowe' : opening.knee ? 'Okno kolankowe' : 'Okno'}) [${opening.id}] | Wymiar: ${(opening.width * 100).toFixed(0)}×${(opening.height * 100).toFixed(0)} cm (Wymiary możesz edytować w pasku opcji lub Delete)`);
         }
     } else if (kind === 'FURNITURE') {
         selectedItem = { type: 'FURNITURE', id: furn.id };
@@ -2417,12 +7898,49 @@ function handleSelectionByObject(curr) {
         if (yEl) yEl.value = size.y.toFixed(2);
         if (rotEl) rotEl.value = String(Math.round(((furn.rotY || 0) * 180 / Math.PI) % 360));
         setTelemetry(`Zaznaczono mebel: ${cat.name} [${furn.id}] | Wymiary: ${(size.x * 100).toFixed(0)}×${(size.z * 100).toFixed(0)}×${(size.y * 100).toFixed(0)} cm (Wymiary możesz edytować w pasku opcji lub Delete)`);
-    } else if (kind === 'MEP') {
-        selectedItem = { type: 'MEP', id: mep.id, wallId: wall.id };
-        setTelemetry(`Zaznaczono punkt MEP: ${mep.category} [${mep.id}] (Delete / 🗑️ Usuń)`);
-    } else if (kind === 'CEILING_LIGHT') {
-        selectedItem = { type: 'CEILING_LIGHT', id: mep.id };
-        setTelemetry(`Zaznaczono lampę sufitową LED [${mep.id}] (Delete / 🗑️ Usuń)`);
+    } else if (kind === 'MEP' || kind === 'CEILING_LIGHT') {
+        selectedItem = { type: kind, id: mep.id };
+        setMepType(mep.category, mep);
+        setTelemetry(`Zaznaczono: ${typeOf(mep.category).name} (M: przesuń, Delete: usuń)`);
+    } else if (kind === 'HEATING_FIELD') {
+        selectedItem = { type: kind, id: curr.userData.field.id };
+        activeMepCategory = 'FLOOR_HEATING';
+        setTelemetry('Zaznaczono: ogrzewanie podłogowe (M: przesuń, Delete: usuń)');
+    } else if (kind === 'SLAB_OPENING') {
+        const h = curr.userData.slabOpening;
+        selectedItem = { type: 'SLAB_OPENING', id: h.id };
+        setTelemetry(`Zaznaczono otwór w stropie | Wymiary: ${(h.x1 - h.x0).toFixed(2)} × ${(h.z1 - h.z0).toFixed(2)} m (Delete: usuń)`);
+    } else if (ROOF_ITEMS[kind]) {
+        const { roofItem, roof } = curr.userData;
+        selectedItem = { type: kind, id: roofItem.id };
+        setTelemetry(`Zaznaczono: ${describeRoofItem(kind, roof, roofItem)}`);
+    } else if (kind === 'BALCONY') {
+        const { balcony } = curr.userData;
+        selectedItem = { type: 'BALCONY', id: balcony.id };
+        setTelemetry(`Zaznaczono: ${describeBalcony(balcony)} (Delete: usuń)`);
+    } else if (isPavingKind(kind)) {
+        const { area } = curr.userData, item = pavingItem(area.id);
+        selectedItem = { type: 'PAVING', id: area.id };
+        pavingCorner = null;
+        setTelemetry(isPlotArea(area) ? `Zaznaczono: ${pavingName(area).toLowerCase()} | ${plotSummary()}` : `Zaznaczono: ${pavingName(area).toLowerCase()} | ${finishName(pavingFinish(area))} | ${formatArea(item?.size || 0)}${area.kind === 'AREA' && isHighPaving(area) ? ' | Stopnie: kliknij jasny punkt na boku' : ''}`);
+    } else if (kind === 'SECTION') {
+        const { section } = curr.userData;
+        selectedItem = { type: 'SECTION', id: section.id };
+        setTelemetry(`Zaznaczono przekrój ${section.name} (M: przesuń, Delete: usuń). „Pokaż przekrój” otwiera widok.`);
+    } else if (kind === 'DIMENSION') {
+        const { dimension } = curr.userData;
+        selectedItem = { type: 'DIMENSION', id: dimension.id };
+        setTelemetry(`Zaznaczono linię wymiarową: ${formatLength(dimensionDrawing(flatDimension(dimension)).length)} (M: przesuń, Delete: usuń)`);
+    } else if (kind === 'STAIR') {
+        const { stair } = curr.userData;
+        selectedItem = { type: 'STAIR', id: stair.id };
+        loadStairOptions(stair);
+        setTelemetry(`Zaznaczono schody | ${describeStair(stair)} (Delete: usuń)`);
+    } else if (kind === 'ROOF') {
+        const { roof } = curr.userData;
+        selectedItem = { type: 'ROOF', id: roof.id };
+        loadRoofOptions(roof);
+        setTelemetry(`Zaznaczono dach ${roof.type === 'GABLE' ? 'dwuspadowy' : 'płaski'} | ${(roof.x1 - roof.x0).toFixed(2)} × ${(roof.z1 - roof.z0).toFixed(2)} m, ${roof.type === 'GABLE' ? 'kalenica' : 'wierzch'} ${formatElevation(ridgeHeight(roof))} (Delete: usuń)`);
     } else if (kind === 'COLUMN') {
         const col = curr.userData.column;
         selectedItem = { type: 'COLUMN', id: col.id };
@@ -2442,6 +7960,11 @@ function handleSelectionByObject(curr) {
 
 function handleRightClickContextMenu(clientX, clientY) {
     if (isWalkthroughFPP) return;
+    if (MEASURE_TOOLS.includes(activeTool)) {
+        resetMeasure();
+        clearPreviews();
+        return;
+    }
 
     mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
     mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
@@ -2449,8 +7972,7 @@ function handleRightClickContextMenu(clientX, clientY) {
     const hits = raycaster.intersectObjects(selectableObjects, true);
 
     if (hits.length > 0) {
-        let curr = hits[0].object;
-        while (curr && !curr.userData.kind) curr = curr.parent;
+        const curr = pickedObject(hits[0]);
         if (curr) {
             handleSelectionByObject(curr);
         }
@@ -2473,9 +7995,27 @@ function handleRightClickContextMenu(clientX, clientY) {
         const cat = f ? CATALOG_ITEMS[f.assetId] : null;
         itemTitle = cat ? `🛋️ ${cat.name.toUpperCase()}` : '🛋️ MEBEL';
     } else if (selectedItem.type === 'MEP' || selectedItem.type === 'CEILING_LIGHT') {
-        itemTitle = '⚡ PUNKT MEP';
+        itemTitle = typeOf(activeMepCategory).name.toUpperCase();
+    } else if (selectedItem.type === 'HEATING_FIELD') {
+        itemTitle = 'OGRZEWANIE PODŁOGOWE';
     } else if (selectedItem.type === 'COLUMN') {
         itemTitle = '🏛️ SŁUP / PODPORA';
+    } else if (selectedItem.type === 'SLAB_OPENING') {
+        itemTitle = 'OTWÓR W STROPIE';
+    } else if (selectedItem.type === 'ROOF') {
+        itemTitle = 'DACH';
+    } else if (selectedItem.type === 'STAIR') {
+        itemTitle = 'SCHODY';
+    } else if (selectedItem.type === 'BALCONY') {
+        itemTitle = 'BALKON';
+    } else if (selectedItem.type === 'DIMENSION') {
+        itemTitle = 'LINIA WYMIAROWA';
+    } else if (selectedItem.type === 'PAVING') {
+        itemTitle = pavingName(selectedPaving()).toUpperCase();
+    } else if (selectedItem.type === 'SECTION') {
+        itemTitle = 'PRZEKRÓJ';
+    } else if (ROOF_ITEMS[selectedItem.type]) {
+        itemTitle = ROOF_ITEMS[selectedItem.type].name.toUpperCase();
     }
     if (titleEl) titleEl.textContent = itemTitle;
 
@@ -2483,7 +8023,7 @@ function handleRightClickContextMenu(clientX, clientY) {
     if (rotItem) rotItem.style.display = selectedItem.type === 'FURNITURE' ? 'flex' : 'none';
 
     const moveItem = document.getElementById('ctx-action-move');
-    if (moveItem) moveItem.style.display = 'flex';
+    if (moveItem) moveItem.style.display = ['SLAB_OPENING', 'ROOF', 'STAIR', 'BALCONY'].includes(selectedItem.type) || selectedPaving()?.kind === 'STRIP' ? 'none' : 'flex';
 
     // Constrain position to viewport
     const menuWidth = 195;
@@ -2506,6 +8046,15 @@ function startMovingSelectedItem() {
     const item = selectedItem;
     const floor = getActiveFloor();
     hideContextMenu();
+    if (item.type === 'PAVING') { startMovingPaving(); return; }
+    if (item.type === 'SECTION' || (isSectionView() && item.type !== 'DIMENSION')) ensurePlanView(); // z boku nie widać położenia na planie
+    if (item.type === 'SECTION') {
+        movingObject = { type: 'SECTION', id: item.id, section: { ...allSections().find(s => s.id === item.id) } };
+        selectTool('MOVE_OBJECT');
+        rebuildEntireScene();
+        setTelemetry('Przesuwanie linii przekroju. Kliknij LPM w nowym miejscu (Esc: anuluj).');
+        return;
+    }
 
     if (item.type === 'FURNITURE') {
         const furn = floor.furnitures?.find(x => x.id === item.id);
@@ -2542,37 +8091,15 @@ function startMovingSelectedItem() {
         selectTool('MOVE_OBJECT');
         rebuildEntireScene();
         setTelemetry(`✥ Przesuwanie stolarki (${op.type === 'DOOR' ? 'Drzwi' : 'Okno'}). Najedź na ścianę i kliknij LPM, aby zatwierdzić (Esc = anuluj).`);
-    } else if (item.type === 'MEP') {
-        const w = floor.walls.find(x => x.id === item.wallId);
-        const m = w?.mep?.find(x => x.id === item.id);
-        if (!m) return;
-        movingObject = {
-            type: 'MEP',
-            id: m.id,
-            mepRef: m,
-            origWallId: item.wallId,
-            origDist: m.dist,
-            origElev: m.elev,
-            origWorldPos: { ...m.worldPos },
-            origNormal: { ...m.normal }
-        };
-        activeMepCategory = m.category;
+    } else if (isMepItem(item)) {
+        startMovingMep(item.id);
+    } else if (item.type === 'HEATING_FIELD') {
+        const field = floor.floorHeating?.find(f => f.id === item.id);
+        if (!field) return;
+        movingObject = { type: item.type, id: item.id, rect: { ...field }, basePt: null };
         selectTool('MOVE_OBJECT');
         rebuildEntireScene();
-        setTelemetry(`✥ Przesuwanie punktu MEP: ${m.category}. Najedź na ścianę i kliknij LPM (Esc = anuluj).`);
-    } else if (item.type === 'CEILING_LIGHT') {
-        const cl = floor.ceilingLights?.find(x => x.id === item.id);
-        if (!cl) return;
-        movingObject = {
-            type: 'CEILING_LIGHT',
-            id: cl.id,
-            clRef: cl,
-            origWorldPos: { ...cl.worldPos }
-        };
-        activeMepCategory = 'CEILING_LIGHT';
-        selectTool('MOVE_OBJECT');
-        rebuildEntireScene();
-        setTelemetry(`✥ Przesuwanie lampy sufitowej. Kliknij LPM na rzucie w nowym punkcie (Esc = anuluj).`);
+        setTelemetry('Przesuwanie pola podłogówki (LPM: postaw, Esc: anuluj).');
     } else if (item.type === 'WALL') {
         const w = floor.walls.find(x => x.id === item.id);
         if (!w) return;
@@ -2588,6 +8115,21 @@ function startMovingSelectedItem() {
         selectTool('MOVE_OBJECT');
         rebuildEntireScene();
         setTelemetry(`✥ Przesuwanie ściany. Przesuń kursor i kliknij LPM, aby zatwierdzić nowe położenie (Esc = anuluj).`);
+    } else if (ROOF_ITEMS[item.type]) {
+        const found = selectedRoofItem();
+        if (!found) return;
+        movingObject = { type: item.type, id: item.id, item: { ...found.item } };
+        selectTool('MOVE_OBJECT');
+        rebuildEntireScene();
+        setTelemetry(`✥ Przesuwanie: ${ROOF_ITEMS[item.type].name}. Kliknij LPM w nowym miejscu na połaci (Esc = anuluj).`);
+    } else if (item.type === 'DIMENSION') {
+        const dimension = selectedDimension();
+        if (!dimension) return;
+        if (!isSectionView()) ensurePlanView();
+        movingObject = { type: 'DIMENSION', id: item.id, dimension: { ...dimension } };
+        selectTool('MOVE_OBJECT');
+        rebuildEntireScene();
+        setTelemetry('✥ Przesuwanie linii wymiarowej. Kliknij LPM tam, gdzie ma przebiegać (Esc = anuluj).');
     } else if (item.type === 'COLUMN') {
         const c = floor.columns?.find(x => x.id === item.id);
         if (!c) return;
@@ -2607,6 +8149,7 @@ function startMovingSelectedItem() {
 function cancelMovingObject() {
     if (!movingObject) return;
     movingObject = null;
+    pavingOverride = null;
     clearPreviews();
     rebuildEntireScene();
     selectTool('SELECT');
@@ -2616,6 +8159,48 @@ function cancelMovingObject() {
 function commitMovingObject(clientX, clientY) {
     if (!movingObject) return;
     const fl = getActiveFloor();
+
+    if (isMepItem(movingObject)) {
+        commitMep(clientX, clientY);
+        return;
+    }
+    if (movingObject.type === 'HEATING_FIELD') {
+        commitHeating(clientX, clientY);
+        return;
+    }
+    if (movingObject.type === 'PAVING') {
+        const moved = movedPaving(clientX, clientY), { id } = movingObject;
+        if (!moved) return;
+        movingObject = pavingOverride = null;
+        clearPreviews();
+        executeWithUndo(`Przesuń: ${pavingName(moved.area).toLowerCase()}`, () => {
+            pavingAreas().forEach(a => { if (a.kind === 'LIMIT' && moved.area.kind === 'PLOT') a.points = movePoints(a.points, moved); });
+            pavingAreas().find(a => a.id === id).points = moved.area.points;
+        });
+        selectTool('SELECT');
+        rebuildEntireScene();
+        setTelemetry(isPlotArea(moved.area) ? plotSummary() : 'Przesunięto nawierzchnię.');
+        return;
+    }
+    if (movingObject.type === 'SECTION') {
+        const { id, section: { a, b } } = movingObject;
+        movingObject = null;
+        clearPreviews();
+        executeWithUndo('Przesuń linię przekroju', () => { Object.assign(allSections().find(s => s.id === id), { a, b }); });
+        selectTool('SELECT');
+        setTelemetry('Przesunięto linię przekroju.');
+        return;
+    }
+    if (movingObject.type === 'DIMENSION') {
+        const { id, dimension } = movingObject, { a, b } = flatDimension(dimension), pt = dimensionPointAt(clientX, clientY);
+        if (!pt) return;
+        movingObject = null;
+        clearPreviews();
+        executeWithUndo('Przesuń linię wymiarową', () => { allDimensions(dimensionOwner()).find(d => d.id === id).offset = dimensionOffset(a, b, pt); });
+        selectTool('SELECT');
+        setTelemetry('Przesunięto linię wymiarową.');
+        return;
+    }
 
     if (movingObject.type === 'FURNITURE') {
         const snap = movingObject.currentSnap || computeCabinetSnapping(clientX, clientY, movingObject.furnRef);
@@ -2664,60 +8249,13 @@ function commitMovingObject(clientX, clientY) {
                 }
             }
         });
-        setTelemetry(`Przesunięto otwór na nową pozycję.`);
+        const isKnee = !!movingObject.opRef.knee;
         movingObject = null;
         clearPreviews();
         rebuildEntireScene();
         selectTool('SELECT');
-        return;
-    }
-
-    if (movingObject.type === 'MEP') {
-        const mepSnap = movingObject.currentMepSnap;
-        if (!mepSnap) return;
-        const mepId = movingObject.id;
-        const oldWallId = movingObject.origWallId;
-
-        executeWithUndo(`Przesuń punkt MEP [${mepId}]`, () => {
-            const oldW = fl.walls.find(x => x.id === oldWallId);
-            const idx = oldW?.mep?.findIndex(x => x.id === mepId);
-            if (idx !== undefined && idx >= 0) {
-                const [m] = oldW.mep.splice(idx, 1);
-                m.dist = mepSnap.cornerDist;
-                m.elev = mepSnap.elev;
-                m.worldPos = { x: mepSnap.worldPos.x, y: mepSnap.worldPos.y - fl.elevationY, z: mepSnap.worldPos.z };
-                m.normal = { x: mepSnap.normal.x, y: 0, z: mepSnap.normal.z };
-                const newW = fl.walls.find(x => x.id === mepSnap.wall.id);
-                if (newW) {
-                    if (!newW.mep) newW.mep = [];
-                    newW.mep.push(m);
-                }
-            }
-        });
-        setTelemetry(`Przesunięto punkt MEP.`);
-        movingObject = null;
-        clearPreviews();
-        rebuildEntireScene();
-        selectTool('SELECT');
-        return;
-    }
-
-    if (movingObject.type === 'CEILING_LIGHT') {
-        const pt = movingObject.currentClPos;
-        if (!pt) return;
-        const clId = movingObject.id;
-        executeWithUndo(`Przesuń lampę sufitową [${clId}]`, () => {
-            const cl = fl.ceilingLights?.find(x => x.id === clId);
-            if (cl) {
-                cl.worldPos.x = Math.round(pt.x / 0.1) * 0.1;
-                cl.worldPos.z = Math.round(pt.z / 0.1) * 0.1;
-            }
-        });
-        setTelemetry(`Przesunięto lampę sufitową.`);
-        movingObject = null;
-        clearPreviews();
-        rebuildEntireScene();
-        selectTool('SELECT');
+        if (isKnee && !currentKnees.has(opId)) setTelemetry(`${KNEE_ERROR} Tutaj zostało zwykłym oknem.`, true);
+        else setTelemetry('Przesunięto otwór na nową pozycję.');
         return;
     }
 
@@ -2738,6 +8276,7 @@ function commitMovingObject(clientX, clientY) {
                 w.start.z += delta.z;
                 w.end.x += delta.x;
                 w.end.z += delta.z;
+                for (const { worldPos } of w.mep || []) { worldPos.x += delta.x; worldPos.z += delta.z; }
             }
         });
         setTelemetry(`Przesunięto ścianę.`);
@@ -2783,9 +8322,27 @@ function requestDeleteSelectedItemWithConfirm() {
         const cat = f ? CATALOG_ITEMS[f.assetId] : null;
         itemLabel = cat ? `Mebel: "${cat.name}"` : 'Mebel';
     } else if (selectedItem.type === 'MEP' || selectedItem.type === 'CEILING_LIGHT') {
-        itemLabel = 'Punkt instalacji MEP';
+        itemLabel = typeOf(currentPoint(selectedItem.id)?.mep.category).name;
+    } else if (selectedItem.type === 'HEATING_FIELD') {
+        itemLabel = 'Ogrzewanie podłogowe';
     } else if (selectedItem.type === 'COLUMN') {
         itemLabel = 'Słup konstrukcyjny / podpora';
+    } else if (selectedItem.type === 'SLAB_OPENING') {
+        itemLabel = 'Otwór w stropie';
+    } else if (selectedItem.type === 'ROOF') {
+        itemLabel = 'Dach';
+    } else if (selectedItem.type === 'STAIR') {
+        itemLabel = 'Schody';
+    } else if (selectedItem.type === 'BALCONY') {
+        itemLabel = 'Balkon';
+    } else if (selectedItem.type === 'DIMENSION') {
+        itemLabel = 'Linia wymiarowa';
+    } else if (selectedItem.type === 'PAVING') {
+        itemLabel = pavingName(selectedPaving());
+    } else if (selectedItem.type === 'SECTION') {
+        itemLabel = `Przekrój ${currentSection()?.name} razem z jego wymiarami`;
+    } else if (ROOF_ITEMS[selectedItem.type]) {
+        itemLabel = selectedItem.type === 'DORMER' ? 'Lukarna' : 'Okno dachowe';
     }
     if (msgEl) msgEl.textContent = `Czy na pewno chcesz usunąć obiekt: ${itemLabel} (ID: ${selectedItem.id})?`;
     if (dialog) dialog.classList.add('show');
@@ -2807,13 +8364,31 @@ function deleteSelectedItem() {
             if (w) w.openings = w.openings.filter(o => o.id !== item.id);
         } else if (item.type === 'COLUMN') {
             fl.columns = (fl.columns || []).filter(c => c.id !== item.id);
+        } else if (item.type === 'SLAB_OPENING') {
+            fl.slabOpenings = (fl.slabOpenings || []).filter(h => h.id !== item.id);
+        } else if (ROOF_ITEMS[item.type]) {
+            const { list } = ROOF_ITEMS[item.type];
+            projectData.roofs.forEach(r => { r[list] = (r[list] || []).filter(x => x.id !== item.id); });
+        } else if (item.type === 'BALCONY') {
+            fl.balconies = allBalconies(fl).filter(b => b.id !== item.id);
+        } else if (item.type === 'DIMENSION') {
+            const owner = dimensionOwner();
+            owner.dimensions = allDimensions(owner).filter(d => d.id !== item.id);
+        } else if (item.type === 'PAVING') {
+            projectData.outdoor.areas = pavingAreas().filter(a => a.id !== item.id);
+        } else if (item.type === 'SECTION') {
+            projectData.sections = allSections().filter(s => s.id !== item.id);
+        } else if (item.type === 'STAIR') {
+            fl.stairs = (fl.stairs || []).filter(s => s.id !== item.id);
+        } else if (item.type === 'ROOF') {
+            projectData.roofs = (projectData.roofs || []).filter(r => r.id !== item.id);
         } else if (item.type === 'FURNITURE') {
             fl.furnitures = fl.furnitures.filter(f => f.id !== item.id);
-        } else if (item.type === 'MEP') {
-            const w = fl.walls.find(x => x.id === item.wallId);
-            if (w) w.mep = w.mep.filter(m => m.id !== item.id);
-        } else if (item.type === 'CEILING_LIGHT') {
-            fl.ceilingLights = fl.ceilingLights.filter(l => l.id !== item.id);
+        } else if (isMepItem(item)) {
+            removePoint(fl, item.id);
+            fl.mepLinks = (fl.mepLinks || []).filter(l => l.switchId !== item.id && l.lightId !== item.id);
+        } else if (item.type === 'HEATING_FIELD') {
+            fl.floorHeating = (fl.floorHeating || []).filter(f => f.id !== item.id);
         }
     });
     rebuildEntireScene();
@@ -2825,7 +8400,13 @@ function deleteSelectedItem() {
 // 8. CAMERA MODES (3D Orbit, 2D Ortho, 2D Wall Elevation & Walkthrough FPP)
 // ============================================================================
 function updateCameraTransform() {
+    updateViewDependentVisibility();
     if (isWalkthroughFPP) return;
+    queueMicrotask(scalePavingHandles); // po ustawieniu kamery
+    if (builtSectionId !== (isSectionView() ? viewedSectionId : null)) { // przekrój pokazuje cały dom i własne wypełnienia
+        rebuildEntireScene();
+        updateActiveToolSummary();
+    }
     const aspect = window.innerWidth / window.innerHeight;
 
     if (is2DOrthoMode) {
@@ -2845,6 +8426,11 @@ function updateCameraTransform() {
         orthoCamera.top = camOrbit.orthoScale;
         orthoCamera.bottom = -camOrbit.orthoScale;
         orthoCamera.near = 0.05;
+        if (isSectionView()) placeSectionCamera();
+        else {
+            orthoCamera.position.copy(camOrbit.target).addScaledVector(elevationNormal, 1.4);
+            orthoCamera.lookAt(camOrbit.target);
+        }
         orthoCamera.updateProjectionMatrix();
     } else {
         activeCamera = perspCamera;
@@ -2857,13 +8443,17 @@ function updateCameraTransform() {
         perspCamera.lookAt(camOrbit.target);
     }
 
+    activeCamera.updateMatrixWorld();
+    placeMeasureLabel();
+    for (const group of [dimensionGroup, sectionGroup, plotMarks]) group?.traverse(o => { if (o.userData.maxScale) scaleDimensionCaption(o); });
+    mepPlanItems.forEach(({ group }) => scaleMepSymbol(group));
     syncHudNavigationUI();
 }
 
 function syncHudNavigationUI() {
     const compassDial = document.getElementById('compass-dial');
     if (compassDial) {
-        const deg = is2DOrthoMode ? 0 : (camOrbit.yaw * 180) / Math.PI;
+        const deg = (is2DOrthoMode ? 0 : (camOrbit.yaw * 180) / Math.PI) + sunNorth();
         compassDial.style.transform = `rotate(${deg.toFixed(1)}deg)`;
         compassDial.querySelectorAll('.compass-dir-btn').forEach(btn => {
             if (btn.classList.contains('dir-n') || btn.classList.contains('dir-s')) {
@@ -2881,13 +8471,15 @@ function syncHudNavigationUI() {
 
     const camBtn = document.getElementById('btn-toggle-cam');
     if (camBtn) {
-        if (isWallElevation2DMode) camBtn.textContent = 'Widok: 2D Ściana';
-        else if (is2DOrthoMode) camBtn.textContent = 'Widok: 2D Rzut';
-        else camBtn.textContent = 'Widok: 3D Orbit';
+        if (isSectionView()) setButtonLabel(camBtn, 'Widok Przekrój');
+        else if (isWallElevation2DMode) setButtonLabel(camBtn, 'Widok 2D Ściana');
+        else if (is2DOrthoMode) setButtonLabel(camBtn, 'Widok 2D Rzut');
+        else setButtonLabel(camBtn, 'Widok 3D Orbit');
     }
 
     document.getElementById('qs-view-top')?.classList.toggle('active', is2DOrthoMode);
-    document.getElementById('qs-view-wall')?.classList.toggle('active', isWallElevation2DMode);
+    document.getElementById('qs-view-wall')?.classList.toggle('active', isWallElevation2DMode && !isSectionView());
+    document.getElementById('qs-view-section').classList.toggle('active', isSectionView());
     document.getElementById('qs-view-iso')?.classList.toggle('active', !is2DOrthoMode && !isWallElevation2DMode);
 }
 
@@ -2901,12 +8493,13 @@ function enterWallElevation2D() {
     const midZ = (w.start.z + w.end.z) * 0.5;
     const midY = floor.elevationY + w.height * 0.5;
 
+    elevationWall = w;
+    viewedSectionId = null;
     isWallElevation2DMode = true;
     is2DOrthoMode = false;
     camOrbit.orthoScale = 2.2;
     camOrbit.target.set(midX, midY, midZ);
-    orthoCamera.position.set(midX + n.x * 1.4, midY, midZ + n.z * 1.4);
-    orthoCamera.lookAt(midX, midY, midZ);
+    elevationNormal.set(n.x, 0, n.z).normalize();
     updateCameraTransform();
     setTelemetry('Widok 2D Rozwinięcia Ściany (Brak przesłaniania) | Kliknij "3D" na kompasie lub "Widok: 2D Ściana", aby wrócić do 3D Orbit.');
 }
@@ -2943,8 +8536,14 @@ window.addEventListener('click', () => {
     closeAllDropdownMenus();
 });
 
+/** Przeglądarka odmawia, gdy okno nie jest na wierzchu; kursor blokuje wtedy następne kliknięcie w widok. */
+function lockPointer() {
+    Promise.resolve(canvas.requestPointerLock()).catch(err => logToHost('DEBUG', 'WALK', `Kursor nie został zablokowany: ${err.message}`));
+}
+
 function toggleWalkthroughFPP() {
     isWalkthroughFPP = !isWalkthroughFPP;
+    resetMeasure();
     clearPreviews();
     closeAllDropdownMenus();
 
@@ -2954,22 +8553,29 @@ function toggleWalkthroughFPP() {
     const bottomLeftHud = document.getElementById('bottom-left-hud');
     if (bottomLeftHud) bottomLeftHud.style.display = isWalkthroughFPP ? 'none' : 'flex';
 
-    const wtBtn = document.getElementById('btn-walkthrough');
-    if (wtBtn) wtBtn.textContent = isWalkthroughFPP ? '⏹ Wyjdź (Tab/Esc)' : '🚶 Spacer FPP (Tab)';
+    const viewToolbar = document.getElementById('view-toolbar');
+    if (viewToolbar) viewToolbar.style.display = isWalkthroughFPP ? 'none' : '';
+
+    [['btn-mode-project', !isWalkthroughFPP], ['btn-walkthrough', isWalkthroughFPP]].forEach(([id, isOn]) => {
+        const btn = document.getElementById(id);
+        btn?.classList.toggle('active', isOn);
+        btn?.setAttribute('aria-pressed', String(isOn));
+    });
 
     if (isWalkthroughFPP) {
         isRoomLightingOn = true;
+        lampsOff.clear();
         activeCamera = perspCamera;
         perspCamera.fov = 70; // 20mm Full-Frame architectural wide angle
         perspCamera.updateProjectionMatrix();
-        fppState.pos.set(1.1, getActiveFloor().elevationY, -0.8);
-        fppState.yaw = 0;
-        fppState.pitch = 0;
-        canvas.requestPointerLock();
-        setTelemetry('TRYB SPACERU FPP | Ruch: WASD + Shift | Interakcja (Włączniki / Drzwi / Szafki): LPM lub E | Piętro: [1] Parter / [2] Poddasze | Wyjście: Tab');
+        standOnFloor(projectData.activeFloorIndex);
+        lockPointer();
+        setTelemetry(`TRYB SPACERU FPP | Ruch: WASD + Shift | Interakcja (Włączniki / Drzwi / Szafki): LPM lub E | Piętro: klawisze ${projectData.floors.map((f, i) => `[${i + 1}] ${f.name}`).join(' / ')} | Wyjście: Tab`);
     } else {
         if (document.pointerLockElement) document.exitPointerLock();
         isRoomLightingOn = true;
+        lampsOff.clear();
+        interiorLight.intensity = interiorSideLight.intensity = 0;
         applyTimeOfDay(projectData.timeOfDayHours);
         updateCameraTransform();
     }
@@ -2995,6 +8601,7 @@ function triggerWalkthroughInteraction(clientX = null, clientY = null) {
         while (obj && !obj.userData.interactable) obj = obj.parent;
         if (obj && obj.userData.interactable) {
             obj.userData.interactable.interact();
+            walkSolids = null;
         }
     }
 }
@@ -3010,61 +8617,187 @@ function applyTimeOfDay(hours) {
     const slider = document.getElementById('inp-time-of-day');
     if (slider && parseFloat(slider.value) !== hours) slider.value = String(hours);
 
-    const dayNorm = (hours - 6) / 14;
-    const elevRad = Math.sin(dayNorm * Math.PI) * 1.15;
-    const azimRad = (dayNorm - 0.5) * Math.PI;
-
-    if (elevRad > -0.05) {
-        const r = 18;
-        sunLight.position.set(
-            Math.cos(elevRad) * Math.sin(azimRad) * r,
-            Math.max(1.5, Math.sin(elevRad) * r),
-            Math.cos(elevRad) * Math.cos(azimRad) * r
-        );
-        const warmFactor = Math.max(0, Math.min(1, elevRad / 0.6));
+    const position = sunPosition(sunDate(), hours, sunPlace());
+    paintSky(position.altitude, sunDirection(position, sunNorth()));
+    if (position.altitude > -0.833) {
+        // Tuż przy horyzoncie światło musi iść choć trochę z góry
+        const { x, y, z } = sunDirection({ ...position, altitude: Math.max(0.5, position.altitude) }, sunNorth());
+        sunLight.position.set(x * 32, y * 32, z * 32);
+        const warmFactor = Math.max(0, Math.min(1, position.altitude / 26));
+        daylight = 0.15 + 0.85 * warmFactor;
         sunLight.color.setRGB(1.0, 0.68 + 0.29 * warmFactor, 0.42 + 0.50 * warmFactor);
         sunLight.intensity = 0.5 + 1.9 * warmFactor;
         hemiLight.intensity = 0.25 + 0.50 * warmFactor;
         scene.background.setRGB(0.08 + 0.08 * warmFactor, 0.10 + 0.12 * warmFactor, 0.14 + 0.18 * warmFactor);
     } else {
+        daylight = 0;
         sunLight.position.set(-8, 12, -8);
         sunLight.color.setHex(0x4c6ef5);
         sunLight.intensity = 0.12;
         hemiLight.intensity = 0.12;
         scene.background.setHex(0x090b10);
     }
+    if (isSectionView()) lightSection();
+    else if (!isWalkthroughFPP) {
+        interiorLight.intensity = interiorSideLight.intensity = 0;
+        interiorSideLight.position.set(6, 4, 3);
+    }
+    invalidateShadows();
 }
 
 let lastFrameTime = performance.now();
+
+/** Czy na balkonie można stanąć w tym miejscu: balustrada zatrzymuje pół kroku przed sobą. */
+function isOnBalcony(balcony, floor, x, z) {
+    if (x < balcony.x0 || x > balcony.x1 || z < balcony.z0 || z > balcony.z1) return false;
+    if (balcony.rail === 'NONE') return true;
+    const others = allBalconies(floor).filter(b => b.id !== balcony.id), gap = 0.3;
+    return !railingEdges(balcony, floor.walls, others)
+        .some(e => x > e.x0 - gap && x < e.x1 + gap && z > e.z0 - gap && z < e.z1 + gap);
+}
+
+/** Wewnątrz cokołu i piwnicy nie ma gruntu, po którym dałoby się przejść. */
+function isUnderHouse(x, z) {
+    const { index, height } = currentPlinth();
+    return (index > 0 || height > 0) && projectData.floors.slice(0, index + 1).some(f => storeyOutline(f).contains(x, z));
+}
+
+/** Najwyższe podłoże (teren, strop, stopień), na które można wejść z wysokości y. -Infinity, gdy żadnego nie ma. */
+function groundHeightAt(x, z, y) {
+    const levels = isUnderHouse(x, z) ? [] : [groundLevel(projectData) + raisedHeight(x, z)]; // pod tarasem nie ma gruntu, po którym dałoby się przejść
+    projectData.floors.forEach((floor, i) => {
+        if (getFootprint(floor.id, floor.walls, slabHoles(i)).contains(x, z)) levels.push(floor.elevationY);
+        if (allBalconies(floor).some(b => isOnBalcony(b, floor, x, z))) levels.push(floor.elevationY);
+        for (const stair of (floor.stairs || [])) {
+            const tread = treadHeightAt(stairTreads(stair, stairHeight(i)), x, z);
+            if (tread !== null) levels.push(floor.elevationY + tread);
+        }
+    });
+    return Math.max(...levels.filter(l => l <= y + MAX_STEP));
+}
+
+/** Przeszkody całego budynku: ściany, słupy i zamknięte otwory. Meble nie zatrzymują. */
+function getWalkSolids() {
+    walkSolids ??= [...outdoorSolids(), ...projectData.floors.flatMap(floor => [
+        ...wallSolids(floor.walls, floor.elevationY, op => openPassages.get(op.id)?.() || null),
+        ...(floor.columns || []).map(c => boxSolid(c.pos.x, c.pos.z, c.width || 0.3, c.depth || c.width || 0.3, floor.elevationY, floor.elevationY + (c.height || 2.75), THREE.MathUtils.degToRad(c.rotY || 0)))
+    ])];
+    return walkSolids;
+}
+
+/** Balustrady tarasów i słupy zadaszeń. */
+function outdoorSolids() {
+    if (!isOutdoorOn()) return [];
+    const ground = groundLevel(projectData), house = houseOnGround(), layout = getPavingLayout();
+    const rails = layout.flatMap(item => railRuns(item, layout, house, ground)).map(({ a, b, ya, yb }) => boxSolid((a[0] + b[0]) / 2, (a[1] + b[1]) / 2,
+        Math.hypot(b[0] - a[0], b[1] - a[1]), 0.06, ground + Math.min(ya, yb), ground + Math.max(ya, yb) + RULES.railHeight, Math.atan2(a[1] - b[1], b[0] - a[0])));
+    const posts = coverAreas().flatMap(area => {
+        const r = coverRect(area), top = ground + coverBase(r) + area.height;
+        return coverPosts(r, house).map(([x, z]) => boxSolid(x, z, 0.12, 0.12, ground, top));
+    });
+    return [...rails, ...posts];
+}
+
+/** Stawia człowieka w wolnym miejscu piętra, twarzą w najdłuższą stronę. */
+function standOnFloor(floorIdx) {
+    const floor = projectData.floors[floorIdx];
+    const furniture = (floor.furnitures || []).filter(f => f.pos.y < 1.5).map(f => {
+        const size = f.customSize || CATALOG_ITEMS[f.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 }, angle = f.rotY || 0, base = floor.elevationY + f.pos.y;
+        return boxSolid(f.pos.x + Math.sin(angle) * size.z / 2, f.pos.z + Math.cos(angle) * size.z / 2, size.x, size.z, base, base + size.y, angle);
+    });
+    const footprint = floorFootprint(floor.walls, [...slabHoles(floorIdx), ...(floor.stairs || [])]);
+    const place = startPlace(footprint, getWalkSolids(), floor.elevationY, furniture) || { x: 0, z: 0, yaw: 0 };
+    fppState.pos.set(place.x, floor.elevationY, place.z);
+    fppState.yaw = place.yaw;
+    fppState.pitch = 0;
+}
+
+/** Wysokość oczu: pod skosem człowiek się schyla, zamiast wystawić głowę nad dach. */
+function eyeHeightAt({ x, y, z }) {
+    const slope = undersideAt(currentRoofFaces, x, z);
+    if (!slope || slope.y < y + 0.5) return fppState.eyeHeight;
+    return Math.min(fppState.eyeHeight, slope.y - y - 0.12);
+}
+
+/** Czy osoba jest w obrysie piętra, na którym stoi (także na schodach i w pustce). */
+function isIndoors({ x, y, z }) {
+    return projectData.floors.some(floor => y > floor.elevationY - 0.5 && y < floor.elevationY + floor.defaultHeight
+        && storeyOutline(floor).contains(x, z));
+}
+
+/** Światło w spacerze zależy od pory dnia, lamp i tego, czy osoba jest w środku. Zmienia się płynnie. */
+function updateWalkthroughLight(dt) {
+    const lamps = isRoomLightingOn && lampRefs.size > 0 ? 1 : 0;
+    // Zgaszenie włącznikiem przyciemnia wnętrze także w dzień
+    const day = daylight * (isRoomLightingOn ? 1 : 0.45);
+    const indoors = isIndoors(fppState.pos) ? 1 : 0;
+    const targets = [
+        [hemiLight, 0.10 + 0.50 * day + 0.15 * lamps + (1 - indoors) * 0.35 * (1 - daylight)], // na dworze po zmroku świeci jeszcze niebo
+        [sunLight, daylight > 0 ? 0.3 + 1.5 * daylight : 0.12],
+        [interiorLight, indoors * (0.10 + 0.85 * day + 0.25 * lamps)],
+        [interiorSideLight, indoors * (0.05 + 0.60 * day + 0.10 * lamps)]
+    ];
+    for (const [light, target] of targets) {
+        if (light.intensity === target) continue;
+        const next = light.intensity + (target - light.intensity) * Math.min(1, dt * 6);
+        light.intensity = Math.abs(next - target) < 0.001 ? target : next;
+        wakeRenderer();
+    }
+}
+
+/** Prowadzi kamerę po stropach i stopniach. Z krawędzi wysokiego stropu nie da się spaść. */
+function followGround(previous, dt) {
+    const { pos } = fppState;
+    const ground = groundHeightAt(pos.x, pos.z, pos.y);
+    if (!Number.isFinite(ground)) { // np. bok cokołu wyższego niż krok
+        if (Number.isFinite(groundHeightAt(previous.x, previous.z, previous.y))) pos.copy(previous);
+        return;
+    }
+    if (ground < pos.y - MAX_STEP) {
+        const wasSupported = groundHeightAt(previous.x, previous.z, previous.y) >= previous.y - MAX_STEP;
+        if (wasSupported) pos.copy(previous);
+        return;
+    }
+    pos.y += (ground - pos.y) * Math.min(1, dt * 12);
+}
+
 function animate(now) {
     requestAnimationFrame(animate);
-    const dt = Math.min(0.05, (now - lastFrameTime) * 0.001);
+    const frameMs = now - lastFrameTime, dt = Math.min(0.05, frameMs * 0.001);
     lastFrameTime = now;
+    if (Object.values(fppState.keys).some(Boolean)) wakeRenderer();
+    if (performance.now() > awakeUntil) {
+        rest();
+        return;
+    }
 
     // Smoothly animate hinged doors and cabinet fronts
     for (const d of animatedDoors) {
-        d.hinge.rotation.y += (d.targetAngle - d.hinge.rotation.y) * Math.min(1, dt * 8);
+        const target = d.apply ? (d.isOpen ? 1 : 0) : d.targetAngle, value = d.apply ? d.value : d.hinge.rotation.y;
+        if (value === target) continue;
+        const next = value + (target - value) * Math.min(1, dt * (d.apply ? 4 : 8));
+        const settled = Math.abs(next - target) < 0.001 ? target : next;
+        if (d.apply) { d.value = settled; d.apply(settled); } else d.hinge.rotation.y = settled;
+        invalidateShadows();
     }
 
     if (isWalkthroughFPP) {
-        // Dramatic room ambient dimming when room lighting is turned off
-        const targetHemi = isRoomLightingOn ? 0.60 : 0.07;
-        const isDaytime = (projectData.timeOfDayHours >= 6 && projectData.timeOfDayHours <= 20);
-        const baseSun = isDaytime ? 1.8 : 0.12;
-        const targetSun = isRoomLightingOn ? baseSun : Math.min(baseSun, 0.20);
-        hemiLight.intensity += (targetHemi - hemiLight.intensity) * Math.min(1, dt * 10);
-        sunLight.intensity += (targetSun - sunLight.intensity) * Math.min(1, dt * 10);
+        updateWalkthroughLight(dt);
 
         const speed = (fppState.keys.shift ? 4.8 : 3.1) * dt;
         const fwd = new THREE.Vector3(-Math.sin(fppState.yaw), 0, -Math.cos(fppState.yaw));
         const right = new THREE.Vector3(Math.cos(fppState.yaw), 0, -Math.sin(fppState.yaw));
 
+        const previous = fppState.pos.clone();
         if (fppState.keys.w) fppState.pos.addScaledVector(fwd, speed);
         if (fppState.keys.s) fppState.pos.addScaledVector(fwd, -speed);
         if (fppState.keys.d) fppState.pos.addScaledVector(right, speed);
         if (fppState.keys.a) fppState.pos.addScaledVector(right, -speed);
 
-        perspCamera.position.set(fppState.pos.x, fppState.pos.y + fppState.eyeHeight, fppState.pos.z);
+        const { x, z } = movePerson(getWalkSolids(), previous, fppState.pos.x - previous.x, fppState.pos.z - previous.z);
+        fppState.pos.set(x, previous.y, z);
+        followGround(previous, dt);
+        perspCamera.position.set(fppState.pos.x, fppState.pos.y + eyeHeightAt(fppState.pos), fppState.pos.z);
         const euler = new THREE.Euler(fppState.pitch, fppState.yaw, 0, 'YXZ');
         perspCamera.quaternion.setFromEuler(euler);
         perspCamera.updateMatrixWorld();
@@ -3085,8 +8818,65 @@ function animate(now) {
         }
     }
 
+    if (!isResting) {
+        if (renderQuality === 'AUTO') motionScale.frame(frameMs, maxRatio(renderQuality, window.devicePixelRatio));
+    } else {
+        isResting = false;
+        motionScale.pause();
+    }
+    applyRenderSize(true);
+    limitLamps();
     renderer.render(scene, activeCamera);
+    disposeRetired();
+    countFrame(now);
 }
+
+let isResting = false;
+
+/** Ostatnia klatka po ruchu ma pełną rozdzielczość, potem obraz stoi. */
+function rest() {
+    if (isResting) return;
+    isResting = true;
+    applyRenderSize();
+    limitLamps();
+    renderer.render(scene, activeCamera);
+    showFrameStats('w spoczynku');
+}
+
+const frameCounter = document.getElementById('lbl-frame-counter');
+let countedFrames = 0, countedSince = 0;
+
+function countFrame(now) {
+    if (frameCounter.hidden) return;
+    if (!countedFrames || now - countedSince > 2000) { countedFrames = 0; countedSince = now; }
+    countedFrames++;
+    if (now - countedSince < 500) return;
+    showFrameStats(`${Math.round((countedFrames - 1) * 1000 / (now - countedSince))} klatek/s`);
+    countedFrames = 0;
+}
+
+function showFrameStats(speed) {
+    const { width, height } = renderer.domElement;
+    frameCounter.textContent = `${speed} | ${width}×${height} px | ${renderer.info.render.calls} elementów`;
+}
+
+function setFrameCounter(isOn) {
+    frameCounter.hidden = !isOn;
+    countedFrames = 0;
+    localStorage.setItem(COUNTER_KEY, isOn ? '1' : '');
+}
+
+const qualitySelect = document.getElementById('sel-render-quality'), counterCheck = document.getElementById('chk-frame-counter');
+qualitySelect.value = renderQuality;
+qualitySelect.addEventListener('change', () => {
+    renderQuality = qualitySelect.value;
+    localStorage.setItem(QUALITY_KEY, renderQuality);
+    motionScale.reset();
+    applyRenderSize();
+});
+counterCheck.checked = localStorage.getItem(COUNTER_KEY) === '1';
+counterCheck.addEventListener('change', () => setFrameCounter(counterCheck.checked));
+frameCounter.hidden = !counterCheck.checked;
 
 // ============================================================================
 // 10. TOP NAVIGATION BAR DROPDOWNS, BOTTOM-LEFT HUD & C# HOST BRIDGE
@@ -3097,20 +8887,16 @@ function setTelemetry(msg, isWarning = false) {
     el.className = isWarning ? 'warning' : '';
 }
 
+// Zmienia sam podpis przycisku; textContent na całym przycisku skasowałby ikonę SVG
+function setButtonLabel(btn, text) {
+    const label = btn?.querySelector('.ribbon-label');
+    if (label) label.textContent = text;
+}
+
 function updateUndoRedoUI() {
     document.getElementById('btn-undo').disabled = commandHistory.undoStack.length === 0;
     document.getElementById('btn-redo').disabled = commandHistory.redoStack.length === 0;
 }
-
-const MEP_LABELS = {
-    SOCKET_230: 'Gniazdko 230V',
-    SOCKET_400: 'Siła 400V',
-    SWITCH_SINGLE: 'Włącznik Światła',
-    CEILING_LIGHT: 'Lampa Sufitowa LED',
-    WATER_COLD: 'Woda Zimna',
-    WATER_HOT: 'Woda Ciepła',
-    SEWAGE_50: 'Odpływ Kan. 50mm'
-};
 
 function updateActiveToolSummary() {
     const summaryEl = document.getElementById('lbl-active-tool-summary');
@@ -3126,11 +8912,7 @@ function updateActiveToolSummary() {
     if (catFurniture) catFurniture.classList.toggle('cat-active', activeTool === 'PLACE_FURNITURE');
     if (catMep) catMep.classList.toggle('cat-active', activeTool === 'PLACE_MEP' || activeTool === 'LINK_MEP');
 
-    document.getElementById('qs-select')?.classList.toggle('active', activeTool === 'SELECT');
-    document.getElementById('qs-draw-wall')?.classList.toggle('active', activeTool === 'DRAW_WALL');
-    document.getElementById('qs-place-column')?.classList.toggle('active', activeTool === 'PLACE_COLUMN');
     document.getElementById('tool-column')?.classList.toggle('active', activeTool === 'PLACE_COLUMN');
-    document.getElementById('qs-place-garage-door')?.classList.toggle('active', activeTool === 'PLACE_GARAGE_DOOR');
     document.getElementById('tool-garage-door')?.classList.toggle('active', activeTool === 'PLACE_GARAGE_DOOR');
 
     // Update Revit Options Bar visibility & content
@@ -3148,9 +8930,19 @@ function updateActiveToolSummary() {
     const isOpeningActive = (activeTool === 'PLACE_WINDOW' || activeTool === 'PLACE_DOOR' || selectedItem?.type === 'OPENING') && !isGarageDoorActive;
     const isColumnActive = activeTool === 'PLACE_COLUMN' || selectedItem?.type === 'COLUMN';
     const isFurnitureActive = selectedItem?.type === 'FURNITURE';
-    const isMepActive = activeTool === 'PLACE_MEP' || activeTool === 'LINK_MEP' || selectedItem?.type === 'MEP' || selectedItem?.type === 'CEILING_LIGHT';
+    const isMepActive = ['PLACE_MEP', 'LINK_MEP', 'DRAW_HEATING'].includes(activeTool) || isMepItem(selectedItem) || selectedItem?.type === 'HEATING_FIELD';
     const isCalibrateActive = activeTool === 'CALIBRATE';
-    const isSelectActive = !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive;
+    const isRoofActive = activeTool === 'DRAW_ROOF' || selectedItem?.type === 'ROOF';
+    const isStairActive = activeTool === 'DRAW_STAIRS' || selectedItem?.type === 'STAIR';
+    const isRoofWindowActive = activeTool === 'PLACE_ROOF_WINDOW' || selectedItem?.type === 'ROOF_WINDOW';
+    const isDormerActive = activeTool === 'PLACE_DORMER' || selectedItem?.type === 'DORMER';
+    const isBalconyActive = activeTool === 'DRAW_BALCONY' || selectedItem?.type === 'BALCONY';
+    const isMeasureActive = activeTool === 'MEASURE' || activeTool === 'ROOM_SIZE';
+    const isDimensionActive = activeTool === 'DRAW_DIMENSION' || selectedItem?.type === 'DIMENSION';
+    const isSectionActive = activeTool === 'DRAW_SECTION' || selectedItem?.type === 'SECTION' || (isSectionView() && !selectedItem && activeTool === 'SELECT');
+    const isPaintActive = activeTool === 'PAINT';
+    const isPavingActive = activeTool === 'DRAW_PAVING' || selectedItem?.type === 'PAVING';
+    const isSelectActive = !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive;
 
     if (optWall) optWall.classList.toggle('active', isWallActive);
     if (optOpening) optOpening.classList.toggle('active', isOpeningActive);
@@ -3159,15 +8951,27 @@ function updateActiveToolSummary() {
     if (optFurniture) optFurniture.classList.toggle('active', isFurnitureActive);
     if (optMep) {
         optMep.classList.toggle('active', isMepActive);
-        const mepLbl = document.getElementById('opt-mep-type-label');
-        if (mepLbl) mepLbl.textContent = `Typ: ${MEP_LABELS[activeMepCategory] || activeMepCategory}`;
+        if (isMepActive) syncMepOptions();
+        const menuLayer = ['PLACE_MEP', 'DRAW_HEATING'].includes(activeTool) ? typeOf(activeMepCategory).layer : null;
+        document.querySelectorAll('.mep-menu-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.mepLayer === menuLayer));
     }
+    document.getElementById('opt-roof-window')?.classList.toggle('active', isRoofWindowActive);
+    document.getElementById('opt-dormer')?.classList.toggle('active', isDormerActive);
+    document.getElementById('opt-balcony')?.classList.toggle('active', isBalconyActive);
+    document.getElementById('opt-measure').classList.toggle('active', isMeasureActive);
+    document.getElementById('opt-dimension').classList.toggle('active', isDimensionActive);
+    document.getElementById('opt-section').classList.toggle('active', isSectionActive);
+    document.getElementById('opt-paint').classList.toggle('active', isPaintActive);
+    if (isSectionActive) syncSectionUI();
+    syncPavingUI();
+    document.getElementById('opt-stairs')?.classList.toggle('active', isStairActive);
+    document.getElementById('opt-roof')?.classList.toggle('active', isRoofActive);
     if (optCalibrate) optCalibrate.classList.toggle('active', isCalibrateActive);
     if (optSelect) {
         optSelect.classList.toggle('active', isSelectActive);
         const selInfo = document.getElementById('opt-selection-info');
         if (selInfo) {
-            selInfo.textContent = selectedItem ? `Zaznaczono: ${selectedItem.type} [${selectedItem.id.slice(0, 8)}]` : 'Brak zaznaczenia';
+            selInfo.textContent = selectedItem ? `Zaznaczono: ${(selectedPaving() ? pavingName(selectedPaving()).toLowerCase() : SELECTION_LABELS[selectedItem.type]) || selectedItem.type} [${selectedItem.id.slice(0, 8)}]` : 'Brak zaznaczenia';
         }
     }
 
@@ -3215,32 +9019,282 @@ function updateActiveToolSummary() {
             break;
         }
         case 'PLACE_MEP': {
-            const lbl = MEP_LABELS[activeMepCategory] || activeMepCategory;
-            summaryEl.textContent = `MEP: ${lbl}`;
+            summaryEl.textContent = typeOf(activeMepCategory).name;
             break;
         }
+        case 'DRAW_HEATING':
+            summaryEl.textContent = 'Ogrzewanie podłogowe';
+            break;
         case 'LINK_MEP':
             summaryEl.textContent = 'Łączenie Włącznik → Lampa';
+            break;
+        case 'PLACE_ROOF_WINDOW':
+            summaryEl.textContent = 'Okno dachowe';
+            break;
+        case 'PLACE_DORMER':
+            summaryEl.textContent = 'Lukarna';
+            break;
+        case 'PAINT':
+            summaryEl.textContent = 'Malowanie';
+            break;
+        case 'MEASURE':
+            summaryEl.textContent = 'Miarka';
+            break;
+        case 'DRAW_DIMENSION':
+            summaryEl.textContent = 'Linia wymiarowa';
+            break;
+        case 'DRAW_SECTION':
+            summaryEl.textContent = 'Linia przekroju';
+            break;
+        case 'ROOM_SIZE':
+            summaryEl.textContent = 'Wymiary pokoju';
+            break;
+        case 'DRAW_BALCONY':
+            summaryEl.textContent = 'Balkon';
+            break;
+        case 'DRAW_STAIRS':
+            summaryEl.textContent = 'Schody';
+            break;
+        case 'DRAW_ROOF':
+            summaryEl.textContent = 'Dach';
+            break;
+        case 'DRAW_SLAB_OPENING':
+            summaryEl.textContent = 'Otwór w stropie';
+            break;
+        case 'DRAW_PAVING':
+            summaryEl.textContent = { PATH: 'Ścieżka', TERRACE: 'Taras', STEPS: 'Schody do drzwi', RAMP: 'Pochylnia', COVER: 'Zadaszenie', PLOT: 'Granice działki', LIMIT: 'Linia zabudowy' }[pavingMode] || 'Nawierzchnia';
             break;
         case 'MOVE_OBJECT':
             summaryEl.textContent = 'Przesuwanie Obiektu';
             break;
         case 'SELECT':
-            summaryEl.textContent = selectedItem ? `Zaznaczono: ${selectedItem.type}` : 'Wybierz / Nawiguj';
+            summaryEl.textContent = selectedItem ? `Zaznaczono: ${(selectedPaving() ? pavingName(selectedPaving()).toLowerCase() : SELECTION_LABELS[selectedItem.type]) || selectedItem.type}` : isSectionView() ? `Przekrój ${viewedSection().name}` : 'Wybierz / Nawiguj';
             break;
         default:
             summaryEl.textContent = activeTool;
     }
 }
 
+// Okno i drzwi dzielą pola wymiarów w pasku opcji, więc każde narzędzie ustawia własne wartości początkowe
+const readSill = () => {
+    const sill = parseFloat(document.getElementById('inp-open-sill').value);
+    return Number.isFinite(sill) ? sill : 0.85;
+};
+
+const OPENING_DEFAULTS = {
+    PLACE_WINDOW: { width: '1.20', height: '1.50', sill: '0.85' },
+    PLACE_DOOR: { width: '0.90', height: '2.05', sill: '0.00' }
+};
+
+function applyOpeningDefaults(toolName) {
+    const defaults = OPENING_DEFAULTS[toolName];
+    if (!defaults) return;
+    document.getElementById('inp-open-width').value = defaults.width;
+    document.getElementById('inp-open-height').value = defaults.height;
+    document.getElementById('inp-open-sill').value = defaults.sill;
+    for (const id of ['chk-open-to-roof', 'chk-open-knee', 'chk-open-balcony']) document.getElementById(id).checked = false;
+}
+
+const SELECTION_LABELS = { SLAB_OPENING: 'otwór w stropie', ROOF: 'dach', STAIR: 'schody', ROOF_WINDOW: 'okno dachowe', DORMER: 'lukarna', BALCONY: 'balkon', DIMENSION: 'linia wymiarowa', SECTION: 'przekrój', PAVING: 'nawierzchnia', MEP: 'punkt instalacji', CEILING_LIGHT: 'lampa sufitowa', HEATING_FIELD: 'ogrzewanie podłogowe' };
+
+const ROOF_FIELDS = {
+    pitch: { id: 'inp-roof-pitch', min: 5, max: 75, digits: 0 },
+    eave: { id: 'inp-roof-eave', min: -5, max: 30, digits: 2 },
+    overhang: { id: 'inp-roof-overhang', min: 0, max: 2, digits: 2 },
+    thickness: { id: 'inp-roof-thickness', min: 0.05, max: 0.8, digits: 2 }
+};
+
+const selectedRoof = () => selectedItem?.type === 'ROOF' ? (projectData.roofs || []).find(r => r.id === selectedItem.id) : null;
+
+function readRoofOptions(a, b) {
+    const value = key => {
+        const { id, min, max } = ROOF_FIELDS[key];
+        return Math.max(min, Math.min(max, parseFloat(document.getElementById(id).value) || 0));
+    };
+    const roof = {
+        type: document.getElementById('sel-roof-type').value,
+        x0: Math.min(a.x, b.x), z0: Math.min(a.z, b.z), x1: Math.max(a.x, b.x), z1: Math.max(a.z, b.z),
+        pitch: value('pitch'), eave: value('eave'), overhang: value('overhang'), thickness: value('thickness')
+    };
+    const ridge = document.getElementById('sel-roof-ridge').value;
+    roof.ridge = ridge === 'AUTO' ? autoRidge(roof, projectData.roofs || []) : ridge;
+    return roof;
+}
+
+function loadRoofOptions(roof) {
+    document.getElementById('sel-roof-type').value = roof.type;
+    document.getElementById('sel-roof-ridge').value = roof.ridge;
+    for (const [key, { id, digits }] of Object.entries(ROOF_FIELDS)) document.getElementById(id).value = roof[key].toFixed(digits);
+    syncRoofUI();
+}
+
+/** Nowy dach przejmuje parametry ostatniego; pierwszy dostaje wysokość z aktywnego piętra. */
+function applyRoofDefaults() {
+    const floor = getActiveFloor();
+    const last = (projectData.roofs || []).filter(r => r.type === 'GABLE').pop();
+    const isUpper = projectData.activeFloorIndex > 0;
+    loadRoofOptions(last || { type: 'GABLE', ridge: 'X', pitch: 45, eave: floor.elevationY + (isUpper ? 1.7 : floor.defaultHeight + 0.3), overhang: 0.5, thickness: 0.3 });
+    document.getElementById('sel-roof-ridge').value = 'AUTO';
+}
+
+function syncRoofUI() {
+    const roof = selectedRoof();
+    const isFlat = document.getElementById('sel-roof-type')?.value === 'FLAT';
+    for (const id of ['sel-roof-ridge', 'inp-roof-pitch']) {
+        const field = document.getElementById(id);
+        if (field) field.disabled = isFlat;
+    }
+    const info = document.getElementById('lbl-roof-ridge');
+    if (info) info.textContent = roof ? `${roof.type === 'GABLE' ? 'Kalenica' : 'Wierzch'}: ${formatElevation(ridgeHeight(roof))}` : 'Wskaż dwa przeciwległe narożniki';
+    const btn = document.getElementById('btn-toggle-roof');
+    if (btn) {
+        btn.disabled = !(projectData.roofs || []).length;
+        btn.classList.toggle('active', !!projectData.showRoofMesh && !btn.disabled);
+    }
+}
+
+function editSelectedRoof(description, change) {
+    const roof = selectedRoof();
+    if (roof) {
+        executeWithUndo(description, () => change(selectedRoof()));
+        loadRoofOptions(selectedRoof());
+    }
+    updateActiveToolSummary();
+}
+
+for (const [key, { id, min, max, digits }] of Object.entries(ROOF_FIELDS)) {
+    document.getElementById(id)?.addEventListener('change', e => {
+        const val = Math.max(min, Math.min(max, parseFloat(e.target.value) || 0));
+        e.target.value = val.toFixed(digits);
+        editSelectedRoof('Zmień parametry dachu', roof => { roof[key] = val; });
+    });
+}
+document.getElementById('sel-roof-type')?.addEventListener('change', e => {
+    const floor = getActiveFloor();
+    const isNew = !selectedRoof();
+    if (isNew && e.target.value === 'FLAT') {
+        document.getElementById('inp-roof-eave').value = (floor.elevationY + floor.defaultHeight + parseFloat(document.getElementById('inp-roof-thickness').value)).toFixed(2);
+        document.getElementById('inp-roof-overhang').value = '0.00';
+    }
+    editSelectedRoof('Zmień rodzaj dachu', roof => { roof.type = e.target.value; });
+    syncRoofUI();
+});
+document.getElementById('sel-roof-ridge')?.addEventListener('change', e => {
+    editSelectedRoof('Zmień kierunek kalenicy', roof => {
+        roof.ridge = e.target.value === 'AUTO' ? autoRidge(roof, projectData.roofs || []) : e.target.value;
+    });
+});
+document.getElementById('btn-toggle-roof')?.addEventListener('click', () => {
+    projectData.showRoofMesh = !projectData.showRoofMesh;
+    if (selectedItem?.type === 'ROOF' || ROOF_ITEMS[selectedItem?.type]) selectedItem = null;
+    rebuildEntireScene();
+    updateActiveToolSummary();
+});
+
+const selectedStair = () => selectedItem?.type === 'STAIR' ? (getActiveFloor().stairs || []).find(s => s.id === selectedItem.id) : null;
+
+// Kształt w pasku opcji: WINDERS i LANDING to dwa warianty biegu 'U'
+const stairShapeProps = (option, risers) => option === 'STRAIGHT'
+    ? { shape: 'STRAIGHT', winders: 0 }
+    : { shape: 'U', winders: option === 'WINDERS' ? defaultWinders(risers) : 0 };
+
+const readRisers = () => Math.max(3, Math.min(40, Math.round(parseFloat(document.getElementById('inp-stair-risers').value) || 18)));
+
+function readNewStair(a, b) {
+    if (Math.abs(a.x - b.x) < 0.6 || Math.abs(a.z - b.z) < 0.6) return null;
+    const risers = readRisers();
+    const props = stairShapeProps(document.getElementById('sel-stair-shape').value, risers);
+    const entry = document.getElementById('sel-stair-entry').value;
+    const stair = {
+        ...stairFromCorners(a, b, props.shape), ...props, risers,
+        turn: document.getElementById('sel-stair-turn').value,
+        open: document.getElementById('chk-stair-open').checked
+    };
+    return entry === 'AUTO' ? stair : { ...stair, entry };
+}
+
+function describeStair(stair) {
+    const height = stairHeight(projectData.activeFloorIndex);
+    const rise = height / stair.risers, { going } = stairLayout(stair);
+    const step = 2 * rise + going; // wygoda chodu: 2h + s powinno dać 60–65 cm
+    const isComfortable = rise <= 0.19 && step >= 0.59 && step <= 0.66;
+    return `${stair.risers} × ${(rise * 100).toFixed(1)} cm, stopień ${(going * 100).toFixed(0)} cm, 2h+s = ${(step * 100).toFixed(0)} cm${isComfortable ? '' : ' (niewygodne)'}`;
+}
+
+function loadStairOptions(stair) {
+    document.getElementById('sel-stair-shape').value = stair.shape === 'STRAIGHT' ? 'STRAIGHT' : stair.winders ? 'WINDERS' : 'LANDING';
+    document.getElementById('sel-stair-entry').value = stair.entry;
+    document.getElementById('sel-stair-turn').value = stair.turn;
+    document.getElementById('inp-stair-risers').value = stair.risers;
+    document.getElementById('chk-stair-open').checked = !!stair.open;
+    syncStairUI();
+}
+
+function syncStairUI() {
+    const stair = selectedStair();
+    const turn = document.getElementById('sel-stair-turn');
+    if (turn) turn.disabled = document.getElementById('sel-stair-shape').value === 'STRAIGHT';
+    const info = document.getElementById('lbl-stair-info');
+    if (info) info.textContent = stair ? describeStair(stair) : 'Pierwszy narożnik wskaż od strony wejścia';
+}
+
+function editSelectedStair(description, change) {
+    if (selectedStair()) {
+        executeWithUndo(description, () => change(selectedStair()));
+        loadStairOptions(selectedStair());
+    }
+    syncStairUI();
+}
+
+document.getElementById('sel-stair-shape')?.addEventListener('change', e => {
+    editSelectedStair('Zmień rodzaj schodów', s => { Object.assign(s, stairShapeProps(e.target.value, s.risers)); });
+});
+document.getElementById('sel-stair-entry')?.addEventListener('change', e => {
+    editSelectedStair('Zmień wejście na schody', s => {
+        if (e.target.value === 'AUTO') return;
+        s.entry = e.target.value;
+        delete s.turnDepth; // głębokość nawrotu z rysunku dotyczyła poprzedniego ustawienia
+    });
+});
+document.getElementById('sel-stair-turn')?.addEventListener('change', e => {
+    editSelectedStair('Zmień kierunek skrętu schodów', s => { s.turn = e.target.value; });
+});
+document.getElementById('inp-stair-risers')?.addEventListener('change', e => {
+    e.target.value = readRisers();
+    editSelectedStair('Zmień liczbę stopni', s => {
+        s.risers = readRisers();
+        if (s.shape === 'U' && s.winders) s.winders = Math.min(defaultWinders(s.risers), s.risers - 3) || 1;
+    });
+});
+document.getElementById('chk-stair-open')?.addEventListener('change', e => {
+    editSelectedStair('Zmień wykończenie schodów', s => { s.open = e.target.checked; });
+});
+
 function selectTool(toolName) {
+    // Ponowne kliknięcie aktywnego narzędzia nie kasuje wymiarów wpisanych przez użytkownika
+    if (toolName !== activeTool) applyOpeningDefaults(toolName);
     if (activeTool === 'MOVE_OBJECT' && toolName !== 'MOVE_OBJECT' && movingObject) {
         movingObject = null;
+        pavingOverride = null;
         rebuildEntireScene();
     }
     activeTool = toolName;
+    pavingDraft = [];
+    if (isSectionView() && !['SELECT', 'MEASURE', 'DRAW_DIMENSION', 'MOVE_OBJECT'].includes(toolName)) ensurePlanView(); // rysuje się na planie
     wallChainStart = null;
+    slabOpeningStart = null;
+    roofStart = null;
+    stairStart = null;
+    balconyStart = null;
     pendingSwitchId = null;
+    heatingStart = null;
+    sectionStart = null;
+    paint.start = null;
+    resetMeasure();
+    if (replacedDimension) { // przerwana poprawka: linia wraca na plan
+        replacedDimension = null;
+        rebuildEntireScene();
+    }
     clearPreviews();
     document.querySelectorAll('[data-tool]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.tool === toolName);
@@ -3250,6 +9304,55 @@ function selectTool(toolName) {
         setTelemetry('Gotowy | Tryb: Wybierz i Nawiguj 3D (Przeciągnij LPM = Obrót kamery, Kliknij LPM = Zaznacz obiekt)');
     } else if (toolName === 'DRAW_WALL') {
         setTelemetry('Narzędzie: Rysowanie Ścian (LPM: postaw narożnik, PPM/Esc: zakończ łańcuch, Shift: kąt 45°)');
+    } else if (toolName === 'PLACE_ROOF_WINDOW' || toolName === 'PLACE_DORMER') {
+        startRoofItemTool(toolName);
+    } else if (toolName === 'MEASURE') {
+        selectedItem = null;
+        setTelemetry('Miarka: wskaż dwa punkty na rzucie, w 3D albo w widoku ściany (Shift: tylko w poziomie albo w pionie, Esc: zakończ). Pomiar nie zapisuje się w projekcie.');
+    } else if (toolName === 'DRAW_DIMENSION') {
+        selectedItem = null;
+        if (!isSectionView()) ensurePlanView();
+        setTelemetry('Linia wymiarowa: wskaż początek, koniec i miejsce, w którym ma przebiegać linia (Shift: tylko w poziomie albo w pionie, Esc: zakończ).');
+    } else if (toolName === 'DRAW_SECTION') {
+        selectedItem = null;
+        ensurePlanView();
+        setTelemetry('Przekrój: wskaż na planie początek i koniec linii cięcia (Shift: dowolny kąt, Esc: zakończ).');
+    } else if (toolName === 'ROOM_SIZE') {
+        selectedItem = null;
+        setTelemetry('Wymiary pokoju: wskaż miejsce w pokoju. Szerokość i długość liczą się od ściany do ściany przez to miejsce.');
+    } else if (toolName === 'PAINT') {
+        if (selectedItem) { selectedItem = null; rebuildEntireScene(); } // zaznaczona ściana ma kolor zaznaczenia
+        setTelemetry('Malowanie: kliknij ścianę, podłogę, dach, okno albo drzwi (Shift + kliknięcie: pobierz materiał, Esc: zakończ).');
+    } else if (toolName === 'DRAW_PAVING') {
+        setTelemetry(DOOR_MODES.includes(pavingMode) ? `${DOOR_HINTS[pavingMode]} na planie albo w 3D (Esc: zakończ).`
+            : ['TERRACE', 'COVER'].includes(pavingMode) ? `${pavingMode === 'COVER' ? 'Zadaszenie' : 'Taras'}: wskaż dwa przeciwległe narożniki (Esc: zakończ).`
+            : pavingMode === 'RECT' ? 'Nawierzchnia: wskaż dwa przeciwległe narożniki prostokąta (Esc: zakończ).'
+            : pavingMode === 'PLOT' ? 'Granice działki: wskaż kolejne narożniki, Enter zamyka obrys. Dokładne długości boków wpiszesz potem w oknie „Działka” (Esc: zakończ).'
+            : pavingMode === 'LIMIT' ? 'Linia zabudowy: wskaż jej punkty od granicy do granicy, Enter kończy (Esc: zakończ).'
+            : pavingMode === 'PATH' ? 'Ścieżka: wskaż kolejne punkty jej środka, Enter albo prawy przycisk kończy (Shift: dowolny kąt, Esc: zakończ).'
+            : 'Nawierzchnia: wskaż kolejne narożniki, Enter albo prawy przycisk zamyka pole (Shift: dowolny kąt, Esc: zakończ).');
+    } else if (toolName === 'DRAW_BALCONY') {
+        selectedItem = null;
+        syncBalconyUI();
+        setTelemetry(`Narzędzie: Balkon (LPM: dwa przeciwległe narożniki płyty, Esc: zakończ) | Piętro: ${getActiveFloor().name}`);
+    } else if (toolName === 'DRAW_STAIRS') {
+        selectedItem = null;
+        document.getElementById('inp-stair-risers').value = defaultRisers(stairHeight(projectData.activeFloorIndex));
+        document.getElementById('sel-stair-entry').value = 'AUTO';
+        syncStairUI();
+        setTelemetry('Narzędzie: Schody (LPM: narożnik, od którego się wchodzi, potem przeciwległy; Esc: zakończ). Prowadzą na następne piętro.');
+    } else if (toolName === 'DRAW_ROOF') {
+        selectedItem = null;
+        applyRoofDefaults();
+        setTelemetry('Narzędzie: Dach (LPM: dwa przeciwległe narożniki zewnętrznych ścian, Esc: zakończ). Stykające się dachy łączą się same.');
+    } else if (toolName === 'LINK_MEP') {
+        selectedItem = null;
+        showMepLayer('POWER');
+        setTelemetry('Łączenie obwodu: wskaż włącznik, potem lampy (Esc: zakończ).');
+    } else if (toolName === 'DRAW_HEATING') {
+        setTelemetry('Ogrzewanie podłogowe: wskaż dwa przeciwległe narożniki. Pole samo kończy się na ścianach pokoju (Esc: zakończ).');
+    } else if (toolName === 'DRAW_SLAB_OPENING') {
+        setTelemetry(`Narzędzie: Otwór w stropie (LPM: dwa przeciwległe narożniki, Esc: zakończ) | Piętro: ${getActiveFloor().name}`);
     } else if (toolName === 'PLACE_COLUMN') {
         setTelemetry('Narzędzie: Wstawianie Słupa / Podpory (LPM: postaw słup, Esc: zakończ)');
     } else if (toolName === 'PLACE_GARAGE_DOOR') {
@@ -3258,6 +9361,7 @@ function selectTool(toolName) {
         setTelemetry('Tryb: Przesuwanie Obiektu (LPM: zatwierdź nowe położenie, Esc: anuluj, R: obróć mebel)');
     }
 
+    syncOpeningOptions();
     updateActiveToolSummary();
 }
 
@@ -3272,33 +9376,174 @@ document.getElementById('btn-undo').addEventListener('click', () => commandHisto
 document.getElementById('btn-redo').addEventListener('click', () => commandHistory.redo());
 document.getElementById('btn-delete-selected').addEventListener('click', requestDeleteSelectedItemWithConfirm);
 
-document.getElementById('btn-floor-0').addEventListener('click', () => switchFloor(0));
-document.getElementById('btn-floor-1').addEventListener('click', () => switchFloor(1));
+const formatElevation = y => `${y >= 0 ? '+' : '−'}${Math.abs(y).toFixed(2)} m`;
 
 function switchFloor(idx) {
     if (idx < 0 || idx >= projectData.floors.length) return;
     projectData.activeFloorIndex = idx;
-    document.getElementById('btn-floor-0')?.classList.toggle('active', idx === 0);
-    document.getElementById('btn-floor-1')?.classList.toggle('active', idx === 1);
-    const fl = getActiveFloor();
-    const lblText = fl ? `${fl.name} (${fl.elevationY >= 0 ? '+' : ''}${fl.elevationY.toFixed(1)}m)` : 'Kondygnacja';
-    const activeFloorLbl = document.getElementById('lbl-active-floor-btn');
-    if (activeFloorLbl) {
-        activeFloorLbl.textContent = lblText;
-    }
-    const qatFloorName = document.getElementById('qat-floor-name');
-    if (qatFloorName) {
-        qatFloorName.textContent = lblText;
-    }
-    camOrbit.target.y = (fl ? fl.elevationY : 0) + 0.8;
+    selectedItem = null;
+    selectTool('SELECT');
+    if (!isSectionView()) camOrbit.target.y = getActiveFloor().elevationY + 0.8;
     updateCameraTransform();
     rebuildEntireScene();
 }
 
+let floorUiKey = '';
+
+/** Lista pięter na wstążce i w oknie „Kondygnacje” odwzorowuje projectData (także po cofnięciu i wczytaniu). */
+function syncFloorUI() {
+    const { floors } = projectData;
+    if (!floors[projectData.activeFloorIndex]) projectData.activeFloorIndex = 0;
+    const key = JSON.stringify([projectData.activeFloorIndex, floors.map(f => [f.id, f.name, f.elevationY, f.defaultHeight, f.walls.length])]);
+    if (key === floorUiKey) return;
+    floorUiKey = key;
+
+    const label = f => `${f.name} (${formatElevation(f.elevationY)})`;
+    const sel = document.getElementById('sel-active-floor');
+    if (sel) {
+        sel.replaceChildren(...floors.map((f, i) => new Option(label(f), String(i))).reverse());
+        sel.value = String(projectData.activeFloorIndex);
+    }
+    const qatFloorName = document.getElementById('qat-floor-name');
+    if (qatFloorName) qatFloorName.textContent = label(getActiveFloor());
+    renderFloorsDialog();
+}
+
+function renderFloorsDialog() {
+    const list = document.getElementById('list-floors');
+    if (!list) return;
+    const { floors } = projectData;
+    const rows = floors.map((floor, i) => {
+        const row = document.createElement('div');
+        row.className = 'floor-row' + (i === projectData.activeFloorIndex ? ' active' : '');
+        const edit = (description, apply) => executeWithUndo(description, () => {
+            apply(projectData.floors.find(f => f.id === floor.id));
+            sortFloors(projectData);
+        });
+
+        const name = document.createElement('input');
+        Object.assign(name, { type: 'text', value: floor.name, maxLength: 40 });
+        name.setAttribute('aria-label', 'Nazwa piętra');
+        name.addEventListener('change', () => {
+            const value = name.value.trim();
+            if (value) edit('Zmień nazwę piętra', f => { f.name = value; });
+            else name.value = floor.name;
+        });
+
+        const numberInput = (value, min, max, ariaLabel, onChange) => {
+            const inp = document.createElement('input');
+            Object.assign(inp, { type: 'number', step: '0.01', min, max, value: value.toFixed(2) });
+            inp.setAttribute('aria-label', `${ariaLabel}: ${floor.name}`);
+            inp.addEventListener('change', () => {
+                const v = parseFloat(inp.value);
+                const clamped = Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : value;
+                inp.value = clamped.toFixed(2);
+                if (clamped !== value) onChange(clamped);
+            });
+            return inp;
+        };
+        const elevation = numberInput(floor.elevationY, -10, 40, 'Poziom podłogi', v => edit('Zmień poziom piętra', f => { f.elevationY = v; }));
+        const height = numberInput(floor.defaultHeight, 1, 6, 'Wysokość ścian', v => edit('Zmień wysokość piętra', f => {
+            // Ściany i słupy z własną wysokością zostają bez zmian
+            [...f.walls, ...(f.columns || [])].forEach(o => {
+                if (Math.abs((o.height ?? f.defaultHeight) - f.defaultHeight) < 1e-3) o.height = v;
+            });
+            f.defaultHeight = v;
+        }));
+
+        const walls = document.createElement('span');
+        walls.className = 'floor-walls';
+        walls.textContent = floor.walls.length;
+
+        const remove = document.createElement('button');
+        remove.className = 'cad-btn floor-remove';
+        remove.textContent = 'Usuń';
+        remove.disabled = floors.length === 1;
+        remove.title = remove.disabled ? 'Projekt musi mieć co najmniej jedno piętro' : `Usuń piętro „${floor.name}” ze wszystkimi elementami`;
+        remove.addEventListener('click', () => {
+            selectedItem = null;
+            executeWithUndo(`Usuń piętro „${floor.name}”`, () => {
+                const active = getActiveFloor();
+                projectData.floors = projectData.floors.filter(f => f.id !== floor.id);
+                projectData.activeFloorIndex = Math.max(0, projectData.floors.indexOf(active));
+                sortFloors(projectData);
+            });
+            setTelemetry(`Usunięto piętro „${floor.name}”. Przycisk Cofnij przywraca je razem z zawartością.`);
+        });
+
+        row.append(name, elevation, height, walls, remove);
+        return row;
+    });
+    list.replaceChildren(...rows.reverse());
+}
+
+/** Dodaje piętro nad ostatnim; wołać wewnątrz executeWithUndo. */
+function appendFloor(props = {}) {
+    const floors = projectData.floors;
+    const names = new Set(floors.map(f => f.name));
+    let n = Math.max(1, floors.filter(f => f.elevationY >= 0).length);
+    while (names.has(`Piętro ${n}`)) n++;
+    const floor = createFloor({ id: nextId('floor'), name: `Piętro ${n}`, elevationY: nextFloorElevation(floors), ...props });
+    floors.push(floor);
+    projectData.activeFloorIndex = floors.length - 1;
+    return floor;
+}
+
+function addFloorFromDialog() {
+    const below = projectData.floors[projectData.floors.length - 1];
+    const copyWalls = !!document.getElementById('chk-floor-copy-walls')?.checked;
+    selectedItem = null;
+    let added;
+    executeWithUndo('Dodaj piętro', () => {
+        added = appendFloor({
+            height: below.defaultHeight,
+            walls: !copyWalls ? [] : outerWalls(below.walls).map(w => ({
+                id: nextId('w'), start: { ...w.start }, end: { ...w.end }, thickness: w.thickness,
+                height: below.defaultHeight, openings: [], mep: []
+            }))
+        });
+    });
+    switchFloor(projectData.activeFloorIndex);
+    setTelemetry(`Dodano: ${added.name} na poziomie ${formatElevation(added.elevationY)}${copyWalls ? `, ściany zewnętrzne: ${added.walls.length}` : ''}.`);
+}
+
+document.getElementById('sel-active-floor')?.addEventListener('change', e => {
+    switchFloor(parseInt(e.target.value, 10));
+    e.target.blur(); // skróty klawiszowe nie działają, gdy fokus jest na liście
+});
+document.getElementById('btn-manage-floors')?.addEventListener('click', () => {
+    closeAllDropdownMenus();
+    document.getElementById('cad-floors-dialog')?.classList.add('show');
+});
+document.getElementById('btn-add-floor')?.addEventListener('click', addFloorFromDialog);
+document.getElementById('btn-stats').addEventListener('click', () => {
+    closeAllDropdownMenus();
+    renderStatsDialog();
+    document.getElementById('cad-stats-dialog').classList.add('show');
+});
+['btn-close-stats-dialog', 'btn-done-stats-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => {
+    document.getElementById('cad-stats-dialog').classList.remove('show');
+}));
+document.getElementById('btn-export-stats').addEventListener('click', () => {
+    const name = projectData.name || 'Nowy projekt';
+    postToHost({ type: 'EXPORT_CSV', name, content: statsToCsv(getBuildingStats(), name, getMepReport(), getMaterialReport()) });
+});
+document.getElementById('btn-rooms').addEventListener('click', () => {
+    closeAllDropdownMenus();
+    renderRoomsDialog();
+    document.getElementById('cad-rooms-dialog').classList.add('show');
+});
+['btn-close-rooms-dialog', 'btn-done-rooms-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => {
+    document.getElementById('cad-rooms-dialog').classList.remove('show');
+}));
+['btn-close-floors-dialog', 'btn-done-floors-dialog'].forEach(id => document.getElementById(id)?.addEventListener('click', () => {
+    document.getElementById('cad-floors-dialog')?.classList.remove('show');
+}));
+
 function syncAllFloorsButtonUI() {
     const allFloorsBtn = document.getElementById('btn-toggle-all-floors');
     if (allFloorsBtn) {
-        allFloorsBtn.textContent = showAllFloorsInCad ? 'Piętra: Wszystkie' : 'Piętra: Tylko akt.';
+        setButtonLabel(allFloorsBtn, showAllFloorsInCad ? 'Piętra: Wszystkie' : 'Piętra: Tylko akt.');
         allFloorsBtn.classList.toggle('active', showAllFloorsInCad);
     }
     document.getElementById('qs-full-house')?.classList.toggle('active', showAllFloorsInCad);
@@ -3321,7 +9566,7 @@ document.getElementById('btn-toggle-cam').addEventListener('click', () => {
 });
 
 // ============================================================================
-// 11. BOTTOM-LEFT HUD: COMPASS, CAMERA PAN/ZOOM & QUICK SHORTCUTS
+// 11. BOTTOM-LEFT HUD & VIEW TOOLBAR: COMPASS, CAMERA PAN/ZOOM/FIT
 // ============================================================================
 function panCameraByScreenOffset(stepRight, stepUp) {
     const panAmount = (is2DOrthoMode || isWallElevation2DMode) ? camOrbit.orthoScale * 0.18 : camOrbit.distance * 0.10;
@@ -3339,23 +9584,92 @@ function panCameraByScreenOffset(stepRight, stepUp) {
 
 function zoomCameraByFactor(factor) {
     if (is2DOrthoMode || isWallElevation2DMode) {
-        camOrbit.orthoScale = Math.max(1.2, Math.min(35, camOrbit.orthoScale * factor));
+        camOrbit.orthoScale = Math.max(1.2, Math.min(zoomLimits.orthoScale, camOrbit.orthoScale * factor));
     } else {
-        camOrbit.distance = Math.max(2.0, Math.min(45, camOrbit.distance * factor));
+        camOrbit.distance = Math.max(2.0, Math.min(zoomLimits.distance, camOrbit.distance * factor));
     }
     updateCameraTransform();
 }
 
+// Narożniki bryły do wykadrowania: oglądana ściana (elewacja) albo ściany i słupy aktywnej kondygnacji
+function getFitCorners(floor) {
+    if (isSectionView()) {
+        const section = viewedSection(), frame = sectionFrame(section), [from, to] = sectionSpan(section, housePoints(), 0.45);
+        const levels = levelsOf(section).map(l => l.y), top = projectData.floors.at(-1);
+        const y0 = levels[0] - 0.4, y1 = Math.max(levels.at(-1), top.elevationY + top.defaultHeight) + 0.3, u1 = to + 3.4; // miejsce na opisy poziomów
+        const at = (u, y) => new THREE.Vector3().copy(fromSection(frame, { u, y }));
+        return { corners: [at(from, y0), at(u1, y0), at(from, y1), at(u1, y1)], center: at((from + u1) / 2, (y0 + y1) / 2) };
+    }
+    const walls = isWallElevation2DMode && elevationWall ? [elevationWall] : floor.walls;
+    const columns = isWallElevation2DMode ? [] : (floor.columns || []);
+    const points = [...walls.flatMap(w => [w.start, w.end]), ...columns.map(c => c.pos)];
+    if (points.length === 0) return null;
+
+    const height = Math.max(...walls.map(w => w.height), ...columns.map(c => c.height || floor.defaultHeight));
+    const box = new THREE.Box3();
+    points.forEach(p => {
+        box.expandByPoint(new THREE.Vector3(p.x, floor.elevationY, p.z));
+        box.expandByPoint(new THREE.Vector3(p.x, floor.elevationY + height, p.z));
+    });
+    if (is2DOrthoMode && !isWallElevation2DMode) { // razem z końcami linii cięcia
+        for (const section of allSections()) {
+            const frame = sectionFrame(section);
+            for (const u of sectionSpan(section, housePoints(), 0.8)) box.expandByPoint(new THREE.Vector3().copy(fromSection(frame, { u, y: floor.elevationY })));
+        }
+    }
+    if (isPavingShown()) {
+        const y = groundLevel(projectData);
+        for (const { outline } of getPavingLayout()) outline.forEach(([p]) => box.expandByPoint(new THREE.Vector3(p[0], y, p[1])));
+    }
+    const corners = [];
+    for (const x of [box.min.x, box.max.x]) {
+        for (const y of [box.min.y, box.max.y]) {
+            for (const z of [box.min.z, box.max.z]) corners.push(new THREE.Vector3(x, y, z));
+        }
+    }
+    return { corners, center: box.getCenter(new THREE.Vector3()) };
+}
+
 function resetCameraCenterFit() {
     const floor = getActiveFloor();
-    camOrbit.target.set(0.3, floor.elevationY + 0.9, -0.3);
+    const fit = getFitCorners(floor);
+    if (!fit) {
+        camOrbit.target.set(0, floor.elevationY + 0.9, 0);
+        if (is2DOrthoMode || isWallElevation2DMode) camOrbit.orthoScale = 5.5;
+        else camOrbit.distance = 10.5;
+        updateCameraTransform();
+        return;
+    }
+
+    camOrbit.target.copy(fit.center);
+    updateCameraTransform();
+
+    // Część połowy ekranu wolna od wstążki (góra) i pasków (dół)
+    const ribbonHeight = document.getElementById('cad-ribbon-container')?.offsetHeight || 0;
+    const freeTop = Math.max(0.2, 1 - (2 * ribbonHeight) / window.innerHeight) * 0.94;
+    const freeBottom = Math.max(0.2, 1 - (2 * 90) / window.innerHeight) * 0.94;
+    const freeSide = 0.92;
+    const aspect = window.innerWidth / window.innerHeight;
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(activeCamera.quaternion);
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(activeCamera.quaternion);
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(activeCamera.quaternion);
+    // Wymagana połowa wysokości kadru na głębokości danego narożnika
+    const halfHeightFor = p => {
+        const y = p.dot(up);
+        return Math.max(Math.abs(p.dot(right)) / (aspect * freeSide), y > 0 ? y / freeTop : -y / freeBottom);
+    };
+    const offsets = fit.corners.map(c => c.clone().sub(fit.center));
+
     if (is2DOrthoMode || isWallElevation2DMode) {
-        camOrbit.orthoScale = 5.5;
+        camOrbit.orthoScale = Math.max(1.2, ...offsets.map(halfHeightFor));
+        zoomLimits.orthoScale = Math.max(35, camOrbit.orthoScale * 1.5);
     } else {
-        camOrbit.distance = 10.5;
+        const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(perspCamera.fov / 2));
+        camOrbit.distance = Math.max(2.0, ...offsets.map(p => halfHeightFor(p) / tanHalfFov - p.dot(forward)));
+        zoomLimits.distance = Math.max(45, camOrbit.distance * 1.5);
     }
     updateCameraTransform();
-    setTelemetry('Wyśrodkowano widok kamery na budynku.');
+    setTelemetry('Dopasowano widok kamery do budynku.');
 }
 
 // Cardinal Directions on Compass (N, E, S, W)
@@ -3366,10 +9680,7 @@ document.querySelectorAll('[data-compass-dir]').forEach(btn => {
         isWallElevation2DMode = false;
         is2DOrthoMode = false;
         if (camOrbit.pitch < 0.25 || camOrbit.pitch > 1.2) camOrbit.pitch = 0.55;
-        if (dir === 'N') camOrbit.yaw = Math.PI;
-        else if (dir === 'S') camOrbit.yaw = 0;
-        else if (dir === 'E') camOrbit.yaw = Math.PI * 0.5;
-        else if (dir === 'W') camOrbit.yaw = -Math.PI * 0.5;
+        camOrbit.yaw = { N: Math.PI, S: 0, E: Math.PI / 2, W: -Math.PI / 2 }[dir] - sunNorth() * Math.PI / 180;
         updateCameraTransform();
         setTelemetry(`Kompas: Ustawiono widok z kierunku ${dir} (3D Orbit).`);
     });
@@ -3429,16 +9740,30 @@ document.getElementById('nav-zoom-in')?.addEventListener('click', () => zoomCame
 document.getElementById('nav-zoom-out')?.addEventListener('click', () => zoomCameraByFactor(1.19));
 document.getElementById('nav-zoom-fit')?.addEventListener('click', resetCameraCenterFit);
 
-// Quick Shortcuts Widget Buttons
-document.getElementById('qs-select')?.addEventListener('click', () => selectTool('SELECT'));
-document.getElementById('qs-draw-wall')?.addEventListener('click', () => selectTool('DRAW_WALL'));
+// Dolny pasek widoku
+document.getElementById('btn-toggle-grid')?.addEventListener('click', e => {
+    gridHelper.visible = !gridHelper.visible;
+    e.currentTarget.classList.toggle('active', gridHelper.visible);
+});
+document.getElementById('btn-toggle-rooms').addEventListener('click', e => {
+    showRoomLabels = !showRoomLabels;
+    e.currentTarget.classList.toggle('active', showRoomLabels);
+    updateViewDependentVisibility();
+});
+document.getElementById('btn-toggle-dimensions').addEventListener('click', e => {
+    showDimensions = !showDimensions;
+    e.currentTarget.classList.toggle('active', showDimensions);
+    updateViewDependentVisibility();
+});
+document.getElementById('btn-toggle-view-toolbar')?.addEventListener('click', () => {
+    document.getElementById('view-toolbar')?.classList.toggle('collapsed');
+});
 document.getElementById('qs-view-iso')?.addEventListener('click', () => {
     is2DOrthoMode = false;
     isWallElevation2DMode = false;
     camOrbit.yaw = Math.PI * 0.25;
     camOrbit.pitch = 0.68;
-    camOrbit.distance = 10.5;
-    updateCameraTransform();
+    resetCameraCenterFit();
     setTelemetry('Widok: Izometria 3D (Domyślny kąt kamery)');
 });
 document.getElementById('qs-view-top')?.addEventListener('click', () => {
@@ -3465,7 +9790,12 @@ document.getElementById('btn-toggle-hud-body')?.addEventListener('click', e => {
     e.currentTarget.textContent = isCollapsed ? '+' : '−';
 });
 
-document.getElementById('btn-walkthrough').addEventListener('click', toggleWalkthroughFPP);
+document.getElementById('btn-walkthrough').addEventListener('click', () => {
+    if (!isWalkthroughFPP) toggleWalkthroughFPP();
+});
+document.getElementById('btn-mode-project')?.addEventListener('click', () => {
+    if (isWalkthroughFPP) toggleWalkthroughFPP();
+});
 document.getElementById('btn-start-fpp-side').addEventListener('click', toggleWalkthroughFPP);
 document.getElementById('inp-time-of-day').addEventListener('input', e => applyTimeOfDay(parseFloat(e.target.value)));
 
@@ -3539,9 +9869,11 @@ document.getElementById('inp-wall-length')?.addEventListener('change', e => {
 });
 
 document.getElementById('inp-open-width').addEventListener('change', e => {
-    const val = Math.max(0.40, Math.min(4.00, parseFloat(e.target.value) || 0.90));
+    const val = Math.max(0.40, Math.min(12.00, parseFloat(e.target.value) || 0.90));
     e.target.value = val.toFixed(2);
-    if (selectedItem?.type === 'OPENING') {
+    if (selectedOpening()?.knee) {
+        editKneeOpening('Zmień szerokość okna kolankowego', { width: val });
+    } else if (selectedItem?.type === 'OPENING') {
         executeWithUndo('Zmień szerokość otworu', () => {
             const w = getActiveFloor().walls.find(x => x.id === selectedItem.wallId);
             const op = w?.openings?.find(x => x.id === selectedItem.id);
@@ -3553,9 +9885,11 @@ document.getElementById('inp-open-width').addEventListener('change', e => {
 });
 
 document.getElementById('inp-open-height').addEventListener('change', e => {
-    const val = Math.max(0.40, Math.min(3.50, parseFloat(e.target.value) || 1.50));
+    const val = Math.max(0.40, Math.min(8.00, parseFloat(e.target.value) || 1.50));
     e.target.value = val.toFixed(2);
-    if (selectedItem?.type === 'OPENING') {
+    if (selectedOpening()?.knee) {
+        editKneeOpening('Zmień wysokość okna kolankowego', { height: val });
+    } else if (selectedItem?.type === 'OPENING') {
         executeWithUndo('Zmień wysokość otworu', () => {
             const w = getActiveFloor().walls.find(x => x.id === selectedItem.wallId);
             const op = w?.openings?.find(x => x.id === selectedItem.id);
@@ -3569,7 +9903,9 @@ document.getElementById('inp-open-height').addEventListener('change', e => {
 document.getElementById('inp-open-sill')?.addEventListener('change', e => {
     const val = Math.max(0.00, Math.min(2.50, parseFloat(e.target.value) || 0.00));
     e.target.value = val.toFixed(2);
-    if (selectedItem?.type === 'OPENING') {
+    if (selectedOpening()?.knee) {
+        editKneeOpening('Zmień parapet okna kolankowego', { sill: val });
+    } else if (selectedItem?.type === 'OPENING') {
         executeWithUndo('Zmień wysokość parapetu', () => {
             const w = getActiveFloor().walls.find(x => x.id === selectedItem.wallId);
             const op = w?.openings?.find(x => x.id === selectedItem.id);
@@ -3581,6 +9917,17 @@ document.getElementById('inp-open-sill')?.addEventListener('change', e => {
 });
 
 // Live update selected column dimensions or profile when inputs change
+document.getElementById('chk-open-to-roof')?.addEventListener('change', e => {
+    if (selectedItem?.type !== 'OPENING') return;
+    executeWithUndo('Zmień wysokość okna do dachu', () => {
+        const w = getActiveFloor().walls.find(x => x.id === selectedItem.wallId);
+        const op = w?.openings?.find(x => x.id === selectedItem.id);
+        if (op) op.toRoof = e.target.checked;
+    });
+    rebuildEntireScene();
+    updateActiveToolSummary();
+});
+
 document.getElementById('inp-col-width')?.addEventListener('change', e => {
     const val = Math.max(0.10, Math.min(2.50, parseFloat(e.target.value) || 0.30));
     e.target.value = val.toFixed(2);
@@ -3635,14 +9982,6 @@ document.getElementById('tool-column')?.addEventListener('click', () => {
     selectTool('PLACE_COLUMN');
     closeAllDropdownMenus();
 });
-document.getElementById('qs-place-column')?.addEventListener('click', () => {
-    selectTool('PLACE_COLUMN');
-    closeAllDropdownMenus();
-});
-document.getElementById('qs-place-garage-door')?.addEventListener('click', () => {
-    selectTool('PLACE_GARAGE_DOOR');
-    closeAllDropdownMenus();
-});
 
 document.getElementById('inp-garage-width')?.addEventListener('change', e => {
     const val = Math.max(1.80, Math.min(8.00, parseFloat(e.target.value) || 5.00));
@@ -3678,7 +10017,7 @@ document.getElementById('sel-garage-color')?.addEventListener('change', e => {
         executeWithUndo('Zmień wykończenie bramy', () => {
             const w = getActiveFloor().walls.find(x => x.id === selectedItem.wallId);
             const op = w?.openings?.find(x => x.id === selectedItem.id);
-            if (op) op.color = val;
+            if (op) { op.color = val; delete op.finish; }
         });
         rebuildEntireScene();
     }
@@ -3725,16 +10064,12 @@ document.getElementById('inp-furn-rot')?.addEventListener('change', e => {
 });
 
 document.getElementById('btn-preset-win').addEventListener('click', () => {
-    document.getElementById('inp-open-width').value = '1.20';
-    document.getElementById('inp-open-height').value = '1.50';
-    document.getElementById('inp-open-sill').value = '0.85';
+    applyOpeningDefaults('PLACE_WINDOW');
     selectTool('PLACE_WINDOW');
     closeAllDropdownMenus();
 });
 document.getElementById('btn-preset-door').addEventListener('click', () => {
-    document.getElementById('inp-open-width').value = '0.90';
-    document.getElementById('inp-open-height').value = '2.05';
-    document.getElementById('inp-open-sill').value = '0.00';
+    applyOpeningDefaults('PLACE_DOOR');
     selectTool('PLACE_DOOR');
     closeAllDropdownMenus();
 });
@@ -3744,16 +10079,6 @@ document.querySelectorAll('.catalog-btn').forEach(btn => {
         activeCatalogId = btn.dataset.catalog;
         document.querySelectorAll('.catalog-btn').forEach(b => b.classList.toggle('active', b === btn));
         selectTool('PLACE_FURNITURE');
-        closeAllDropdownMenus();
-    });
-});
-
-document.querySelectorAll('.mep-btn').forEach(btn => {
-    btn.addEventListener('click', () => {
-        activeMepCategory = btn.dataset.mep;
-        document.getElementById('inp-mep-elevation').value = btn.dataset.elev;
-        document.querySelectorAll('.mep-btn').forEach(b => b.classList.toggle('active', b === btn));
-        selectTool('PLACE_MEP');
         closeAllDropdownMenus();
     });
 });
@@ -3784,7 +10109,21 @@ document.getElementById('btn-confirm-scale').addEventListener('click', () => {
 
 // Keyboard Shortcuts
 window.addEventListener('keydown', e => {
-    if (e.target.tagName === 'INPUT') return;
+    // Zapis / wczytanie projektu działa globalnie (także w polach tekstowych i w trybie spaceru)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
+        const projectBtnId = { s: 'btn-save', o: 'btn-load' }[e.key.toLowerCase()];
+        if (projectBtnId) {
+            e.preventDefault();
+            if (!e.repeat) {
+                // blur() zatwierdza wartość wpisywaną właśnie w polu (zdarzenie 'change')
+                document.activeElement?.blur();
+                document.getElementById(projectBtnId).click();
+            }
+            return;
+        }
+    }
+
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
 
     if (e.key === 'Tab') {
         e.preventDefault();
@@ -3800,8 +10139,14 @@ window.addEventListener('keydown', e => {
         if (k === 'd') fppState.keys.d = true;
         if (e.key === 'Shift') fppState.keys.shift = true;
         if (k === 'e') triggerWalkthroughInteraction();
-        if (k === '1') fppState.pos.y = 0.0;
-        if (k === '2') fppState.pos.y = 3.0;
+        const floorIdx = parseInt(k, 10) - 1, floorByKey = projectData.floors[floorIdx];
+        if (floorByKey) {
+            // Gdy w tym miejscu jest ściana albo nie ma podłogi (pustka, schody, ogród), start jest w wolnym miejscu piętra
+            const { x, z } = fppState.pos, level = floorByKey.elevationY;
+            const free = movePerson(getWalkSolids(), { x, y: level, z }, 0, 0);
+            if (Math.abs(groundHeightAt(x, z, level) - level) > 0.02 || Math.hypot(free.x - x, free.z - z) > 1e-3) standOnFloor(floorIdx);
+            else fppState.pos.y = level;
+        }
         return;
     }
 
@@ -3824,7 +10169,21 @@ window.addEventListener('keydown', e => {
         freeFurnitureYaw = (freeFurnitureYaw + Math.PI / 4) % (Math.PI * 2);
     }
     if (e.key.toLowerCase() === 'v') { enterWallElevation2D(); }
+    if (activeTool === 'DRAW_PAVING' && pavingDraft.length && ['Enter', 'Backspace', 'Escape'].includes(e.key)) {
+        e.preventDefault();
+        if (e.key === 'Enter') finishPaving();
+        else {
+            pavingDraft = e.key === 'Backspace' ? pavingDraft.slice(0, -1) : [];
+            clearPreviews();
+            syncPavingUI();
+        }
+        return;
+    }
     if (e.key === 'Escape') {
+        if (pavingDrag) {
+            cancelPavingDrag();
+            return;
+        }
         if (isDraggingWallEndpoint) {
             cancelDraggingWallEndpoint();
             return;
@@ -3841,8 +10200,17 @@ window.addEventListener('keydown', e => {
         document.getElementById('cad-confirm-dialog')?.classList.remove('show');
         document.getElementById('cad-new-project-dialog')?.classList.remove('show');
         document.getElementById('cad-custom-furniture-dialog')?.classList.remove('show');
+        document.getElementById('cad-floors-dialog')?.classList.remove('show');
+        document.getElementById('cad-rooms-dialog').classList.remove('show');
+        document.getElementById('cad-stats-dialog').classList.remove('show');
+        document.getElementById('cad-sun-dialog').classList.remove('show');
+        document.getElementById('cad-place-dialog').classList.remove('show');
+        document.getElementById('cad-backups-dialog').classList.remove('show');
+        document.getElementById('cad-print-dialog').classList.remove('show');
+        document.getElementById('cad-materials-dialog').classList.remove('show');
     }
     if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (pavingDrag || removePavingCorner()) return;
         requestDeleteSelectedItemWithConfirm();
     }
 });
@@ -3857,7 +10225,8 @@ window.addEventListener('keyup', e => {
 });
 
 window.addEventListener('resize', () => {
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    motionScale.reset();
+    applyRenderSize();
     perspCamera.aspect = window.innerWidth / window.innerHeight;
     perspCamera.updateProjectionMatrix();
     updateCameraTransform();
@@ -3872,12 +10241,195 @@ function postToHost(msg) {
 
 document.getElementById('btn-save').addEventListener('click', () => {
     closeAllDropdownMenus();
-    postToHost({ type: 'SAVE_PROJECT_JSON', payload: JSON.stringify(projectData, null, 2) });
+    saveProject();
 });
-document.getElementById('btn-load').addEventListener('click', () => {
+document.getElementById('btn-load').addEventListener('click', async () => {
     closeAllDropdownMenus();
-    postToHost({ type: 'LOAD_PROJECT_JSON' });
+    if (await confirmLosingChanges('Wczytanie innego projektu')) postToHost({ type: 'LOAD_PROJECT_JSON' });
 });
+
+// Numery wersji projektu: bieżącej i tej z ostatniego potwierdzonego zapisu
+let projectRevision = 0;
+let savedRevision = 0;
+let pendingSave = null; // { revision, finish } do odpowiedzi hosta na SAVE_PROJECT_JSON
+
+const isProjectDirty = () => projectRevision !== savedRevision;
+const projectNameFromPath = path => path.split(/[\\/]/).pop().replace(/\.json$/i, '');
+
+/** Wywołaj po każdej zmianie projektu, która nie przechodzi przez executeWithUndo. */
+function markDirty() {
+    projectRevision++;
+    syncProjectTitle();
+}
+
+function markClean(revision = projectRevision) {
+    savedRevision = revision;
+    syncProjectTitle();
+}
+
+function syncProjectTitle() {
+    const isDirty = isProjectDirty(), label = document.getElementById('lbl-project-name');
+    label.textContent = `${projectData.name || 'Nowy projekt'}${isDirty ? ' *' : ''}`;
+    syncAutosaveHint();
+    postToHost({ type: 'PROJECT_STATE', hasUnsavedChanges: isDirty });
+    if (isDirty) autosaveTimer ??= setTimeout(autosave, AUTOSAVE_DELAY_MS);
+    else clearAutosave();
+}
+
+function syncAutosaveHint() {
+    document.getElementById('lbl-project-name').title = !isProjectDirty() ? ''
+        : `Projekt ma niezapisane zmiany.${lastAutosave ? ` Ostatni autozapis: ${lastAutosave.toLocaleTimeString('pl-PL')}` : ''}`;
+}
+
+// Autozapis trafia do folderu danych programu, nigdy do pliku użytkownika. Obrazy podkładów idą do hosta tylko raz.
+const AUTOSAVE_DELAY_MS = 15000;
+let autosaveTimer = null;
+let lastAutosave = null;       // godzina ostatniego potwierdzonego autozapisu
+let autosaveFailed = false;
+const autosavedImages = new Set();
+
+function autosave() {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    if (!isProjectDirty()) return;
+    const payload = snapshots.pack(projectData);
+    const newImages = SnapshotStore.imageIds(payload).filter(id => !autosavedImages.has(id));
+    newImages.forEach(id => autosavedImages.add(id));
+    postToHost({
+        type: 'AUTOSAVE_PROJECT', name: projectData.name || 'Nowy projekt', payload,
+        images: newImages.map(id => ({ id, data: snapshots.images.get(id) }))
+    });
+}
+
+function clearAutosave() {
+    clearTimeout(autosaveTimer);
+    autosaveTimer = null;
+    lastAutosave = null;
+    autosavedImages.clear();
+    postToHost({ type: 'AUTOSAVE_CLEAR' });
+}
+
+function onAutosaved(ok) {
+    if (ok) {
+        if (isProjectDirty()) lastAutosave = new Date();
+        autosaveFailed = false;
+        syncAutosaveHint();
+        return;
+    }
+    autosavedImages.clear(); // następna próba wyśle wszystko od nowa
+    if (isProjectDirty()) autosaveTimer ??= setTimeout(autosave, AUTOSAVE_DELAY_MS);
+    if (!autosaveFailed) setTelemetry('Autozapis nie działa. Zapisz projekt ręcznie, szczegóły są w logach.', true);
+    autosaveFailed = true;
+}
+
+const formatDateTime = iso => new Date(iso).toLocaleString('pl-PL', { dateStyle: 'medium', timeStyle: 'short' });
+
+/** Zastępuje cały projekt. unsaved: treści nie ma w żadnym pliku użytkownika (autozapis, kopia). */
+function replaceProject(loaded, name, unsaved) {
+    projectData = { ...loaded, name };
+    selectedItem = null;
+    highlightedRoom = null;
+    markClean();
+    if (unsaved) markDirty();
+    rebuildEntireScene();
+    selectTool('SELECT'); // narzędzie i zaznaczenie mogły dotyczyć poprzedniego projektu
+}
+
+/** Pytanie po awarii. Escape zostawia autozapis do następnego uruchomienia. */
+async function offerRecovery({ id, name, time }) {
+    const dialog = document.getElementById('recovery-dialog');
+    if (dialog.open || isProjectDirty()) return;
+    document.getElementById('recovery-dialog-msg').textContent =
+        `Program przerwał pracę, zanim projekt „${name || 'Nowy projekt'}” został zapisany. Autozapis pochodzi z: ${formatDateTime(time)}.`;
+    dialog.returnValue = '';
+    dialog.showModal();
+    const choice = await new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true }));
+    if (choice === 'recover') postToHost({ type: 'RECOVER_AUTOSAVE', id });
+    else if (choice === 'discard') postToHost({ type: 'DISCARD_AUTOSAVE', id });
+}
+
+function recoverProject({ name, payload, images }) {
+    resetHistory();
+    for (const [id, data] of Object.entries(images)) snapshots.addImage(data, id);
+    replaceProject(snapshots.unpack(payload), name, true);
+    autosave(); // stary autozapis znika dopiero po nowym
+    resetCameraCenterFit();
+    setTelemetry(`Odzyskano projekt „${name}”. Zapisz go do pliku.`);
+}
+
+function renderBackups({ ok, items }) {
+    const box = document.getElementById('list-backups');
+    if (!ok || !items.length) {
+        const info = document.createElement('p');
+        info.textContent = ok ? 'Nie ma jeszcze kopii. Pierwsza powstanie, gdy zapiszesz projekt do pliku, który już istnieje.' : 'Nie udało się odczytać kopii. Szczegóły są w logach.';
+        box.replaceChildren(info);
+        return;
+    }
+    box.replaceChildren(...items.map(({ id, name, sourcePath, time, sizeMb }) => {
+        const row = document.createElement('div'), text = document.createElement('div');
+        const title = document.createElement('strong'), details = document.createElement('small'), open = document.createElement('button');
+        row.className = 'backup-row';
+        title.textContent = name;
+        details.textContent = `Wersja z: ${formatDateTime(time)}, ${sizeMb.toLocaleString('pl-PL', { maximumFractionDigits: 1 })} MB`;
+        row.title = sourcePath;
+        open.className = 'cad-btn';
+        open.textContent = 'Otwórz';
+        open.setAttribute('aria-label', `Otwórz kopię ${name} z ${formatDateTime(time)}`);
+        open.addEventListener('click', async () => {
+            if (!await confirmLosingChanges('Otwarcie kopii')) return;
+            document.getElementById('cad-backups-dialog').classList.remove('show');
+            postToHost({ type: 'OPEN_BACKUP', id });
+        });
+        text.append(title, details);
+        row.append(text, open);
+        return row;
+    }));
+}
+
+document.getElementById('btn-backups').addEventListener('click', () => {
+    closeAllDropdownMenus();
+    document.getElementById('list-backups').replaceChildren();
+    document.getElementById('cad-backups-dialog').classList.add('show');
+    postToHost({ type: 'LIST_BACKUPS' });
+});
+['btn-close-backups-dialog', 'btn-done-backups-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => {
+    document.getElementById('cad-backups-dialog').classList.remove('show');
+}));
+document.querySelectorAll('#recovery-dialog button[value]').forEach(btn => {
+    btn.addEventListener('click', () => document.getElementById('recovery-dialog').close(btn.value));
+});
+document.getElementById('recovery-dialog').addEventListener('keydown', e => e.stopPropagation());
+
+/** Zapis przez okno hosta. Wynik true dopiero po potwierdzeniu, że plik powstał. */
+function saveProject() {
+    if (pendingSave || !window.chrome?.webview) return Promise.resolve(false);
+    return new Promise(resolve => {
+        pendingSave = { revision: projectRevision, finish: isSaved => { pendingSave = null; resolve(isSaved); } };
+        postToHost({ type: 'SAVE_PROJECT_JSON', name: projectData.name || 'Nowy projekt', payload: JSON.stringify(projectData, null, 2) });
+    });
+}
+
+/** Pyta o niezapisane zmiany. true: można porzucić bieżący projekt, false: czynność przerwana. */
+async function confirmLosingChanges(action) {
+    const dialog = document.getElementById('unsaved-dialog');
+    if (dialog.open || pendingSave) return false;
+    if (!isProjectDirty()) return true;
+    if (document.pointerLockElement) document.exitPointerLock();
+    document.getElementById('unsaved-dialog-msg').textContent = `Projekt „${projectData.name || 'Nowy projekt'}” ma niezapisane zmiany. ${action} je skasuje.`;
+    dialog.returnValue = '';
+    dialog.showModal();
+    const choice = await new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true }));
+    return choice === 'save' ? saveProject() : choice === 'discard';
+}
+
+document.querySelectorAll('#unsaved-dialog button[value]').forEach(btn => {
+    btn.addEventListener('click', () => document.getElementById('unsaved-dialog').close(btn.value));
+});
+// Skróty programu (Delete, Tab, Ctrl+Z…) nie działają pod otwartym pytaniem
+document.getElementById('unsaved-dialog').addEventListener('keydown', e => e.stopPropagation());
+
+// Odświeżenie strony (F5) też skasowałoby projekt
+window.addEventListener('beforeunload', e => { if (isProjectDirty()) e.preventDefault(); });
 function requestOpenBlueprint() {
     closeAllDropdownMenus();
     if (window.chrome && window.chrome.webview) {
@@ -4025,6 +10577,7 @@ document.getElementById('inp-blueprint-file-fallback')?.addEventListener('change
                 fl.blueprint.dataUrl = dataUrl;
                 fl.blueprint.widthPx = img.width;
                 fl.blueprint.heightPx = img.height;
+                markDirty();
                 rebuildEntireScene();
                 selectTool('CALIBRATE');
                 setTelemetry(`Wgrano rzut: ${file.name} (${img.width}×${img.height} px). Kliknij 2 punkty wymiarowe na rzucie, aby skalibrować skalę!`);
@@ -4062,14 +10615,47 @@ if (window.chrome && window.chrome.webview) {
         } else if (msg.type === 'HOST_ERROR') {
             isBlueprintParsingActive = false;
             logToHost('ERROR', 'JS', `Otrzymano HOST_ERROR: ${msg.message}`);
+            pendingSave?.finish(false);
             setTelemetry(`Błąd hosta: ${msg.message}`, true);
             showCadProgressError(msg.message);
         } else if (msg.type === 'PROJECT_SAVED') {
-            setTelemetry(`Zapisano projekt BIM do pliku: ${msg.filePath}`);
+            projectData.name = projectNameFromPath(msg.filePath);
+            markClean(pendingSave?.revision);
+            setTelemetry(msg.warning || `Zapisano projekt BIM do pliku: ${msg.filePath}`, !!msg.warning);
+            pendingSave?.finish(true);
+        } else if (msg.type === 'CSV_EXPORTED') {
+            setTelemetry(msg.error || `Zapisano statystyki: ${msg.filePath}`, !!msg.error);
+            const status = document.getElementById('lbl-stats-status');
+            status.textContent = msg.error || `Zapisano: ${msg.filePath}`;
+            status.classList.toggle('error', !!msg.error);
+        } else if (msg.type === 'PDF_SAVED') {
+            finishPdf(msg);
+        } else if (msg.type === 'PROJECT_SAVE_CANCELLED') {
+            setTelemetry('Anulowano zapis projektu.');
+            pendingSave?.finish(false);
+        } else if (msg.type === 'CLOSE_REQUESTED') {
+            postToHost({ type: 'CLOSE_PROMPT_SHOWN' });
+            if (await confirmLosingChanges('Zamknięcie programu')) postToHost({ type: 'CLOSE_WINDOW' });
         } else if (msg.type === 'PROJECT_LOADED') {
-            projectData = JSON.parse(msg.payload);
-            rebuildEntireScene();
-            setTelemetry(`Wczytano projekt BIM: ${msg.filePath}`);
+            let loaded = null;
+            try { loaded = JSON.parse(msg.payload); } catch { /* komunikat niżej */ }
+            if (!Array.isArray(loaded?.floors) || loaded.floors.length === 0) {
+                setTelemetry(`To nie jest plik projektu: ${msg.filePath}. Bieżący projekt został bez zmian.`, true);
+                return;
+            }
+            resetHistory();
+            replaceProject(loaded, projectNameFromPath(msg.filePath), !!msg.backupTime);
+            setTelemetry(msg.backupTime
+                ? `Otwarto kopię z: ${formatDateTime(msg.backupTime)}. Aby do niej wrócić na stałe, zapisz projekt.`
+                : `Wczytano projekt BIM: ${msg.filePath}`);
+        } else if (msg.type === 'PROJECT_AUTOSAVED') {
+            onAutosaved(msg.ok);
+        } else if (msg.type === 'RECOVERY_FOUND') {
+            offerRecovery(msg);
+        } else if (msg.type === 'PROJECT_RECOVERED') {
+            recoverProject(msg);
+        } else if (msg.type === 'BACKUPS_LISTED') {
+            renderBackups(msg);
         } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED') {
             isBlueprintParsingActive = false;
             hideCadProgressModal();
@@ -4079,6 +10665,7 @@ if (window.chrome && window.chrome.webview) {
                 fl.blueprint.dataUrl = msg.dataUrl;
                 fl.blueprint.widthPx = img.width;
                 fl.blueprint.heightPx = img.height;
+                markDirty();
                 rebuildEntireScene();
                 selectTool('CALIBRATE');
                 setTelemetry(`Wgrano rzut: ${msg.fileName} (${img.width}×${img.height} px). Kliknij 2 punkty wymiarowe na rzucie, aby skalibrować skalę!`);
@@ -4137,6 +10724,7 @@ if (window.chrome && window.chrome.webview) {
                 normalizedGroup.add(model);
 
                 const customId = `custom_glb_${Date.now()}`;
+                normalizedGroup.traverse(node => [node.geometry, node.material].flat().forEach(resource => { if (resource) resource.userData.shared = true; }));
                 customGltfCache.set(customId, normalizedGroup);
                 CATALOG_ITEMS[customId] = {
                     name: msg.fileName,
@@ -4168,9 +10756,7 @@ function initRibbonUI() {
     document.getElementById('btn-toggle-ribbon-min')?.addEventListener('click', () => {
         const ribbonContainer = document.getElementById('cad-ribbon-container');
         if (!ribbonContainer) return;
-        const isMin = ribbonContainer.classList.toggle('minimized');
-        const minBtn = document.getElementById('btn-toggle-ribbon-min');
-        if (minBtn) minBtn.textContent = isMin ? '⌄' : '⌃';
+        ribbonContainer.classList.toggle('minimized');
     });
 
     document.getElementById('btn-toggle-cam-qat')?.addEventListener('click', () => {
@@ -4198,8 +10784,6 @@ function switchRibbonTab(tabId) {
     const ribbonContainer = document.getElementById('cad-ribbon-container');
     if (ribbonContainer?.classList.contains('minimized')) {
         ribbonContainer.classList.remove('minimized');
-        const minBtn = document.getElementById('btn-toggle-ribbon-min');
-        if (minBtn) minBtn.textContent = '⌃';
     }
 }
 
@@ -4311,7 +10895,8 @@ function initContextMenuAndModals() {
         });
     });
 
-    document.getElementById('btn-submit-new-project')?.addEventListener('click', () => {
+    document.getElementById('btn-submit-new-project')?.addEventListener('click', async () => {
+        if (!await confirmLosingChanges('Utworzenie nowego projektu')) return;
         const name = document.getElementById('inp-new-proj-name')?.value.trim() || 'Nowy_Projekt_1';
         const wallH = Math.max(2.0, Math.min(4.5, parseFloat(document.getElementById('inp-new-proj-height')?.value) || 2.75));
         const numFloors = parseInt(document.getElementById('sel-new-proj-floors')?.value, 10) || 1;
@@ -4323,6 +10908,20 @@ function initContextMenuAndModals() {
     // 4. Custom Furniture Creator Dialog
     const customFurnDialog = document.getElementById('cad-custom-furniture-dialog');
     
+    const catalogDialog = document.getElementById('cad-furniture-catalog-dialog');
+    document.getElementById('btn-furniture-catalog').addEventListener('click', () => {
+        hideContextMenu();
+        renderFurnitureCatalog(item => {
+            activeCatalogId = item;
+            document.querySelectorAll('.catalog-btn').forEach(b => b.classList.remove('active'));
+            catalogDialog.classList.remove('show');
+            selectTool('PLACE_FURNITURE');
+        });
+        catalogDialog.classList.add('show');
+    });
+    document.getElementById('btn-close-furniture-catalog').addEventListener('click', () => catalogDialog.classList.remove('show'));
+    catalogDialog.addEventListener('click', e => { if (e.target === catalogDialog) catalogDialog.classList.remove('show'); });
+
     document.getElementById('btn-create-custom-furniture')?.addEventListener('click', () => {
         hideContextMenu();
         customFurnDialog?.classList.add('show');
@@ -4367,81 +10966,89 @@ function initContextMenuAndModals() {
     });
 }
 
+/** Miniatury modeli z katalogu: { assetId: adres obrazka }. Rysowane raz, przy pierwszym otwarciu katalogu. */
+function renderFurnitureThumbnails() {
+    const thumbs = {};
+    const small = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    small.setSize(220, 150);
+    const stage = new THREE.Scene(), camera = new THREE.PerspectiveCamera(28, 220 / 150, 0.05, 50);
+    const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    sun.position.set(2, 4, 3);
+    stage.add(new THREE.HemisphereLight(0xffffff, 0x8090a0, 2.2), sun);
+    for (const [id, entry] of Object.entries(FURNITURE)) {
+        const model = createCatalogModel(id, entry.size), { x, y, z } = entry.size;
+        stage.add(model);
+        const target = new THREE.Vector3(0, y / 2, z / 2), away = Math.hypot(x, y, z) * 1.8;
+        camera.position.set(target.x + away * 0.5, target.y + away * 0.42, target.z + away * 0.75);
+        camera.lookAt(target);
+        small.render(stage, camera);
+        thumbs[id] = small.domElement.toDataURL('image/png');
+        stage.remove(model);
+    }
+    small.dispose();
+    small.forceContextLoss();
+    return thumbs;
+}
+
+let isFurnitureCatalogReady = false;
+function renderFurnitureCatalog(onPick) {
+    if (isFurnitureCatalogReady) return;
+    isFurnitureCatalogReady = true;
+    const body = document.getElementById('box-furniture-catalog'), thumbs = renderFurnitureThumbnails();
+    for (const [group, title] of Object.entries(FURNITURE_GROUPS)) {
+        const heading = document.createElement('h3'), grid = document.createElement('div');
+        heading.textContent = title;
+        grid.className = 'furniture-grid';
+        for (const [id, entry] of Object.entries(FURNITURE).filter(([, e]) => e.group === group)) {
+            const card = document.createElement('button'), img = document.createElement('img'), name = document.createElement('span'), size = document.createElement('small');
+            card.className = 'furniture-card';
+            card.dataset.furniture = id;
+            Object.assign(img, { src: thumbs[id], alt: '' });
+            name.textContent = entry.name;
+            size.textContent = `${[entry.size.x, entry.size.z, entry.size.y].map(v => Math.round(v * 100)).join(' × ')} cm`;
+            card.append(img, name, size);
+            card.addEventListener('click', () => onPick(id));
+            grid.appendChild(card);
+        }
+        body.append(heading, grid);
+    }
+}
+
 function createNewProject(template, projectName, wallHeight, numFloors) {
-    commandHistory.clear();
+    resetHistory();
     selectedItem = null;
 
     let floors = [];
-    const floor0 = {
-        id: 'floor_0',
-        name: 'Parter',
-        levelIndex: 0,
-        elevationY: 0.0,
-        defaultHeight: wallHeight,
-        isAttic: false,
-        blueprint: { dataUrl: null, metersPerPixel: 0.01, widthPx: 1000, heightPx: 800, visible: true },
-        walls: [],
-        furnitures: [],
-        ceilingLights: [],
-        mepLinks: []
-    };
+    const floor0 = createFloor({ id: 'floor_0', name: 'Parter', height: wallHeight });
+    const upperElevation = wallHeight + STOREY_GAP;
+    const createUpperFloor = (walls = []) => createFloor({ id: 'floor_1', name: 'Piętro 1', elevationY: upperElevation, height: wallHeight, walls });
 
     if (template === 'starter') {
         const starter = createStarterProject();
         floors = numFloors === 1 ? [starter.floors[0]] : starter.floors;
         floors.forEach((fl, idx) => {
             fl.defaultHeight = wallHeight;
-            fl.elevationY = idx * wallHeight;
+            fl.elevationY = idx * upperElevation;
             fl.walls.forEach(w => { w.height = wallHeight; });
         });
     } else if (template === 'perimeter') {
         floor0.walls = [
-            { id: 'w_p1', start: { x: -4.0, z: -5.0 }, end: { x: 4.0, z: -5.0 }, thickness: 0.24, height: wallHeight, clipRoof: false, openings: [], mep: [] },
-            { id: 'w_p2', start: { x: 4.0, z: -5.0 }, end: { x: 4.0, z: 5.0 }, thickness: 0.24, height: wallHeight, clipRoof: false, openings: [], mep: [] },
-            { id: 'w_p3', start: { x: 4.0, z: 5.0 }, end: { x: -4.0, z: 5.0 }, thickness: 0.24, height: wallHeight, clipRoof: false, openings: [], mep: [] },
-            { id: 'w_p4', start: { x: -4.0, z: 5.0 }, end: { x: -4.0, z: -5.0 }, thickness: 0.24, height: wallHeight, clipRoof: false, openings: [], mep: [] }
+            { id: 'w_p1', start: { x: -4.0, z: -5.0 }, end: { x: 4.0, z: -5.0 }, thickness: 0.24, height: wallHeight, openings: [], mep: [] },
+            { id: 'w_p2', start: { x: 4.0, z: -5.0 }, end: { x: 4.0, z: 5.0 }, thickness: 0.24, height: wallHeight, openings: [], mep: [] },
+            { id: 'w_p3', start: { x: 4.0, z: 5.0 }, end: { x: -4.0, z: 5.0 }, thickness: 0.24, height: wallHeight, openings: [], mep: [] },
+            { id: 'w_p4', start: { x: -4.0, z: 5.0 }, end: { x: -4.0, z: -5.0 }, thickness: 0.24, height: wallHeight, openings: [], mep: [] }
         ];
         floor0.ceilingLights = [
             { id: 'cl_1', category: 'CEILING_LIGHT', worldPos: { x: 0, y: wallHeight - 0.05, z: 0 }, normal: { x: 0, y: -1, z: 0 } }
         ];
         floors = [floor0];
         if (numFloors >= 2) {
-            const floor1 = {
-                id: 'floor_1',
-                name: 'Piętro 1',
-                levelIndex: 1,
-                elevationY: wallHeight,
-                defaultHeight: wallHeight,
-                isAttic: false,
-                blueprint: { dataUrl: null, metersPerPixel: 0.01, widthPx: 1000, heightPx: 800, visible: true },
-                walls: [
-                    { id: 'w_p1_f1', start: { x: -4.0, z: -5.0 }, end: { x: 4.0, z: -5.0 }, thickness: 0.24, height: wallHeight, clipRoof: false, openings: [], mep: [] },
-                    { id: 'w_p2_f1', start: { x: 4.0, z: -5.0 }, end: { x: 4.0, z: 5.0 }, thickness: 0.24, height: wallHeight, clipRoof: false, openings: [], mep: [] },
-                    { id: 'w_p3_f1', start: { x: 4.0, z: 5.0 }, end: { x: -4.0, z: 5.0 }, thickness: 0.24, height: wallHeight, clipRoof: false, openings: [], mep: [] },
-                    { id: 'w_p4_f1', start: { x: -4.0, z: 5.0 }, end: { x: -4.0, z: -5.0 }, thickness: 0.24, height: wallHeight, clipRoof: false, openings: [], mep: [] }
-                ],
-                furnitures: [],
-                ceilingLights: [],
-                mepLinks: []
-            };
-            floors.push(floor1);
+            floors.push(createUpperFloor(floor0.walls.map(w => ({ ...structuredClone(w), id: `${w.id}_f1` }))));
         }
     } else { // blank
         floors = [floor0];
         if (numFloors >= 2) {
-            floors.push({
-                id: 'floor_1',
-                name: 'Piętro 1',
-                levelIndex: 1,
-                elevationY: wallHeight,
-                defaultHeight: wallHeight,
-                isAttic: false,
-                blueprint: { dataUrl: null, metersPerPixel: 0.01, widthPx: 1000, heightPx: 800, visible: true },
-                walls: [],
-                furnitures: [],
-                ceilingLights: [],
-                mepLinks: []
-            });
+            floors.push(createUpperFloor());
         }
     }
 
@@ -4453,6 +11060,7 @@ function createNewProject(template, projectName, wallHeight, numFloors) {
         showRoofMesh: false,
         floors: floors
     };
+    markClean();
 
     resetCameraCenterFit();
     rebuildEntireScene();
@@ -4471,6 +11079,10 @@ let currentGeneratedBimWalls = [];
 let currentGeneratedBimColumns = [];
 let currentBimScaleFactor = null;
 let currentBimBaseScale100 = 1 / 236.2205;
+// Piętro docelowe importu: target to indeks piętra albo 'new', dx/dz to przesunięcie rzutu w metrach
+let bimTarget = { target: 0, reference: null, dx: 0, dz: 0, manual: false };
+let bimStairs = { stairs: [], partial: false };
+let bimPlot = null;            // działka odczytana z rzutu
 let bimPreviewState = {
     zoom: 1.0,
     panX: 0,
@@ -4482,6 +11094,102 @@ let bimPreviewState = {
     initialPanY: 0,
     fitMode: 'building'
 };
+
+function selectBimTargetFloor(target) {
+    const { floors } = projectData;
+    const isNew = target === 'new';
+    const withWalls = list => list.find(f => f.walls.length > 0) || null;
+    const below = floors.slice(0, isNew ? floors.length : target).reverse();
+    const above = isNew ? [] : floors.slice(target + 1);
+    bimTarget = { target, reference: withWalls(below) || withWalls(above), dx: 0, dz: 0, manual: false };
+    document.getElementById('inp-bim-floor-elevation').value = (isNew ? nextFloorElevation(floors) : floors[target].elevationY).toFixed(2);
+}
+
+function populateBimTargetFloor() {
+    const { floors } = projectData;
+    const sel = document.getElementById('sel-bim-target-floor');
+    sel.replaceChildren(
+        ...floors.map((f, i) => new Option(f.walls.length ? `${f.name} (zastąp ściany: ${f.walls.length})` : `${f.name} (puste)`, String(i))),
+        new Option('Nowe piętro', 'new')
+    );
+    const target = guessFloorFromFileName(currentPdfFileName || '', floors, projectData.activeFloorIndex);
+    sel.value = String(target);
+    selectBimTargetFloor(target);
+}
+
+/** Dopasowuje rzut do sąsiedniego piętra, dopóki użytkownik nie wpisze własnego przesunięcia. */
+/** Schody z rzutu: kompletne rysuje się na piętrze, na które prowadzą, więc należą do piętra niżej. */
+function updateBimStairs(params) {
+    bimStairs = { stairs: [], partial: false };
+    try {
+        bimStairs = recognizeStairs(params);
+    } catch (err) {
+        logToHost('ERROR', 'JS', `Błąd w recognizeStairs: ${err && err.stack ? err.stack : err}`);
+    }
+    const row = document.getElementById('row-bim-stairs');
+    const { stairs, partial } = bimStairs;
+    row.style.display = stairs.length || partial ? '' : 'none';
+    document.getElementById('chk-bim-stairs').disabled = !stairs.length;
+    document.getElementById('lbl-bim-stairs').textContent = stairs.length
+        ? `Wstaw schody z rzutu: ${stairs.map(s => `${s.shape === 'STRAIGHT' ? 'proste' : s.winders ? 'dwubiegowe zabiegowe' : 'dwubiegowe ze spocznikiem'}, ${s.risers} podniesień${s.uncertain ? ' (sprawdź kierunek)' : ''}`).join('; ')}`
+        : 'Schody są tu przecięte. Wczytają się z rzutu wyższego piętra.';
+}
+
+/** Granice i linia zabudowy z rzutu. */
+function updateBimPlot(params, walls) {
+    bimPlot = null;
+    try {
+        bimPlot = recognizePlot({ ...params, walls });
+    } catch (err) {
+        logToHost('ERROR', 'JS', `Błąd w recognizePlot: ${err && err.stack ? err.stack : err}`);
+    }
+    document.getElementById('row-bim-plot').style.display = bimPlot ? '' : 'none';
+    if (!bimPlot) return;
+    const area = polygonArea(bimPlot.plot.map(([x, z]) => ({ x, z })));
+    document.getElementById('lbl-bim-plot').textContent = `Wczytaj granice działki (${formatArea(area)}, boków: ${bimPlot.plot.length})${bimPlot.limit ? ' i linię zabudowy' : ''}${currentPlot() ? '. Zastąpią obecne' : ''}`;
+}
+
+/** Zapisuje działkę z rzutu zamiast obecnej. Wpisane procenty zostają, a boki przy drodze też, gdy jest ich tyle samo. */
+function importPlot(dx, dz) {
+    const old = currentPlot(), mm = v => Math.round(v * 1000) / 1000, toPoints = list => list.map(([x, z]) => ({ x: mm(x + dx), z: mm(z + dz) }));
+    const isSame = old?.points.length === bimPlot.plot.length;
+    const plot = { id: nextId('pav'), kind: 'PLOT', fromPlan: true, points: toPoints(bimPlot.plot).map((p, i) => (isSame ? old.points[i].road : bimPlot.road.includes(i)) ? { ...p, road: true } : p), ...(old?.limits && { limits: old.limits }) };
+    const limit = bimPlot.limit && { id: nextId('pav'), kind: 'LIMIT', fromPlan: true, points: toPoints(bimPlot.limit) };
+    projectData.outdoor = { ...projectData.outdoor, areas: [...pavingAreas().filter(a => a.kind !== 'PLOT' && !(a.kind === 'LIMIT' && limit)), plot, ...(limit ? [limit] : [])] };
+}
+
+function updateBimRoofWindows({ roofWindows, walls }) {
+    const knees = walls.flatMap(w => w.openings).filter(op => op.knee && op.type === 'WINDOW').length;
+    const sizes = [...new Set(roofWindows.map(w => `${Math.round(w.width * 100)}x${Math.round(w.height * 100)}`))].join(', ');
+    document.getElementById('row-bim-roof-windows').style.display = roofWindows.length || knees ? '' : 'none';
+    document.getElementById('lbl-bim-roof-windows').textContent = [
+        roofWindows.length && `Wstaw okna dachowe z rzutu: ${roofWindows.length} (${sizes})`,
+        knees && `${roofWindows.length ? 'połącz' : 'Połącz'} z dachem okna kolankowe: ${knees}`
+    ].filter(Boolean).join('; ') + '. Pojawią się, gdy nad nimi będzie dach.';
+}
+
+function updateBimAlignment() {
+    const row = document.getElementById('row-bim-offset');
+    const info = document.getElementById('lbl-bim-align');
+    const { reference } = bimTarget;
+    row.style.display = info.style.display = reference ? '' : 'none';
+    if (!reference) return;
+
+    if (bimTarget.manual) {
+        info.textContent = `Przesunięcie ręczne względem piętra „${reference.name}” (niebieska linia przerywana).`;
+        info.classList.remove('warning');
+        return;
+    }
+    const walls = currentGeneratedBimWalls.map(w => ({ start: { x: w.x1, z: w.z1 }, end: { x: w.x2, z: w.z2 }, thickness: w.thickness }));
+    const { dx, dz, confident } = alignToFloor(walls, reference.walls);
+    Object.assign(bimTarget, { dx, dz });
+    document.getElementById('inp-bim-offset-x').value = dx.toFixed(2);
+    document.getElementById('inp-bim-offset-z').value = dz.toFixed(2);
+    info.textContent = confident
+        ? `Ściany dopasowane do piętra „${reference.name}” (niebieska linia przerywana).`
+        : `Nie udało się dopasować ścian do piętra „${reference.name}”. Sprawdź niebieską linię na podglądzie i w razie potrzeby wpisz przesunięcie.`;
+    info.classList.toggle('warning', !confident);
+}
 
 function recomputeBuildingBoundsFromWallLayer() {
     if (!currentPdfCadData) return;
@@ -4496,10 +11204,10 @@ function recomputeBuildingBoundsFromWallLayer() {
         const y1 = s.y1 !== undefined ? s.y1 : s.Y1;
         const x2 = s.x2 !== undefined ? s.x2 : s.X2;
         const y2 = s.y2 !== undefined ? s.y2 : s.Y2;
-        if (x1 < minX) minX = x1;
-        if (x2 > maxX) maxX = x2;
-        if (y1 < minY) minY = y1;
-        if (y2 > maxY) maxY = y2;
+        minX = Math.min(minX, x1, x2);
+        maxX = Math.max(maxX, x1, x2);
+        minY = Math.min(minY, y1, y2);
+        maxY = Math.max(maxY, y1, y2);
     });
 
     if (minX < maxX && minY < maxY) {
@@ -4593,8 +11301,25 @@ function initAutoBimModal() {
     });
     document.getElementById('sel-bim-win-layer')?.addEventListener('change', updateBimPreview);
     document.getElementById('sel-bim-door-layer')?.addEventListener('change', updateBimPreview);
+    document.getElementById('sel-bim-furniture-layer').addEventListener('change', updateBimPreview);
+    document.getElementById('chk-bim-furniture').addEventListener('change', updateBimPreview);
     document.getElementById('inp-bim-wall-height')?.addEventListener('input', updateBimPreview);
     document.getElementById('sel-bim-wall-thickness')?.addEventListener('change', updateBimPreview);
+
+    // Piętro docelowe i przesunięcie względem sąsiedniego piętra
+    document.getElementById('sel-bim-target-floor')?.addEventListener('change', e => {
+        selectBimTargetFloor(e.target.value === 'new' ? 'new' : parseInt(e.target.value, 10));
+        updateBimPreview();
+    });
+    [['inp-bim-offset-x', 'dx'], ['inp-bim-offset-z', 'dz']].forEach(([id, key]) => {
+        document.getElementById(id)?.addEventListener('input', e => {
+            const v = parseFloat(e.target.value);
+            if (!Number.isFinite(v)) return;
+            bimTarget[key] = v;
+            bimTarget.manual = true;
+            updateBimPreview();
+        });
+    });
 
     // Scale selector dropdown
     const selScale = document.getElementById('sel-bim-scale');
@@ -4739,11 +11464,13 @@ function initAutoBimModal() {
         }
 
         const wallHeight = Math.max(1.8, Math.min(6.0, parseFloat(document.getElementById('inp-bim-wall-height')?.value) || 2.75));
-        const fl = getActiveFloor();
+        const { target, dx, dz } = bimTarget;
+        const elevationInput = parseFloat(document.getElementById('inp-bim-floor-elevation')?.value);
         const sFactor = currentBimScaleFactor || currentPdfCadData.scaleFactor || currentPdfCadData.ScaleFactor || (1 / 236.2205);
 
-        // 1. Attach SVG blueprint as floor underlay with accurate alignment
-        if (currentPdfSvgDataUrl) {
+        // Podkład SVG w tym samym położeniu co ściany
+        const attachBlueprint = fl => {
+            if (!currentPdfSvgDataUrl) return;
             const bxMin = currentPdfCadData.boundsMinX ?? currentPdfCadData.BoundsMinX ?? 0;
             const bxMax = currentPdfCadData.boundsMaxX ?? currentPdfCadData.BoundsMaxX ?? 1000;
             const byMin = currentPdfCadData.boundsMinY ?? currentPdfCadData.BoundsMinY ?? 0;
@@ -4764,22 +11491,39 @@ function initAutoBimModal() {
             fl.blueprint.widthPx = vw;
             fl.blueprint.heightPx = vh;
             fl.blueprint.metersPerPixel = sFactor;
-            fl.blueprint.offsetX = (cxSheet - cxBldg) * sFactor;
-            fl.blueprint.offsetZ = -(cySheet - cyBldg) * sFactor;
+            fl.blueprint.offsetX = (cxSheet - cxBldg) * sFactor + dx;
+            fl.blueprint.offsetZ = -(cySheet - cyBldg) * sFactor + dz;
             fl.blueprint.visible = true;
-        }
+        };
 
-        // 2. Generate Walls & Openings with Undo/Redo
+        // Ściany i otwory na wybranym piętrze, z możliwością cofnięcia
+        let placedWindows = 0, loosePoints = [], lostFinishes = 0;
+        selectedItem = null;
         executeWithUndo(`Import Rzutu PDF Auto-BIM (${currentPdfFileName || 'PDF'})`, () => {
+            if (target === 'new') {
+                const isAttic = /poddasz|attic|dachgeschoss/i.test(currentPdfFileName || '') && !projectData.floors.some(f => f.name === 'Poddasze');
+                appendFloor(isAttic ? { name: 'Poddasze' } : {});
+            } else {
+                projectData.activeFloorIndex = target;
+            }
+            const fl = getActiveFloor();
+            if (Number.isFinite(elevationInput)) fl.elevationY = elevationInput;
+            sortFloors(projectData);
+            attachBlueprint(fl);
             fl.defaultHeight = wallHeight;
+            const useRoofWindows = document.getElementById('chk-bim-roof-windows').checked;
+            fl.plannedRoofWindows = useRoofWindows ? currentBimRoofWindows.map(w => ({
+                ...w, x0: w.x0 + dx, x1: w.x1 + dx, z0: w.z0 + dz, z1: w.z1 + dz
+            })) : [];
+            clearStarterContent(fl);
+            const oldWalls = fl.walls;
             fl.walls = currentGeneratedBimWalls.map(w => ({
                 id: nextId('w'),
-                start: { x: Math.round(w.x1 * 1000) / 1000, z: Math.round(w.z1 * 1000) / 1000 },
-                end: { x: Math.round(w.x2 * 1000) / 1000, z: Math.round(w.z2 * 1000) / 1000 },
+                start: { x: Math.round((w.x1 + dx) * 1000) / 1000, z: Math.round((w.z1 + dz) * 1000) / 1000 },
+                end: { x: Math.round((w.x2 + dx) * 1000) / 1000, z: Math.round((w.z2 + dz) * 1000) / 1000 },
                 thickness: w.thickness || 0.24,
                 height: wallHeight,
-                clipRoof: false,
-                openings: (w.openings || []).map(op => ({
+                openings: (w.openings || []).filter(op => op.type !== 'SKIP').map(op => ({
                     id: nextId('op'),
                     type: op.type || 'WINDOW',
                     dist: Math.round(op.dist * 100) / 100,
@@ -4787,18 +11531,51 @@ function initAutoBimModal() {
                     height: Math.round((op.height || (op.type === 'GARAGE_DOOR' ? 2.15 : op.type === 'DOOR' ? 2.05 : 1.40)) * 100) / 100,
                     sill: op.sill !== undefined ? op.sill : (op.type === 'GARAGE_DOOR' || op.type === 'DOOR' ? 0.0 : 0.85),
                     color: op.color || 'anthracite',
-                    flip: false
+                    flip: false,
+                    ...(op.type === 'WINDOW' && op.lowHeight && { lowHeight: op.lowHeight }),
+                    ...(op.type === 'WINDOW' && op.knee && useRoofWindows && { knee: op.knee, kneeToFit: true })
                 })),
                 mep: []
             }));
             fl.columns = (currentGeneratedBimColumns || []).map(col => ({
                 id: nextId('col'),
-                pos: { x: Math.round(col.pos.x * 1000) / 1000, z: Math.round(col.pos.z * 1000) / 1000 },
+                pos: { x: Math.round((col.pos.x + dx) * 1000) / 1000, z: Math.round((col.pos.z + dz) * 1000) / 1000 },
                 width: col.width || 0.30,
                 depth: col.depth || col.width || 0.30,
                 height: wallHeight,
                 round: !!col.round
             }));
+            if (bimStairs.stairs.length && document.getElementById('chk-bim-stairs').checked) {
+                const base = projectData.floors[projectData.activeFloorIndex - 1] || fl;
+                const shift = v => Math.round(v * 1000) / 1000;
+                const added = bimStairs.stairs.map(({ uncertain, ...s }) => ({
+                    ...s, id: nextId('st'), open: false,
+                    x0: shift(s.x0 + dx), x1: shift(s.x1 + dx), z0: shift(s.z0 + dz), z1: shift(s.z1 + dz)
+                }));
+                // Ponowny import tego samego rzutu zastępuje schody w tym miejscu
+                const overlaps = (a, b) => a.x0 < b.x1 && b.x0 < a.x1 && a.z0 < b.z1 && b.z0 < a.z1;
+                base.stairs = [...(base.stairs || []).filter(s => !added.some(a => overlaps(a, s))), ...added];
+            }
+            if (bimPlot && document.getElementById('chk-bim-plot').checked) importPlot(dx, dz);
+            // Ponowny import wymienia meble z rzutu, a wstawione ręcznie zostawia
+            const furniture = furnitureToImport(), mm = v => Math.round(v * 1000) / 1000;
+            if (furniture.length) {
+                fl.furnitures = [...(fl.furnitures || []).filter(f => !f.fromPlan), ...furniture.map(i => ({
+                    id: nextId('furn'), assetId: i.kind, fromPlan: true,
+                    pos: { x: mm(i.x + dx), y: i.mountY, z: mm(i.z + dz) },
+                    rotY: Math.atan2(i.nx, i.nz), wallId: null, hazard: !!CATALOG_ITEMS[i.kind].hazard,
+                    customSize: { x: mm(i.width), y: i.height, z: mm(i.depth) }
+                }))];
+            }
+            // Nowe ściany unieważniają stare obrysy, a nazwy nadane przez użytkownika zostają
+            const point = ([x, z]) => [mm(x + dx), mm(z + dz)];
+            const rooms = currentBimRooms.map(r => ({ id: nextId('room'), fromPlan: true, ...r, outline: r.outline.map(point) }));
+            fl.rooms = [...keepRenamed(rooms, fl.rooms), ...(fl.rooms || []).filter(r => !r.fromPlan)];
+            markBalconyDoors(fl);
+            loosePoints = reattachPoints(oldWalls, fl.walls);
+            lostFinishes = carryFinishes(oldWalls, fl.walls);
+            fl.mepPoints = [...(fl.mepPoints || []), ...loosePoints];
+            placedWindows = placePlannedWindows();
         });
 
         modal.classList.remove('show');
@@ -4806,10 +11583,11 @@ function initAutoBimModal() {
         rebuildEntireScene();
         selectTool('SELECT');
 
+        const fl = getActiveFloor();
         let totalOps = 0;
         fl.walls.forEach(w => totalOps += (w.openings || []).length);
         const colCnt = (fl.columns || []).length;
-        setTelemetry(`✅ Wygenerowano model 3D BIM ze skalą 1:${Math.round(1 / (sFactor * currentBimBaseScale100 * 100)) || 100}: ${fl.walls.length} ścian, ${colCnt} słupów, ${totalOps} otworów stolarki! (Wysokość: ${wallHeight.toFixed(2)} m)`);
+        setTelemetry(`✅ ${fl.name}: wygenerowano model 3D BIM ze skalą 1:${Math.round(100 * sFactor / currentBimBaseScale100)}: ${fl.walls.length} ścian, ${colCnt} słupów, ${totalOps} otworów stolarki, ${furnitureToImport().length} mebli, ${currentBimRooms.length} pomieszczeń! (Wysokość: ${wallHeight.toFixed(2)} m)${placedWindows ? ` | Okna w połaci: ${placedWindows}` : ''}${plannedRoofWindowCount() ? ` | Okna dachowe czekające na dach: ${plannedRoofWindowCount()}` : ''}${loosePoints.length ? ` | Punkty instalacji bez ściany, do przesunięcia: ${loosePoints.length}` : ''}${lostFinishes ? ` | Materiały bez ściany, do pomalowania od nowa: ${lostFinishes}` : ''}`);
     });
 }
 
@@ -4850,6 +11628,10 @@ function openAutoBimModal() {
     populateSelect(selWall, recWall);
     populateSelect(selWin, recWin);
     populateSelect(selDoor, recDoor);
+    const selFurniture = document.getElementById('sel-bim-furniture-layer'), furnitureLayer = findFurnitureLayer(layers);
+    populateSelect(selFurniture, furnitureLayer ? furnitureLayer.tag || furnitureLayer.Tag : '');
+    selFurniture.prepend(new Option('Brak, nie importuj mebli', ''));
+    if (!furnitureLayer) selFurniture.value = '';
 
     // Initialize Scale & Dimensions
     const detScale = currentPdfCadData.detectedScale || currentPdfCadData.DetectedScale || '1:100';
@@ -4871,6 +11653,10 @@ function openAutoBimModal() {
         if (!matched) selScale.value = '1:100';
     }
 
+    populateBimTargetFloor();
+    bimOpeningEdits.clear();
+    bimFurnitureEdits.clear();
+    bimRecognitionCache = { key: '', data: null, result: null };
     refreshBimDimensionsPreview();
 
     // Reset Zoom / Pan state to Building Fit
@@ -5034,15 +11820,37 @@ function updateBimPreview() {
     const cyBldg = currentPdfCadData.buildingCenterY ?? currentPdfCadData.BuildingCenterY ?? ((t.bldgMinY + t.bldgMaxY) * 0.5);
     const sFactor = currentBimScaleFactor || currentPdfCadData.scaleFactor || currentPdfCadData.ScaleFactor || (1 / 236.2205);
 
-    let bimData = { walls: [], columns: [] };
-    try {
-        bimData = extractWallsFromCadLayer(wallLayer, winLayer, doorLayer, sFactor, cxBldg, cyBldg, wallHeight, forcedThick);
-    } catch (err) {
-        console.error('Błąd w extractWallsFromCadLayer:', err);
-        logToHost('ERROR', 'JS', `Błąd w extractWallsFromCadLayer: ${err && err.stack ? err.stack : err}`);
-    }
+    const bimData = getBimRecognition({
+        layers, wallLayer, windowLayer: winLayer, doorLayer,
+        scale: sFactor, cx: cxBldg, cy: cyBldg, wallHeight, forcedThickness: forcedThick
+    }, [selWallTag, selWinTag, selDoorTag]);
+    const furnitureTag = document.getElementById('sel-bim-furniture-layer').value;
+    currentBimFurniture = getBimFurniture({
+        layer: layers.find(l => furnitureTag && (l.tag || l.Tag) === furnitureTag), scale: sFactor, cx: cxBldg, cy: cyBldg, walls: bimData.walls || []
+    }, furnitureTag);
     currentGeneratedBimWalls = bimData.walls || [];
     currentGeneratedBimColumns = bimData.columns || [];
+    currentBimRoofWindows = bimData.roofWindows || [];
+    currentBimRooms = bimData.rooms || [];
+
+    // 5b. Obrys sąsiedniego piętra, do którego dopasowany jest rzut
+    updateBimAlignment();
+    if (bimTarget.reference) {
+        ctx.strokeStyle = '#4dabf7';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        outerWalls(bimTarget.reference.walls).forEach(w => {
+            const point = p => [
+                toCanvasX(cxBldg + (p.x - bimTarget.dx) / sFactor),
+                toCanvasY(cyBldg - (p.z - bimTarget.dz) / sFactor)
+            ];
+            ctx.moveTo(...point(w.start));
+            ctx.lineTo(...point(w.end));
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+    }
 
     // 6. Draw Reconstructed Walls in Bright Emerald Green with Opening Highlights
     ctx.lineWidth = 3.5;
@@ -5064,23 +11872,94 @@ function updateBimPreview() {
             const dirZ = (w.z2 - w.z1) / wallLen;
 
             w.openings.forEach(op => {
-                const opStartDist = op.dist;
-                const opEndDist = op.dist + op.width;
-                const p1x = cxBldg + ((w.x1 + dirX * opStartDist) / sFactor);
-                const p1y = cyBldg - ((w.z1 + dirZ * opStartDist) / sFactor);
-                const p2x = cxBldg + ((w.x1 + dirX * opEndDist) / sFactor);
-                const p2y = cyBldg - ((w.z1 + dirZ * opEndDist) / sFactor);
-
-                ctx.strokeStyle = op.type === 'GARAGE_DOOR' ? '#cc5de8' : op.type === 'DOOR' ? '#ff922b' : '#3bc9db';
-                ctx.lineWidth = 5.0;
+                const pointAt = d => [
+                    toCanvasX(cxBldg + (w.x1 + dirX * d) / sFactor),
+                    toCanvasY(cyBldg - (w.z1 + dirZ * d) / sFactor)
+                ];
+                const focused = bimFocusedOpening === op.editKey;
+                ctx.strokeStyle = op.uncertain ? '#ff5c5c' : BIM_OPENING_COLORS[op.type];
+                ctx.lineWidth = focused ? 10 : 5;
+                ctx.setLineDash(op.uncertain || op.type === 'SKIP' ? [6, 4] : []);
                 ctx.beginPath();
-                ctx.moveTo(toCanvasX(p1x), toCanvasY(p1y));
-                ctx.lineTo(toCanvasX(p2x), toCanvasY(p2y));
+                ctx.moveTo(...pointAt(op.dist - op.width * 0.5));
+                ctx.lineTo(...pointAt(op.dist + op.width * 0.5));
                 ctx.stroke();
+                ctx.setLineDash([]);
+
+                // Numer z listy otworów, odsunięty w poprzek ściany
+                const [mx, my] = pointAt(op.dist);
+                const nx = mx - (w.type === 'V' ? 18 : 0), ny = my - (w.type === 'V' ? 0 : 18);
+                ctx.fillStyle = focused ? '#ffffff' : '#0f1319';
+                ctx.beginPath();
+                ctx.arc(nx, ny, 9, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+                ctx.fillStyle = focused ? '#0f1319' : '#ffffff';
+                ctx.font = '600 10px "Segoe UI", sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(op.no, nx, ny);
             });
             ctx.strokeStyle = '#40c057';
             ctx.lineWidth = 3.5;
         }
+    });
+
+    // 6a. Okna dachowe odczytane z rzutu
+    ctx.strokeStyle = BIM_OPENING_COLORS.WINDOW;
+    ctx.fillStyle = 'rgba(59, 201, 219, 0.22)';
+    ctx.lineWidth = 2;
+    currentBimRoofWindows.forEach(r => {
+        const left = toCanvasX(cxBldg + r.x0 / sFactor), top = toCanvasY(cyBldg - r.z0 / sFactor);
+        const box = [left, top, toCanvasX(cxBldg + r.x1 / sFactor) - left, toCanvasY(cyBldg - r.z1 / sFactor) - top];
+        ctx.fillRect(...box);
+        ctx.strokeRect(...box);
+    });
+
+    // 6a'. Meble: obrys, numer z listy i kreska od strony przodu
+    if (document.getElementById('chk-bim-furniture').checked) {
+        ctx.font = '600 10px "Segoe UI", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        currentBimFurniture.forEach(item => {
+            const focused = bimFocusedFurniture === item.editKey, { x1, x2, z1, z2 } = item.box;
+            const left = toCanvasX(cxBldg + x1 / sFactor), top = toCanvasY(cyBldg - z1 / sFactor);
+            const w = toCanvasX(cxBldg + x2 / sFactor) - left, h = toCanvasY(cyBldg - z2 / sFactor) - top, mx = left + w / 2, my = top + h / 2;
+            ctx.strokeStyle = item.kind === 'SKIP' ? '#868e96' : item.uncertain ? '#ff5c5c' : '#b197fc';
+            ctx.fillStyle = focused ? 'rgba(177, 151, 252, 0.6)' : item.kind === 'SKIP' ? 'rgba(134, 142, 150, 0.12)' : 'rgba(177, 151, 252, 0.2)';
+            ctx.lineWidth = focused ? 3 : 1.5;
+            ctx.setLineDash(item.kind === 'SKIP' ? [5, 4] : []);
+            ctx.fillRect(left, top, w, h);
+            ctx.strokeRect(left, top, w, h);
+            ctx.setLineDash([]);
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(mx + item.nx * w * 0.5 - item.nz * w * 0.25, my + item.nz * h * 0.5 - item.nx * h * 0.25);
+            ctx.lineTo(mx + item.nx * w * 0.5 + item.nz * w * 0.25, my + item.nz * h * 0.5 + item.nx * h * 0.25);
+            ctx.stroke();
+            if (Math.max(Math.abs(w), Math.abs(h)) > 14) {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillText(item.no, mx, my);
+            }
+        });
+    }
+
+    // 6a''. Nazwy i powierzchnie pomieszczeń
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    currentBimRooms.forEach(r => {
+        const place = labelPlace(r.outline, 0.9);
+        const x = toCanvasX(cxBldg + place.x / sFactor), y = toCanvasY(cyBldg - place.z / sFactor);
+        [r.name || 'Bez opisu', formatArea(r.area)].forEach((line, i) => {
+            ctx.font = `${i ? 400 : 600} 11px "Segoe UI", sans-serif`;
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = 'rgba(15, 19, 25, 0.9)';
+            ctx.strokeText(line, x, y + i * 14 - 7);
+            ctx.fillStyle = r.uncertain ? '#ff8787' : '#ffe066';
+            ctx.fillText(line, x, y + i * 14 - 7);
+        });
     });
 
     // 6b. Draw Reconstructed Columns in Golden Amber with 'X' Cross
@@ -5118,6 +11997,7 @@ function updateBimPreview() {
     let totalGarage = 0;
     currentGeneratedBimWalls.forEach(w => {
         (w.openings || []).forEach(op => {
+            if (op.type === 'SKIP') return;
             if (op.type === 'GARAGE_DOOR') totalGarage++;
             else if (op.type === 'DOOR') totalDoors++;
             else totalWins++;
@@ -5134,465 +12014,198 @@ function updateBimPreview() {
     if (lblWin) lblWin.textContent = String(totalWins);
     if (lblDoor) lblDoor.textContent = String(totalDoors);
     if (lblGarage) lblGarage.textContent = String(totalGarage);
+    document.getElementById('lbl-bim-room-cnt').textContent = String(currentBimRooms.length);
+    document.getElementById('lbl-bim-furniture-cnt').textContent = String(furnitureToImport().length);
 }
 
-function extractWallsFromCadLayer(wallLayer, winLayer, doorLayer, scale, cx, cy, wallHeight, forcedThick) {
-    if (!wallLayer) return { walls: [], columns: [] };
-    const segs = wallLayer.segments || wallLayer.Segments || [];
-    if (segs.length === 0) return { walls: [], columns: [] };
+// Wynik rozpoznawania zależy tylko od ustawień okna, więc przesuwanie i zoom podglądu go nie przeliczają
+let currentBimRoofWindows = [];
+let currentBimRooms = [];
+let bimRecognitionCache = { key: '', data: null, result: null };
+// Poprawki użytkownika z listy otworów; klucz to położenie otworu, dzięki czemu przeżywają zmianę ustawień
+let bimOpeningEdits = new Map();
+let bimFocusedOpening = null;
+let currentBimFurniture = [], bimFurnitureCache = { key: '', walls: null, items: [] }, bimFurnitureEdits = new Map(), bimFocusedFurniture = null;
 
-    const TOLERANCE = 4.0;
-    const hClusters = new Map();
-    const vClusters = new Map();
+const BIM_OPENING_COLORS = { WINDOW: '#3bc9db', DOOR: '#ff922b', GARAGE_DOOR: '#cc5de8', SKIP: '#6b7280' };
 
-    for (const s of segs) {
-        const x1 = s.x1 !== undefined ? s.x1 : s.X1;
-        const y1 = s.y1 !== undefined ? s.y1 : s.Y1;
-        const x2 = s.x2 !== undefined ? s.x2 : s.X2;
-        const y2 = s.y2 !== undefined ? s.y2 : s.Y2;
+function getBimRecognition(params, tags) {
+    const key = JSON.stringify([tags, params.scale, params.cx, params.cy, params.wallHeight, params.forcedThickness]);
+    if (bimRecognitionCache.data === currentPdfCadData && bimRecognitionCache.key === key) return bimRecognitionCache.result;
 
-        const dx = Math.abs(x2 - x1);
-        const dy = Math.abs(y2 - y1);
-        if (dy <= 2.5 && dx >= 15.0) {
-            const midY = (y1 + y2) * 0.5;
-            let foundK = null;
-            for (const k of hClusters.keys()) {
-                if (Math.abs(k - midY) <= TOLERANCE) { foundK = k; break; }
-            }
-            if (foundK === null) { foundK = midY; hClusters.set(foundK, []); }
-            hClusters.get(foundK).push([Math.min(x1, x2), Math.max(x1, x2)]);
-        } else if (dx <= 2.5 && dy >= 15.0) {
-            const midX = (x1 + x2) * 0.5;
-            let foundK = null;
-            for (const k of vClusters.keys()) {
-                if (Math.abs(k - midX) <= TOLERANCE) { foundK = k; break; }
-            }
-            if (foundK === null) { foundK = midX; vClusters.set(foundK, []); }
-            vClusters.get(foundK).push([Math.min(y1, y2), Math.max(y1, y2)]);
-        }
+    let result = { walls: [], columns: [], roofWindows: [], warnings: [] };
+    try {
+        result = recognizePlan(params);
+    } catch (err) {
+        result.warnings.push('Rozpoznawanie rzutu nie powiodło się. Szczegóły są w logu aplikacji.');
+        logToHost('ERROR', 'JS', `Błąd w recognizePlan: ${err && err.stack ? err.stack : err}`);
     }
-
-    // Merge touching/overlapping intervals per coordinate line (keeps gaps between distinct rooms/walls!)
-    function mergeIntervals(list) {
-        if (!list || list.length === 0) return [];
-        const sorted = list.slice().sort((a, b) => a[0] - b[0]);
-        const merged = [[sorted[0][0], sorted[0][1]]];
-        for (let k = 1; k < sorted.length; k++) {
-            const last = merged[merged.length - 1];
-            const cur = sorted[k];
-            if (cur[0] <= last[1] + 6.0) {
-                last[1] = Math.max(last[1], cur[1]);
-            } else {
-                merged.push([cur[0], cur[1]]);
-            }
-        }
-        return merged;
+    try {
+        const walls = result.walls.map(w => ({ start: { x: w.x1, z: w.z1 }, end: { x: w.x2, z: w.z2 }, thickness: w.thickness }));
+        const { rooms, warnings } = recognizeRooms({ ...params, walls });
+        result.rooms = rooms;
+        result.warnings.push(...warnings);
+    } catch (err) {
+        result.warnings.push('Nie udało się odczytać pomieszczeń. Szczegóły są w logu aplikacji.');
+        logToHost('ERROR', 'JS', `Błąd w recognizeRooms: ${err && err.stack ? err.stack : err}`);
     }
+    result.walls.forEach(w => w.openings.forEach(op => {
+        const n = Math.hypot(w.x2 - w.x1, w.z2 - w.z1) || 1;
+        const x = w.x1 + (w.x2 - w.x1) * op.dist / n, z = w.z1 + (w.z2 - w.z1) * op.dist / n;
+        op.editKey = `${w.type}:${x.toFixed(1)}:${z.toFixed(1)}`;
+        Object.assign(op, bimOpeningEdits.get(op.editKey));
+    }));
+    bimRecognitionCache = { key, data: currentPdfCadData, result };
+    renderBimOpeningList(result);
+    updateBimStairs(params);
+    updateBimPlot(params, result.walls);
+    updateBimRoofWindows(result);
+    return result;
+}
 
-    for (const [k, list] of hClusters.entries()) {
-        hClusters.set(k, mergeIntervals(list));
+/** Meble z wybranej warstwy. Zależą też od ścian, bo do nich stoją tyłem. */
+function getBimFurniture(params, tag) {
+    const key = JSON.stringify([tag, params.scale, params.cx, params.cy]);
+    if (bimFurnitureCache.walls === params.walls && bimFurnitureCache.key === key) return bimFurnitureCache.items;
+    let items = [];
+    try {
+        items = recognizeFurniture(params);
+    } catch (err) {
+        logToHost('ERROR', 'JS', `Błąd w recognizeFurniture: ${err && err.stack ? err.stack : err}`);
+        setTelemetry('Nie udało się odczytać mebli z rzutu. Szczegóły są w logu aplikacji.', true);
     }
-    for (const [k, list] of vClusters.entries()) {
-        vClusters.set(k, mergeIntervals(list));
-    }
-
-    // 1. Collect all raw corridor segments between parallel lines within thickness range (8cm to 75cm)
-    const rawHCorridors = [];
-    const sortedHy = Array.from(hClusters.keys()).sort((a, b) => a - b);
-
-    for (let i = 0; i < sortedHy.length; i++) {
-        const y1 = sortedHy[i];
-        const list1 = hClusters.get(y1);
-        for (let j = i + 1; j < Math.min(i + 8, sortedHy.length); j++) {
-            const y2 = sortedHy[j];
-            const diff = y2 - y1;
-            const thickM = diff * scale;
-            if (thickM >= 0.08 && thickM <= 0.75) {
-                const list2 = hClusters.get(y2);
-                for (const int1 of list1) {
-                    for (const int2 of list2) {
-                        const ovStart = Math.max(int1[0], int2[0]);
-                        const ovEnd = Math.min(int1[1], int2[1]);
-                        if (ovEnd - ovStart >= 20.0) {
-                            rawHCorridors.push({
-                                y: (y1 + y2) * 0.5,
-                                s: ovStart,
-                                e: ovEnd,
-                                thick: thickM
-                            });
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    const rawVCorridors = [];
-    const sortedVx = Array.from(vClusters.keys()).sort((a, b) => a - b);
-
-    for (let i = 0; i < sortedVx.length; i++) {
-        const x1 = sortedVx[i];
-        const list1 = vClusters.get(x1);
-        for (let j = i + 1; j < Math.min(i + 8, sortedVx.length); j++) {
-            const x2 = sortedVx[j];
-            const diff = x2 - x1;
-            const thickM = diff * scale;
-            if (thickM >= 0.08 && thickM <= 0.75) {
-                const list2 = vClusters.get(x2);
-                for (const int1 of list1) {
-                    for (const int2 of list2) {
-                        const ovStart = Math.max(int1[0], int2[0]);
-                        const ovEnd = Math.min(int1[1], int2[1]);
-                        if (ovEnd - ovStart >= 20.0) {
-                            rawVCorridors.push({
-                                x: (x1 + x2) * 0.5,
-                                s: ovStart,
-                                e: ovEnd,
-                                thick: thickM
-                            });
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Merge collinear corridor intervals on the same axis (within 8 CAD units = ~3.5 cm)
-    function mergeCorridors(corridors, isH) {
-        if (!corridors || corridors.length === 0) return [];
-        const groups = [];
-        const AXIS_TOL = 8.0;
-
-        for (const c of corridors) {
-            const pos = isH ? c.y : c.x;
-            let grp = groups.find(g => Math.abs(g.axis - pos) <= AXIS_TOL);
-            if (!grp) {
-                grp = { axis: pos, items: [] };
-                groups.push(grp);
-            }
-            grp.items.push(c);
-        }
-
-        const result = [];
-        for (const grp of groups) {
-            grp.items.sort((a, b) => a.s - b.s);
-            let cur = null;
-            for (const item of grp.items) {
-                if (!cur) {
-                    cur = { ...item };
-                } else {
-                    if (item.s <= cur.e + 10.0) {
-                        cur.e = Math.max(cur.e, item.e);
-                        cur.thick = Math.max(cur.thick, item.thick);
-                    } else {
-                        result.push(cur);
-                        cur = { ...item };
-                    }
-                }
-            }
-            if (cur) result.push(cur);
-        }
-        return result;
-    }
-
-    const mergedH = mergeCorridors(rawHCorridors, true);
-    const mergedV = mergeCorridors(rawVCorridors, false);
-
-    const rawColumns = [];
-    const rawHWalls = [];
-    const rawVWalls = [];
-
-    for (const h of mergedH) {
-        const lenM = (h.e - h.s) * scale;
-        const detectedThick = Math.round(h.thick * 100) / 100;
-        const finalThick = forcedThick !== 'auto' ? parseFloat(forcedThick) : detectedThick;
-        if (lenM <= 0.85 && h.thick <= 0.85 && Math.min(lenM, h.thick) / Math.max(lenM, h.thick) >= 0.70) {
-            rawColumns.push({
-                cx: (h.s + h.e) * 0.5,
-                cy: h.y,
-                w: detectedThick,
-                d: Math.round(lenM * 100) / 100
-            });
-        } else {
-            rawHWalls.push({
-                y: h.y,
-                x1: h.s,
-                x2: h.e,
-                thick: finalThick > 0.08 ? finalThick : 0.24
-            });
-        }
-    }
-
-    for (const v of mergedV) {
-        const lenM = (v.e - v.s) * scale;
-        const detectedThick = Math.round(v.thick * 100) / 100;
-        const finalThick = forcedThick !== 'auto' ? parseFloat(forcedThick) : detectedThick;
-        if (lenM <= 0.85 && v.thick <= 0.85 && Math.min(lenM, v.thick) / Math.max(lenM, v.thick) >= 0.70) {
-            const midX = v.x;
-            const midY = (v.s + v.e) * 0.5;
-            const already = rawColumns.some(c => Math.hypot(c.cx - midX, c.cy - midY) < 35.0);
-            if (!already) {
-                rawColumns.push({
-                    cx: midX,
-                    cy: midY,
-                    w: detectedThick,
-                    d: Math.round(lenM * 100) / 100
-                });
-            }
-        } else {
-            rawVWalls.push({
-                x: v.x,
-                y1: v.s,
-                y2: v.e,
-                thick: finalThick > 0.08 ? finalThick : 0.24
-            });
-        }
-    }
-
-    const walls = [];
-    let wCounter = 1;
-
-    // Horizontal walls: strictly z1 === z2 (0% tilt guarantee!)
-    for (const hw of rawHWalls) {
-        walls.push({
-            id: `wall_h_${wCounter++}`,
-            x1: (hw.x1 - cx) * scale,
-            z1: -(hw.y - cy) * scale,
-            x2: (hw.x2 - cx) * scale,
-            z2: -(hw.y - cy) * scale,
-            thickness: hw.thick,
-            height: wallHeight,
-            type: 'H',
-            openings: []
-        });
-    }
-
-    // Vertical walls: strictly x1 === x2 (0% tilt guarantee!)
-    for (const vw of rawVWalls) {
-        walls.push({
-            id: `wall_v_${wCounter++}`,
-            x1: (vw.x - cx) * scale,
-            z1: -(vw.y1 - cy) * scale,
-            x2: (vw.x - cx) * scale,
-            z2: -(vw.y2 - cy) * scale,
-            thickness: vw.thick,
-            height: wallHeight,
-            type: 'V',
-            openings: []
-        });
-    }
-
-    // 1D Axis-Invariant Corner Snapping
-    const snapM = 0.38;
-    for (const hw of walls) {
-        if (hw.type !== 'H') continue;
-        for (const vw of walls) {
-            if (vw.type !== 'V') continue;
-            const minVz = Math.min(vw.z1, vw.z2);
-            const maxVz = Math.max(vw.z1, vw.z2);
-            if (hw.z1 >= minVz - snapM && hw.z1 <= maxVz + snapM) {
-                if (Math.abs(hw.x1 - vw.x1) <= snapM) hw.x1 = vw.x1;
-                if (Math.abs(hw.x2 - vw.x1) <= snapM) hw.x2 = vw.x1;
-            }
-        }
-    }
-
-    for (const vw of walls) {
-        if (vw.type !== 'V') continue;
-        for (const hw of walls) {
-            if (hw.type !== 'H') continue;
-            const minHx = Math.min(hw.x1, hw.x2);
-            const maxHx = Math.max(hw.x1, hw.x2);
-            if (vw.x1 >= minHx - snapM && vw.x1 <= maxHx + snapM) {
-                if (Math.abs(vw.z1 - hw.z1) <= snapM) vw.z1 = hw.z1;
-                if (Math.abs(vw.z2 - hw.z1) <= snapM) vw.z2 = hw.z1;
-            }
-        }
-    }
-
-    // Columns
-    const columns = [];
-    let colCounter = 1;
-    for (const rc of rawColumns) {
-        columns.push({
-            id: `col_${colCounter++}`,
-            pos: {
-                x: Math.round((rc.cx - cx) * scale * 1000) / 1000,
-                z: Math.round(-(rc.cy - cy) * scale * 1000) / 1000
-            },
-            width: rc.w,
-            depth: rc.d,
-            height: wallHeight,
-            round: false
-        });
-    }
-
-    // Helper distance
-    const dist2D = (x1, z1, x2, z2) => Math.hypot(x2 - x1, z2 - z1);
-
-    // 3. Extract Openings (Doors & Windows)
-    let opCounter = 1;
-    const doorSpecs = [];
-    const dTexts = (doorLayer?.texts || doorLayer?.Texts || []);
-    for (let i = 0; i < dTexts.length; i++) {
-        const t = dTexts[i];
-        if (typeof t === 'string' && t.startsWith('D') && i + 2 < dTexts.length) {
-            const dw = parseFloat(dTexts[i + 1]);
-            const dh = parseFloat(dTexts[i + 2]);
-            if (!isNaN(dw) && !isNaN(dh)) {
-                doorSpecs.push({ label: t, w: dw / 100, h: dh / 100, x: null, y: null });
-                i += 2;
-            }
-        }
-    }
-
-    const textItems = doorLayer?.textItems || doorLayer?.TextItems || [];
-    for (let i = 0; i < doorSpecs.length; i++) {
-        const found = textItems.find(ti => (ti.text || ti.Text) === doorSpecs[i].label);
-        if (found) {
-            doorSpecs[i].x = found.x !== undefined ? found.x : found.X;
-            doorSpecs[i].y = found.y !== undefined ? found.y : found.Y;
-        }
-    }
-
-    let specIdx = 0;
-    for (const spec of doorSpecs) {
-        const wM = spec.w > 0.6 ? spec.w : 0.90;
-        const hM = spec.h > 1.5 ? spec.h : 2.05;
-        let targetWall = null;
-        let bestDist = 0;
-
-        if (spec.x !== null && spec.y !== null) {
-            const dxWorld = (spec.x - cx) * scale;
-            const dzWorld = -(spec.y - cy) * scale;
-            let minPerp = Infinity;
-
-            for (const w of walls) {
-                const wLen = dist2D(w.x1, w.z1, w.x2, w.z2);
-                if (wLen < wM + 0.2) continue;
-                const dirX = (w.x2 - w.x1) / wLen;
-                const dirZ = (w.z2 - w.z1) / wLen;
-                const proj = (dxWorld - w.x1) * dirX + (dzWorld - w.z1) * dirZ;
-                if (proj >= 0.1 && proj <= wLen - 0.1) {
-                    const perp = Math.abs((dxWorld - w.x1) * dirZ - (dzWorld - w.z1) * dirX);
-                    if (perp < minPerp && perp < 1.2) {
-                        minPerp = perp;
-                        targetWall = w;
-                        bestDist = Math.max(0.1, Math.min(wLen - wM - 0.1, proj - wM * 0.5));
-                    }
-                }
-            }
-        }
-
-        if (!targetWall) {
-            const candidates = walls.filter(w => dist2D(w.x1, w.z1, w.x2, w.z2) >= 1.6 && !w.openings.some(o => o.type === 'DOOR'));
-            if (candidates.length > 0) {
-                targetWall = candidates[specIdx % candidates.length];
-                const wLen = dist2D(targetWall.x1, targetWall.z1, targetWall.x2, targetWall.z2);
-                bestDist = Math.max(0.2, (wLen - wM) * 0.35);
-            }
-        }
-
-        if (targetWall) {
-            const isGarage = (spec.label && (spec.label.startsWith('BRAMA') || spec.label.startsWith('GARAZ'))) || wM >= 2.20;
-            targetWall.openings.push({
-                id: `op_door_${opCounter++}`,
-                type: isGarage ? 'GARAGE_DOOR' : 'DOOR',
-                dist: Math.round(bestDist * 100) / 100,
-                width: Math.round(wM * 100) / 100,
-                height: isGarage ? 2.15 : Math.round(hM * 100) / 100,
-                sill: 0.0
-            });
-            specIdx++;
-        }
-    }
-
-    // Windows
-    const winSegs = winLayer?.segments || winLayer?.Segments || [];
-    if (winSegs.length > 0) {
-        const winCandidates = [];
-        for (const s of winSegs) {
-            const x1 = s.x1 !== undefined ? s.x1 : s.X1;
-            const y1 = s.y1 !== undefined ? s.y1 : s.Y1;
-            const x2 = s.x2 !== undefined ? s.x2 : s.X2;
-            const y2 = s.y2 !== undefined ? s.y2 : s.Y2;
-            const len = Math.hypot(x2 - x1, y2 - y1) * scale;
-            if (len >= 0.75 && len <= 5.5) {
-                winCandidates.push({ x: (x1 + x2) * 0.5, y: (y1 + y2) * 0.5, len });
-            }
-        }
-
-        const winClusters = [];
-        for (const c of winCandidates) {
-            const wx = (c.x - cx) * scale;
-            const wz = -(c.y - cy) * scale;
-            let merged = false;
-            for (const wc of winClusters) {
-                if (dist2D(wc.x, wc.z, wx, wz) < 0.6) {
-                    wc.x = (wc.x + wx) * 0.5;
-                    wc.z = (wc.z + wz) * 0.5;
-                    wc.width = Math.max(wc.width, c.len);
-                    merged = true;
-                    break;
-                }
-            }
-            if (!merged) {
-                winClusters.push({ x: wx, z: wz, width: c.len });
-            }
-        }
-
-        for (const wc of winClusters) {
-            let bestWall = null;
-            let minPerp = Infinity;
-            let bestDist = 0;
-
-            for (const w of walls) {
-                const wLen = dist2D(w.x1, w.z1, w.x2, w.z2);
-                if (wLen < wc.width + 0.3) continue;
-                const dirX = (w.x2 - w.x1) / wLen;
-                const dirZ = (w.z2 - w.z1) / wLen;
-                const proj = (wc.x - w.x1) * dirX + (wc.z - w.z1) * dirZ;
-                if (proj >= 0.2 && proj <= wLen - 0.2) {
-                    const perp = Math.abs((wc.x - w.x1) * dirZ - (wc.z - w.z1) * dirX);
-                    if (perp < minPerp && perp < 0.6) {
-                        minPerp = perp;
-                        bestWall = w;
-                        bestDist = Math.max(0.15, Math.min(wLen - wc.width - 0.15, proj - wc.width * 0.5));
-                    }
-                }
-            }
-
-            if (bestWall && !bestWall.openings.some(o => Math.abs(o.dist - bestDist) < 0.8)) {
-                const isGarage = wc.width >= 2.20;
-                bestWall.openings.push({
-                    id: `op_win_${opCounter++}`,
-                    type: isGarage ? 'GARAGE_DOOR' : 'WINDOW',
-                    dist: Math.round(bestDist * 100) / 100,
-                    width: Math.round(wc.width * 100) / 100,
-                    height: isGarage ? 2.15 : 1.40,
-                    sill: isGarage ? 0.0 : 0.85
-                });
-            }
-        }
-    }
-
-    // Fallback windows for long walls without openings
-    walls.forEach(w => {
-        const wallLen = dist2D(w.x1, w.z1, w.x2, w.z2);
-        if (wallLen >= 2.6 && w.openings.length === 0) {
-            const winW = wallLen >= 4.0 ? 1.80 : 1.20;
-            w.openings.push({
-                id: `op_win_${opCounter++}`,
-                type: 'WINDOW',
-                dist: Math.round((wallLen - winW) * 0.5 * 100) / 100,
-                width: winW,
-                height: 1.40,
-                sill: 0.85
-            });
-        }
+    items.forEach((item, i) => {
+        item.no = i + 1;
+        item.editKey = `${item.kind}:${item.x.toFixed(1)}:${item.z.toFixed(1)}`;
+        if (item.kind === 'UNKNOWN') item.kind = 'SKIP'; // bryły nieustalone czekają na decyzję użytkownika
+        Object.assign(item, bimFurnitureEdits.get(item.editKey));
     });
+    bimFurnitureCache = { key, walls: params.walls, items };
+    renderBimFurnitureList(items);
+    return items;
+}
 
-    return { walls, columns };
+const furnitureToImport = () => document.getElementById('chk-bim-furniture').checked ? currentBimFurniture.filter(i => i.kind !== 'SKIP') : [];
+
+function renderBimFurnitureList(items) {
+    const list = document.getElementById('list-bim-furniture');
+    list.textContent = '';
+    document.getElementById('box-bim-furniture').classList.toggle('empty', items.length === 0);
+    items.slice().sort((a, b) => Number(b.uncertain) - Number(a.uncertain)).forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'bim-opening-row' + (item.uncertain ? ' uncertain' : '');
+        if (item.label) row.title = `Opis na rysunku: ${item.label}`;
+        const no = document.createElement('span');
+        no.className = 'bim-opening-no';
+        no.textContent = item.uncertain ? `${item.no} ?` : item.no;
+
+        const type = document.createElement('select');
+        type.setAttribute('aria-label', `Rodzaj mebla ${item.no}`);
+        type.add(new Option(item.uncertain ? `Pomiń (${item.label ? item.label.toLowerCase() : 'nieustalone'})` : 'Pomiń', 'SKIP'));
+        for (const [group, title] of Object.entries(FURNITURE_GROUPS)) {
+            const options = document.createElement('optgroup');
+            options.label = title;
+            Object.entries(FURNITURE).filter(([, e]) => e.group === group).forEach(([id, e]) => options.append(new Option(e.name, id)));
+            if (group === 'KITCHEN') options.append(new Option('Lodówka', 'appliance_fridge_60'));
+            type.append(options);
+        }
+        type.value = item.kind;
+
+        const size = document.createElement('span');
+        size.className = 'bim-opening-width';
+        size.textContent = `${item.width.toFixed(2)}×${item.depth.toFixed(2)}`;
+        const height = document.createElement('input');
+        Object.assign(height, { type: 'number', step: '0.05', min: 0.02, max: 3.5, value: item.height.toFixed(2), className: 'assumed' });
+        height.setAttribute('aria-label', `Wysokość mebla ${item.no}`);
+
+        const edit = change => {
+            Object.assign(item, change);
+            bimFurnitureEdits.set(item.editKey, { ...bimFurnitureEdits.get(item.editKey), ...change });
+            height.value = item.height.toFixed(2);
+            height.disabled = item.kind === 'SKIP';
+            updateBimPreview();
+        };
+        height.disabled = item.kind === 'SKIP';
+        type.addEventListener('change', () => {
+            const entry = CATALOG_ITEMS[type.value];
+            edit({ kind: type.value, uncertain: false, ...(entry && { height: entry.size.y, mountY: entry.mountY }) });
+        });
+        height.addEventListener('change', () => {
+            const v = parseFloat(height.value);
+            edit({ height: Number.isFinite(v) ? Math.max(0.02, Math.min(3.5, v)) : item.height });
+        });
+        const focus = on => () => { bimFocusedFurniture = on ? item.editKey : null; updateBimPreview(); };
+        row.addEventListener('mouseenter', focus(true));
+        row.addEventListener('mouseleave', focus(false));
+        row.append(no, type, size, height);
+        list.appendChild(row);
+    });
+}
+
+function renderBimOpeningList(result) {
+    const list = document.getElementById('list-bim-openings');
+    const warn = document.getElementById('lbl-bim-warnings');
+    if (warn) {
+        warn.textContent = result.warnings.join(' ');
+        warn.style.display = result.warnings.length ? 'block' : 'none';
+    }
+    if (!list) return;
+    list.textContent = '';
+
+    // Numeracja zgodna z podglądem, a otwory do sprawdzenia na początku listy
+    const openings = result.walls.flatMap(w => w.openings);
+    openings.forEach((op, i) => { op.no = i + 1; });
+    openings.slice().sort((a, b) => Number(b.uncertain) - Number(a.uncertain)).forEach(op => {
+        const row = document.createElement('div');
+        row.className = 'bim-opening-row' + (op.uncertain ? ' uncertain' : '');
+        row.title = [op.label && `Opis na rysunku: ${op.label}`, op.note].filter(Boolean).join('. ');
+
+        const no = document.createElement('span');
+        no.className = 'bim-opening-no';
+        no.textContent = op.uncertain ? `${op.no} ?` : op.no;
+
+        const type = document.createElement('select');
+        type.setAttribute('aria-label', `Typ otworu ${op.no}`);
+        [['WINDOW', 'Okno'], ['DOOR', 'Drzwi'], ['GARAGE_DOOR', 'Brama'], ['SKIP', 'Pomiń']].forEach(([value, label]) => type.add(new Option(label, value)));
+        type.value = op.type;
+
+        const width = document.createElement('span');
+        width.className = 'bim-opening-width';
+        width.textContent = op.width.toFixed(2);
+
+        const numberInput = (field, min, max, label) => {
+            const inp = document.createElement('input');
+            Object.assign(inp, { type: 'number', step: '0.05', min, max, value: op[field].toFixed(2) });
+            inp.setAttribute('aria-label', `${label} otworu ${op.no}`);
+            inp.addEventListener('change', () => {
+                const v = parseFloat(inp.value);
+                edit({ [field]: Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : op[field] });
+            });
+            return inp;
+        };
+        const height = numberInput('height', 0.4, 3.5, 'Wysokość');
+        const sill = numberInput('sill', 0, 2.5, 'Parapet');
+        if (!op.label) height.classList.add('assumed');
+
+        const edit = change => {
+            Object.assign(op, change);
+            bimOpeningEdits.set(op.editKey, { ...bimOpeningEdits.get(op.editKey), ...change });
+            height.value = op.height.toFixed(2);
+            sill.value = op.sill.toFixed(2);
+            sill.disabled = op.type !== 'WINDOW';
+            updateBimPreview();
+        };
+        type.addEventListener('change', () => edit({
+            type: type.value, uncertain: false, ...(type.value === 'WINDOW' ? {} : { sill: 0 })
+        }));
+        sill.disabled = op.type !== 'WINDOW';
+
+        const focus = on => () => { bimFocusedOpening = on ? op.editKey : null; updateBimPreview(); };
+        row.addEventListener('mouseenter', focus(true));
+        row.addEventListener('mouseleave', focus(false));
+        row.append(no, type, width, height, sill);
+        list.appendChild(row);
+    });
 }
 
 // Initialize Scene & Start Render Loop
@@ -5604,4 +12217,6 @@ selectTool('SELECT');
 syncAllFloorsButtonUI();
 updateCameraTransform();
 rebuildEntireScene();
+syncProjectTitle();
+postToHost({ type: 'APP_READY' });
 requestAnimationFrame(animate);
