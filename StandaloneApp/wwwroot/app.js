@@ -5,6 +5,7 @@ import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.
 import { FURNITURE, FURNITURE_GROUPS, furnitureParts } from './furniture.js';
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
 import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade } from './plants.js';
+import { FENCE_TYPES, GATE_TYPES, fenceLayout, fenceParts, gateLeaves, fenceSymbol, fenceReport } from './fence.js';
 import {
     STOREY_GAP, alignToFloor, balconyDirection, createFloor, floorFootprint, guessFloorFromFileName,
     nextFloorElevation, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
@@ -1101,12 +1102,12 @@ function cancelDraggingWallEndpoint() {
 
 // ---- Otoczenie domu: nawierzchnie ----
 const PAVING_LIFT = 0.012, KERB_HEIGHT = 0.05; // m nad terenem
-const PAVING_NAMES = { AREA: 'Nawierzchnia', PATH: 'Ścieżka', STRIP: 'Opaska wokół domu', RAMP: 'Pochylnia', COVER: 'Zadaszenie', PLOT: 'Działka', LIMIT: 'Linia zabudowy' };
-const PAVING_POINTS = { AREA: 3, PATH: 2, RAMP: 2, COVER: 2, PLOT: 3, LIMIT: 2 }; // najmniej punktów, z których powstaje kształt
+const PAVING_NAMES = { AREA: 'Nawierzchnia', PATH: 'Ścieżka', STRIP: 'Opaska wokół domu', RAMP: 'Pochylnia', COVER: 'Zadaszenie', PLOT: 'Działka', LIMIT: 'Linia zabudowy', FENCE: 'Ogrodzenie' };
+const PAVING_POINTS = { AREA: 3, PATH: 2, RAMP: 2, COVER: 2, PLOT: 3, LIMIT: 2, FENCE: 2 }; // najmniej punktów, z których powstaje kształt
 const CORNER_MODES = ['RECT', 'TERRACE', 'COVER'];   // rysowane dwoma przeciwległymi narożnikami
 const DOOR_MODES = ['STEPS', 'RAMP'];                // stawiane kliknięciem drzwi albo bramy
 const LOOP_KINDS = ['AREA', 'PLOT'];                 // obrys zamknięty, punkt po punkcie
-const OPEN_KINDS = ['PATH', 'LIMIT'];                // linia, której koniec nie łączy się z początkiem
+const OPEN_KINDS = ['PATH', 'LIMIT', 'FENCE'];                // linia, której koniec nie łączy się z początkiem
 const PAVING_HIT = 12;                         // px
 let pavingMode = 'AREA';
 let pavingDraft = [];          // punkty rysowanego pola
@@ -1128,13 +1129,18 @@ const newPaving = {            // ustawienia następnego rysowanego pola
     RAMP: { finish: { ...DEFAULT_FINISHES.paving } },
     COVER: { finish: { ...DEFAULT_FINISHES.frames }, roof: 'SLATS', height: 2.5 },
     PLOT: {},
-    LIMIT: {}
+    LIMIT: {},
+    FENCE: { finish: { ...DEFAULT_FINISHES.frames }, type: 'PANEL' },
+    GATE: {}
 };
+let gateKind = 'SWING';         // rodzaj bramy wstawianej w płot
 
 const pavingAreas = () => projectData.outdoor?.areas || [];
 const selectedPaving = () => selectedItem?.type === 'PAVING' ? pavingAreas().find(a => a.id === selectedItem.id) || null : null;
 const isOutdoorOn = () => projectData.showOutdoor ?? true;
-const pavingPlace = area => area.kind === 'COVER' ? 'frames' : 'paving';
+const pavingPlace = area => ['COVER', 'FENCE'].includes(area.kind) ? 'frames' : 'paving';
+const isFence = area => area.kind === 'FENCE';
+const fenceAreas = () => pavingAreas().filter(isFence).map(a => pavingOverride?.id === a.id ? pavingOverride : a);
 const pavingFinish = area => readFinish(area.finish, pavingPlace(area)) || DEFAULT_FINISHES[pavingPlace(area)];
 const isPavingKind = kind => kind === 'PAVING' || kind === 'TERRACE' || kind === 'PLOT';
 const isPlotArea = area => PLOT_KINDS.includes(area.kind);
@@ -1149,7 +1155,7 @@ const houseOnGround = () => { const floor = projectData.floors[currentPlinth().i
 
 /** Widoczne części wszystkich pól; liczone od nowa tylko po zmianie pól albo ścian. */
 function getPavingLayout() {
-    const areas = pavingAreas().filter(a => !isPlotArea(a)).map(a => pavingOverride?.id === a.id ? pavingOverride : a);
+    const areas = pavingAreas().filter(a => !isPlotArea(a) && !isFence(a)).map(a => pavingOverride?.id === a.id ? pavingOverride : a);
     if (!areas.length) return [];
     const house = houseOnGround(), ground = groundLevel(projectData), key = JSON.stringify([areas, house, ground]);
     if (pavingCache.key !== key) pavingCache = { key, layout: outdoorLayout(areas, house, ground) };
@@ -1159,6 +1165,7 @@ function getPavingLayout() {
 /** Kształt jednego pola, także zadaszenia, które nie jest nawierzchnią. */
 function pavingShape(area) {
     if (isPlotArea(area)) return plotShape(area);
+    if (isFence(area)) return fenceShape(area);
     if (area.kind !== 'COVER') return outdoorShape(area, houseOnGround(), groundLevel(projectData));
     const r = coverRect(area), ring = rectLine(r), edges = ring.map((p, i) => [p, ring[(i + 1) % 4]]);
     return Math.min(r.x1 - r.x0, r.z1 - r.z0) < 0.5 ? { pieces: [], edges: [], ends: [], error: 'Zadaszenie jest za małe' } : { pieces: [ring], edges, ends: [] };
@@ -1219,6 +1226,7 @@ function buildPaving() {
     buildingGroup.add(pavingGroup, terraceGroup);
     buildCovers();
     buildPlot();
+    buildFences();
     for (const item of getPavingLayout()) {
         const { area, pieces, outline, kerb, error } = item, group = new THREE.Group();
         group.userData = { kind: item.parts ? 'TERRACE' : 'PAVING', area };
@@ -1387,7 +1395,7 @@ function addPavingHandles(area) {
     };
     area.points.forEach((p, i) => {
         const q = area.points[(i + 1) % area.points.length];
-        if (LOOP_KINDS.includes(area.kind) || (OPEN_KINDS.includes(area.kind) && i + 1 < area.points.length)) add({ x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }, i + 1, true, area.kind === 'PLOT' ? p.road : p.steps && isHighPaving(area));
+        if (LOOP_KINDS.includes(area.kind) || area.closed || (OPEN_KINDS.includes(area.kind) && i + 1 < area.points.length)) add({ x: (p.x + q.x) / 2, z: (p.z + q.z) / 2 }, i + 1, true, area.kind === 'PLOT' ? p.road : p.steps && isHighPaving(area));
     });
     area.points.forEach((p, i) => add(p, i, false));
     scalePavingHandles();
@@ -1439,7 +1447,7 @@ function pavingPointAt(clientX, clientY, shiftHeld, { neighbours = [], own = [],
     const edges = [
         ...(projectData.floors[currentPlinth().index]?.walls.length ? storeyOutline(projectData.floors[currentPlinth().index]).edges.map(e => [[e.x0, e.z0], [e.x1, e.z1]]) : []),
         ...pavingAreas().filter(a => a.id !== skipId && a.kind !== 'STRIP')
-            .flatMap(a => ['COVER', 'RAMP'].includes(a.kind) ? pavingShape(a).edges : a.points.map((p, i) => [[p.x, p.z], [a.points[(i + 1) % a.points.length].x, a.points[(i + 1) % a.points.length].z]]).slice(0, OPEN_KINDS.includes(a.kind) ? -1 : undefined))
+            .flatMap(a => ['COVER', 'RAMP'].includes(a.kind) ? pavingShape(a).edges : a.points.map((p, i) => [[p.x, p.z], [a.points[(i + 1) % a.points.length].x, a.points[(i + 1) % a.points.length].z]]).slice(0, OPEN_KINDS.includes(a.kind) && !a.closed ? -1 : undefined))
     ];
     const segments = edges.map(e => e.map(at)), last = neighbours[0];
     const snap = snapToGeometry({
@@ -1467,7 +1475,7 @@ function pavingPointAt(clientX, clientY, shiftHeld, { neighbours = [], own = [],
 function draftedPaving(points) {
     const round3 = v => Math.round(v * 1000) / 1000, clean = points.map(p => ({ x: round3(p.x), z: round3(p.z) })), { finish, ...rest } = pavingDefaults();
     const base = { ...rest, ...(finish && { finish: { ...finish } }) };
-    if (OPEN_KINDS.includes(pavingMode)) return { id: nextId('pav'), kind: pavingMode, points: clean, ...base };
+    if (OPEN_KINDS.includes(pavingMode)) return { id: nextId('pav'), kind: pavingMode, points: clean, ...base, ...(pavingMode === 'FENCE' && pavingDraft.closed && { closed: true }) };
     const [a, b] = clean;
     if (pavingMode === 'COVER') return { id: nextId('pav'), kind: 'COVER', points: clean, ...base };
     if (pavingMode === 'TERRACE') base.level = groundFloorLevel();
@@ -1519,6 +1527,7 @@ function drawingHeight(clientX, clientY) {
 }
 
 function previewPaving(clientX, clientY, shiftHeld) {
+    if (pavingMode === 'GATE') { previewGate(clientX, clientY); return; }
     if (DOOR_MODES.includes(pavingMode)) { previewPavingAtDoor(clientX, clientY); return; }
     const height = drawingHeight(clientX, clientY), p = pavingPointAt(clientX, clientY, shiftHeld, { neighbours: pavingNeighbours(), own: pavingDraft, height });
     if (!p) return;
@@ -1544,6 +1553,7 @@ function previewPaving(clientX, clientY, shiftHeld) {
 }
 
 function commitPavingPoint(clientX, clientY, shiftHeld) {
+    if (pavingMode === 'GATE') { commitGate(clientX, clientY); return; }
     if (DOOR_MODES.includes(pavingMode)) {
         const found = doorUnderCursor(clientX, clientY);
         if (found) addPaving(pavingAtDoor(found));
@@ -1552,7 +1562,8 @@ function commitPavingPoint(clientX, clientY, shiftHeld) {
     }
     const height = drawingHeight(clientX, clientY), p = pavingPointAt(clientX, clientY, shiftHeld, { neighbours: pavingNeighbours(), own: pavingDraft, height });
     if (!p) return;
-    const last = pavingDraft.at(-1), isClosing = LOOP_KINDS.includes(pavingMode) && pavingDraft.length >= 3 && dist2D(p, pavingDraft[0]) < 0.02;
+    const last = pavingDraft.at(-1), isClosing = (LOOP_KINDS.includes(pavingMode) || pavingMode === 'FENCE') && pavingDraft.length >= 3 && dist2D(p, pavingDraft[0]) < 0.02;
+    if (pavingMode === 'FENCE' && isClosing) pavingDraft.closed = true;
     if (isClosing || (last && dist2D(p, last) < 0.02)) { finishPaving(); return; }
     pavingDraft.push({ x: p.x, z: p.z });
     pavingDraft.height = height;
@@ -1644,6 +1655,7 @@ function changePaving(description, change) {
         syncPavingUI();
         return true;
     }
+    if (isFence(area) && change.points && area.gates?.length) change = { ...change, gates: reattachGates(area, change.points) };
     const { error } = area.kind === 'STRIP' ? {} : pavingShape({ ...area, ...change });
     if (error) {
         setTelemetry(`${error}.`, true);
@@ -1668,7 +1680,7 @@ function startPavingDrag(handle) {
 function updatePavingDrag(clientX, clientY, shiftHeld) {
     const drag = pavingDrag, area = pavingAreas().find(a => a.id === drag.id);
     if (!drag.moved && Math.hypot(clientX - drag.from.x, clientY - drag.from.y) <= 4) return;
-    const n = drag.points.length, isLoop = LOOP_KINDS.includes(area.kind);
+    const n = drag.points.length, isLoop = LOOP_KINDS.includes(area.kind) || !!area.closed;
     const neighbours = area.kind === 'COVER' ? [] : [drag.index - 1, drag.index + 1].map(i => isLoop ? (i + n) % n : i).map(i => drag.points[i]).filter(Boolean);
     const p = pavingPointAt(clientX, clientY, shiftHeld, { neighbours, skipId: area.id, height: handleHeight(area) });
     if (!p) return;
@@ -1678,7 +1690,7 @@ function updatePavingDrag(clientX, clientY, shiftHeld) {
     const item = pavingItem(area.id), r = area.kind === 'COVER' && coverRect(pavingOverride);
     refreshPaving();
     const size = r ? `${meters(r.x1 - r.x0)} × ${meters(r.z1 - r.z0)}` : neighbours.map(q => meters(dist2D(q, p))).join(' | ');
-    showFloatingBadge(clientX, clientY, item.error || `${size} | ${area.kind === 'RAMP' ? describeRaised(pavingOverride, groundLevel(projectData)).text : area.kind === 'LIMIT' ? 'linia zabudowy' : formatArea(item.size)}`);
+    showFloatingBadge(clientX, clientY, item.error || `${size} | ${area.kind === 'RAMP' ? describeRaised(pavingOverride, groundLevel(projectData)).text : area.kind === 'LIMIT' ? 'linia zabudowy' : isFence(area) ? fenceSummary(pavingOverride) : formatArea(item.size)}`);
 }
 
 function finishPavingDrag() {
@@ -1757,14 +1769,22 @@ function syncPavingUI() {
     box.classList.toggle('active', isDrawing || !!area);
     if (!isDrawing && !area) return;
     const show = (id, isShown) => { document.getElementById(id).style.display = isShown ? '' : 'none'; }, item = area && pavingItem(area.id);
-    document.getElementById('lbl-paving-kind').textContent = (area ? pavingName(area) : { RECT: 'Prostokąt', TERRACE: 'Taras', STEPS: 'Schody do drzwi' }[pavingMode] || PAVING_NAMES[kind]).toUpperCase();
-    show('box-paving-finish', !isPlot);
-    if (!isPlot) document.getElementById('box-paving-finish').replaceChildren(finishControls({
-        value: pavingFinish({ ...value, kind }), place: pavingPlace({ kind }), label: 'nawierzchnia', onChange: finish => changePaving('Materiał nawierzchni', { finish })
+    document.getElementById('lbl-paving-kind').textContent = (area ? pavingName(area) : { RECT: 'Prostokąt', TERRACE: 'Taras', STEPS: 'Schody do drzwi', GATE: GATE_TYPES[gateKind].name }[pavingMode] || PAVING_NAMES[kind]).toUpperCase();
+    show('box-paving-finish', !isPlot && kind !== 'GATE');
+    if (!isPlot && kind !== 'GATE') document.getElementById('box-paving-finish').replaceChildren(finishControls({
+        value: pavingFinish({ ...value, kind }), place: pavingPlace({ kind }), label: kind === 'FENCE' ? 'kolor' : 'nawierzchnia', onChange: finish => changePaving('Materiał nawierzchni', { finish })
     }));
     show('fld-paving-width', value.width !== undefined);
     show('fld-paving-round', !isHigh && ['AREA', 'PATH'].includes(kind));
-    show('fld-paving-kerb', !isHigh && !isPlot && kind !== 'COVER');
+    show('fld-paving-kerb', !isHigh && !isPlot && !['COVER', 'FENCE', 'GATE'].includes(kind));
+    show('fld-fence-type', kind === 'FENCE');
+    show('fld-fence-height', kind === 'FENCE');
+    show('fld-fence-gates', !!area && kind === 'FENCE');
+    show('btn-plot-fence', !!area && kind === 'PLOT');
+    if (kind === 'FENCE') {
+        document.getElementById('sel-fence-type').value = value.type;
+        document.getElementById('inp-fence-height').value = (value.height ?? FENCE_TYPES[value.type].height).toFixed(2);
+    }
     show('fld-paving-raised', !!area && kind === 'AREA' && groundFloorLevel() - ground >= 0.03);
     show('fld-paving-drop', !!area && isTerrace);
     show('fld-paving-tread', !!area && isTerrace && area.points.some(p => p.steps));
@@ -1785,17 +1805,209 @@ function syncPavingUI() {
     if (!isHigh) document.getElementById('inp-paving-round').value = (value.round || 0).toFixed(2);
     document.getElementById('chk-paving-kerb').checked = !!value.kerb;
     const { text, warnings } = area && isPlot ? { text: '', warnings: plotProblems().slice(0, 2) } : area ? describeRaised(area, ground) : { text: '', warnings: [] }, rail = item?.parts ? railLength(railRuns(item, getPavingLayout(), houseOnGround(), ground)) : 0;
-    document.getElementById('lbl-paving-size').textContent = item ? [kind !== 'LIMIT' && formatArea(item.size), text, item.kerbLength && `krawężnik ${meters(item.kerbLength)}`, rail && `balustrada ${meters(rail)}`].filter(Boolean).join(', ') : '';
+    document.getElementById('lbl-paving-size').textContent = item ? [!['LIMIT', 'FENCE'].includes(kind) && formatArea(item.size), kind === 'FENCE' && fenceSummary(area), text, item.kerbLength && `krawężnik ${meters(item.kerbLength)}`, rail && `balustrada ${meters(rail)}`].filter(Boolean).join(', ') : '';
     document.getElementById('lbl-paving-warning').textContent = warnings.join('. ');
-    show('btn-paving-top', !!area && !['STRIP', 'COVER', ...PLOT_KINDS].includes(kind) && pavingAreas().filter(a => !isPlotArea(a)).at(-1) !== area);
+    show('btn-paving-top', !!area && !['STRIP', 'COVER', 'FENCE', ...PLOT_KINDS].includes(kind) && pavingAreas().filter(a => !isPlotArea(a)).at(-1) !== area);
     show('btn-paving-plot', !!area && isPlot);
     show('btn-paving-done', isDrawing && [...LOOP_KINDS, ...OPEN_KINDS].includes(pavingMode) && pavingDraft.length >= PAVING_POINTS[pavingMode]);
-    document.getElementById('lbl-paving-hint').textContent = !area ? (DOOR_MODES.includes(pavingMode) ? `${DOOR_HINTS[pavingMode]} | Esc: zakończ` : CORNER_MODES.includes(pavingMode) ? 'Wskaż dwa przeciwległe narożniki | Esc: zakończ' : 'Shift: dowolny kąt | Enter: zakończ pole | Backspace: cofnij punkt')
+    document.getElementById('lbl-paving-hint').textContent = !area ? (pavingMode === 'GATE' ? 'Kliknij płot: otwiera się w stronę kursora | Kliknięcie bramy usuwa ją | Esc: zakończ' : DOOR_MODES.includes(pavingMode) ? `${DOOR_HINTS[pavingMode]} | Esc: zakończ` : CORNER_MODES.includes(pavingMode) ? 'Wskaż dwa przeciwległe narożniki | Esc: zakończ' : 'Shift: dowolny kąt | Enter: zakończ pole | Backspace: cofnij punkt')
         : kind === 'STRIP' ? 'Leży pod innymi polami | Del: usuń'
+        : kind === 'FENCE' ? 'Przeciągnij narożnik albo jasny punkt między nimi | Brama, furtka: przyciski obok | M: przesuń | Del: usuń'
         : kind === 'PLOT' ? 'Kliknij jasny punkt: bok przy drodze | Przeciągnij go: nowy narożnik | M: przesuń | Del: usuń'
         : isTerrace ? 'Kliknij jasny punkt: stopnie na tym boku | Przeciągnij go: nowy narożnik | M: przesuń | Del: usuń'
         : ['RAMP', 'COVER'].includes(kind) ? 'Przeciągnij punkt, żeby zmienić wielkość | M: przesuń | Del: usuń' : 'Przeciągnij narożnik albo jasny punkt między nimi | M: przesuń | Del: usuń';
 }
+
+// ---- Ogrodzenie ----
+/** Kształt płotu w postaci pola nawierzchni: same krawędzie, bez powierzchni. */
+function fenceShape(area) {
+    const { error } = fenceLayout(area), ring = area.points.map(p => [p.x, p.z]);
+    const edges = ring.map((p, i) => [p, ring[(i + 1) % ring.length]]).slice(0, area.closed ? undefined : -1);
+    return { pieces: [], edges: error ? [] : edges, ends: [], error };
+}
+
+function fenceSummary(area) {
+    const { length, posts, gates, wickets } = fenceReport([area]);
+    return [`płot ${meters(length)}`, `słupków ${posts}`, gates && `bram ${gates}`, wickets && `furtek ${wickets}`].filter(Boolean).join(', ');
+}
+
+/** Bramy zostają tam, gdzie stały, gdy zmienia się łamana płotu: każda trafia na najbliższy bok. */
+function reattachGates(fence, points) {
+    const old = fenceLayout(fence).gates, ring = points.map(p => [p.x, p.z]), sides = fence.closed ? ring.length : ring.length - 1;
+    return fence.gates.map(gate => {
+        const c = old.find(o => o.id === gate.id)?.center;
+        if (!c) return gate;
+        let best = null;
+        for (let i = 0; i < sides; i++) {
+            const a = ring[i], b = ring[(i + 1) % ring.length], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+            if (length < 1e-6) continue;
+            const t = Math.max(0, Math.min(length, ((c[0] - a[0]) * (b[0] - a[0]) + (c[1] - a[1]) * (b[1] - a[1])) / length));
+            const d = Math.hypot(a[0] + (b[0] - a[0]) * t / length - c[0], a[1] + (b[1] - a[1]) * t / length - c[1]);
+            if (!best || d < best.d) best = { d, side: i, at: Math.round(t * 1000) / 1000 };
+        }
+        return best ? { ...gate, side: best.side, at: best.at } : gate;
+    });
+}
+
+const meshMaterials = new Map();
+/** Siatka i panele: kolor płotu, prześwitujące, bo drut z daleka zlewa się w półprzezroczystą płaszczyznę. */
+function meshMaterial(color, opacity = 0.35) {
+    const key = `${color}|${opacity}`;
+    if (!meshMaterials.has(key)) {
+        const material = new THREE.MeshStandardMaterial({ color, roughness: 0.6, metalness: 0.3, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false });
+        material.userData.shared = true;
+        meshMaterials.set(key, material);
+    }
+    return meshMaterials.get(key);
+}
+
+function fenceMaterials(area) {
+    const frame = finishMaterial(pavingFinish(area));
+    return { post: frame, infill: area.type === 'PANEL' ? meshMaterial(pavingFinish(area).color, 0.6) : frame, mesh: meshMaterial(pavingFinish(area).color), plinth: finishMaterial(houseFinish('kerb')), wall: finishMaterial(houseFinish('plinth')) };
+}
+
+/** Prostopadłościan obrócony wokół osi pionowej, ze współrzędnymi tekstury w metrach. */
+function orientedBox({ x, y, z, w, h, d, angle = 0 }, material) {
+    const c = Math.cos(angle), s = Math.sin(angle), at = (u, v, t) => ({ x: x + u * c + t * s, y: y + v, z: z - u * s + t * c });
+    const [u0, u1, t0, t1] = [-w / 2, w / 2, -d / 2, d / 2], face = (pts, uv) => ({ points: pts, uv, material });
+    return [
+        face([at(u0, 0, t1), at(u1, 0, t1), at(u1, h, t1), at(u0, h, t1)], [[0, 0], [w, 0], [w, h], [0, h]]),
+        face([at(u1, 0, t0), at(u0, 0, t0), at(u0, h, t0), at(u1, h, t0)], [[0, 0], [w, 0], [w, h], [0, h]]),
+        face([at(u0, 0, t0), at(u0, 0, t1), at(u0, h, t1), at(u0, h, t0)], [[0, 0], [d, 0], [d, h], [0, h]]),
+        face([at(u1, 0, t1), at(u1, 0, t0), at(u1, h, t0), at(u1, h, t1)], [[0, 0], [d, 0], [d, h], [0, h]]),
+        face([at(u0, h, t1), at(u1, h, t1), at(u1, h, t0), at(u0, h, t0)], [[0, 0], [w, 0], [w, d], [0, d]])
+    ];
+}
+
+let fenceGates = [];   // { fence, gate, state }: bramy otwierane w spacerze
+
+/** Płoty z bramami; stoją na terenie, w grupie nawierzchni. */
+function buildFences() {
+    fenceGates = [];
+    for (const area of fenceAreas()) {
+        const layout = fenceLayout(area), group = new THREE.Group();
+        group.userData = { kind: 'PAVING', area };
+        const materials = fenceMaterials(area), ring = area.points.map(p => [p.x, p.z]);
+        const sides = ring.map((p, i) => [p, ring[(i + 1) % ring.length]]).slice(0, area.closed ? undefined : -1);
+        if (!layout.error) {
+            const mesh = groupedMesh(fenceParts(area).flatMap(part => orientedBox(part, materials[part.mat] || materials.post)));
+            mesh.castShadow = mesh.receiveShadow = true;
+            group.add(mesh);
+            for (const gate of layout.gates) group.add(buildGate(area, gate, materials));
+        }
+        // Płot jest cienki, więc klika się szerszy, niewidoczny pas
+        group.add(groupedMesh(sides.flatMap(side => plotStrip(side, 0.5)).map(q => ({ points: q.map(([x, z]) => ({ x, y: 0.05, z })), uv: q, material: plotPickMaterial }))));
+        pavingGroup.add(group);
+        selectableObjects.push(group);
+        if (isWalkthroughFPP || selectedPaving()?.id !== area.id) continue;
+        pavingGroup.add(pavingLines(sides, layout.error ? 0xfa5252 : 0x4dabf7, true));
+        if (activeTool === 'SELECT') addPavingHandles(area);
+    }
+}
+
+/** Skrzydła bramy na zawiasach albo na szynie; w spacerze otwierają się jak drzwi. */
+function buildGate(area, gate, materials) {
+    const frame = new THREE.Group(), leaves = gateLeaves(gate, area);
+    frame.position.set(gate.center[0], 0, gate.center[1]);
+    frame.rotation.y = Math.atan2(-gate.dir[1], gate.dir[0]);
+    const pivots = leaves.map(leaf => {
+        const pivot = new THREE.Group(), mesh = groupedMesh(leaf.parts.flatMap(part => orientedBox(part, materials[part.mat] || materials.post)));
+        mesh.castShadow = true;
+        pivot.position.set(leaf.pivot[0], 0, leaf.pivot[1]);
+        pivot.add(mesh);
+        frame.add(pivot);
+        return { pivot, leaf };
+    });
+    const apply = open => pivots.forEach(({ pivot, leaf }) => {
+        pivot.rotation.y = -leaf.turn * open; // turn > 0 otwiera w stronę normal, czyli lokalnego +z
+        pivot.position.x = leaf.pivot[0] + leaf.slide * open;
+    });
+    if (!isWalkthroughFPP) { apply(0); return frame; }
+    const op = { id: `${area.id}:${gate.id}` };
+    addMovingPart(null, op, frame, gate.kind === 'WICKET' ? 'furtkę' : 'bramę', [-gate.width / 2, gate.width / 2], apply);
+    fenceGates.push({ area, gate, isOpen: () => !!openPassages.get(op.id)?.() });
+    return frame;
+}
+
+/** Płot zatrzymuje człowieka; brama tylko zamknięta. */
+function fenceSolids() {
+    if (!isOutdoorOn()) return [];
+    const ground = groundLevel(projectData), bar = (a, b, height) => boxSolid((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(b[0] - a[0], b[1] - a[1]), 0.12, ground, ground + height, Math.atan2(a[1] - b[1], b[0] - a[0]));
+    return fenceAreas().flatMap(area => {
+        const layout = fenceLayout(area), height = area.height ?? FENCE_TYPES[area.type].height;
+        if (layout.error) return [];
+        const open = new Set(fenceGates.filter(g => g.area.id === area.id && g.isOpen()).map(g => g.gate.id));
+        return [...layout.runs.map(r => bar(r.a, r.b, height)), ...layout.gates.filter(g => !open.has(g.id)).map(g => bar(g.a, g.b, height))];
+    });
+}
+
+/** Najbliższy płot pod kursorem i miejsce bramy na nim: { area, gate, hit } albo null. */
+function gateUnderCursor(clientX, clientY) {
+    const raw = groundPointAt(clientX, clientY, 0);
+    if (!raw) return null;
+    let best = null;
+    for (const area of fenceAreas()) {
+        const ring = area.points.map(p => [p.x, p.z]), sides = area.closed ? ring.length : ring.length - 1;
+        for (let i = 0; i < sides; i++) {
+            const a = ring[i], b = ring[(i + 1) % ring.length], length = Math.hypot(b[0] - a[0], b[1] - a[1]), u = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+            const t = (raw.x - a[0]) * u[0] + (raw.z - a[1]) * u[1], side = (raw.x - a[0]) * -u[1] + (raw.z - a[1]) * u[0];
+            if (t < 0 || t > length || Math.abs(side) > 0.8 || (best && Math.abs(side) >= best.d)) continue;
+            best = { area, side: i, at: t, d: Math.abs(side), flip: side < 0, length };
+        }
+    }
+    if (!best) return null;
+    const { area, side, at, flip, length } = best, layout = fenceLayout(area);
+    const hit = layout.gates.find(g => g.side === side && Math.abs(at - (area.gates.find(x => x.id === g.id)?.at ?? -99)) <= g.width / 2);
+    if (hit) return { area, hit };
+    const width = GATE_TYPES[gateKind].width, place = Math.max(width / 2 + 0.1, Math.min(length - width / 2 - 0.1, Math.round(at * 20) / 20));
+    for (const tryFlip of gateKind === 'SLIDING' ? [false, true] : [flip]) {
+        const gate = { id: nextId('gate'), kind: gateKind, side, at: Math.round(place * 1000) / 1000, flip: tryFlip };
+        const test = fenceLayout({ ...area, gates: [...(area.gates || []), gate] });
+        if (!test.rejected.includes(gate.id)) return { area, gate, placed: test.gates.find(g => g.id === gate.id) };
+    }
+    return { area, error: `${GATE_TYPES[gateKind].name} nie mieści się w tym miejscu płotu` };
+}
+
+function previewGate(clientX, clientY) {
+    const found = gateUnderCursor(clientX, clientY);
+    if (!found) { showFloatingBadge(clientX, clientY, 'Wskaż płot'); return; }
+    if (found.hit) { showFloatingBadge(clientX, clientY, `Kliknij, żeby usunąć: ${GATE_TYPES[found.hit.kind].name.toLowerCase()}`); return; }
+    if (found.error) { showFloatingBadge(clientX, clientY, found.error); return; }
+    const { placed } = found, group = new THREE.Group(), zone = placed.zone;
+    group.position.y = groundLevel(projectData);
+    group.add(pavingLines([[placed.a, placed.b], ...zone.map((p, i) => [p, zone[(i + 1) % zone.length]])], 0x4dabf7));
+    previewGroup.add(group);
+    showFloatingBadge(clientX, clientY, `${GATE_TYPES[gateKind].name} ${meters(placed.width)}`);
+}
+
+function commitGate(clientX, clientY) {
+    const found = gateUnderCursor(clientX, clientY);
+    if (!found) { setTelemetry('Wskaż płot, w który ma wejść brama.', true); return; }
+    if (found.error) { setTelemetry(`${found.error}.`, true); return; }
+    const { area } = found, id = found.hit?.id;
+    executeWithUndo(id ? 'Usuń bramę' : `Dodaj: ${GATE_TYPES[gateKind].name.toLowerCase()}`, () => {
+        const target = pavingAreas().find(a => a.id === area.id);
+        target.gates = id ? (target.gates || []).filter(g => g.id !== id) : [...(target.gates || []), found.gate];
+    });
+    setTelemetry(`${id ? 'Usunięto bramę' : `Wstawiono: ${GATE_TYPES[gateKind].name.toLowerCase()}`} | ${fenceSummary(pavingAreas().find(a => a.id === area.id))}`);
+}
+
+/** Płot po granicach działki, zamknięty. */
+function fencePlot() {
+    const plot = selectedPaving();
+    if (!plot || plot.kind !== 'PLOT') return;
+    const { finish, ...rest } = newPaving.FENCE;
+    addPaving({ id: nextId('pav'), kind: 'FENCE', ...rest, finish: { ...finish }, closed: true, points: plot.points.map(({ x, z }) => ({ x, z })) });
+    setTelemetry(`Ogrodzono działkę | ${fenceSummary(selectedPaving())} | Bramę wstawisz przyciskiem na pasku.`);
+}
+
+document.getElementById('sel-fence-type').addEventListener('change', e => changePaving('Rodzaj ogrodzenia', { type: e.target.value, height: FENCE_TYPES[e.target.value].height }));
+document.getElementById('inp-fence-height').addEventListener('change', e => {
+    const height = Math.min(2.5, Math.max(0.5, parseFloat(e.target.value.replace(',', '.')) || 0));
+    if (height) changePaving('Wysokość ogrodzenia', { height });
+});
+document.querySelectorAll('[data-gate-kind]').forEach(b => b.addEventListener('click', () => { gateKind = b.dataset.gateKind; startPavingTool('GATE'); }));
+document.getElementById('btn-plot-fence').addEventListener('click', fencePlot);
 
 // ---- Działka ----
 // Dom stoi w początku układu, więc przesunięcie domu na działce to przesunięcie granic i linii zabudowy w drugą stronę.
@@ -2076,7 +2288,16 @@ function printedTerraces() {
         const r = coverRect(area), posts = coverPosts(r, houseOnGround()).map(([x, z]) => rectLine({ x0: x - 0.06, z0: z - 0.06, x1: x + 0.06, z1: z + 0.06 }));
         return [{ type: 'lines', lines: [rectLine(r)], closed: true, width: 0.18, color: ink, dash: [1.5, 1] }, { type: 'area', polygons: posts, fill: ink, color: ink, width: 0.05 }];
     });
-    return [...raised, ...covers];
+    // Ogrodzenie: odcinki, słupki, łuki skrzydeł i miejsce, w które odjeżdża brama przesuwna
+    const fences = pavingAreas().filter(isFence).flatMap(area => {
+        const { lines, posts, swings, zones } = fenceSymbol(area);
+        return [
+            { type: 'lines', lines, width: 0.25, color: ink }, { type: 'area', polygons: posts, fill: ink, color: ink, width: 0.05 },
+            ...(swings.length ? [{ type: 'lines', lines: swings, width: 0.1, color: ink }] : []),
+            ...(zones.length ? [{ type: 'lines', lines: zones, closed: true, width: 0.1, color: ink, dash: [1, 0.8] }] : [])
+        ];
+    });
+    return [...raised, ...covers, ...fences];
 }
 
 /** Płaskie nawierzchnie, drukowane po włączeniu: jasne pola z obrysem i opisem. */
@@ -3175,6 +3396,13 @@ function getMaterialReport() {
     for (const { area, size, kerbLength } of getPavingLayout()) {
         add('paving', pavingFinish(area), size);
         add('kerb', houseFinish('kerb'), kerbLength, 'm');
+    }
+    for (const area of pavingAreas().filter(isFence)) {
+        const { length, posts, gates, wickets } = fenceReport([area]), finish = pavingFinish(area);
+        add('fence', finish, length, 'm');
+        add('fencePosts', finish, posts, 'szt.');
+        add('fenceGates', finish, gates, 'szt.');
+        add('fenceWickets', finish, wickets, 'szt.');
     }
     const roofs = expandRoofs(projectData.roofs || []);
     for (const piece of visibleRoofPieces(roofs)) add('roof', roofFinish(piece.roof), polygonArea(piece.polygon) * Math.hypot(1, piece.a, piece.b));
@@ -7350,7 +7578,7 @@ function renderMaterialsDialog() {
         onChange: finish => { executeWithUndo(`Zmień materiał: ${label}`, () => save(finish)); renderMaterialsDialog(); }
     });
     const house = el('div', '', 'materials-house');
-    for (const place of Object.keys(PLACE_NAMES).filter(p => p !== 'gates' && p !== 'paving' && (p !== 'plinth' || currentPlinth().height) && (p !== 'kerb' || pavingAreas().some(a => a.kerb)))) {
+    for (const place of Object.keys(PLACE_NAMES).filter(p => p !== 'gates' && p !== 'paving' && !p.startsWith('fence') && (p !== 'plinth' || currentPlinth().height) && (p !== 'kerb' || pavingAreas().some(a => a.kerb)))) {
         house.append(el('span', PLACE_NAMES[place]), controls(place, houseFinish(place), PLACE_NAMES[place], finish => setHouseFinish(place, finish)));
     }
     const floors = projectData.floors.flatMap((floor, floorIdx) => {
@@ -8746,7 +8974,7 @@ function groundHeightAt(x, z, y) {
 
 /** Przeszkody całego budynku: ściany, słupy i zamknięte otwory. Meble nie zatrzymują. */
 function getWalkSolids() {
-    walkSolids ??= [...outdoorSolids(), ...gardenSolids(), ...projectData.floors.flatMap(floor => [
+    walkSolids ??= [...outdoorSolids(), ...fenceSolids(), ...gardenSolids(), ...projectData.floors.flatMap(floor => [
         ...wallSolids(floor.walls, floor.elevationY, op => openPassages.get(op.id)?.() || null),
         ...(floor.columns || []).map(c => boxSolid(c.pos.x, c.pos.z, c.width || 0.3, c.depth || c.width || 0.3, floor.elevationY, floor.elevationY + (c.height || 2.75), THREE.MathUtils.degToRad(c.rotY || 0)))
     ])];
@@ -9130,7 +9358,7 @@ function updateActiveToolSummary() {
             summaryEl.textContent = 'Otwór w stropie';
             break;
         case 'DRAW_PAVING':
-            summaryEl.textContent = { PATH: 'Ścieżka', TERRACE: 'Taras', STEPS: 'Schody do drzwi', RAMP: 'Pochylnia', COVER: 'Zadaszenie', PLOT: 'Granice działki', LIMIT: 'Linia zabudowy' }[pavingMode] || 'Nawierzchnia';
+            summaryEl.textContent = { PATH: 'Ścieżka', TERRACE: 'Taras', STEPS: 'Schody do drzwi', RAMP: 'Pochylnia', COVER: 'Zadaszenie', PLOT: 'Granice działki', LIMIT: 'Linia zabudowy', FENCE: 'Ogrodzenie', GATE: GATE_TYPES[gateKind].name }[pavingMode] || 'Nawierzchnia';
             break;
         case 'MOVE_OBJECT':
             summaryEl.textContent = 'Przesuwanie Obiektu';
@@ -9397,6 +9625,8 @@ function selectTool(toolName) {
             : pavingMode === 'RECT' ? 'Nawierzchnia: wskaż dwa przeciwległe narożniki prostokąta (Esc: zakończ).'
             : pavingMode === 'PLOT' ? 'Granice działki: wskaż kolejne narożniki, Enter zamyka obrys. Dokładne długości boków wpiszesz potem w oknie „Działka” (Esc: zakończ).'
             : pavingMode === 'LIMIT' ? 'Linia zabudowy: wskaż jej punkty od granicy do granicy, Enter kończy (Esc: zakończ).'
+            : pavingMode === 'FENCE' ? 'Ogrodzenie: wskaż kolejne punkty, Enter kończy, kliknięcie pierwszego punktu zamyka obwód (Shift: dowolny kąt, Esc: zakończ).'
+            : pavingMode === 'GATE' ? `${GATE_TYPES[gateKind].name}: kliknij płot po tej stronie, w którą ma się otwierać; kliknięcie istniejącej bramy ją usuwa (Esc: zakończ).`
             : pavingMode === 'PATH' ? 'Ścieżka: wskaż kolejne punkty jej środka, Enter albo prawy przycisk kończy (Shift: dowolny kąt, Esc: zakończ).'
             : 'Nawierzchnia: wskaż kolejne narożniki, Enter albo prawy przycisk zamyka pole (Shift: dowolny kąt, Esc: zakończ).');
     } else if (toolName === 'DRAW_BALCONY') {

@@ -1298,6 +1298,7 @@
         <symbol id="i-x-plot" viewBox="0 0 24 24"><path d="M3 5l17-2 1 17-12 1-1-5-5 .5z"/><path d="M9 9h7v5H9z" fill="currentColor" fill-opacity=".35"/></symbol>
         <symbol id="i-x-limit" viewBox="0 0 24 24"><path d="M2 17h4M10 17h4M18 17h4"/><path d="M6 12V6h12v6z" fill="currentColor" fill-opacity=".35"/></symbol>
         <symbol id="i-x-pergola" viewBox="0 0 24 24"><path d="M2 6h20v3H2z" fill="currentColor" fill-opacity=".35"/><path d="M5 9v12M19 9v12M7 6V3M12 6V3M17 6V3"/></symbol>
+        <symbol id="i-x-fence" viewBox="0 0 24 24"><path d="M5 21V6l2-3 2 3v15M15 21V6l2-3 2 3v15M2 10h20M2 16h20"/></symbol>
         <symbol id="i-x-garden" viewBox="0 0 24 24"><path d="M3 10a9 6 0 0 1 18 0z" fill="currentColor" fill-opacity=".35"/><path d="M12 4v17M8 21h8M3 10h18"/></symbol>
         <symbol id="i-x-strip" viewBox="0 0 24 24"><path d="M2 3h20v18H2zM6 7h12v10H6z" fill="currentColor" fill-opacity=".35" fill-rule="evenodd"/></symbol>
         <symbol id="i-x-balcony" viewBox="0 0 24 24"><path d="M3 11h18M3 20h18M5 11v9M9.5 11v9M14.5 11v9M19 11v9"/><path d="M8 11V4h8v7"/></symbol>
@@ -1646,6 +1647,7 @@
                     <div class="ribbon-panel-content">
                         <button class="ribbon-tool-btn lg" data-paving-mode="PLOT" title="Rysuj granice działki punkt po punkcie albo zaznacz te, które już są"><svg class="ico" aria-hidden="true"><use href="#i-x-plot"/></svg><span class="ribbon-label">Granice</span></button>
                         <button class="ribbon-tool-btn lg" data-paving-mode="LIMIT" title="Rysuj linię zabudowy od granicy do granicy"><svg class="ico" aria-hidden="true"><use href="#i-x-limit"/></svg><span class="ribbon-label">Linia zabudowy</span></button>
+                        <button class="ribbon-tool-btn lg" data-paving-mode="FENCE" title="Rysuj ogrodzenie punkt po punkcie; bramy i furtki wstawisz po zaznaczeniu płotu"><svg class="ico" aria-hidden="true"><use href="#i-x-fence"/></svg><span class="ribbon-label">Płot</span></button>
                         <button id="btn-plot-distances" class="ribbon-tool-btn lg" title="Pokaż albo schowaj na planie odległości domu od granic"><svg class="ico" aria-hidden="true"><use href="#i-x-dimension"/></svg><span class="ribbon-label">Odległości</span></button>
                         <button id="btn-plot-dialog" class="ribbon-tool-btn lg" title="Długości boków, odległości od granic, ustawienie domu i procent zabudowy"><svg class="ico" aria-hidden="true"><use href="#i-chart-column"/></svg><span class="ribbon-label">Działka…</span></button>
                     </div>
@@ -2078,10 +2080,25 @@
                     <input id="inp-cover-height" type="number" min="1.8" max="6" step="0.10" value="2.50" />
                     <span class="opt-unit">m</span>
                 </div>
+                <div id="fld-fence-type" class="opt-field">
+                    <label for="sel-fence-type">Rodzaj:</label>
+                    <select id="sel-fence-type"><option value="PANEL">Panele</option><option value="PICKET">Sztachety</option><option value="MESH">Siatka</option><option value="WALL">Mur</option></select>
+                </div>
+                <div id="fld-fence-height" class="opt-field">
+                    <label for="inp-fence-height">Wysokość:</label>
+                    <input id="inp-fence-height" type="number" min="0.5" max="2.5" step="0.05" value="1.50" />
+                    <span class="opt-unit">m</span>
+                </div>
+                <div id="fld-fence-gates" class="opt-field">
+                    <button class="cad-btn" data-gate-kind="SWING" title="Wstaw bramę dwuskrzydłową: kliknij płot">Brama</button>
+                    <button class="cad-btn" data-gate-kind="SLIDING" title="Wstaw bramę przesuwną: kliknij płot; widać miejsce, w które odjeżdża">Przesuwna</button>
+                    <button class="cad-btn" data-gate-kind="WICKET" title="Wstaw furtkę: kliknij płot">Furtka</button>
+                </div>
                 <span id="lbl-paving-warning" class="opt-text" style="color: #ffa94d;"></span>
                 <span id="lbl-paving-size" class="opt-text"></span>
                 <button id="btn-paving-top" class="cad-btn" title="Połóż to pole nad innymi, które na nie zachodzą">Na wierzch</button>
                 <button id="btn-paving-plot" class="cad-btn" title="Długości boków, odległości od granic i procent zabudowy">Działka…</button>
+                <button id="btn-plot-fence" class="cad-btn" title="Postaw płot po wszystkich granicach działki">Ogrodź</button>
                 <button id="btn-paving-done" class="cad-btn">Zakończ</button>
                 <span id="lbl-paving-hint" class="opt-hint"></span>
             </div>
@@ -2877,6 +2894,6 @@
     </div>
 
     <input type="file" id="inp-blueprint-file-fallback" accept=".pdf,.png,.jpg,.jpeg,.bmp,application/pdf,image/*" style="display:none;" />
-    <script type="module" src="./app.js?v=20261217_rosliny"></script>
+    <script type="module" src="./app.js?v=20261217_plot"></script>
 </body>
 </html>

@@ -45,7 +45,7 @@ export const DEFAULT_FINISHES = {
 
 export const PLACE_NAMES = {
     facade: 'Elewacja', plinth: 'Cokół', walls: 'Ściany w środku', floors: 'Podłogi', roof: 'Dach', trim: 'Krawędzie i spód dachu', frames: 'Ramy okien i drzwi', doors: 'Skrzydła drzwi', gates: 'Bramy garażowe',
-    paving: 'Nawierzchnie', kerb: 'Krawężniki'
+    paving: 'Nawierzchnie', kerb: 'Krawężniki', fence: 'Ogrodzenie', fencePosts: 'Słupki ogrodzenia', fenceGates: 'Bramy wjazdowe', fenceWickets: 'Furtki'
 };
 
 export const COLORS = [

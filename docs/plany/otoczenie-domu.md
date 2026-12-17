@@ -136,7 +136,7 @@ Zadania:
 
 Żywopłot to odcinek o długości 2 m, który wydłuża się jak mebel; rysowanie żywopłotu łamaną zostaje na później.
 
-## Etap 7. Ogrodzenie
+## Etap 7. Ogrodzenie (zrobione)
 - **Płot** jako linia z załamaniami: panele, sztachety, siatka, mur, podmurówka. Wysokość, kolor, rozstaw słupków.
 - **Brama wjazdowa** przesuwna lub skrzydłowa i **furtka** wstawiane w płot, otwierane w spacerze jak drzwi. Dla bramy przesuwnej widać miejsce, które zajmuje po otwarciu.
 - **Zestawienie:** metry płotu, liczba słupków, bram i furtek.
@@ -147,10 +147,10 @@ Zadania:
 
 | | Zadanie | Wykonawca | Pliki |
 |---|---|---|---|
-| [~] 7a | Układ płotu (odcinki, słupki, otwory bram), bryły, skrzydła bram, symbole, zestawienie (gałąź `agy/7a`) | Gemini | `wwwroot/fence.js`, `tests/fence.test.mjs` |
-| [ ] 7b | Płot w danych (`outdoor.areas`, rodzaj `FENCE`), rysowanie łamaną, płot po granicy działki, ustawienia na pasku opcji | Claude | `app.js`, `index.html` |
-| [ ] 7c | Bramy i furtki wstawiane w płot, otwierane w spacerze, płot zatrzymuje człowieka | Claude | `app.js` |
-| [ ] 7d | Wydruk, zestawienie, sprawdzenie na domu testowym, dokumentacja | Claude | `app.js`, `docs/`, `CLAUDE.md` |
+| [x] 7a | Układ płotu (odcinki, słupki, otwory bram), bryły, skrzydła bram, symbole, zestawienie | Gemini | `wwwroot/fence.js`, `tests/fence.test.mjs` |
+| [x] 7b | Płot w danych (`outdoor.areas`, rodzaj `FENCE`), rysowanie łamaną, płot po granicy działki, ustawienia na pasku opcji | Claude | `app.js`, `index.html` |
+| [x] 7c | Bramy i furtki wstawiane w płot, otwierane w spacerze, płot zatrzymuje człowieka | Claude | `app.js` |
+| [x] 7d | Wydruk, zestawienie, sprawdzenie na domu testowym, dokumentacja | Claude | `app.js`, `docs/`, `CLAUDE.md` |
 
 ## Etap 8. Instalacje na zewnątrz
 - Punkty z istniejącego katalogu także na terenie: lampy ogrodowe i najazdowe, gniazda, kran, zasilanie jacuzzi, sauny, bramy i ładowarki samochodu.
