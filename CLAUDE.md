@@ -23,6 +23,9 @@ A running instance locks the binaries in `bin/`. Close it before building:
 Stop-Process -Name "3DHomeBuildAndView" -Force -ErrorAction SilentlyContinue
 ```
 
+## Working with Antigravity CLI (Gemini)
+Claude leads; well-specified tasks (a pure module with tests, repetitive edits, reading large files) can be delegated with `node tools/zlec-gemini.mjs --zadanie <id> --opis tools/zlecenia/<id>.md --pliki "<allowed files>"`. It runs `agy` in its own worktree on branch `agy/<id>`, checks the changed files against the list, runs the tests and commits there. Only Claude merges to `main`, after reading `git diff main...agy/<id>`; `app.js`, `index.html`, `.cs` files and the agent instructions are never delegated. Task state lives in the stage plan under `docs/plany/`. Rules: `docs/orkiestracja.md`.
+
 ## Development Loop & Debugging
 - When run from `bin/<Config>/net9.0-windows/`, the host serves `StandaloneApp/wwwroot` **from source** (see `devWwwrootPath` in `MainWindow.xaml.cs`) with the HTTP cache disabled. JS/HTML edits need only an app restart; C# edits need a rebuild.
 - F12 opens DevTools.

@@ -31,6 +31,12 @@ Szczegóły architektury (mostek IPC, model stanu, potok Auto-BIM) znajdują si�
 
 ---
 
+## Współpraca Claude Code i Antigravity CLI
+
+Prowadzi Claude Code. Antigravity CLI (Gemini) wykonuje zlecenia z `tools/zlecenia/` w osobnym worktree na gałęzi `agy/<zadanie>`: zmienia tylko pliki z listy w zleceniu, nie robi commitów, nie scala i nie wypycha, a kończy raportem. Gdy pracujesz bez zlecenia (np. użytkownik prosi o kontynuację, bo Claude nie ma limitu), też pracuj na własnej gałęzi `agy/...` i zapisz stan w planie etapu w `docs/plany/`. Zasady: [`docs/orkiestracja.md`](docs/orkiestracja.md).
+
+---
+
 ## 2. Układ Współrzędnych i Konwencje BIM
 
 1. **Przestrzeń 3D (Three.js):**
