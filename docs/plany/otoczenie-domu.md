@@ -104,6 +104,18 @@ Do decyzji: rzut podaje podłogę garażu i kotłowni na −0,15, a koniec podja
 
 Gotowe, gdy: na tarasie domu testowego stoją jacuzzi, sauna i meble, a w spacerze da się między nimi przejść.
 
+Zadania (stan i wykonawca według `docs/orkiestracja.md`):
+
+| | Zadanie | Wykonawca | Pliki |
+|---|---|---|---|
+| [ ] 5a | Katalog wyposażenia ogrodu i modele z brył, w tym samochód, z pasem obsługi | Gemini | `wwwroot/garden.js`, `tests/garden.test.mjs` |
+| [ ] 5b | Wyposażenie w danych (`outdoor.items[]`), wstawianie z katalogu na teren i taras, przesuwanie, obrót, rozmiar, zapis | Claude | `app.js`, `index.html` |
+| [ ] 5c | Pas obsługi po zaznaczeniu, zatrzymywanie w spacerze, cień w godzinach słońca, przekroje | Claude | `app.js` |
+| [ ] 5d | Symbole na rzucie i wydruku (linie w metrach, jak `symbolLines` w `mep.js`) | Gemini | `wwwroot/garden.js`, `tests/garden.test.mjs` |
+| [ ] 5e | Sprawdzenie na domu testowym, dokumentacja | Claude | `docs/`, `CLAUDE.md` |
+
+5d zaczyna się po przyjęciu 5a (te same pliki), 5c po 5b.
+
 ## Etap 6. Ogród i drzewa
 - **Drzewa** liściaste, iglaste i owocowe, krzewy, trawy ozdobne i rabaty. Żywopłot jako linia z wysokością i szerokością.
 - **Wielkość teraz i po latach:** każde drzewo ma wysokość przy sadzeniu i docelową, a suwak „wiek ogrodu” pokazuje stan pomiędzy. Wzrost jest orientacyjny.
