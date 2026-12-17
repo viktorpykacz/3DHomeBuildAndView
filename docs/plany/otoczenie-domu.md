@@ -124,6 +124,18 @@ Zadania (stan i wykonawca według `docs/orkiestracja.md`):
 
 Gotowe, gdy: widać, o ile godzin mniej słońca ma salon po 15 latach z drzewem od strony ogrodu, a spacer po ogrodzie z 30 drzewami ma co najmniej 60 klatek na sekundę.
 
+Zadania:
+
+| | Zadanie | Wykonawca | Pliki |
+|---|---|---|---|
+| [~] 6a | Katalog roślin, wzrost z wiekiem, modele z brył (najwyżej 10 na roślinę), symbole na rzut, cień zimą (gałąź `agy/6a`) | Gemini | `wwwroot/plants.js`, `tests/plants.test.mjs` |
+| [ ] 6b | Materiały roślin, przycisk „Rośliny”, suwak „Wiek ogrodu” (ustawienie widoku jak data słońca), wstawianie jak wyposażenie ogrodu, wydruk z symbolami | Claude | `app.js`, `index.html` |
+| [ ] 6c | Cień drzew w godzinach słońca, zimą liściaste przepuszczają część światła | Claude | `app.js` |
+| [ ] 6d | Płynność: rośliny jednego rodzaju rysowane jednym poleceniem (instancing), pomiar przy 30 drzewach | Claude | `app.js` |
+| [ ] 6e | Sprawdzenie na domu testowym, dokumentacja | Claude | `docs/`, `CLAUDE.md` |
+
+Żywopłot to odcinek o długości 2 m, który wydłuża się jak mebel; rysowanie żywopłotu łamaną zostaje na później.
+
 ## Etap 7. Ogrodzenie
 - **Płot** jako linia z załamaniami: panele, sztachety, siatka, mur, podmurówka. Wysokość, kolor, rozstaw słupków.
 - **Brama wjazdowa** przesuwna lub skrzydłowa i **furtka** wstawiane w płot, otwierane w spacerze jak drzwi. Dla bramy przesuwnej widać miejsce, które zajmuje po otwarciu.
