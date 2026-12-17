@@ -109,12 +109,12 @@ Zadania (stan i wykonawca według `docs/orkiestracja.md`):
 | | Zadanie | Wykonawca | Pliki |
 |---|---|---|---|
 | [x] 5a | Katalog wyposażenia ogrodu i modele z brył, w tym samochód, z pasem obsługi | Gemini | `wwwroot/garden.js`, `tests/garden.test.mjs` |
-| [ ] 5b | Wyposażenie w danych (`outdoor.items[]`), wstawianie z katalogu na teren i taras, przesuwanie, obrót, rozmiar, zapis | Claude | `app.js`, `index.html` |
+| [x] 5b | Wyposażenie w danych, wstawianie z katalogu na teren i taras, przesuwanie, obrót, rozmiar, zapis. Zamiast osobnej listy `outdoor.items[]` rzeczy są meblami kondygnacji stojącej na terenie, a wysokość liczy `gardenBase` przy każdym rysowaniu | Claude | `app.js`, `index.html` |
 | [ ] 5c | Pas obsługi po zaznaczeniu, zatrzymywanie w spacerze, cień w godzinach słońca, przekroje | Claude | `app.js` |
 | [ ] 5d | Symbole na rzucie i wydruku (linie w metrach, jak `symbolLines` w `mep.js`) | Gemini | `wwwroot/garden.js`, `tests/garden.test.mjs` |
 | [ ] 5e | Sprawdzenie na domu testowym, dokumentacja | Claude | `docs/`, `CLAUDE.md` |
 
-5d zaczyna się po przyjęciu 5a (te same pliki), 5c po 5b.
+5d zaczyna się po przyjęciu 5a (te same pliki), 5c po 5b. Przy 5d poprawić też model sauny-beczki: z bliska wygląda jak stos desek, bo okrąg jest złożony z poziomych prostopadłościanów; bryły nie mogą być obrócone, więc lepiej więcej cieńszych pasów (około 14) i wyraźne ściany czołowe.
 
 ## Etap 6. Ogród i drzewa
 - **Drzewa** liściaste, iglaste i owocowe, krzewy, trawy ozdobne i rabaty. Żywopłot jako linia z wysokością i szerokością.

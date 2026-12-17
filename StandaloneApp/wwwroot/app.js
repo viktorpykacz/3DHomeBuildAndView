@@ -3,6 +3,7 @@ import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, furnitureParts } from './furniture.js';
+import { GARDEN, GARDEN_GROUPS, gardenParts } from './garden.js';
 import {
     STOREY_GAP, alignToFloor, balconyDirection, createFloor, floorFootprint, guessFloorFromFileName,
     nextFloorElevation, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
@@ -255,8 +256,11 @@ function executeWithUndo(description, mutatorFn) {
 // ============================================================================
 // 2. BUILT-IN FURNITURE & KITCHEN CATALOG DEFINITIONS (Sprint 3)
 // ============================================================================
+// Wyposażenie ogrodu to meble kondygnacji stojącej na terenie; stoją na terenie albo tarasie, nie na podłodze
+const isGardenAsset = assetId => !!GARDEN[assetId];
 const CATALOG_ITEMS = {
     ...FURNITURE,
+    ...Object.fromEntries(Object.entries(GARDEN).map(([id, e]) => [id, { ...e, mountY: 0, snapWall: false, hazard: false, hasDoor: false }])),
     cabinet_base_60: { name: 'Szafka Dolna 60 cm', size: { x: 0.60, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: false, hasDoor: true },
     cabinet_sink_80: { name: 'Szafka ze Zlewem 80 cm', size: { x: 0.80, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: true, hasDoor: true },
     appliance_dishwasher_60: { name: 'Zmywarka 60 cm AGD', size: { x: 0.60, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: true, hasDoor: true },
@@ -1167,6 +1171,8 @@ function pavingItem(id) {
 
 /** Wysokość tarasu albo pochylni w punkcie; 0, gdy jest tu zwykły teren. */
 const raisedHeight = (x, z) => isOutdoorOn() ? raisedAt(getPavingLayout(), x, z) || 0 : 0;
+/** Poziom, na którym stoi wyposażenie ogrodu: teren albo taras pod jego punktem wstawienia. Liczony przy każdym rysowaniu, więc idzie za zmianą terenu. */
+const gardenBase = (x, z) => groundLevel(projectData) + raisedHeight(x, z);
 
 /** Czy nawierzchnie widać: na planie tylko z kondygnacją, która stoi na terenie. */
 function isPavingShown() {
@@ -2304,7 +2310,7 @@ function rebuildEntireScene() {
         for (const furn of (floor.furnitures || [])) {
             if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'FURNITURE' && movingObject.id === furn.id) continue;
             const furnGroup = createFurniture3DInstance(furn, floor.elevationY);
-            furnGroup.position.set(furn.pos.x, furn.pos.y, furn.pos.z);
+            furnGroup.position.set(furn.pos.x, isGardenAsset(furn.assetId) ? gardenBase(furn.pos.x, furn.pos.z) - floor.elevationY : furn.pos.y, furn.pos.z);
             furnGroup.rotation.y = furn.rotY || 0;
             furnGroup.userData = { kind: 'FURNITURE', floorIdx: fIdx, furn };
             floorGroup.add(furnGroup);
@@ -2629,7 +2635,7 @@ const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1), UNIT_TUBE = new THREE.CylinderG
 
 /** Model z katalogu furniture.js albo null. material zastępuje wszystkie materiały (podgląd wstawiania). */
 function createCatalogModel(assetId, size, material = null) {
-    const parts = furnitureParts(assetId, size);
+    const parts = furnitureParts(assetId, size) || gardenParts(assetId, size);
     if (!parts) return null;
     const group = new THREE.Group();
     for (const p of parts) {
@@ -2653,7 +2659,7 @@ function heightUnderRoof(furn, size, elevation) {
 
 function createFurniture3DInstance(furn, elevation = null) {
     const size = furn.customSize || CATALOG_ITEMS[furn.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 };
-    const model = createCatalogModel(furn.assetId, elevation === null ? size : { ...size, y: heightUnderRoof(furn, size, elevation) });
+    const model = createCatalogModel(furn.assetId, elevation === null || isGardenAsset(furn.assetId) ? size : { ...size, y: heightUnderRoof(furn, size, elevation) });
     if (model) return model;
 
     const group = new THREE.Group();
@@ -3900,12 +3906,12 @@ const raycaster = new THREE.Raycaster();
 raycaster.params.Line.threshold = 0.03; // domyślny 1 m zaznaczałby obiekty, obok których się klika
 const mouseNDC = new THREE.Vector2();
 
-function getFloorIntersectionXZ(clientX, clientY) {
+function getFloorIntersectionXZ(clientX, clientY, atY = null) {
     mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
     mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouseNDC, activeCamera);
 
-    const floorY = getActiveFloor().elevationY;
+    const floorY = atY ?? getActiveFloor().elevationY;
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -floorY);
     const target = new THREE.Vector3();
     if (raycaster.ray.intersectPlane(plane, target)) {
@@ -4580,10 +4586,11 @@ function computeCabinetSnapping(clientX, clientY, customFurn = null) {
         return { pos: candidatePos, rotY, wallId: wall.id, edgeSnapped };
     }
 
-    const pt = getFloorIntersectionXZ(clientX, clientY);
+    const pt = getFloorIntersectionXZ(clientX, clientY, isGardenAsset(assetId) ? groundLevel(projectData) : null);
     if (!pt) return null;
+    const x = Math.round(pt.x / 0.05) * 0.05, z = Math.round(pt.z / 0.05) * 0.05;
     return {
-        pos: new THREE.Vector3(Math.round(pt.x / 0.05) * 0.05, mountY, Math.round(pt.z / 0.05) * 0.05),
+        pos: new THREE.Vector3(x, isGardenAsset(assetId) ? gardenBase(x, z) : mountY, z),
         rotY: (customFurn && customFurn.rotY !== undefined) ? customFurn.rotY : freeFurnitureYaw,
         wallId: null,
         edgeSnapped: false
@@ -10919,6 +10926,17 @@ function initContextMenuAndModals() {
         });
         catalogDialog.classList.add('show');
     });
+    document.getElementById('btn-garden-catalog').addEventListener('click', () => {
+        hideContextMenu();
+        renderFurnitureCatalog(item => {
+            activeCatalogId = item;
+            catalogDialog.classList.remove('show');
+            const terrainIdx = Math.max(0, currentPlinth().index); // ogród należy do kondygnacji stojącej na terenie
+            if (projectData.activeFloorIndex !== terrainIdx) switchFloor(terrainIdx);
+            selectTool('PLACE_FURNITURE');
+        }, 'GARDEN');
+        catalogDialog.classList.add('show');
+    });
     document.getElementById('btn-close-furniture-catalog').addEventListener('click', () => catalogDialog.classList.remove('show'));
     catalogDialog.addEventListener('click', e => { if (e.target === catalogDialog) catalogDialog.classList.remove('show'); });
 
@@ -10967,7 +10985,7 @@ function initContextMenuAndModals() {
 }
 
 /** Miniatury modeli z katalogu: { assetId: adres obrazka }. Rysowane raz, przy pierwszym otwarciu katalogu. */
-function renderFurnitureThumbnails() {
+function renderFurnitureThumbnails(items) {
     const thumbs = {};
     const small = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     small.setSize(220, 150);
@@ -10975,7 +10993,7 @@ function renderFurnitureThumbnails() {
     const sun = new THREE.DirectionalLight(0xffffff, 2.2);
     sun.position.set(2, 4, 3);
     stage.add(new THREE.HemisphereLight(0xffffff, 0x8090a0, 2.2), sun);
-    for (const [id, entry] of Object.entries(FURNITURE)) {
+    for (const [id, entry] of Object.entries(items)) {
         const model = createCatalogModel(id, entry.size), { x, y, z } = entry.size;
         stage.add(model);
         const target = new THREE.Vector3(0, y / 2, z / 2), away = Math.hypot(x, y, z) * 1.8;
@@ -10990,16 +11008,25 @@ function renderFurnitureThumbnails() {
     return thumbs;
 }
 
-let isFurnitureCatalogReady = false;
-function renderFurnitureCatalog(onPick) {
-    if (isFurnitureCatalogReady) return;
-    isFurnitureCatalogReady = true;
-    const body = document.getElementById('box-furniture-catalog'), thumbs = renderFurnitureThumbnails();
-    for (const [group, title] of Object.entries(FURNITURE_GROUPS)) {
+const CATALOGS = {
+    FURNITURE: { title: 'Katalog mebli', items: FURNITURE, groups: FURNITURE_GROUPS },
+    GARDEN: { title: 'Wyposażenie ogrodu', items: GARDEN, groups: GARDEN_GROUPS }
+};
+let shownCatalog = null, catalogPick = null;
+const catalogThumbs = {};
+function renderFurnitureCatalog(onPick, kind = 'FURNITURE') {
+    catalogPick = onPick;
+    const { title, items, groups } = CATALOGS[kind];
+    document.getElementById('lbl-furniture-catalog').textContent = title;
+    if (shownCatalog === kind) return;
+    shownCatalog = kind;
+    const body = document.getElementById('box-furniture-catalog'), thumbs = catalogThumbs[kind] ||= renderFurnitureThumbnails(items);
+    body.replaceChildren();
+    for (const [group, heading_] of Object.entries(groups)) {
         const heading = document.createElement('h3'), grid = document.createElement('div');
-        heading.textContent = title;
+        heading.textContent = heading_;
         grid.className = 'furniture-grid';
-        for (const [id, entry] of Object.entries(FURNITURE).filter(([, e]) => e.group === group)) {
+        for (const [id, entry] of Object.entries(items).filter(([, e]) => e.group === group)) {
             const card = document.createElement('button'), img = document.createElement('img'), name = document.createElement('span'), size = document.createElement('small');
             card.className = 'furniture-card';
             card.dataset.furniture = id;
@@ -11007,7 +11034,7 @@ function renderFurnitureCatalog(onPick) {
             name.textContent = entry.name;
             size.textContent = `${[entry.size.x, entry.size.z, entry.size.y].map(v => Math.round(v * 100)).join(' × ')} cm`;
             card.append(img, name, size);
-            card.addEventListener('click', () => onPick(id));
+            card.addEventListener('click', () => catalogPick(id));
             grid.appendChild(card);
         }
         body.append(heading, grid);

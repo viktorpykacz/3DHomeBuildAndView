@@ -1298,6 +1298,7 @@
         <symbol id="i-x-plot" viewBox="0 0 24 24"><path d="M3 5l17-2 1 17-12 1-1-5-5 .5z"/><path d="M9 9h7v5H9z" fill="currentColor" fill-opacity=".35"/></symbol>
         <symbol id="i-x-limit" viewBox="0 0 24 24"><path d="M2 17h4M10 17h4M18 17h4"/><path d="M6 12V6h12v6z" fill="currentColor" fill-opacity=".35"/></symbol>
         <symbol id="i-x-pergola" viewBox="0 0 24 24"><path d="M2 6h20v3H2z" fill="currentColor" fill-opacity=".35"/><path d="M5 9v12M19 9v12M7 6V3M12 6V3M17 6V3"/></symbol>
+        <symbol id="i-x-garden" viewBox="0 0 24 24"><path d="M3 10a9 6 0 0 1 18 0z" fill="currentColor" fill-opacity=".35"/><path d="M12 4v17M8 21h8M3 10h18"/></symbol>
         <symbol id="i-x-strip" viewBox="0 0 24 24"><path d="M2 3h20v18H2zM6 7h12v10H6z" fill="currentColor" fill-opacity=".35" fill-rule="evenodd"/></symbol>
         <symbol id="i-x-balcony" viewBox="0 0 24 24"><path d="M3 11h18M3 20h18M5 11v9M9.5 11v9M14.5 11v9M19 11v9"/><path d="M8 11V4h8v7"/></symbol>
         <symbol id="i-x-slab-opening" viewBox="0 0 24 24"><path d="M3 4h18v16H3z"/><path d="M8 9h8v6H8z" fill="currentColor" fill-opacity=".35"/><path d="m8 9 8 6M16 9l-8 6"/></symbol>
@@ -1618,6 +1619,13 @@
                         <button class="ribbon-tool-btn lg" data-paving-mode="COVER" title="Rysuj pergolę albo zadaszenie tarasu"><svg class="ico" aria-hidden="true"><use href="#i-x-pergola"/></svg><span class="ribbon-label">Pergola</span></button>
                     </div>
                     <div class="ribbon-panel-footer">TARAS I WEJŚCIA</div>
+                </div>
+                <!-- Panel: Wyposażenie -->
+                <div class="ribbon-panel">
+                    <div class="ribbon-panel-content">
+                        <button id="btn-garden-catalog" class="ribbon-tool-btn lg" title="Jacuzzi, sauna, meble ogrodowe, grill, altana, wiata, samochód: wstaw na teren albo taras"><svg class="ico" aria-hidden="true"><use href="#i-x-garden"/></svg><span class="ribbon-label">Wyposażenie</span></button>
+                    </div>
+                    <div class="ribbon-panel-footer">WYPOSAŻENIE</div>
                 </div>
                 <!-- Panel: Działka -->
                 <div class="ribbon-panel">
@@ -2855,6 +2863,6 @@
     </div>
 
     <input type="file" id="inp-blueprint-file-fallback" accept=".pdf,.png,.jpg,.jpeg,.bmp,application/pdf,image/*" style="display:none;" />
-    <script type="module" src="./app.js?v=20261216_dzialka"></script>
+    <script type="module" src="./app.js?v=20261217_ogrod"></script>
 </body>
 </html>
