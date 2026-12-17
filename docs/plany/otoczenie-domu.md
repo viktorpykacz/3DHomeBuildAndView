@@ -110,7 +110,7 @@ Zadania (stan i wykonawca według `docs/orkiestracja.md`):
 |---|---|---|---|
 | [x] 5a | Katalog wyposażenia ogrodu i modele z brył, w tym samochód, z pasem obsługi | Gemini | `wwwroot/garden.js`, `tests/garden.test.mjs` |
 | [x] 5b | Wyposażenie w danych, wstawianie z katalogu na teren i taras, przesuwanie, obrót, rozmiar, zapis. Zamiast osobnej listy `outdoor.items[]` rzeczy są meblami kondygnacji stojącej na terenie, a wysokość liczy `gardenBase` przy każdym rysowaniu | Claude | `app.js`, `index.html` |
-| [ ] 5c | Pas obsługi po zaznaczeniu, zatrzymywanie w spacerze, cień w godzinach słońca, przekroje | Claude | `app.js` |
+| [x] 5c | Pas obsługi po zaznaczeniu, zatrzymywanie w spacerze, cień w godzinach słońca, przekroje (meble są w nich już wcześniej) | Claude | `app.js` |
 | [ ] 5d | Symbole na rzucie i wydruku (linie w metrach, jak `symbolLines` w `mep.js`) | Gemini | `wwwroot/garden.js`, `tests/garden.test.mjs` |
 | [ ] 5e | Sprawdzenie na domu testowym, dokumentacja | Claude | `docs/`, `CLAUDE.md` |
 

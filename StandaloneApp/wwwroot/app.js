@@ -3,7 +3,7 @@ import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, furnitureParts } from './furniture.js';
-import { GARDEN, GARDEN_GROUPS, gardenParts } from './garden.js';
+import { GARDEN, GARDEN_GROUPS, gardenParts, serviceZone } from './garden.js';
 import {
     STOREY_GAP, alignToFloor, balconyDirection, createFloor, floorFootprint, guessFloorFromFileName,
     nextFloorElevation, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
@@ -2314,6 +2314,10 @@ function rebuildEntireScene() {
             furnGroup.rotation.y = furn.rotY || 0;
             furnGroup.userData = { kind: 'FURNITURE', floorIdx: fIdx, furn };
             floorGroup.add(furnGroup);
+            if (selectedItem?.type === 'FURNITURE' && selectedItem.id === furn.id && isGardenAsset(furn.assetId)) {
+                const strip = serviceStrip(furn);
+                if (strip) { strip.position.copy(furnGroup.position); strip.rotation.y = furnGroup.rotation.y; floorGroup.add(strip); }
+            }
             if (fIdx === activeIdx) selectableObjects.push(furnGroup);
         }
 
@@ -2647,6 +2651,33 @@ function createCatalogModel(assetId, size, material = null) {
         group.add(mesh);
     }
     return group;
+}
+
+const gardenSize = furn => furn.customSize || CATALOG_ITEMS[furn.assetId].size;
+
+/** Pas potrzebny do obsługi (wejście do jacuzzi, drzwi sauny, miejsce przy grillu), widoczny po zaznaczeniu. */
+function serviceStrip(furn) {
+    const size = gardenSize(furn), zone = serviceZone(furn.assetId, size);
+    if (!zone) return null;
+    const rect = (x0, z0, x1, z1) => [new THREE.Vector2(x0, z0), new THREE.Vector2(x1, z0), new THREE.Vector2(x1, z1), new THREE.Vector2(x0, z1)];
+    const outer = rect(-size.x / 2 - zone.left, -zone.back, size.x / 2 + zone.right, size.z + zone.front), inner = rect(-size.x / 2, 0, size.x / 2, size.z);
+    const shape = new THREE.Shape(outer);
+    shape.holes.push(new THREE.Path([...inner].reverse()));
+    const lift = GARDEN[furn.assetId].sunk ? 0.11 : 0.02, group = new THREE.Group();
+    const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(Math.PI / 2).translate(0, lift, 0),
+        new THREE.MeshBasicMaterial({ color: 0x1971c2, transparent: true, opacity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
+    const edge = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(outer.map(p => new THREE.Vector3(p.x, lift + 0.005, p.y))), new THREE.LineBasicMaterial({ color: 0x1971c2 }));
+    group.add(fill, edge);
+    return group;
+}
+
+/** Duże rzeczy w ogrodzie (sauna, altana, wiata, samochód) zatrzymują człowieka w spacerze. */
+function gardenSolids() {
+    const floor = projectData.floors[Math.max(0, currentPlinth().index)];
+    return (floor?.furnitures || []).filter(f => GARDEN[f.assetId]?.solid).map(f => {
+        const size = gardenSize(f), angle = f.rotY || 0, base = gardenBase(f.pos.x, f.pos.z);
+        return boxSolid(f.pos.x + Math.sin(angle) * size.z / 2, f.pos.z + Math.cos(angle) * size.z / 2, size.x, size.z, base, base + size.y, angle);
+    });
 }
 
 /** Wysokość mebla ograniczona połacią dachu nad nim. Zapisany wymiar się nie zmienia. */
@@ -5560,7 +5591,7 @@ function collectSunModel() {
             if (mesh.material === MAT.windowGlass && ['OPENING', 'ROOF', 'ROOF_WINDOW', 'DORMER'].includes(kind)) {
                 const pane = glassPane(mesh, owner.userData);
                 if (pane) panes.push(pane);
-            } else if (mesh.castShadow && !mesh.userData.isRail && !['OPENING', 'ROOF_WINDOW', 'FURNITURE', 'STAIR', 'MEP', 'CEILING_LIGHT'].includes(kind)) {
+            } else if (mesh.castShadow && !mesh.userData.isRail && (!['OPENING', 'ROOF_WINDOW', 'FURNITURE', 'STAIR', 'MEP', 'CEILING_LIGHT'].includes(kind) || GARDEN[owner.userData.furn?.assetId]?.solid)) {
                 const blocker = new THREE.Mesh(mesh.geometry, solid);
                 blocker.matrixWorld.copy(mesh.matrixWorld);
                 blockers.push(blocker);
@@ -5647,7 +5678,7 @@ let sunHoursCache = null;
 /** Dla każdego pokoju { floorIdx, room, hasWindow, spans } w wybranym dniu. */
 function getSunHours() {
     const { floors, roofs } = projectData;
-    const model = JSON.stringify([roofs, floors.map(({ blueprint, furnitures, dimensions, ...rest }) => rest), groundLevel(projectData), pavingAreas().filter(a => a.kind === 'COVER' || isHighPaving(a))]);
+    const model = JSON.stringify([roofs, floors.map(({ blueprint, furnitures, dimensions, ...rest }) => rest), groundLevel(projectData), pavingAreas().filter(a => a.kind === 'COVER' || isHighPaving(a)), gardenSolids()]);
     const key = JSON.stringify([sunDate(), sunPlace(), sunNorth()]);
     if (sunHoursCache?.model !== model) sunHoursCache = { model, ...collectSunModel(), results: new Map() };
     const { panes, blockers, results } = sunHoursCache;
@@ -8685,7 +8716,7 @@ function groundHeightAt(x, z, y) {
 
 /** Przeszkody całego budynku: ściany, słupy i zamknięte otwory. Meble nie zatrzymują. */
 function getWalkSolids() {
-    walkSolids ??= [...outdoorSolids(), ...projectData.floors.flatMap(floor => [
+    walkSolids ??= [...outdoorSolids(), ...gardenSolids(), ...projectData.floors.flatMap(floor => [
         ...wallSolids(floor.walls, floor.elevationY, op => openPassages.get(op.id)?.() || null),
         ...(floor.columns || []).map(c => boxSolid(c.pos.x, c.pos.z, c.width || 0.3, c.depth || c.width || 0.3, floor.elevationY, floor.elevationY + (c.height || 2.75), THREE.MathUtils.degToRad(c.rotY || 0)))
     ])];
