@@ -1627,6 +1627,20 @@
                     </div>
                     <div class="ribbon-panel-footer">WYPOSAŻENIE</div>
                 </div>
+                <!-- Panel: Ogród -->
+                <div class="ribbon-panel">
+                    <div class="ribbon-panel-content">
+                        <button id="btn-plants-catalog" class="ribbon-tool-btn lg" title="Drzewa, krzewy, trawy i żywopłoty: wstaw na teren"><svg class="ico" aria-hidden="true"><use href="#i-tree-deciduous"/></svg><span class="ribbon-label">Rośliny</span></button>
+                        <div class="ribbon-inputs-column">
+                            <div class="ribbon-input-row">
+                                <label for="inp-garden-age" title="Rośliny pokazane w wielkości po tylu latach od posadzenia (wzrost orientacyjny)">Wiek:</label>
+                                <input id="inp-garden-age" type="range" min="0" max="40" step="1" value="0" style="width: 72px;" title="Rośliny pokazane w wielkości po tylu latach od posadzenia (wzrost orientacyjny)" />
+                                <span id="lbl-garden-age">0 lat</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="ribbon-panel-footer">OGRÓD</div>
+                </div>
                 <!-- Panel: Działka -->
                 <div class="ribbon-panel">
                     <div class="ribbon-panel-content">
@@ -2863,6 +2877,6 @@
     </div>
 
     <input type="file" id="inp-blueprint-file-fallback" accept=".pdf,.png,.jpg,.jpeg,.bmp,application/pdf,image/*" style="display:none;" />
-    <script type="module" src="./app.js?v=20261217_ogrod"></script>
+    <script type="module" src="./app.js?v=20261217_rosliny"></script>
 </body>
 </html>

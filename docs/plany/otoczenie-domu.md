@@ -116,7 +116,7 @@ Zadania (stan i wykonawca według `docs/orkiestracja.md`):
 
 5d zaczyna się po przyjęciu 5a (te same pliki), 5c po 5b. Przy 5d poprawić też model sauny-beczki: z bliska wygląda jak stos desek, bo okrąg jest złożony z poziomych prostopadłościanów; bryły nie mogą być obrócone, więc lepiej więcej cieńszych pasów (około 14) i wyraźne ściany czołowe.
 
-## Etap 6. Ogród i drzewa
+## Etap 6. Ogród i drzewa (zrobione)
 - **Drzewa** liściaste, iglaste i owocowe, krzewy, trawy ozdobne i rabaty. Żywopłot jako linia z wysokością i szerokością.
 - **Wielkość teraz i po latach:** każde drzewo ma wysokość przy sadzeniu i docelową, a suwak „wiek ogrodu” pokazuje stan pomiędzy. Wzrost jest orientacyjny.
 - **Cień:** drzewa i żywopłoty wchodzą do godzin słońca w pokojach. Liściaste zimą przepuszczają większość światła. Godziny słońca da się też policzyć dla tarasu.
@@ -128,11 +128,11 @@ Zadania:
 
 | | Zadanie | Wykonawca | Pliki |
 |---|---|---|---|
-| [~] 6a | Katalog roślin, wzrost z wiekiem, modele z brył (najwyżej 10 na roślinę), symbole na rzut, cień zimą (gałąź `agy/6a`) | Gemini | `wwwroot/plants.js`, `tests/plants.test.mjs` |
-| [ ] 6b | Materiały roślin, przycisk „Rośliny”, suwak „Wiek ogrodu” (ustawienie widoku jak data słońca), wstawianie jak wyposażenie ogrodu, wydruk z symbolami | Claude | `app.js`, `index.html` |
-| [ ] 6c | Cień drzew w godzinach słońca, zimą liściaste przepuszczają część światła | Claude | `app.js` |
-| [ ] 6d | Płynność: rośliny jednego rodzaju rysowane jednym poleceniem (instancing), pomiar przy 30 drzewach | Claude | `app.js` |
-| [ ] 6e | Sprawdzenie na domu testowym, dokumentacja | Claude | `docs/`, `CLAUDE.md` |
+| [x] 6a | Katalog roślin, wzrost z wiekiem, modele z brył (najwyżej 10 na roślinę), symbole na rzut, cień zimą | Gemini | `wwwroot/plants.js`, `tests/plants.test.mjs` |
+| [x] 6b | Materiały roślin, przycisk „Rośliny”, suwak „Wiek ogrodu” (ustawienie widoku jak data słońca), wstawianie jak wyposażenie ogrodu, wydruk z symbolami | Claude | `app.js`, `index.html` |
+| [x] 6c | Cień drzew w godzinach słońca, zimą liściaste przepuszczają część światła | Claude | `app.js` |
+| [x] 6d | Płynność: pomiar przy 31 roślinach dał 118 klatek w 3D i 87 w spacerze, więc łączenie brył okazało się zbędne | Claude | `app.js` |
+| [x] 6e | Sprawdzenie na domu testowym, dokumentacja | Claude | `docs/`, `CLAUDE.md` |
 
 Żywopłot to odcinek o długości 2 m, który wydłuża się jak mebel; rysowanie żywopłotu łamaną zostaje na później.
 

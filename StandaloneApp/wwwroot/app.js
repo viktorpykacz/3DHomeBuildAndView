@@ -4,6 +4,7 @@ import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, furnitureParts } from './furniture.js';
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
+import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade } from './plants.js';
 import {
     STOREY_GAP, alignToFloor, balconyDirection, createFloor, floorFootprint, guessFloorFromFileName,
     nextFloorElevation, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
@@ -245,8 +246,8 @@ function executeWithUndo(description, mutatorFn) {
     const afterJson = snapshots.pack(projectData);
     commandHistory.pushSnapshot(description, beforeJson, afterJson, (restoredJson) => {
         // Nazwa zależy od pliku, a godzina i data to ustawienia widoku, więc cofanie ich nie rusza
-        const { name, timeOfDayHours, sunDate, showGrass, showOutdoor } = projectData;
-        projectData = { ...snapshots.unpack(restoredJson), name, timeOfDayHours, sunDate, showGrass, showOutdoor };
+        const { name, timeOfDayHours, sunDate, gardenAge, showGrass, showOutdoor } = projectData;
+        projectData = { ...snapshots.unpack(restoredJson), name, timeOfDayHours, sunDate, gardenAge, showGrass, showOutdoor };
         rebuildEntireScene();
     });
     if (beforeJson !== afterJson) markDirty();
@@ -257,10 +258,14 @@ function executeWithUndo(description, mutatorFn) {
 // 2. BUILT-IN FURNITURE & KITCHEN CATALOG DEFINITIONS (Sprint 3)
 // ============================================================================
 // Wyposażenie ogrodu to meble kondygnacji stojącej na terenie; stoją na terenie albo tarasie, nie na podłodze
-const isGardenAsset = assetId => !!GARDEN[assetId];
+const isGardenAsset = assetId => !!(GARDEN[assetId] || PLANTS[assetId]);
+/** Wiek ogrodu w latach: ustawienie widoku jak data słońca, rośliny mają wielkość z tego wieku. */
+const gardenAge = () => projectData.gardenAge || 0;
+const plantCatalog = age => Object.fromEntries(Object.keys(PLANTS).map(id => [id, { ...PLANTS[id], size: plantSize(id, age), mountY: 0, snapWall: false, hazard: false, hasDoor: false }]));
 const CATALOG_ITEMS = {
     ...FURNITURE,
     ...Object.fromEntries(Object.entries(GARDEN).map(([id, e]) => [id, { ...e, mountY: 0, snapWall: false, hazard: false, hasDoor: false }])),
+    ...plantCatalog(0),
     cabinet_base_60: { name: 'Szafka Dolna 60 cm', size: { x: 0.60, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: false, hasDoor: true },
     cabinet_sink_80: { name: 'Szafka ze Zlewem 80 cm', size: { x: 0.80, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: true, hasDoor: true },
     appliance_dishwasher_60: { name: 'Zmywarka 60 cm AGD', size: { x: 0.60, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: true, hasDoor: true },
@@ -1194,7 +1199,15 @@ function kerbPolygons(edges, material) {
 }
 
 /** Same nawierzchnie bez reszty sceny, bo przy przeciąganiu narożnika rysują się po każdym ruchu myszy. */
+const yearsLabel = n => `${n} ${n === 1 ? 'rok' : [2, 3, 4].includes(n % 10) && ![12, 13, 14].includes(n % 100) ? 'lata' : 'lat'}`;
+function syncGardenAgeUI() {
+    const input = document.getElementById('inp-garden-age');
+    if (document.activeElement !== input) input.value = gardenAge();
+    document.getElementById('lbl-garden-age').textContent = yearsLabel(gardenAge());
+}
+
 function buildPaving() {
+    syncGardenAgeUI();
     selectableObjects = selectableObjects.filter(o => !isPavingKind(o.userData.kind));
     for (const group of [pavingGroup, terraceGroup]) if (group?.parent) { retireChildren(group); group.removeFromParent(); }
     pavingGroup = new THREE.Group();
@@ -2631,6 +2644,7 @@ function addTerraceDoor(group, wall, op, miter, depth, addBox) {
 const matte = (color, roughness = 0.75) => new THREE.MeshStandardMaterial({ color, roughness, metalness: 0 });
 const FURNITURE_MATERIALS = {
     wood: matte(0xc89b66), white: matte(0xf1f3f5), front: matte(0xb9c2cb, 0.6), metal: matte(0x495057, 0.5), inox: matte(0xced4da, 0.35), dark: matte(0x2b3035, 0.4),
+    bark: matte(0x5f4634, 0.95), leaf: matte(0x55803c, 0.9), needle: matte(0x3f7250, 0.9), flower: matte(0xc23b32, 0.6),
     fabric: matte(0x8796a8, 0.95), linen: MAT.linen, ceramic: MAT.mepWhite, glass: MAT.windowGlass, glow: MAT.glow
 };
 // Jedna geometria na wszystkie bryły mebli, wymiar nadaje skala
@@ -2639,7 +2653,7 @@ const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1), UNIT_TUBE = new THREE.CylinderG
 
 /** Model z katalogu furniture.js albo null. material zastępuje wszystkie materiały (podgląd wstawiania). */
 function createCatalogModel(assetId, size, material = null) {
-    const parts = furnitureParts(assetId, size) || gardenParts(assetId, size);
+    const parts = furnitureParts(assetId, size) || gardenParts(assetId, size) || plantParts(assetId, size);
     if (!parts) return null;
     const group = new THREE.Group();
     for (const p of parts) {
@@ -2653,7 +2667,13 @@ function createCatalogModel(assetId, size, material = null) {
     return group;
 }
 
-const gardenSize = furn => furn.customSize || CATALOG_ITEMS[furn.assetId].size;
+/** Roślina ma wielkość z wieku ogrodu; żywopłot zachowuje długość nadaną przez użytkownika. */
+function gardenSize(furn) {
+    if (!PLANTS[furn.assetId]) return furn.customSize || CATALOG_ITEMS[furn.assetId].size;
+    const size = plantSize(furn.assetId, gardenAge());
+    return PLANTS[furn.assetId].group === 'HEDGE' ? { ...size, x: furn.customSize?.x ?? size.x } : size;
+}
+const isTree = id => ['DECIDUOUS', 'CONIFER', 'FRUIT'].includes(PLANTS[id]?.group);
 
 /** Pas potrzebny do obsługi (wejście do jacuzzi, drzwi sauny, miejsce przy grillu), widoczny po zaznaczeniu. */
 function serviceStrip(furn) {
@@ -2674,9 +2694,9 @@ function serviceStrip(furn) {
 /** Duże rzeczy w ogrodzie (sauna, altana, wiata, samochód) zatrzymują człowieka w spacerze. */
 function gardenSolids() {
     const floor = projectData.floors[Math.max(0, currentPlinth().index)];
-    return (floor?.furnitures || []).filter(f => GARDEN[f.assetId]?.solid).map(f => {
-        const size = gardenSize(f), angle = f.rotY || 0, base = gardenBase(f.pos.x, f.pos.z);
-        return boxSolid(f.pos.x + Math.sin(angle) * size.z / 2, f.pos.z + Math.cos(angle) * size.z / 2, size.x, size.z, base, base + size.y, angle);
+    return (floor?.furnitures || []).filter(f => GARDEN[f.assetId]?.solid || isTree(f.assetId) || PLANTS[f.assetId]?.group === 'HEDGE').map(f => {
+        const size = gardenSize(f), angle = f.rotY || 0, base = gardenBase(f.pos.x, f.pos.z), trunk = isTree(f.assetId) ? Math.min(0.3, size.x) : 0;
+        return boxSolid(f.pos.x + Math.sin(angle) * size.z / 2, f.pos.z + Math.cos(angle) * size.z / 2, trunk || size.x, trunk || size.z, base, base + (trunk ? 2 : size.y), angle);
     });
 }
 
@@ -2689,7 +2709,7 @@ function heightUnderRoof(furn, size, elevation) {
 }
 
 function createFurniture3DInstance(furn, elevation = null) {
-    const size = furn.customSize || CATALOG_ITEMS[furn.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 };
+    const size = isGardenAsset(furn.assetId) ? gardenSize(furn) : furn.customSize || CATALOG_ITEMS[furn.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 };
     const model = createCatalogModel(furn.assetId, elevation === null || isGardenAsset(furn.assetId) ? size : { ...size, y: heightUnderRoof(furn, size, elevation) });
     if (model) return model;
 
@@ -4517,7 +4537,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         if (!snap) return;
         const cat = CATALOG_ITEMS[activeCatalogId] || CATALOG_ITEMS.cabinet_base_60;
         const holder = new THREE.Group();
-        const model = createCatalogModel(activeCatalogId, cat.size, MAT.previewValid);
+        const model = createCatalogModel(activeCatalogId, PLANTS[activeCatalogId] ? plantSize(activeCatalogId, gardenAge()) : cat.size, MAT.previewValid);
         if (model) {
             holder.add(model);
         } else {
@@ -5591,9 +5611,10 @@ function collectSunModel() {
             if (mesh.material === MAT.windowGlass && ['OPENING', 'ROOF', 'ROOF_WINDOW', 'DORMER'].includes(kind)) {
                 const pane = glassPane(mesh, owner.userData);
                 if (pane) panes.push(pane);
-            } else if (mesh.castShadow && !mesh.userData.isRail && (!['OPENING', 'ROOF_WINDOW', 'FURNITURE', 'STAIR', 'MEP', 'CEILING_LIGHT'].includes(kind) || GARDEN[owner.userData.furn?.assetId]?.solid)) {
-                const blocker = new THREE.Mesh(mesh.geometry, solid);
+            } else if (mesh.castShadow && !mesh.userData.isRail && (!['OPENING', 'ROOF_WINDOW', 'FURNITURE', 'STAIR', 'MEP', 'CEILING_LIGHT'].includes(kind) || GARDEN[owner.userData.furn?.assetId]?.solid || PLANTS[owner.userData.furn?.assetId])) {
+                const blocker = new THREE.Mesh(mesh.geometry, solid), plant = PLANTS[owner.userData.furn?.assetId] ? owner.userData.furn.assetId : null;
                 blocker.matrixWorld.copy(mesh.matrixWorld);
+                blocker.userData.leafless = !!plant && winterShade(plant) < 0.5; // liściaste zimą przepuszczają większość światła
                 blockers.push(blocker);
             }
         });
@@ -5678,10 +5699,11 @@ let sunHoursCache = null;
 /** Dla każdego pokoju { floorIdx, room, hasWindow, spans } w wybranym dniu. */
 function getSunHours() {
     const { floors, roofs } = projectData;
-    const model = JSON.stringify([roofs, floors.map(({ blueprint, furnitures, dimensions, ...rest }) => rest), groundLevel(projectData), pavingAreas().filter(a => a.kind === 'COVER' || isHighPaving(a)), gardenSolids()]);
+    const model = JSON.stringify([roofs, floors.map(({ blueprint, furnitures, dimensions, ...rest }) => rest), groundLevel(projectData), pavingAreas().filter(a => a.kind === 'COVER' || isHighPaving(a)), gardenSolids(), gardenAge(), projectData.floors.map(f => (f.furnitures || []).filter(u => PLANTS[u.assetId]).map(u => [u.assetId, u.pos, u.customSize]))]);
     const key = JSON.stringify([sunDate(), sunPlace(), sunNorth()]);
     if (sunHoursCache?.model !== model) sunHoursCache = { model, ...collectSunModel(), results: new Map() };
-    const { panes, blockers, results } = sunHoursCache;
+    const { panes, results } = sunHoursCache, isLeafless = [11, 12, 1, 2, 3].includes(+sunDate().slice(5, 7));
+    const blockers = isLeafless ? sunHoursCache.blockers.filter(b => !b.userData.leafless) : sunHoursCache.blockers;
     if (results.has(key)) return results.get(key);
 
     const ray = new THREE.Raycaster(), hits = [];
@@ -6632,7 +6654,7 @@ function printedFurniture(floor, color) {
     const v = new THREE.Vector3();
     return (floor.furnitures || []).flatMap(furn => {
         // Wyposażenie ogrodu ma własny symbol, czytelniejszy niż obrysy jego brył
-        const symbol = isGardenAsset(furn.assetId) && gardenSymbol(furn.assetId, gardenSize(furn));
+        const symbol = isGardenAsset(furn.assetId) && (gardenSymbol(furn.assetId, gardenSize(furn)) || plantSymbol(furn.assetId, gardenSize(furn)));
         if (symbol) {
             const sin = Math.sin(furn.rotY || 0), cos = Math.cos(furn.rotY || 0);
             const lines = symbol.map(line => line.map(([x, z]) => [furn.pos.x + x * cos + z * sin, furn.pos.z - x * sin + z * cos]));
@@ -10965,7 +10987,7 @@ function initContextMenuAndModals() {
         });
         catalogDialog.classList.add('show');
     });
-    document.getElementById('btn-garden-catalog').addEventListener('click', () => {
+    [['btn-garden-catalog', 'GARDEN'], ['btn-plants-catalog', 'PLANTS']].forEach(([id, kind]) => document.getElementById(id).addEventListener('click', () => {
         hideContextMenu();
         renderFurnitureCatalog(item => {
             activeCatalogId = item;
@@ -10973,8 +10995,13 @@ function initContextMenuAndModals() {
             const terrainIdx = Math.max(0, currentPlinth().index); // ogród należy do kondygnacji stojącej na terenie
             if (projectData.activeFloorIndex !== terrainIdx) switchFloor(terrainIdx);
             selectTool('PLACE_FURNITURE');
-        }, 'GARDEN');
+        }, kind);
         catalogDialog.classList.add('show');
+    }));
+    document.getElementById('inp-garden-age').addEventListener('input', e => {
+        projectData.gardenAge = +e.target.value;
+        rebuildEntireScene();
+        invalidateShadows();
     });
     document.getElementById('btn-close-furniture-catalog').addEventListener('click', () => catalogDialog.classList.remove('show'));
     catalogDialog.addEventListener('click', e => { if (e.target === catalogDialog) catalogDialog.classList.remove('show'); });
@@ -11049,13 +11076,14 @@ function renderFurnitureThumbnails(items) {
 
 const CATALOGS = {
     FURNITURE: { title: 'Katalog mebli', items: FURNITURE, groups: FURNITURE_GROUPS },
-    GARDEN: { title: 'Wyposażenie ogrodu', items: GARDEN, groups: GARDEN_GROUPS }
+    GARDEN: { title: 'Wyposażenie ogrodu', items: GARDEN, groups: GARDEN_GROUPS },
+    PLANTS: { title: 'Rośliny', items: plantCatalog(10), groups: PLANT_GROUPS, caption: e => `${meters(e.planted.height)} przy sadzeniu, dorosłe ${meters(e.mature.height)}` }
 };
 let shownCatalog = null, catalogPick = null;
 const catalogThumbs = {};
 function renderFurnitureCatalog(onPick, kind = 'FURNITURE') {
     catalogPick = onPick;
-    const { title, items, groups } = CATALOGS[kind];
+    const { title, items, groups, caption } = CATALOGS[kind];
     document.getElementById('lbl-furniture-catalog').textContent = title;
     if (shownCatalog === kind) return;
     shownCatalog = kind;
@@ -11071,7 +11099,7 @@ function renderFurnitureCatalog(onPick, kind = 'FURNITURE') {
             card.dataset.furniture = id;
             Object.assign(img, { src: thumbs[id], alt: '' });
             name.textContent = entry.name;
-            size.textContent = `${[entry.size.x, entry.size.z, entry.size.y].map(v => Math.round(v * 100)).join(' × ')} cm`;
+            size.textContent = caption ? caption(entry) : `${[entry.size.x, entry.size.z, entry.size.y].map(v => Math.round(v * 100)).join(' × ')} cm`;
             card.append(img, name, size);
             card.addEventListener('click', () => catalogPick(id));
             grid.appendChild(card);
