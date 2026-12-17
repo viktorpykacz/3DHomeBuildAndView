@@ -226,6 +226,10 @@ export function statsToCsv(stats, projectName, mep = null, materials = []) {
             ...mep.counts.map(c => line([c.name, c.unit, ...c.perFloor.map(v => formatAmount(v, c.unit)), formatAmount(c.total, c.unit)])), '',
             line(['Kondygnacja', 'Pomieszczenie', ...MEP_ITEM_COLUMNS]),
             ...mep.rooms.flatMap(r => r.items.map(item => line([safe(r.floor), safe(r.room), ...mepItemCells(item)]))), ''
+        ] : []),
+        ...(mep?.cables?.length ? [
+            line(['Kabel lub rura na zewnątrz', 'Do ściany domu (m)', 'Z zapasem (m)', 'Wychodzi przez']),
+            ...mep.cables.map(c => line([c.name, formatAmount(c.distance, 'm'), formatAmount(c.length, 'm'), c.side])), ''
         ] : [])
     ].join('\r\n');
 }

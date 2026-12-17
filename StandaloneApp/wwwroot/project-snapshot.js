@@ -24,32 +24,28 @@ export class SnapshotStore {
 
     /** Projekt jako tekst JSON z odwołaniami zamiast obrazów. Nie zmienia projektu. */
     pack(project) {
-        return JSON.stringify({
-            ...project,
-            floors: project.floors.map(floor => {
-                const dataUrl = floor.blueprint?.dataUrl;
-                if (!dataUrl) return floor;
-                const id = this.ids.get(dataUrl) ?? this.addImage(dataUrl);
-                return { ...floor, blueprint: { ...floor.blueprint, dataUrl: REF + id } };
-            })
-        });
+        const ref = holder => {
+            const dataUrl = holder?.dataUrl;
+            return dataUrl ? { ...holder, dataUrl: REF + (this.ids.get(dataUrl) ?? this.addImage(dataUrl)) } : holder;
+        };
+        const packed = { ...project, floors: project.floors.map(floor => floor.blueprint?.dataUrl ? { ...floor, blueprint: ref(floor.blueprint) } : floor) };
+        if (project.outdoor?.map?.dataUrl) packed.outdoor = { ...project.outdoor, map: ref(project.outdoor.map) };
+        return JSON.stringify(packed);
     }
 
     /** Odwrotność pack(). Brakujący obraz daje piętro bez podkładu, reszta projektu zostaje. */
     unpack(json) {
         const project = JSON.parse(json);
-        for (const floor of project.floors) {
-            const ref = floor.blueprint?.dataUrl;
-            if (ref?.startsWith(REF)) floor.blueprint.dataUrl = this.images.get(ref.slice(REF.length)) ?? null;
-        }
+        for (const holder of holders(project)) holder.dataUrl = this.images.get(holder.dataUrl.slice(REF.length)) ?? null;
         return project;
     }
 
     /** Identyfikatory obrazów użytych w migawce. */
     static imageIds(json) {
-        return [...new Set(JSON.parse(json).floors
-            .map(floor => floor.blueprint?.dataUrl)
-            .filter(ref => ref?.startsWith(REF))
-            .map(ref => ref.slice(REF.length)))];
+        return [...new Set(holders(JSON.parse(json)).map(holder => holder.dataUrl.slice(REF.length)))];
     }
 }
+
+/** Miejsca z odwołaniem do obrazu: podkłady pięter i mapa działki. */
+const holders = project => [...project.floors.map(floor => floor.blueprint), project.outdoor?.map]
+    .filter(holder => typeof holder?.dataUrl === 'string' && holder.dataUrl.startsWith(REF));

@@ -1103,12 +1103,12 @@ function cancelDraggingWallEndpoint() {
 
 // ---- Otoczenie domu: nawierzchnie ----
 const PAVING_LIFT = 0.012, KERB_HEIGHT = 0.05; // m nad terenem
-const PAVING_NAMES = { AREA: 'Nawierzchnia', PATH: 'Ścieżka', STRIP: 'Opaska wokół domu', RAMP: 'Pochylnia', COVER: 'Zadaszenie', PLOT: 'Działka', LIMIT: 'Linia zabudowy', FENCE: 'Ogrodzenie' };
-const PAVING_POINTS = { AREA: 3, PATH: 2, RAMP: 2, COVER: 2, PLOT: 3, LIMIT: 2, FENCE: 2 }; // najmniej punktów, z których powstaje kształt
+const PAVING_NAMES = { AREA: 'Nawierzchnia', PATH: 'Ścieżka', STRIP: 'Opaska wokół domu', RAMP: 'Pochylnia', COVER: 'Zadaszenie', PLOT: 'Działka', LIMIT: 'Linia zabudowy', FENCE: 'Ogrodzenie', HEDGE: 'Żywopłot' };
+const PAVING_POINTS = { AREA: 3, PATH: 2, RAMP: 2, COVER: 2, PLOT: 3, LIMIT: 2, FENCE: 2, HEDGE: 2 }; // najmniej punktów, z których powstaje kształt
 const CORNER_MODES = ['RECT', 'TERRACE', 'COVER'];   // rysowane dwoma przeciwległymi narożnikami
 const DOOR_MODES = ['STEPS', 'RAMP'];                // stawiane kliknięciem drzwi albo bramy
 const LOOP_KINDS = ['AREA', 'PLOT'];                 // obrys zamknięty, punkt po punkcie
-const OPEN_KINDS = ['PATH', 'LIMIT', 'FENCE'];                // linia, której koniec nie łączy się z początkiem
+const OPEN_KINDS = ['PATH', 'LIMIT', 'FENCE', 'HEDGE'];                // linia, której koniec nie łączy się z początkiem
 const PAVING_HIT = 12;                         // px
 let pavingMode = 'AREA';
 let pavingDraft = [];          // punkty rysowanego pola
@@ -1132,9 +1132,11 @@ const newPaving = {            // ustawienia następnego rysowanego pola
     PLOT: {},
     LIMIT: {},
     FENCE: { finish: { ...DEFAULT_FINISHES.frames }, type: 'PANEL' },
-    GATE: {}
+    GATE: {},
+    HEDGE: {}
 };
-let gateKind = 'SWING';         // rodzaj bramy wstawianej w płot
+let gateKind = 'SWING';
+let hedgeAsset = 'hedge_thuja';  // rodzaj żywopłotu rysowanego łamaną         // rodzaj bramy wstawianej w płot
 
 const pavingAreas = () => projectData.outdoor?.areas || [];
 const selectedPaving = () => selectedItem?.type === 'PAVING' ? pavingAreas().find(a => a.id === selectedItem.id) || null : null;
@@ -1167,6 +1169,10 @@ function getPavingLayout() {
 function pavingShape(area) {
     if (isPlotArea(area)) return plotShape(area);
     if (isFence(area)) return fenceShape(area);
+    if (area.kind === 'HEDGE') {
+        const ring = area.points.map(p => [p.x, p.z]), edges = ring.slice(1).map((q, i) => [ring[i], q]);
+        return { pieces: [], edges, ends: [], error: edges.some(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.3) ? 'Odcinek żywopłotu jest krótszy niż 30 cm' : null };
+    }
     if (area.kind !== 'COVER') return outdoorShape(area, houseOnGround(), groundLevel(projectData));
     const r = coverRect(area), ring = rectLine(r), edges = ring.map((p, i) => [p, ring[(i + 1) % 4]]);
     return Math.min(r.x1 - r.x0, r.z1 - r.z0) < 0.5 ? { pieces: [], edges: [], ends: [], error: 'Zadaszenie jest za małe' } : { pieces: [ring], edges, ends: [] };
@@ -1587,6 +1593,7 @@ function finishPaving() {
 }
 
 function addPaving(area) {
+    if (area.kind === 'HEDGE') { addHedge(area); return; }
     selectTool('SELECT');
     selectedItem = { type: 'PAVING', id: area.id };
     executeWithUndo(`Dodaj: ${pavingName(area).toLowerCase()}`, () => { projectData.outdoor = { ...projectData.outdoor, areas: [...pavingAreas(), area] }; });
@@ -1770,14 +1777,14 @@ function syncPavingUI() {
     box.classList.toggle('active', isDrawing || !!area);
     if (!isDrawing && !area) return;
     const show = (id, isShown) => { document.getElementById(id).style.display = isShown ? '' : 'none'; }, item = area && pavingItem(area.id);
-    document.getElementById('lbl-paving-kind').textContent = (area ? pavingName(area) : { RECT: 'Prostokąt', TERRACE: 'Taras', STEPS: 'Schody do drzwi', GATE: GATE_TYPES[gateKind].name }[pavingMode] || PAVING_NAMES[kind]).toUpperCase();
-    show('box-paving-finish', !isPlot && kind !== 'GATE');
-    if (!isPlot && kind !== 'GATE') document.getElementById('box-paving-finish').replaceChildren(finishControls({
+    document.getElementById('lbl-paving-kind').textContent = (area ? pavingName(area) : { RECT: 'Prostokąt', TERRACE: 'Taras', STEPS: 'Schody do drzwi', GATE: GATE_TYPES[gateKind].name, HEDGE: PLANTS[hedgeAsset].name }[pavingMode] || PAVING_NAMES[kind]).toUpperCase();
+    show('box-paving-finish', !isPlot && !['GATE', 'HEDGE'].includes(kind));
+    if (!isPlot && !['GATE', 'HEDGE'].includes(kind)) document.getElementById('box-paving-finish').replaceChildren(finishControls({
         value: pavingFinish({ ...value, kind }), place: pavingPlace({ kind }), label: kind === 'FENCE' ? 'kolor' : 'nawierzchnia', onChange: finish => changePaving('Materiał nawierzchni', { finish })
     }));
     show('fld-paving-width', value.width !== undefined);
     show('fld-paving-round', !isHigh && ['AREA', 'PATH'].includes(kind));
-    show('fld-paving-kerb', !isHigh && !isPlot && !['COVER', 'FENCE', 'GATE'].includes(kind));
+    show('fld-paving-kerb', !isHigh && !isPlot && !['COVER', 'FENCE', 'GATE', 'HEDGE'].includes(kind));
     show('fld-fence-type', kind === 'FENCE');
     show('fld-fence-height', kind === 'FENCE');
     show('fld-fence-gates', !!area && kind === 'FENCE');
@@ -1817,6 +1824,178 @@ function syncPavingUI() {
         : kind === 'PLOT' ? 'Kliknij jasny punkt: bok przy drodze | Przeciągnij go: nowy narożnik | M: przesuń | Del: usuń'
         : isTerrace ? 'Kliknij jasny punkt: stopnie na tym boku | Przeciągnij go: nowy narożnik | M: przesuń | Del: usuń'
         : ['RAMP', 'COVER'].includes(kind) ? 'Przeciągnij punkt, żeby zmienić wielkość | M: przesuń | Del: usuń' : 'Przeciągnij narożnik albo jasny punkt między nimi | M: przesuń | Del: usuń';
+}
+
+// ---- Mapa działki ----
+let siteMapMesh = null;                        // obraz mapy pod działką, tylko na planie
+let mapPick = { kind: 'SCALE', a: null, span: null }; // dwa kliknięcia na mapie: skala albo przesunięcie
+
+/** Zrzut mapy (np. z Geoportalu) leżący na terenie; środek w x, z, obrót w stopniach zgodnie z zegarem. */
+function buildSiteMap() {
+    siteMapMesh = null;
+    const map = projectData.outdoor?.map;
+    if (!map?.dataUrl) return;
+    const w = map.widthPx * map.metersPerPixel, h = map.heightPx * map.metersPerPixel;
+    const material = new THREE.MeshBasicMaterial({ map: blueprintTexture(map.dataUrl), transparent: true, opacity: map.opacity ?? 0.8, side: THREE.DoubleSide, depthWrite: false });
+    siteMapMesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), material);
+    siteMapMesh.rotation.set(-Math.PI / 2, 0, -(map.turn || 0) * Math.PI / 180);
+    siteMapMesh.position.set(map.x || 0, groundLevel(projectData) + 0.002, map.z || 0);
+    siteMapMesh.renderOrder = -1;
+    buildingGroup.add(siteMapMesh);
+    updateViewDependentVisibility();
+}
+
+function loadSiteMap(dataUrl, fileName) {
+    const img = new Image();
+    img.onload = () => {
+        const old = projectData.outdoor?.map;
+        // Bez skali obraz ma 100 m szerokości; skalę ustawia się potem na podziałce mapy
+        const metersPerPixel = old?.metersPerPixel && old.widthPx === img.width ? old.metersPerPixel : 100 / img.width;
+        executeWithUndo('Wczytaj mapę działki', () => {
+            projectData.outdoor ||= { areas: [] };
+            projectData.outdoor.map = { dataUrl, widthPx: img.width, heightPx: img.height, metersPerPixel, x: old?.x || 0, z: old?.z || 0, turn: old?.turn || 0, opacity: old?.opacity ?? 0.8 };
+        });
+        ensurePlanView();
+        if (projectData.activeFloorIndex !== Math.max(0, currentPlinth().index)) switchFloor(Math.max(0, currentPlinth().index));
+        renderMapDialog();
+        setTelemetry(`Wczytano mapę ${fileName} (${img.width}×${img.height} px). Ustaw teraz skalę przyciskiem „Zmierz skalę”.`);
+    };
+    img.src = dataUrl;
+}
+
+function startMapPick(kind) {
+    document.getElementById('cad-map-dialog').classList.remove('show');
+    ensurePlanView();
+    selectTool('MAP_PICK');
+    mapPick = { kind, a: null, span: null };
+    setTelemetry(kind === 'SCALE' ? 'Skala mapy: kliknij jeden koniec odcinka o znanej długości, np. podziałki mapy albo boku działki z wypisu.' : 'Przesuwanie mapy: kliknij punkt na mapie, a potem miejsce, w które ma trafić.');
+    updateActiveToolSummary();
+}
+
+function previewMapPick(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt || !mapPick.a) return;
+    const y = getActiveFloor().elevationY + 0.05, line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(mapPick.a.x, y, mapPick.a.z), new THREE.Vector3(pt.x, y, pt.z)]), new THREE.LineBasicMaterial({ color: 0xd9480f, depthTest: false }));
+    line.renderOrder = 9;
+    previewGroup.add(line);
+    showFloatingBadge(clientX, clientY, mapPick.kind === 'SCALE' ? `${dist2D(mapPick.a, pt).toFixed(2)} jedn. na obecnej skali` : 'Kliknij miejsce docelowe');
+}
+
+function commitMapPick(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt) return;
+    if (!mapPick.a) {
+        mapPick.a = { x: pt.x, z: pt.z };
+        setTelemetry(mapPick.kind === 'SCALE' ? 'Skala mapy: kliknij drugi koniec odcinka.' : 'Przesuwanie mapy: kliknij miejsce, w które ma trafić ten punkt.');
+        return;
+    }
+    const { kind, a } = mapPick;
+    selectTool('SELECT');
+    if (kind === 'MOVE') {
+        executeWithUndo('Przesuń mapę działki', () => { const map = projectData.outdoor.map; map.x = (map.x || 0) + pt.x - a.x; map.z = (map.z || 0) + pt.z - a.z; });
+        return;
+    }
+    const span = dist2D(a, pt);
+    if (span < 0.01) return;
+    mapPick = { kind, a, b: { x: pt.x, z: pt.z }, span };
+    openMapDialog();
+    const input = document.getElementById('inp-map-length');
+    input.focus();
+    input.select();
+}
+
+/** Nowa skala: odcinek zmierzony na mapie ma mieć podaną długość. Punkt pośrodku odcinka zostaje w miejscu. */
+function applyMapScale(meters) {
+    const { a, b, span } = mapPick;
+    if (!span || !(meters > 0.05)) return;
+    const k = meters / span, mid = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+    executeWithUndo('Skala mapy działki', () => {
+        const map = projectData.outdoor.map;
+        map.metersPerPixel *= k;
+        map.x = mid.x + ((map.x || 0) - mid.x) * k;
+        map.z = mid.z + ((map.z || 0) - mid.z) * k;
+    });
+    mapPick = { kind: 'SCALE', a: null, span: null };
+    renderMapDialog();
+    setTelemetry('Ustawiono skalę mapy. Obrysuj teraz granice działki przyciskiem „Granice”, klikając w narożniki na mapie.');
+}
+
+function openMapDialog() {
+    renderMapDialog();
+    document.getElementById('cad-map-dialog').classList.add('show');
+}
+
+function renderMapDialog() {
+    const map = projectData.outdoor?.map, byId = id => document.getElementById(id), comma = (v, n = 2) => v.toFixed(n).replace('.', ',');
+    byId('box-map-info').textContent = map
+        ? `Obraz ${map.widthPx}×${map.heightPx} px, 1 px = ${comma(map.metersPerPixel, 3)} m, czyli ${comma(map.widthPx * map.metersPerPixel, 1)} × ${comma(map.heightPx * map.metersPerPixel, 1)} m w terenie.`
+        : 'Nie ma jeszcze mapy.';
+    ['btn-map-scale', 'btn-map-move', 'btn-map-remove', 'inp-map-turn', 'inp-map-opacity'].forEach(id => { byId(id).disabled = !map; });
+    byId('inp-map-turn').value = Math.round((map?.turn || 0) * 10) / 10;
+    byId('inp-map-opacity').value = Math.round((map?.opacity ?? 0.8) * 100);
+    byId('box-map-length').style.display = mapPick.span ? '' : 'none';
+    if (mapPick.span) byId('lbl-map-span').textContent = `Zmierzony odcinek ma teraz ${comma(mapPick.span)} m. Ile ma naprawdę?`;
+}
+
+document.getElementById('btn-site-map').addEventListener('click', openMapDialog);
+document.getElementById('btn-close-map-dialog').addEventListener('click', () => document.getElementById('cad-map-dialog').classList.remove('show'));
+document.getElementById('btn-map-load').addEventListener('click', () => postToHost({ type: 'OPEN_BLUEPRINT_IMAGE', purpose: 'MAP' }));
+document.getElementById('btn-map-scale').addEventListener('click', () => startMapPick('SCALE'));
+document.getElementById('btn-map-move').addEventListener('click', () => startMapPick('MOVE'));
+document.getElementById('btn-map-apply').addEventListener('click', () => applyMapScale(document.getElementById('inp-map-length').valueAsNumber));
+document.getElementById('inp-map-length').addEventListener('keydown', e => { if (e.key === 'Enter') applyMapScale(e.target.valueAsNumber); });
+document.getElementById('inp-map-turn').addEventListener('change', e => {
+    if (!Number.isFinite(e.target.valueAsNumber)) return;
+    executeWithUndo('Obróć mapę działki', () => { projectData.outdoor.map.turn = ((e.target.valueAsNumber + 540) % 360) - 180; });
+    renderMapDialog();
+});
+document.getElementById('inp-map-opacity').addEventListener('input', e => {
+    projectData.outdoor.map.opacity = e.target.valueAsNumber / 100; // jak suwak przezroczystości podkładu: wygląd, nie zmiana projektu
+    if (siteMapMesh) siteMapMesh.material.opacity = projectData.outdoor.map.opacity;
+    wakeRenderer();
+});
+document.getElementById('btn-map-remove').addEventListener('click', () => {
+    executeWithUndo('Usuń mapę działki', () => { delete projectData.outdoor.map; });
+    mapPick = { kind: 'SCALE', a: null, span: null };
+    renderMapDialog();
+});
+
+// ---- Zasilanie urządzeń na zewnątrz ----
+const DEVICE_SUPPLY = { jacuzzi_stand: 'HOT_TUB_SUPPLY', jacuzzi_sunk: 'HOT_TUB_SUPPLY', sauna_barrel: 'SAUNA_SUPPLY', sauna_cabin: 'SAUNA_SUPPLY' };
+const groundPoint = (category, x, z) => ({ id: nextId('mep'), mount: 'GROUND', category, worldPos: { x: Math.round(x * 100) / 100, y: 0, z: Math.round(z * 100) / 100 }, normal: { x: 0, y: 1, z: 0 } });
+
+/** Punkt zasilania za tylnym lewym narożnikiem jacuzzi albo sauny; null dla innych rzeczy. */
+function deviceSupply(assetId, pos, rotY, size) {
+    const category = DEVICE_SUPPLY[assetId];
+    if (!category) return null;
+    const sin = Math.sin(rotY || 0), cos = Math.cos(rotY || 0), side = -(size.x / 2 - 0.15), back = -0.4;
+    return groundPoint(category, pos.x + side * cos + back * sin, pos.z - side * sin + back * cos);
+}
+
+/** Zasilanie napędu przy słupku bramy, po stronie, w którą otwierają się skrzydła. */
+function gateSupply(gate) {
+    if (!gate) return null;
+    const inward = gate.flip ? -1 : 1, [dx, dz] = gate.dir, [nx, nz] = gate.normal;
+    const [px, pz] = gate.kind === 'SLIDING' ? (gate.flip ? [gate.b[0] + dx * 0.6, gate.b[1] + dz * 0.6] : [gate.a[0] - dx * 0.6, gate.a[1] - dz * 0.6]) : [gate.b[0] + dx * 0.3, gate.b[1] + dz * 0.3];
+    return groundPoint('GATE_SUPPLY', px + nx * 0.35 * inward, pz + nz * 0.35 * inward);
+}
+
+// ---- Żywopłot ----
+/** Łamana żywopłotu staje się odcinkami, po jednym na bok; w narożnikach zachodzą na siebie o pół szerokości. */
+function addHedge(area) {
+    const index = Math.max(0, currentPlinth().index), size = plantSize(hedgeAsset, gardenAge()), depth = size.z, points = area.points;
+    const pieces = points.slice(1).map((b, i) => {
+        const a = points[i], length = dist2D(a, b), ux = (b.x - a.x) / length, uz = (b.z - a.z) / length;
+        const before = i > 0 ? depth / 2 : 0, after = i < points.length - 2 ? depth / 2 : 0, total = length + before + after;
+        const mid = { x: (a.x + b.x) / 2 + ux * (after - before) / 2, z: (a.z + b.z) / 2 + uz * (after - before) / 2 };
+        const rotY = Math.atan2(-uz, ux), round3 = v => Math.round(v * 1000) / 1000;
+        // Początek mebla leży na tylnej krawędzi, a przód patrzy w lokalne +z, czyli (sin, cos)
+        return { id: nextId('furn'), assetId: hedgeAsset, pos: { x: round3(mid.x - Math.sin(rotY) * depth / 2), y: 0, z: round3(mid.z - Math.cos(rotY) * depth / 2) }, rotY, customSize: { x: round3(total), y: size.y, z: size.z } };
+    });
+    selectTool('SELECT');
+    executeWithUndo(`Dodaj: ${PLANTS[hedgeAsset].name.toLowerCase()}`, () => { (projectData.floors[index].furnitures ||= []).push(...pieces); });
+    const length = points.slice(1).reduce((s, b, i) => s + dist2D(points[i], b), 0);
+    setTelemetry(`${PLANTS[hedgeAsset].name}: ${meters(length)}, ${pieces.length} ${pieces.length === 1 ? 'odcinek' : pieces.length < 5 ? 'odcinki' : 'odcinków'}. Każdy odcinek można potem przesunąć albo usunąć osobno.`);
 }
 
 // ---- Ogrodzenie ----
@@ -1893,6 +2072,7 @@ function buildFences() {
         if (!layout.error) {
             const mesh = groupedMesh(fenceParts(area).flatMap(part => orientedBox(part, materials[part.mat] || materials.post)));
             mesh.castShadow = mesh.receiveShadow = true;
+            mesh.userData.letsSunThrough = area.type === 'MESH'; // siatka prawie nie zasłania okien
             group.add(mesh);
             for (const gate of layout.gates) group.add(buildGate(area, gate, materials));
         }
@@ -1989,6 +2169,8 @@ function commitGate(clientX, clientY) {
     executeWithUndo(id ? 'Usuń bramę' : `Dodaj: ${GATE_TYPES[gateKind].name.toLowerCase()}`, () => {
         const target = pavingAreas().find(a => a.id === area.id);
         target.gates = id ? (target.gates || []).filter(g => g.id !== id) : [...(target.gates || []), found.gate];
+        const supply = !id && found.gate.kind !== 'WICKET' && gateSupply(found.placed);
+        if (supply) (projectData.floors[Math.max(0, currentPlinth().index)].mepPoints ||= []).push(supply);
     });
     setTelemetry(`${id ? 'Usunięto bramę' : `Wstawiono: ${GATE_TYPES[gateKind].name.toLowerCase()}`} | ${fenceSummary(pavingAreas().find(a => a.id === area.id))}`);
 }
@@ -2183,6 +2365,11 @@ function moveHouseOnPlot(dx, dz, deg) {
     executeWithUndo('Przesuń dom na działce', () => {
         // Najpierw przesunięcie wzdłuż obecnych osi rzutu, potem obrót wokół środka domu
         pavingAreas().filter(isPlotArea).forEach(a => { a.points = movePoints(movePoints(a.points, { dx: -dx, dz: -dz }), { deg: -deg, c }); });
+        const map = projectData.outdoor?.map;
+        if (map) {
+            const [p] = movePoints(movePoints([{ x: map.x || 0, z: map.z || 0 }], { dx: -dx, dz: -dz }), { deg: -deg, c });
+            Object.assign(map, { x: p.x, z: p.z, turn: ((map.turn || 0) - deg + 540) % 360 - 180 });
+        }
         if (deg && projectData.north !== undefined) projectData.north = Math.round(((projectData.north - deg + 540) % 360 - 180) * 10) / 10;
     });
     updateActiveToolSummary();
@@ -2341,6 +2528,7 @@ let shadowsForPlan = null;
 function updateViewDependentVisibility() {
     const isPlan = is2DOrthoMode && !isWallElevation2DMode && !isWalkthroughFPP;
     if (raisedBlueprintMesh) raisedBlueprintMesh.visible = isPlan;
+    if (siteMapMesh) siteMapMesh.visible = isPlan && projectData.activeFloorIndex === Math.max(0, currentPlinth().index);
     if (isPlan !== shadowsForPlan) { // na planie dach nie rzuca cienia
         shadowsForPlan = isPlan;
         invalidateShadows();
@@ -2377,7 +2565,7 @@ const blueprintTextures = new Map(); // dataUrl -> tekstura
 function blueprintTexture(dataUrl) {
     let texture = blueprintTextures.get(dataUrl);
     if (!texture) {
-        const used = new Set(projectData.floors.map(f => f.blueprint?.dataUrl));
+        const used = new Set([...projectData.floors.map(f => f.blueprint?.dataUrl), projectData.outdoor?.map?.dataUrl]);
         for (const [url, old] of blueprintTextures) if (!used.has(url)) { old.dispose(); blueprintTextures.delete(url); }
         texture = new THREE.TextureLoader().load(dataUrl, wakeRenderer);
         blueprintTextures.set(dataUrl, texture);
@@ -2435,6 +2623,7 @@ function rebuildEntireScene() {
     placeGround();
     buildPaving();
     syncPavingUI();
+    buildSiteMap();
 
     const activeIdx = projectData.activeFloorIndex;
 
@@ -3713,6 +3902,10 @@ function renderStatsDialog() {
             mepSections.push(el('h4', `${room} (${floor})`), t);
         }
     } else mepSections.push(el('p', 'Nie ma jeszcze punktów instalacji. Wstawisz je na karcie „Instalacje”.'));
+    if (mep.cables.length) {
+        mepSections.push(el('h4', 'Kable i rury na zewnątrz'), table(['Punkt', 'Do ściany domu', `Z zapasem ${CABLE_RESERVE} m`, 'Wychodzi przez'], mep.cables.map(c => [c.name, meters(c.distance), meters(c.length), c.side])));
+        mepSections.push(el('p', `Przepusty w fundamencie: ${mep.passages.map(p => `${p.name.toLowerCase()} – ${p.side} (${p.count} ${p.count === 1 ? 'przewód' : p.count < 5 ? 'przewody' : 'przewodów'})`).join('; ')}. Długość to prosta droga do najbliższej ściany; trasę wokół tarasu i drzew wyznacza projektant instalacji.`));
+    }
     document.getElementById('box-stats').replaceChildren(
         el('h3', 'Cały dom'), house,
         el('h3', 'Kondygnacje'), table(['', ...stats.floors.map(f => f.name)], floorRows(stats.floors)),
@@ -4441,6 +4634,7 @@ canvas.addEventListener('wheel', e => {
 
 function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     clearPreviews();
+    if (activeTool === 'MAP_PICK') { previewMapPick(clientX, clientY); return; }
     const floor = getActiveFloor();
 
     const pavingHandle = pavingHandleAt(clientX, clientY);
@@ -5846,11 +6040,48 @@ buildMepRibbon();
 setMepType('SOCKET_230');
 
 function getMepReport() {
-    return mepReport(projectData.floors.map((floor, i) => ({
+    const report = mepReport(projectData.floors.map((floor, i) => ({
         name: floor.name, rooms: getRooms(i), voids: floor.slabOpenings || [],
         points: floorPoints(floor).map(({ mep, wall }) => ({ ...mep, wall, x: mep.worldPos.x, z: mep.worldPos.z })),
         fields: (floor.floorHeating || []).map(f => heatingOf(i, f))
     })));
+    return { ...report, ...outdoorCables() };
+}
+
+const CABLE_RESERVE = 1;      // m zapasu na podejście w ścianie i podłączenie
+const COMPASS = ['północna', 'północno-wschodnia', 'wschodnia', 'południowo-wschodnia', 'południowa', 'południowo-zachodnia', 'zachodnia', 'północno-zachodnia'];
+
+/**
+ * Kable i rury od punktów na terenie do domu: najkrótsza droga do ściany kondygnacji stojącej na terenie.
+ * Przepust w fundamencie przypada na instalację i stronę domu, przez którą wychodzą jej przewody.
+ */
+function outdoorCables() {
+    const index = Math.max(0, currentPlinth().index), floor = projectData.floors[index];
+    if (!floor?.walls.length) return { cables: [], passages: [] };
+    const outline = storeyOutline(floor), inside = (x, z) => outline.rects.some(r => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1);
+    const sideName = ([nx, nz]) => {
+        const deg = (Math.atan2(nx, -nz) * 180 / Math.PI - sunNorth() + 720) % 360; // kąt od północy zgodnie z zegarem
+        return `ściana ${COMPASS[Math.round(deg / 45) % 8]}`;
+    };
+    const cables = floorPoints(floor).filter(({ mep }) => mep.mount === 'GROUND').map(({ mep }) => {
+        const p = [mep.worldPos.x, mep.worldPos.z];
+        let best = null;
+        for (const e of outline.edges) {
+            const a = [e.x0, e.z0], b = [e.x1, e.z1], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, u = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+            const t = Math.max(0, Math.min(l, (p[0] - a[0]) * u[0] + (p[1] - a[1]) * u[1])), q = [a[0] + u[0] * t, a[1] + u[1] * t], d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+            if (best && d >= best.d) continue;
+            const n = [-u[1], u[0]], out = inside(q[0] + n[0] * 0.05, q[1] + n[1] * 0.05) ? [-n[0], -n[1]] : n;
+            best = { d, q, out };
+        }
+        const { layer, name } = typeOf(mep.category);
+        return { mep, name, layer, from: p, to: best.q, distance: best.d, length: best.d + CABLE_RESERVE, side: sideName(best.out) };
+    });
+    const groups = new Map();
+    for (const c of cables) {
+        const key = `${c.layer}|${c.side}`;
+        groups.set(key, { layer: c.layer, side: c.side, count: (groups.get(key)?.count || 0) + 1 });
+    }
+    return { cables, passages: [...groups.values()].map(g => ({ ...g, name: MEP_LAYERS[g.layer].name })) };
 }
 
 // ---- Słońce: miejsce, data, kierunek północy i godziny słońca w pokojach ----
@@ -5894,7 +6125,7 @@ function collectSunModel() {
             if (mesh.material === MAT.windowGlass && ['OPENING', 'ROOF', 'ROOF_WINDOW', 'DORMER'].includes(kind)) {
                 const pane = glassPane(mesh, owner.userData);
                 if (pane) panes.push(pane);
-            } else if (mesh.castShadow && !mesh.userData.isRail && (!['OPENING', 'ROOF_WINDOW', 'FURNITURE', 'STAIR', 'MEP', 'CEILING_LIGHT'].includes(kind) || GARDEN[owner.userData.furn?.assetId]?.solid || PLANTS[owner.userData.furn?.assetId])) {
+            } else if (mesh.castShadow && !mesh.userData.isRail && !mesh.userData.letsSunThrough && (!['OPENING', 'ROOF_WINDOW', 'FURNITURE', 'STAIR', 'MEP', 'CEILING_LIGHT'].includes(kind) || GARDEN[owner.userData.furn?.assetId]?.solid || PLANTS[owner.userData.furn?.assetId])) {
                 const blocker = new THREE.Mesh(mesh.geometry, solid), plant = PLANTS[owner.userData.furn?.assetId] ? owner.userData.furn.assetId : null;
                 blocker.matrixWorld.copy(mesh.matrixWorld);
                 blocker.userData.leafless = !!plant && winterShade(plant) < 0.5; // liściaste zimą przepuszczają większość światła
@@ -5982,7 +6213,7 @@ let sunHoursCache = null;
 /** Dla każdego pokoju { floorIdx, room, hasWindow, spans } w wybranym dniu. */
 function getSunHours() {
     const { floors, roofs } = projectData;
-    const model = JSON.stringify([roofs, floors.map(({ blueprint, furnitures, dimensions, ...rest }) => rest), groundLevel(projectData), pavingAreas().filter(a => a.kind === 'COVER' || isHighPaving(a)), gardenSolids(), gardenAge(), projectData.floors.map(f => (f.furnitures || []).filter(u => PLANTS[u.assetId]).map(u => [u.assetId, u.pos, u.customSize]))]);
+    const model = JSON.stringify([roofs, floors.map(({ blueprint, furnitures, dimensions, ...rest }) => rest), groundLevel(projectData), pavingAreas().filter(a => a.kind === 'COVER' || isFence(a) || isHighPaving(a)), gardenSolids(), gardenAge(), projectData.floors.map(f => (f.furnitures || []).filter(u => PLANTS[u.assetId]).map(u => [u.assetId, u.pos, u.customSize]))]);
     const key = JSON.stringify([sunDate(), sunPlace(), sunNorth()]);
     if (sunHoursCache?.model !== model) sunHoursCache = { model, ...collectSunModel(), results: new Map() };
     const { panes, results } = sunHoursCache, isLeafless = [11, 12, 1, 2, 3].includes(+sunDate().slice(5, 7));
@@ -7108,6 +7339,9 @@ function mepDrawing(floorIdx) {
     const points = floorPoints(floor).filter(p => layers.has(typeOf(p.mep.category).layer)).map(p => p.mep), byId = new Map(points.map(m => [m.id, m]));
     const wires = (floor.mepLinks || []).map(l => [byId.get(l.switchId), byId.get(l.lightId)]).filter(([a, b]) => a && b).map(ends => ends.map(m => [m.worldPos.x, m.worldPos.z]));
     items.push({ type: 'lines', lines: wires, width: 0.13, color: '#e8a33d', dash: [1.2, 0.8] });
+    if (floorIdx === Math.max(0, currentPlinth().index)) for (const c of outdoorCables().cables.filter(c => layers.has(c.layer))) {
+        items.push({ type: 'lines', lines: [[c.from, c.to]], width: 0.13, color: hexColor(MEP_LAYERS[c.layer].color), dash: [2, 1] });
+    }
 
     const groups = new Map();
     points.forEach(m => groups.set(m.category, [...(groups.get(m.category) || []), m]));
@@ -7941,6 +8175,11 @@ function startRoofItemTool(toolName) {
 function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
     const floor = getActiveFloor();
 
+    if (activeTool === 'MAP_PICK') {
+        commitMapPick(clientX, clientY);
+        return;
+    }
+
     if (activeTool === 'PAINT') {
         commitPaint(clientX, clientY, shiftHeld);
         return;
@@ -8159,7 +8398,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
     if (activeTool === 'PLACE_FURNITURE') {
         const snap = computeCabinetSnapping(clientX, clientY);
         if (!snap) return;
-        const cat = CATALOG_ITEMS[activeCatalogId] || CATALOG_ITEMS.cabinet_base_60;
+        const cat = CATALOG_ITEMS[activeCatalogId] || CATALOG_ITEMS.cabinet_base_60, supply = deviceSupply(activeCatalogId, snap.pos, snap.rotY, cat.size);
         executeWithUndo(`Wstaw: ${cat.name}`, () => {
             getActiveFloor().furnitures.push({
                 id: nextId('furn'),
@@ -8169,7 +8408,9 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
                 wallId: snap.wallId,
                 hazard: cat.hazard
             });
+            if (supply) (getActiveFloor().mepPoints ||= []).push(supply);
         });
+        if (supply) { showMepLayer('POWER'); setTelemetry(`Wstawiono: ${cat.name} razem z punktem „${typeOf(supply.category).name}” za nim. Można go przesunąć albo usunąć.`); }
         return;
     }
 
@@ -9373,6 +9614,9 @@ function updateActiveToolSummary() {
         case 'CALIBRATE':
             summaryEl.textContent = 'Kalibracja Rzutu 2D';
             break;
+        case 'MAP_PICK':
+            summaryEl.textContent = mapPick.kind === 'SCALE' ? 'Skala mapy' : 'Przesuwanie mapy';
+            break;
         case 'PLACE_COLUMN': {
             const cw = Math.round((parseFloat(document.getElementById('inp-col-width')?.value) || 0.3) * 100);
             const cd = Math.round((parseFloat(document.getElementById('inp-col-depth')?.value) || 0.3) * 100);
@@ -9446,7 +9690,7 @@ function updateActiveToolSummary() {
             summaryEl.textContent = 'Otwór w stropie';
             break;
         case 'DRAW_PAVING':
-            summaryEl.textContent = { PATH: 'Ścieżka', TERRACE: 'Taras', STEPS: 'Schody do drzwi', RAMP: 'Pochylnia', COVER: 'Zadaszenie', PLOT: 'Granice działki', LIMIT: 'Linia zabudowy', FENCE: 'Ogrodzenie', GATE: GATE_TYPES[gateKind].name }[pavingMode] || 'Nawierzchnia';
+            summaryEl.textContent = { PATH: 'Ścieżka', TERRACE: 'Taras', STEPS: 'Schody do drzwi', RAMP: 'Pochylnia', COVER: 'Zadaszenie', PLOT: 'Granice działki', LIMIT: 'Linia zabudowy', FENCE: 'Ogrodzenie', GATE: GATE_TYPES[gateKind].name, HEDGE: PLANTS[hedgeAsset].name }[pavingMode] || 'Nawierzchnia';
             break;
         case 'MOVE_OBJECT':
             summaryEl.textContent = 'Przesuwanie Obiektu';
@@ -9713,6 +9957,7 @@ function selectTool(toolName) {
             : pavingMode === 'RECT' ? 'Nawierzchnia: wskaż dwa przeciwległe narożniki prostokąta (Esc: zakończ).'
             : pavingMode === 'PLOT' ? 'Granice działki: wskaż kolejne narożniki, Enter zamyka obrys. Dokładne długości boków wpiszesz potem w oknie „Działka” (Esc: zakończ).'
             : pavingMode === 'LIMIT' ? 'Linia zabudowy: wskaż jej punkty od granicy do granicy, Enter kończy (Esc: zakończ).'
+            : pavingMode === 'HEDGE' ? `${PLANTS[hedgeAsset].name}: wskaż kolejne punkty środka, Enter kończy (Shift: dowolny kąt, Esc: zakończ).`
             : pavingMode === 'FENCE' ? 'Ogrodzenie: wskaż kolejne punkty, Enter kończy, kliknięcie pierwszego punktu zamyka obwód (Shift: dowolny kąt, Esc: zakończ).'
             : pavingMode === 'GATE' ? `${GATE_TYPES[gateKind].name}: kliknij płot po tej stronie, w którą ma się otwierać; kliknięcie istniejącej bramy ją usuwa (Esc: zakończ).`
             : pavingMode === 'PATH' ? 'Ścieżka: wskaż kolejne punkty jej środka, Enter albo prawy przycisk kończy (Shift: dowolny kąt, Esc: zakończ).'
@@ -11042,6 +11287,8 @@ if (window.chrome && window.chrome.webview) {
             recoverProject(msg);
         } else if (msg.type === 'BACKUPS_LISTED') {
             renderBackups(msg);
+        } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED' && msg.purpose === 'MAP') {
+            loadSiteMap(msg.dataUrl, msg.fileName);
         } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED') {
             isBlueprintParsingActive = false;
             hideCadProgressModal();
@@ -11308,8 +11555,9 @@ function initContextMenuAndModals() {
     [['btn-garden-catalog', 'GARDEN'], ['btn-plants-catalog', 'PLANTS']].forEach(([id, kind]) => document.getElementById(id).addEventListener('click', () => {
         hideContextMenu();
         renderFurnitureCatalog(item => {
-            activeCatalogId = item;
             catalogDialog.classList.remove('show');
+            if (PLANTS[item]?.group === 'HEDGE') { hedgeAsset = item; startPavingTool('HEDGE'); return; } // żywopłot rysuje się łamaną
+            activeCatalogId = item;
             const terrainIdx = Math.max(0, currentPlinth().index); // ogród należy do kondygnacji stojącej na terenie
             if (projectData.activeFloorIndex !== terrainIdx) switchFloor(terrainIdx);
             selectTool('PLACE_FURNITURE');

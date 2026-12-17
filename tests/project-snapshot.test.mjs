@@ -50,3 +50,12 @@ test('brak obrazu nie blokuje odzyskania reszty projektu', () => {
     assert.equal(restored.floors[0].blueprint.dataUrl, null);
     assert.equal(restored.floors[0].walls.length, 1);
 });
+
+test('mapa działki jest trzymana jak podkład piętra', () => {
+    const store = makeStore(), project = { ...makeProject(), outdoor: { ground: 0, areas: [], map: { dataUrl: image('M'), metersPerPixel: 0.1 } } };
+    const json = store.pack(project);
+    assert.ok(json.length < 1200);
+    assert.deepEqual(SnapshotStore.imageIds(json).length, 3);
+    assert.deepEqual(store.unpack(json), project);
+    assert.deepEqual(store.unpack(store.pack({ ...makeProject(), outdoor: { areas: [] } })).outdoor, { areas: [] });
+});

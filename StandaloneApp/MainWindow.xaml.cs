@@ -301,7 +301,7 @@ namespace HomeBuilderStandalone
                         HandleLoadProjectJson();
                         break;
                     case "OPEN_BLUEPRINT_IMAGE":
-                        HandleOpenBlueprintImage();
+                        HandleOpenBlueprintImage(root.TryGetProperty("purpose", out JsonElement purpose) ? purpose.GetString() : null);
                         break;
                     case "PARSE_BLUEPRINT_PDF_DATA":
                         HandleParseBlueprintPdfData(root);
@@ -478,9 +478,14 @@ namespace HomeBuilderStandalone
             }
         }
 
-        private async void HandleOpenBlueprintImage()
+        private async void HandleOpenBlueprintImage(string? purpose)
         {
-            var dialog = new OpenFileDialog
+            bool isMap = purpose == "MAP"; // zrzut mapy pod działkę: tylko obrazy, bez rozpoznawania rzutu
+            var dialog = isMap ? new OpenFileDialog
+            {
+                Title = "Wybierz zrzut mapy z działką",
+                Filter = "Obrazy (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg"
+            } : new OpenFileDialog
             {
                 Title = "Wybierz Rzut Architektoniczny (PDF / PNG / JPG / BMP)",
                 Filter = "Wszystkie Rzuty i Pliki (*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.*)|*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.*|Pliki PDF CAD (*.pdf)|*.pdf|Obrazy (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp|Wszystkie pliki (*.*)|*.*"
@@ -494,14 +499,14 @@ namespace HomeBuilderStandalone
 
                 byte[] bytes = File.ReadAllBytes(dialog.FileName);
 
-                SendToWebView(new
+                if (!isMap) SendToWebView(new
                 {
                     type = "BLUEPRINT_PARSE_STARTED",
                     fileName,
                     isPdf = (ext == ".pdf")
                 });
 
-                if (ext == ".pdf")
+                if (ext == ".pdf" && !isMap)
                 {
                     await ProcessPdfBytesAsync(bytes, fileName);
                     return;
@@ -515,7 +520,8 @@ namespace HomeBuilderStandalone
                 {
                     type = "BLUEPRINT_IMAGE_LOADED",
                     fileName,
-                    dataUrl
+                    dataUrl,
+                    purpose
                 });
             }
         }

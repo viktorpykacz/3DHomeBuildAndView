@@ -1648,6 +1648,7 @@
                         <button class="ribbon-tool-btn lg" data-paving-mode="PLOT" title="Rysuj granice działki punkt po punkcie albo zaznacz te, które już są"><svg class="ico" aria-hidden="true"><use href="#i-x-plot"/></svg><span class="ribbon-label">Granice</span></button>
                         <button class="ribbon-tool-btn lg" data-paving-mode="LIMIT" title="Rysuj linię zabudowy od granicy do granicy"><svg class="ico" aria-hidden="true"><use href="#i-x-limit"/></svg><span class="ribbon-label">Linia zabudowy</span></button>
                         <button class="ribbon-tool-btn lg" data-paving-mode="FENCE" title="Rysuj ogrodzenie punkt po punkcie; bramy i furtki wstawisz po zaznaczeniu płotu"><svg class="ico" aria-hidden="true"><use href="#i-x-fence"/></svg><span class="ribbon-label">Płot</span></button>
+                        <button id="btn-site-map" class="ribbon-tool-btn lg" title="Podłóż pod działkę zrzut mapy (np. z Geoportalu), ustaw jego skalę i obrysuj na nim granice"><svg class="ico" aria-hidden="true"><use href="#i-map"/></svg><span class="ribbon-label">Mapa</span></button>
                         <button id="btn-plot-distances" class="ribbon-tool-btn lg" title="Pokaż albo schowaj na planie odległości domu od granic"><svg class="ico" aria-hidden="true"><use href="#i-x-dimension"/></svg><span class="ribbon-label">Odległości</span></button>
                         <button id="btn-plot-dialog" class="ribbon-tool-btn lg" title="Długości boków, odległości od granic, ustawienie domu i procent zabudowy"><svg class="ico" aria-hidden="true"><use href="#i-chart-column"/></svg><span class="ribbon-label">Działka…</span></button>
                     </div>
@@ -2513,6 +2514,31 @@
     </div>
 
     <!-- Miejsce i północ -->
+    <div id="cad-map-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="map-dialog-title">
+        <div class="cad-modal-box" style="width: min(520px, 94vw); max-width: none;">
+            <div class="cad-modal-header">
+                <div id="map-dialog-title" class="cad-modal-title">Mapa działki</div>
+                <button id="btn-close-map-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+            </div>
+            <div class="cad-modal-body">
+                <p>Zapisz z Geoportalu albo innej mapy zrzut ekranu z działką i wczytaj go tutaj. Ustaw skalę dwoma kliknięciami na odcinku o znanej długości, na przykład na podziałce mapy, a potem obrysuj granice przyciskiem „Granice”. Mapa jest widoczna na planie kondygnacji stojącej na terenie.</p>
+                <p id="box-map-info" role="status"></p>
+                <div id="box-map-length" style="display: none; margin-bottom: 10px;">
+                    <label id="lbl-map-span" for="inp-map-length"></label>
+                    <input id="inp-map-length" class="dark-input" type="number" step="0.01" min="0.1" style="width: 80px;"> m
+                    <button id="btn-map-apply" class="cad-btn">Zastosuj</button>
+                </div>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+                    <button id="btn-map-load" class="cad-btn">Wczytaj obraz…</button>
+                    <button id="btn-map-scale" class="cad-btn" title="Kliknij na mapie oba końce odcinka o znanej długości">Zmierz skalę</button>
+                    <button id="btn-map-move" class="cad-btn" title="Kliknij punkt na mapie, a potem miejsce, w które ma trafić">Przesuń</button>
+                    <button id="btn-map-remove" class="cad-btn">Usuń mapę</button>
+                </div>
+                <label for="inp-map-turn">Obrót (°):</label> <input id="inp-map-turn" class="dark-input" type="number" step="0.5" style="width: 70px;">
+                <label for="inp-map-opacity" style="margin-left: 14px;">Widoczność:</label> <input id="inp-map-opacity" type="range" min="20" max="100" step="5" style="width: 120px; vertical-align: middle;">
+            </div>
+        </div>
+    </div>
     <div id="cad-plot-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="plot-dialog-title">
         <div class="cad-modal-box" style="width: min(820px, 94vw); max-width: none;">
             <div class="cad-modal-header">
@@ -2894,6 +2920,6 @@
     </div>
 
     <input type="file" id="inp-blueprint-file-fallback" accept=".pdf,.png,.jpg,.jpeg,.bmp,application/pdf,image/*" style="display:none;" />
-    <script type="module" src="./app.js?v=20261217_instalacje"></script>
+    <script type="module" src="./app.js?v=20261217_mapa"></script>
 </body>
 </html>
