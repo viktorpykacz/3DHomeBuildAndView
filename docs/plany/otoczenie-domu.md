@@ -159,6 +159,14 @@ Zadania:
 
 Gotowe, gdy: jacuzzi, sauna i brama mają zasilanie na rzucie instalacji i w zestawieniu.
 
+Zadania:
+
+| | Zadanie | Wykonawca | Pliki |
+|---|---|---|---|
+| [~] 8a | Rodzaje punktów na terenie (lampy, gniazdo, kran, zasilania, ładowarka), bryły, symbole, grupa „Na zewnątrz” w zestawieniu (gałąź `agy/8a`) | Gemini | `wwwroot/mep.js`, `tests/mep.test.mjs` |
+| [ ] 8b | Wstawianie na terenie (kondygnacja stojąca na terenie, wysokość z terenu i tarasu), bryły i światło lamp nocą, rzut instalacji | Claude | `app.js`, `index.html` |
+| [ ] 8c | Sprawdzenie: zasilanie jacuzzi, sauny i bramy na rzucie i w zestawieniu, dokumentacja | Claude | `docs/`, `CLAUDE.md` |
+
 ## Etap 9. Wydruk i sprawdzenie całości
 - **Arkusz „Otoczenie domu”** w skali 1:100 i 1:200: obrys domu, nawierzchnie, taras, rośliny, płot, wymiary i legenda z powierzchniami.
 - Testy automatyczne i przejście całości na domu z rzutów: zapis, wczytanie starego projektu, ponowny import, cofanie, słońce, przekrój, płynność na obu ekranach. Dokumentacja.
