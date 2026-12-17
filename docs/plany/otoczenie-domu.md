@@ -169,9 +169,13 @@ Zadania:
 
 Przeniesione do etapu 9: długości kabli i przepustów oraz samoczynne zasilanie przy jacuzzi, saunie i bramie (na razie wstawiane ręcznie).
 
-## Etap 9. Wydruk i sprawdzenie całości
+## Etap 9. Wydruk i sprawdzenie całości (zrobione)
 - **Arkusz „Otoczenie domu”** w skali 1:100 i 1:200: obrys domu, nawierzchnie, taras, rośliny, płot, wymiary i legenda z powierzchniami.
 - Testy automatyczne i przejście całości na domu z rzutów: zapis, wczytanie starego projektu, ponowny import, cofanie, słońce, przekrój, płynność na obu ekranach. Dokumentacja.
+
+Zrobione przez Claude bez Gemini (limit Gemini wyczerpany). Arkusz „Otoczenie domu” jest w oknie wydruku, gdy projekt ma działkę, nawierzchnie, płot albo ogród. Sprawdzone na kopii domu testowego: wczytanie projektu sprzed etapów 6–8, dodanie ogrodu, płotu i zasilań, arkusz w 1:200, cofnięcie i ponowienie, zapis i ponowne wczytanie (płot, rośliny, wiek ogrodu i punkty na terenie zostają), godziny słońca, rysunek przekroju. Nie sprawdzone w tym etapie: ponowny import rzutów PDF (pokrywają go testy automatyczne) i płynność na drugim ekranie.
+
+Zostaje na później: długości kabli i przepustów, samoczynne zasilanie przy jacuzzi, saunie i bramie, cień płotu w godzinach słońca, rysowanie żywopłotu łamaną.
 
 ## Kolejność
 Teren jest pierwszy, bo od niego zależą wszystkie wysokości. Nawierzchnie są przed tarasem, bo taras używa tego samego rysowania. Wyposażenie stoi na tarasie, więc jest po nim. Instalacje są po wyposażeniu i bramie, bo je zasilają. Wydruk jest ostatni, bo obejmuje wszystko. Działka jest przed wyposażeniem, bo od granic zależy, gdzie może stanąć sauna i płot. Etapy 5, 6 i 7 nie zależą od siebie, więc można zmienić ich kolejność.

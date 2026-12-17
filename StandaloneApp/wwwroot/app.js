@@ -7065,6 +7065,38 @@ function planDrawing(floorIdx) {
     return { title: `Rzut: ${floor.name} (${formatLevel(floor.elevationY)})`, items, pad, isPlan: true };
 }
 
+/** Czy jest co pokazać na arkuszu otoczenia: działka, nawierzchnie, płot albo ogród. */
+const hasSite = () => pavingAreas().length > 0 || (projectData.floors[Math.max(0, currentPlinth().index)]?.furnitures || []).some(f => isGardenAsset(f.assetId));
+
+/** Arkusz „Otoczenie domu”: obrys domu, nawierzchnie, taras, ogród, płot, granice i legenda z bilansem powierzchni. */
+function siteDrawing() {
+    const index = Math.max(0, currentPlinth().index), floor = projectData.floors[index], ink = '#1b1f27', green = '#2f9e44';
+    const house = floor.walls.length ? storeyOutline(floor).rects.map(rectLine) : [];
+    const garden = (floor.furnitures || []).filter(f => isGardenAsset(f.assetId)), plants = garden.filter(f => PLANTS[f.assetId]);
+    const items = [...printedPaving(), ...printedTerraces()];
+    if (house.length) items.push({ type: 'area', polygons: house, fill: '#d9dce1', color: '#d9dce1', width: 0.05 },
+        { type: 'lines', lines: storeyOutline(floor).edges.map(e => [[e.x0, e.z0], [e.x1, e.z1]]), width: 0.35, color: ink });
+    items.push(...printedFurniture({ ...floor, furnitures: garden.filter(f => !PLANTS[f.assetId]) }, '#6b727c'), ...printedFurniture({ ...floor, furnitures: plants }, green));
+    if (house.length) {
+        const xs = house.flat().map(p => p[0]), zs = house.flat().map(p => p[1]);
+        items.push({ type: 'text', x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...zs) + Math.max(...zs)) / 2, rows: ['Budynek'], size: 2.6, color: ink });
+    }
+    items.push(...printedPlot());
+
+    const swatch = [[[0, 0], [1, 0], [1, 0.6], [0, 0.6], [0, 0]]], legend = [], share = v => `${v.toFixed(1).replace('.', ',')}%`;
+    const { house: stats } = getBuildingStats(), balance = stats.plot;
+    if (balance) {
+        legend.push({ lines: [[[0, 0.3], [1, 0.3]]], color: '#a61e4d', rows: ['Działka', formatArea(balance.area)] });
+        legend.push({ lines: swatch, color: ink, rows: ['Zabudowa', `${formatArea(balance.built)}, ${share(balance.builtShare)}`] });
+        legend.push({ lines: swatch, color: '#868e96', rows: ['Nawierzchnie utwardzone', `${formatArea(balance.hard)}, ${share(balance.hardShare)}`] });
+        legend.push({ lines: swatch, color: green, rows: ['Teren biologicznie czynny', `${formatArea(balance.green)}, ${share(balance.greenShare)}`] });
+    } else if (house.length) legend.push({ lines: swatch, color: ink, rows: ['Zabudowa', formatArea(stats.builtArea)] });
+    const fences = fenceReport(pavingAreas().filter(isFence));
+    if (fences.length) legend.push({ lines: [[[0, 0.3], [1, 0.3]], [[0.1, 0.15], [0.1, 0.45]], [[0.9, 0.15], [0.9, 0.45]]], color: ink, rows: ['Ogrodzenie', [meters(fences.length), fences.gates && `bram ${fences.gates}`, fences.wickets && `furtek ${fences.wickets}`].filter(Boolean).join(', ')] });
+    if (plants.length) legend.push({ lines: [Array.from({ length: 13 }, (_, i) => [0.5 + 0.4 * Math.cos(i * Math.PI / 6), 0.3 + 0.4 * Math.sin(i * Math.PI / 6)])], color: green, rows: ['Rośliny', `${plants.length} szt., wielkość po ${yearsLabel(gardenAge())}`] });
+    return { title: `Otoczenie domu`, items, pad: { left: 6, right: 6, top: 6, bottom: 6 }, legend, isPlan: true };
+}
+
 /** Punkty instalacji na jaśniejszym rzucie. W legendzie jest liczba punktów i ich najczęstsza wysokość, inne są dopisane przy symbolach. */
 function mepDrawing(floorIdx) {
     const floor = projectData.floors[floorIdx], { items } = printedFloor(floorIdx, true), { layers, scale } = printState, legend = [];
@@ -7169,6 +7201,7 @@ function sectionDrawing(section) {
 
 /** Rysunki, które można wydrukować: rzut każdego piętra, instalacje tam, gdzie są, i przekroje. */
 const printChoices = () => [
+    ...(hasSite() ? [{ id: 'site', name: 'Otoczenie domu', file: 'otoczenie', make: siteDrawing }] : []),
     ...projectData.floors.map((f, i) => ({ id: `plan:${f.id}`, name: `Rzut: ${f.name}`, file: f.name, make: () => planDrawing(i) })),
     ...projectData.floors.map((f, i) => ({ id: `mep:${f.id}`, name: `Instalacje: ${f.name}`, file: `${f.name} instalacje`, hasPoints: floorPoints(f).length + (f.floorHeating || []).length > 0, make: () => mepDrawing(i) })).filter(c => c.hasPoints),
     ...allSections().map(s => ({ id: `section:${s.id}`, name: `Przekrój ${s.name}–${s.name}`, file: `przekrój ${s.name}`, make: () => sectionDrawing(s) }))
