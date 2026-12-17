@@ -10,6 +10,7 @@
 //   { type: 'walls', groups: [{ fill, polygons }], width }   wspólny obrys stykających się ścian
 //   { type: 'text', x, y, rows, size, color, angle, anchor, bold, maxWidth, shift: [mm, mm] }
 //   { type: 'dimension', a, b, offset, offsetMm, label }     odsunięcie w metrach albo w milimetrach
+//   { type: 'image', x, y, width, height, href, opacity }
 
 import { facePoint } from './roof.js';
 
@@ -46,6 +47,7 @@ export function itemBounds(items) {
         if (item.type === 'lines') item.lines.flat().forEach(add);
         else if (item.type === 'area') item.polygons.flat().forEach(add);
         else if (item.type === 'walls') item.groups.flatMap(g => g.polygons).flat().forEach(add);
+        else if (item.type === 'image') { add([item.x, item.y]); add([item.x + item.width, item.y + item.height]); }
         else if (item.type === 'dimension' && item.offsetMm === undefined) {
             const { a, b, offset = 0 } = item, length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, n = [-(b[1] - a[1]) / length * offset, (b[0] - a[0]) / length * offset];
             [a, b].forEach(p => { add(p); add([p[0] + n[0], p[1] + n[1]]); });
@@ -76,11 +78,25 @@ export function suggestSheets(drawings, { scale, format, isPortrait = false }) {
     return [sameScale, smaller].filter(Boolean);
 }
 
+export const isPictureSheet = drawing => Array.isArray(drawing.pictures) && drawing.pictures.length > 0;
+
 /**
- * Arkusz SVG. drawing: { items, title, pad, legend: [{ lines, color, rows }] }.
+ * Arkusz SVG. drawing: { items, title, pad, legend: [{ lines, color, rows }] } albo { pictures: [{ href, aspect, caption }], title }.
  * Jednostką rysunku jest milimetr, więc 5 m w skali 1:100 ma dokładnie 50 jednostek.
  */
 export function buildSheet(drawing, { scale, format, isPortrait = false, project = '', date = '', north = null, id = 'arkusz' }) {
+    if (isPictureSheet(drawing)) {
+        const { pictures, title = '' } = drawing, { width, height, area } = sheetSize(format, isPortrait, false);
+        const svg = [
+            `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${height}mm" viewBox="0 0 ${width} ${height}" font-family="'Segoe UI', Arial, sans-serif">`,
+            `<rect width="${width}" height="${height}" fill="#fff"/>`,
+            `<clipPath id="${id}-pole"><rect x="${area.x}" y="${area.y}" width="${area.w}" height="${area.h}"/></clipPath>`,
+            `<g clip-path="url(#${id}-pole)">${drawPictures(pictures, area, isPortrait)}</g>`,
+            titleStrip({ width, height, title, project, scale: null, format, date, north }),
+            '</svg>'
+        ].join('');
+        return { svg, width, height, fits: true, place: null };
+    }
     const { items, title, pad, legend = [] } = drawing, bounds = itemBounds(items), hasLegend = legend.length > 0;
     const { width, height, area } = sheetSize(format, isPortrait, hasLegend), need = neededSize(bounds, pad, scale), k = 1000 / scale;
     const place = {
@@ -105,10 +121,13 @@ function titleStrip({ width, height, title, project, scale, format, date, north 
     const right = x1 - 128, barX = right + 27;
     const shrink = (s, size, room) => Math.max(size * 0.5, Math.min(size, size * room / textWidth(s, size)));
     // Podziałka ma okrągłą długość i około 5 cm na papierze
-    const meters = scale <= 50 ? 2 : scale <= 100 ? 5 : 10, unit = meters / 5 * 1000 / scale, barY = y0 + 5.2;
-    const bar = Array.from({ length: 5 }, (_, i) =>
-        `<rect x="${num(barX + i * unit)}" y="${num(barY)}" width="${num(unit)}" height="1.2" fill="${i % 2 ? '#fff' : INK}" stroke="${INK}" stroke-width="0.12"/>`).join('');
-    const marks = [0, meters / 2, meters].map(m => label(barX + m * 1000 / scale, barY - 0.9, comma(m, Number.isInteger(m) ? 0 : 1) + (m === meters ? ' m' : ''), 2.1, ' text-anchor="middle"')).join('');
+    let bar = '', marks = '';
+    if (scale !== null) {
+        const meters = scale <= 50 ? 2 : scale <= 100 ? 5 : 10, unit = meters / 5 * 1000 / scale, barY = y0 + 5.2;
+        bar = Array.from({ length: 5 }, (_, i) =>
+            `<rect x="${num(barX + i * unit)}" y="${num(barY)}" width="${num(unit)}" height="1.2" fill="${i % 2 ? '#fff' : INK}" stroke="${INK}" stroke-width="0.12"/>`).join('');
+        marks = [0, meters / 2, meters].map(m => label(barX + m * 1000 / scale, barY - 0.9, comma(m, Number.isInteger(m) ? 0 : 1) + (m === meters ? ' m' : ''), 2.1, ' text-anchor="middle"')).join('');
+    }
     const compass = north === null ? '' : `<g transform="translate(${num(x1 - 8)} ${num(y0 + STRIP / 2 + 1)}) rotate(${num(north)})">`
         + `<circle r="5" fill="none" stroke="${INK}" stroke-width="0.18"/><path d="M0 -5L1.7 2.6L0 1.4L-1.7 2.6Z" fill="${INK}"/>`
         + `<text y="-5.5" font-size="2.4" text-anchor="middle" fill="${INK}">N</text></g>`;
@@ -117,7 +136,7 @@ function titleStrip({ width, height, title, project, scale, format, date, north 
         line(x0, y0, x1, y0, 0.35), line(right, y0, right, y1),
         label(x0 + 3, y0 + 7, title, shrink(title, 4.6, right - x0 - 6), ' font-weight="600"'),
         label(x0 + 3, y0 + 12.8, project, shrink(project, 3.2, right - x0 - 6)),
-        label(right + 3, y0 + 6.2, `1:${scale}`, 4.4, ' font-weight="600"'), bar, marks,
+        label(right + 3, y0 + 6.2, scale === null ? 'bez skali' : `1:${scale}`, 4.4, ' font-weight="600"'), bar, marks,
         label(right + 88, y0 + 6.2, date, 3), label(right + 109, y0 + 6.2, format, 3),
         label(right + 3, y0 + 13.4, NOTE, 2.7), compass
     ].join('');
@@ -135,6 +154,20 @@ function drawLegend(legend, area) {
             + rows.map((row, j) => `<text x="${num(x + 12)}" y="${num(y + size * (0.35 + (j - (rows.length - 1) / 2) * 1.2))}" font-size="${num(size)}" fill="${INK}">${escapeXml(row)}</text>`).join('');
     });
     return `<text x="${num(x)}" y="${num(area.y + 7)}" font-size="3.2" font-weight="600" fill="${INK}">Legenda</text>${entries.join('')}`;
+}
+
+function drawPictures(pictures, area, isPortrait) {
+    const gap = 4, captionSpace = 6, n = pictures.length;
+    const cols = n === 1 ? 1 : n === 2 && isPortrait ? 1 : Math.ceil(Math.sqrt(n)), rows = Math.ceil(n / cols);
+    const cellW = (area.w - (cols + 1) * gap) / cols, cellH = (area.h - (rows + 1) * gap) / rows, boxH = cellH - captionSpace;
+    return pictures.map(({ href = '', aspect = 1, caption = '' }, i) => {
+        const cellX = area.x + gap + (i % cols) * (cellW + gap), cellY = area.y + gap + Math.floor(i / cols) * (cellH + gap);
+        const w = Math.min(cellW, boxH * aspect), h = w / aspect;
+        const x = cellX + (cellW - w) / 2, y = cellY + (boxH - h) / 2;
+        return `<image x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" href="${escapeXml(href)}" preserveAspectRatio="none"/>`
+            + `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}" fill="none" stroke="${INK}" stroke-width="0.18"/>`
+            + (caption !== '' ? `<text x="${num(cellX + cellW / 2)}" y="${num(y + h + 4.2)}" font-size="3" text-anchor="middle" fill="${INK}">${escapeXml(caption)}</text>` : '');
+    }).join('');
 }
 
 // ---- Elementy ----
@@ -160,6 +193,10 @@ function drawItem(item, { k, x: ox, y: oy }) {
     }
     if (item.type === 'text') return drawText(item, ox + item.x * k, oy + item.y * k, k);
     if (item.type === 'dimension') return drawDimension(item, k, ox, oy);
+    if (item.type === 'image') {
+        const opacity = item.opacity ?? 1;
+        return `<image x="${num(ox + item.x * k)}" y="${num(oy + item.y * k)}" width="${num(item.width * k)}" height="${num(item.height * k)}" href="${escapeXml(item.href)}" preserveAspectRatio="none"${opacity === 1 ? '' : ` opacity="${num(opacity)}"`}/>`;
+    }
     return '';
 }
 

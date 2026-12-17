@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    buildSheet, chainItems, chainPad, convexHull, depthMap, fitsSheet, furnitureItems, itemBounds, openingItems, outerChains, sheetSize, suggestSheets, visibleEdges, wallPolygons
+    buildSheet, chainItems, chainPad, convexHull, depthMap, fitsSheet, furnitureItems, isPictureSheet, itemBounds, openingItems, outerChains, sheetSize, suggestSheets, visibleEdges, wallPolygons
 } from '../StandaloneApp/wwwroot/drawing.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} ≠ ${b}`);
@@ -146,4 +146,54 @@ test('to, co jest przed płaszczyzną cięcia, nie zasłania i nie jest rysowane
     // Krawędź biegnąca w głąb ukosem zaczyna się na płaszczyźnie cięcia
     const slanted = depthMap([0, 0, -1, 4, 0, 1, 4, 3, 1, 0, 0, -1, 4, 3, 1, 0, 3, -1], box);
     near(visibleEdges([[[0, 3, -1], [4, 3, 1]]], slanted)[0][0][0], 2, 0.03);
+});
+
+test('obraz w skali ma wymiary w mm, opcjonalną przezroczystość i zabezpieczony adres', () => {
+    const base = { type: 'image', x: 0, y: 0, width: 5, height: 2, href: 'data:image/png;base64,AAA' };
+    const { svg } = buildSheet({ items: [base, lineOf(1)], title: 'x', pad }, { scale: 100, format: 'A4' });
+    const tag = svg.match(/<image [^>]+>/)[0];
+    assert.match(tag, /width="50" height="20"/);
+    assert.match(tag, /preserveAspectRatio="none"/);
+    assert.ok(!tag.includes('opacity='));
+    const faded = buildSheet({ items: [{ ...base, opacity: 0.5 }, lineOf(1)], title: 'x', pad }, { scale: 100, format: 'A4' }).svg;
+    assert.match(faded, /<image [^>]*opacity="0\.5"/);
+    const escaped = buildSheet({ items: [{ ...base, opacity: 1, href: 'data:image/png;a=1&b="2"' }], title: 'x', pad }, { scale: 100, format: 'A4' }).svg;
+    assert.ok(escaped.includes('href="data:image/png;a=1&amp;b=&quot;2&quot;"'));
+    assert.ok(!escaped.includes('opacity='));
+    assert.deepEqual(itemBounds([{ type: 'image', x: 1, y: 2, width: 3, height: 4, href: '' }]), { x0: 1, y0: 2, x1: 4, y1: 6 });
+});
+
+test('arkusz z czterema obrazami układa siatkę 2x2 z podpisami i tabelką bez skali', () => {
+    const pictures = ['Widok 1', 'Widok 2', 'Widok <3>', 'Widok 4'].map((caption, i) => ({ href: `data:image/png;base64,A${i}`, aspect: 1.4, caption }));
+    const sheet = buildSheet({ pictures, title: 'Widoki 3D' }, { scale: 100, format: 'A4', north: 45 });
+    assert.equal(sheet.fits, true);
+    assert.equal(sheet.place, null);
+    const field = sheetSize('A4', false, false).area;
+    const imgs = [...sheet.svg.matchAll(/<image x="([\d.]+)" y="([\d.]+)" width="([\d.]+)" height="([\d.]+)"/g)].map(m => m.slice(1).map(Number));
+    assert.equal(imgs.length, 4);
+    for (const [x, y, w, h] of imgs) {
+        assert.ok(x >= field.x && y >= field.y && x + w <= field.x + field.w && y + h <= field.y + field.h);
+        near(w / h, 1.4, 0.01);
+    }
+    for (const text of ['Widok 1', 'Widok 2', 'Widok &lt;3&gt;', 'Widok 4', 'bez skali', 'rotate(45)']) assert.ok(sheet.svg.includes(text), text);
+    assert.ok(!sheet.svg.includes('1:100'));
+    assert.ok(!sheet.svg.includes('height="1.2"'));
+});
+
+test('dwa obrazy leżą obok siebie na kartce poziomej i jeden pod drugim na pionowej', () => {
+    const pictures = [{ href: 'a', aspect: 1.5, caption: 'A' }, { href: 'b', aspect: 1.5, caption: 'B' }];
+    const coords = isPortrait => [...buildSheet({ pictures, title: 'x' }, { scale: 100, format: 'A4', isPortrait }).svg
+        .matchAll(/<image x="([\d.]+)" y="([\d.]+)"/g)].map(m => [Number(m[1]), Number(m[2])]);
+    const [[hx0, hy0], [hx1, hy1]] = coords(false);
+    near(hy0, hy1);
+    assert.ok(hx1 > hx0);
+    const [[vx0, vy0], [vx1, vy1]] = coords(true);
+    near(vx0, vx1);
+    assert.ok(vy1 > vy0);
+});
+
+test('isPictureSheet rozpoznaje arkusz z niepustą listą obrazów', () => {
+    assert.equal(isPictureSheet({ pictures: [] }), false);
+    assert.equal(isPictureSheet({ items: [] }), false);
+    assert.equal(isPictureSheet({ pictures: [{}] }), true);
 });
