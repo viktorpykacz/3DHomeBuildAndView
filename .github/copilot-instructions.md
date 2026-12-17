@@ -26,6 +26,7 @@
 - `StandaloneApp/wwwroot/garden.js`: Garden equipment catalogue (hot tubs, saunas, garden furniture, car), their models from boxes, service strips and plan symbols (tested in `tests/`).
 - `StandaloneApp/wwwroot/fence.js`: Fences: runs, posts, gate openings, models, gate leaves, plan symbols and totals (tested in `tests/`).
 - `StandaloneApp/wwwroot/plants.js`: Plant catalogue (trees, shrubs, grasses, hedges), growth with age, models from boxes, plan symbols and winter shade (tested in `tests/`).
+- `StandaloneApp/wwwroot/terrain.js`: Sloped terrain from spot levels: Delaunay triangles, height at a point, cutting polygons along the triangles, contours (tested in `tests/`).
 - `StandaloneApp/wwwroot/plot.js`: Plot boundaries, distances to them, building line, share of built-up and green area, and their recognition from a PDF plan (tested in `tests/`).
 - `StandaloneApp/wwwroot/materials.js`: Catalogue of finishes with real pattern sizes, splitting wall faces, totals per material (tested in `tests/`).
 - `StandaloneApp/wwwroot/drawing.js`: Printing in scale: sheets, plan symbols, outer dimensions, hidden-line removal, SVG in millimetres (tested in `tests/`).

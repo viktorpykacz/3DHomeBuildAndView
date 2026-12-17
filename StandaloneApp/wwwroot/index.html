@@ -1217,6 +1217,10 @@
         #cad-plot-dialog h3 { margin: 16px 0 6px; font-size: 13px; font-weight: 600; color: #e6edf3; }
         #cad-plot-dialog p { margin: 4px 0; }
         #cad-plot-dialog .bad { color: #ff8787; }
+        #cad-levels-dialog table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        #cad-levels-dialog th { padding: 4px 6px; font-weight: 400; color: #adb5bd; text-align: right; }
+        #cad-levels-dialog td { padding: 3px 6px; text-align: right; border-top: 1px solid #2f3846; }
+        #cad-levels-dialog input[type="number"] { text-align: right; }
         #cad-plot-dialog table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
         #cad-plot-dialog th { padding: 4px 6px; font-weight: 400; color: #adb5bd; text-align: right; vertical-align: bottom; }
         #cad-plot-dialog td { padding: 3px 6px; text-align: right; border-top: 1px solid #2f3846; white-space: nowrap; }
@@ -1297,6 +1301,7 @@
         <symbol id="i-x-ramp" viewBox="0 0 24 24"><path d="M3 9v11h19z" fill="currentColor" fill-opacity=".35"/><path d="m10 4 9 5m0 0-4 .6M19 9l-2-3.6"/></symbol>
         <symbol id="i-x-plot" viewBox="0 0 24 24"><path d="M3 5l17-2 1 17-12 1-1-5-5 .5z"/><path d="M9 9h7v5H9z" fill="currentColor" fill-opacity=".35"/></symbol>
         <symbol id="i-x-limit" viewBox="0 0 24 24"><path d="M2 17h4M10 17h4M18 17h4"/><path d="M6 12V6h12v6z" fill="currentColor" fill-opacity=".35"/></symbol>
+        <symbol id="i-x-levels" viewBox="0 0 24 24"><path d="M2 19c4-1 6-6 10-6s6 3 10 2" /><path d="M2 13c4-1 5-5 9-6s7 1 11 0" stroke-dasharray="2 2"/><path d="M15 3v4M13 5h4"/></symbol>
         <symbol id="i-x-pergola" viewBox="0 0 24 24"><path d="M2 6h20v3H2z" fill="currentColor" fill-opacity=".35"/><path d="M5 9v12M19 9v12M7 6V3M12 6V3M17 6V3"/></symbol>
         <symbol id="i-x-fence" viewBox="0 0 24 24"><path d="M5 21V6l2-3 2 3v15M15 21V6l2-3 2 3v15M2 10h20M2 16h20"/></symbol>
         <symbol id="i-x-garden" viewBox="0 0 24 24"><path d="M3 10a9 6 0 0 1 18 0z" fill="currentColor" fill-opacity=".35"/><path d="M12 4v17M8 21h8M3 10h18"/></symbol>
@@ -1595,6 +1600,7 @@
                                 <input id="inp-ground" type="number" min="0" max="150" step="5" value="0" style="width: 64px;" title="Wysokość cokołu: od terenu do podłogi parteru (±0,00)" />
                             </div>
                         </div>
+                        <button id="btn-terrain-levels" class="ribbon-tool-btn lg" title="Rzędne terenu w punktach, np. z mapy do celów projektowych: teren dostaje spadek, a plan warstwice"><svg class="ico" aria-hidden="true"><use href="#i-x-levels"/></svg><span class="ribbon-label">Rzędne</span></button>
                         <button id="btn-toggle-grass" class="ribbon-tool-btn lg" title="Pokaż trawę i niebo zamiast siatki w widoku 3D"><svg class="ico" aria-hidden="true"><use href="#i-tree-deciduous"/></svg><span class="ribbon-label">Trawa</span></button>
                         <button id="btn-plinth-finish" class="ribbon-tool-btn lg" title="Wybierz materiał i kolor cokołu w oknie materiałów"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Cokół</span></button>
                     </div>
@@ -2514,6 +2520,23 @@
     </div>
 
     <!-- Miejsce i północ -->
+    <div id="cad-levels-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="levels-dialog-title">
+        <div class="cad-modal-box" style="width: min(560px, 94vw); max-width: none;">
+            <div class="cad-modal-header">
+                <div id="levels-dialog-title" class="cad-modal-title">Rzędne terenu</div>
+                <button id="btn-close-levels-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+            </div>
+            <div class="cad-modal-body">
+                <p>Wysokości terenu w punktach, w metrach względem podłogi parteru (±0,00), na przykład z mapy do celów projektowych. Między punktami teren rozpina się z trójkątów; z jedną rzędną jest płaski. Dom stoi na najniższym miejscu terenu przy ścianach parteru.</p>
+                <div id="box-levels-info" role="status" style="margin-bottom: 8px;"></div>
+                <div id="tbl-levels" style="max-height: 300px; overflow-y: auto;"></div>
+                <div style="display: flex; gap: 8px; margin-top: 10px;">
+                    <button id="btn-levels-pick" class="cad-btn" title="Klikaj na planie miejsca, w których znasz wysokość terenu">Dodaj punkty na planie</button>
+                    <button id="btn-levels-clear" class="cad-btn">Usuń wszystkie</button>
+                </div>
+            </div>
+        </div>
+    </div>
     <div id="cad-map-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="map-dialog-title">
         <div class="cad-modal-box" style="width: min(520px, 94vw); max-width: none;">
             <div class="cad-modal-header">
@@ -2920,6 +2943,6 @@
     </div>
 
     <input type="file" id="inp-blueprint-file-fallback" accept=".pdf,.png,.jpg,.jpeg,.bmp,application/pdf,image/*" style="display:none;" />
-    <script type="module" src="./app.js?v=20261217_mapa"></script>
+    <script type="module" src="./app.js?v=20261217_teren"></script>
 </body>
 </html>

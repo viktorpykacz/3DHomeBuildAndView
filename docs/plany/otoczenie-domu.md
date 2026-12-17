@@ -185,7 +185,9 @@ Zostaje na później: długości kabli i przepustów, samoczynne zasilanie przy 
 - Kable i rury na zewnątrz: odległość od punktu do najbliższej ściany domu, długość z zapasem 1 m i ściana, przez którą wychodzą; w statystykach, w CSV i na rysunku instalacji.
 - Mapa działki: zrzut z Geoportalu albo innej mapy pod działką, skala dwoma kliknięciami, obrót, przesunięcie; granice obrysowuje się na niej narzędziem „Granice”.
 
-Zostaje: spadek terenu (teren jest płaski).
+- Spadek terenu z rzędnych w punktach: przycisk „Rzędne” na karcie OTOCZENIE, punkty klikane na planie z wpisywaną wysokością. Teren rozpina się z trójkątów. Za spadkiem idą trawa, nawierzchnie, krawężniki, płot, ogród, punkty na terenie, spacer i linia terenu w przekroju; na planie i na arkuszu „Otoczenie domu” są warstwice i rzędne. Dom, cokół i tarasy stoją na najniższym miejscu terenu przy ścianach parteru.
+
+Ograniczenia spadku: taras i pochylnia mają poziom przy domu (ich bryła schodzi do terenu, ale stopnie i balustrady liczą się od tego poziomu); słońce nie liczy cienia samego terenu; zbocza nie da się rysować ani wygładzać, tylko wpisywać punkty.
 
 ## Kolejność
 Teren jest pierwszy, bo od niego zależą wszystkie wysokości. Nawierzchnie są przed tarasem, bo taras używa tego samego rysowania. Wyposażenie stoi na tarasie, więc jest po nim. Instalacje są po wyposażeniu i bramie, bo je zasilają. Wydruk jest ostatni, bo obejmuje wszystko. Działka jest przed wyposażeniem, bo od granic zależy, gdzie może stanąć sauna i płot. Etapy 5, 6 i 7 nie zależą od siebie, więc można zmienić ich kolejność.

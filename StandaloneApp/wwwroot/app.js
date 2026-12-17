@@ -22,7 +22,8 @@ import {
 import { floorRooms, keepRenamed, labelPlace, polygonContains, recognizeRooms } from './rooms.js';
 import { clearSpan, dimensionDrawing, dimensionOffset, formatLength, insideWall, lockToAxis, measureBetween, measureText, snapToGeometry, wallCorners } from './measure.js';
 import { MATERIAL_COLUMNS, ROOM_COLUMNS, buildingStats, floorRows, houseRows, materialCells, roomCells, statsToCsv } from './stats.js';
-import { groundAround, groundHatch, groundLevel, hasTerrain, openSpans, plinth, plinthArea } from './outdoor.js';
+import { MAX_PLINTH as TERRAIN_MAX_PLINTH, groundAround, groundHatch, groundLevel as flatGroundLevel, hasTerrain as hasFlatTerrain, openSpans, plinth, plinthArea } from './outdoor.js';
+import { contourStep, levelLabel, terrainSurface } from './terrain.js';
 import { kerbStrips, pavingTotals, piecesArea, stitchPieces } from './paving.js';
 import {
     DEFAULT_TREAD, RULES, boundary, coverPosts, coverRect, describeRaised, doorSteps, gateRamp, surfaceHeight, isRaised, outdoorLayout, outdoorShape,
@@ -1191,7 +1192,32 @@ function pavingItem(id) {
 /** Wysokość tarasu albo pochylni w punkcie; 0, gdy jest tu zwykły teren. */
 const raisedHeight = (x, z) => isOutdoorOn() ? raisedAt(getPavingLayout(), x, z) || 0 : 0;
 /** Poziom, na którym stoi wyposażenie ogrodu: teren albo taras pod jego punktem wstawienia. Liczony przy każdym rysowaniu, więc idzie za zmianą terenu. */
-const gardenBase = (x, z) => groundLevel(projectData) + raisedHeight(x, z);
+const gardenBase = (x, z) => { const raised = raisedHeight(x, z); return raised ? groundLevel(projectData) + raised : terrainAt(x, z); };
+
+// ---- Teren ze spadkiem ----
+// Rzędne w punktach (outdoor.levels) rozpinają powierzchnię z trójkątów. Dom, cokół i tarasy stoją na „poziomie przy domu”:
+// najniższym miejscu terenu na obrysie parteru. Za spadkiem idą trawa, nawierzchnie, płot, ogród, spacer i linia terenu w przekroju.
+let terrainMemo = { levels: null, surface: null };
+function terrain() {
+    const levels = projectData.outdoor?.levels;
+    if (!levels?.length) return null;
+    if (terrainMemo.levels !== levels) terrainMemo = { levels, surface: terrainSurface(levels, GRASS_REACH) };
+    return terrainMemo.surface;
+}
+const hasTerrain = project => hasFlatTerrain(project) || !!project.outdoor?.levels?.length;
+/** Wysokość terenu w punkcie; bez rzędnych to poziom przy domu. */
+const terrainAt = (x, z) => terrain()?.heightAt(x, z) ?? groundLevel(projectData);
+/** Przesunięcie terenu w punkcie względem poziomu przy domu (0 bez rzędnych). */
+const terrainLift = (x, z) => terrain() ? terrainAt(x, z) - groundLevel(projectData) : 0;
+
+function groundLevel(project) {
+    const surface = project === projectData ? terrain() : null;
+    if (!surface) return flatGroundLevel(project);
+    const floor = project.floors.find(f => f.elevationY > -0.01 && f.walls.length);
+    const corners = floor ? storeyOutline(floor).edges.flatMap(e => [[e.x0, e.z0], [e.x1, e.z1]]) : [[0, 0]];
+    return Math.max(-TERRAIN_MAX_PLINTH, Math.min(0, Math.round(Math.min(...corners.map(([x, z]) => surface.heightAt(x, z))) * 1000) / 1000));
+}
+
 
 /** Czy nawierzchnie widać: na planie tylko z kondygnacją, która stoi na terenie. */
 function isPavingShown() {
@@ -1239,15 +1265,19 @@ function buildPaving() {
         group.userData = { kind: item.parts ? 'TERRACE' : 'PAVING', area };
         if (item.parts) buildRaised(group, item);
         else if (pieces.length) {
-            const mesh = groupedMesh(stitchPieces(pieces).map(p => {
-                const points = [...p].reverse();
-                return { points: points.map(([x, z]) => ({ x, y: PAVING_LIFT, z })), uv: points, material: finishMaterial(pavingFinish(area)) };
-            }));
+            const material = finishMaterial(pavingFinish(area)), surface = terrain(), ground = groundLevel(projectData);
+            const polygons = surface // na spadku każdy kawałek dzieli się po trójkątach terenu, żeby leżał na nim płasko
+                ? pieces.flatMap(p => surface.clip([...p].reverse()).map(q => ({ points: q.map(([x, z, y]) => ({ x, y: y - ground + PAVING_LIFT, z })), uv: q.map(([x, z]) => [x, z]), material })))
+                : stitchPieces(pieces).map(p => {
+                    const points = [...p].reverse();
+                    return { points: points.map(([x, z]) => ({ x, y: PAVING_LIFT, z })), uv: points, material };
+                });
+            const mesh = groupedMesh(polygons);
             mesh.receiveShadow = true;
             group.add(mesh);
         }
         if (kerb.length) {
-            const mesh = groupedMesh(kerbPolygons(kerb, finishMaterial(houseFinish('kerb'))));
+            const mesh = groupedMesh(kerbPolygons(kerb, finishMaterial(houseFinish('kerb'))).map(f => terrain() ? { ...f, points: f.points.map(p => ({ ...p, y: p.y + terrainLift(p.x, p.z) })) } : f));
             mesh.receiveShadow = true;
             mesh.userData.isKerb = true;
             group.add(mesh);
@@ -1269,7 +1299,7 @@ const raisedEdges = item => (item.parts || []).flatMap(part => boundary(part).ma
 function buildRaised(group, item) {
     const material = finishMaterial(pavingFinish(item.area)), polygons = [];
     for (const part of item.parts) {
-        const at = p => ({ x: p[0], y: Math.max(surfaceHeight(part, p), PAVING_LIFT), z: p[1] }), low = p => ({ x: p[0], y: 0, z: p[1] });
+        const at = p => ({ x: p[0], y: Math.max(surfaceHeight(part, p), PAVING_LIFT), z: p[1] }), low = p => ({ x: p[0], y: Math.min(terrainLift(p[0], p[1]), at(p).y), z: p[1] });
         for (const piece of stitchPieces(part.pieces)) {
             const top = [...piece].reverse();
             polygons.push({ points: top.map(at), uv: top, material }, { points: piece.map(low), uv: piece, material });
@@ -1826,6 +1856,123 @@ function syncPavingUI() {
         : ['RAMP', 'COVER'].includes(kind) ? 'Przeciągnij punkt, żeby zmienić wielkość | M: przesuń | Del: usuń' : 'Przeciągnij narożnik albo jasny punkt między nimi | M: przesuń | Del: usuń';
 }
 
+// ---- Rzędne terenu ----
+let terrainMarks = null;     // warstwice i rzędne, tylko na planie kondygnacji stojącej na terenie
+let editedLevelId = null;    // rzędna, której wartość wpisuje się po kliknięciu na planie
+
+function buildTerrainMarks() {
+    terrainMarks = null;
+    const surface = terrain();
+    if (!surface || isWalkthroughFPP) return;
+    terrainMarks = new THREE.Group();
+    const index = Math.max(0, currentPlinth().index), floor = projectData.floors[index];
+    const rects = floor?.walls.length ? storeyOutline(floor).rects : [], inHouse = (x, z) => rects.some(r => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1);
+    const y = 19.7, step = contourStep(surface.range), vertices = [], strong = [];
+    for (const { y: level, lines } of surface.contours(step)) {
+        const isMajor = Math.abs(level / (step * 5) - Math.round(level / (step * 5))) < 1e-6;
+        for (const [p, q] of lines) if (!inHouse((p[0] + q[0]) / 2, (p[1] + q[1]) / 2)) (isMajor ? strong : vertices).push(p[0], y, p[1], q[0], y, q[1]);
+    }
+    for (const [list, color] of [[vertices, 0xb08968], [strong, 0x7f5539]]) {
+        if (!list.length) continue;
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(list, 3));
+        const lines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }));
+        lines.renderOrder = 7;
+        terrainMarks.add(lines);
+    }
+    for (const level of projectData.outdoor.levels) {
+        const label = roomLabelMaterial([levelLabel(level.y)], false), sprite = new THREE.Sprite(label.material);
+        sprite.scale.set(label.width * 0.007, label.height * 0.007, 1);
+        sprite.position.set(level.x + 0.25 + label.width * 0.0035, 19.9, level.z - 0.2);
+        sprite.renderOrder = 8;
+        const cross = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([[-0.2, 0], [0.2, 0], [0, -0.2], [0, 0.2]].map(([dx, dz]) => new THREE.Vector3(level.x + dx, 19.9, level.z + dz))),
+            new THREE.LineBasicMaterial({ color: level.id === editedLevelId ? 0x1c7ed6 : 0x7f5539, depthTest: false, transparent: true }));
+        cross.renderOrder = 8;
+        terrainMarks.add(sprite, cross);
+    }
+    buildingGroup.add(terrainMarks);
+    updateViewDependentVisibility();
+}
+
+function startLevelPick() {
+    document.getElementById('cad-levels-dialog').classList.remove('show');
+    ensurePlanView();
+    const index = Math.max(0, currentPlinth().index);
+    if (projectData.activeFloorIndex !== index) switchFloor(index);
+    selectTool('LEVEL_PICK');
+    setTelemetry('Rzędne terenu: kliknij miejsce, w którym znasz wysokość terenu, i wpisz ją. Esc kończy.');
+    updateActiveToolSummary();
+}
+
+function commitLevelPick(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt) return;
+    const level = { id: nextId('lvl'), x: Math.round(pt.x * 100) / 100, z: Math.round(pt.z * 100) / 100, y: Math.round(terrainAt(pt.x, pt.z) * 100) / 100 };
+    executeWithUndo('Dodaj rzędną terenu', () => {
+        projectData.outdoor = { ...(projectData.outdoor || { areas: [] }), levels: [...(projectData.outdoor?.levels || []), level] };
+    });
+    editedLevelId = level.id;
+    openLevelsDialog(level.id);
+}
+
+function changeLevels(description, change) {
+    executeWithUndo(description, () => {
+        const levels = change(projectData.outdoor.levels || []);
+        projectData.outdoor = { ...projectData.outdoor, levels };
+        if (!levels.length) delete projectData.outdoor.levels;
+    });
+    renderLevelsDialog();
+}
+
+function openLevelsDialog(focusId = null) {
+    renderLevelsDialog(focusId);
+    document.getElementById('cad-levels-dialog').classList.add('show');
+}
+
+function renderLevelsDialog(focusId = null) {
+    const focused = document.getElementById('tbl-levels').contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
+    const levels = projectData.outdoor?.levels || [], el = (tag, text = '') => Object.assign(document.createElement(tag), { textContent: text });
+    const surface = terrain(), info = document.getElementById('box-levels-info');
+    info.textContent = surface
+        ? `Teren od ${levelLabel(surface.range[0])} do ${levelLabel(surface.range[1])} m, przy domu ${levelLabel(groundLevel(projectData))} m. Warstwice na planie co ${String(contourStep(surface.range)).replace('.', ',')} m.`
+        : 'Nie ma jeszcze rzędnych: teren jest płaski na wysokości ustawionej polem „Parter nad terenem”.';
+    const table = el('table');
+    const head = table.insertRow();
+    ['Punkt', 'X (m)', 'Z (m)', 'Rzędna (m)', ''].forEach(t => head.append(el('th', t)));
+    levels.forEach((level, i) => {
+        const row = table.insertRow(), number = (key, label) => {
+            const input = Object.assign(document.createElement('input'), { type: 'number', step: '0.01', value: level[key], className: 'dark-input' });
+            input.style.width = '80px';
+            input.setAttribute('aria-label', `${label} punktu ${i + 1}`);
+            input.addEventListener('change', () => { if (Number.isFinite(input.valueAsNumber)) changeLevels('Zmień rzędną terenu', ls => ls.map(l => l.id === level.id ? { ...l, [key]: Math.round(input.valueAsNumber * 100) / 100 } : l)); });
+            if (key === 'y') input.addEventListener('keydown', e => {
+                if (e.key !== 'Enter') return;
+                input.blur(); // zapisuje wartość przez „change”
+                if (editedLevelId === level.id) { editedLevelId = null; startLevelPick(); } // następny punkt
+            });
+            const cell = row.insertCell();
+            cell.append(input);
+            return input;
+        };
+        row.insertCell().textContent = String(i + 1);
+        number('x', 'X');
+        number('z', 'Z');
+        const value = number('y', 'Rzędna');
+        const remove = Object.assign(document.createElement('button'), { className: 'cad-btn', textContent: 'Usuń' });
+        remove.addEventListener('click', () => changeLevels('Usuń rzędną terenu', ls => ls.filter(l => l.id !== level.id)));
+        row.insertCell().append(remove);
+        if (level.id === focusId) setTimeout(() => { value.focus(); value.select(); });
+    });
+    document.getElementById('tbl-levels').replaceChildren(...(levels.length ? [table] : []));
+    if (focused) [...table.querySelectorAll('input')].find(i => i.getAttribute('aria-label') === focused)?.focus(); // Tab między polami nie gubi miejsca
+    document.getElementById('btn-levels-clear').disabled = !levels.length;
+}
+
+document.getElementById('btn-terrain-levels').addEventListener('click', () => openLevelsDialog());
+document.getElementById('btn-close-levels-dialog').addEventListener('click', () => { editedLevelId = null; document.getElementById('cad-levels-dialog').classList.remove('show'); rebuildEntireScene(); });
+document.getElementById('btn-levels-pick').addEventListener('click', startLevelPick);
+document.getElementById('btn-levels-clear').addEventListener('click', () => changeLevels('Usuń rzędne terenu', () => []));
+
 // ---- Mapa działki ----
 let siteMapMesh = null;                        // obraz mapy pod działką, tylko na planie
 let mapPick = { kind: 'SCALE', a: null, span: null }; // dwa kliknięcia na mapie: skala albo przesunięcie
@@ -2062,6 +2209,14 @@ function orientedBox({ x, y, z, w, h, d, angle = 0 }, material) {
 let fenceGates = [];   // { fence, gate, state }: bramy otwierane w spacerze
 
 /** Płoty z bramami; stoją na terenie, w grupie nawierzchni. */
+/** Część płotu na spadku: stoi na niższym końcu, a cokół i mur sięgają do wyższego, więc nic nie wisi w powietrzu. */
+function onTerrain(part) {
+    if (!terrain()) return part;
+    const c = Math.cos(part.angle || 0), s = Math.sin(part.angle || 0), ends = [-1, 1].map(k => terrainLift(part.x + k * part.w / 2 * c, part.z - k * part.w / 2 * s));
+    const low = Math.min(...ends), rise = Math.max(...ends) - low;
+    return ['wall', 'plinth'].includes(part.mat) ? { ...part, y: part.y + low, h: part.h + rise } : { ...part, y: part.y + terrainLift(part.x, part.z) };
+}
+
 function buildFences() {
     fenceGates = [];
     for (const area of fenceAreas()) {
@@ -2070,7 +2225,7 @@ function buildFences() {
         const materials = fenceMaterials(area), ring = area.points.map(p => [p.x, p.z]);
         const sides = ring.map((p, i) => [p, ring[(i + 1) % ring.length]]).slice(0, area.closed ? undefined : -1);
         if (!layout.error) {
-            const mesh = groupedMesh(fenceParts(area).flatMap(part => orientedBox(part, materials[part.mat] || materials.post)));
+            const mesh = groupedMesh(fenceParts(area).map(onTerrain).flatMap(part => orientedBox(part, materials[part.mat] || materials.post)));
             mesh.castShadow = mesh.receiveShadow = true;
             mesh.userData.letsSunThrough = area.type === 'MESH'; // siatka prawie nie zasłania okien
             group.add(mesh);
@@ -2529,6 +2684,7 @@ function updateViewDependentVisibility() {
     const isPlan = is2DOrthoMode && !isWallElevation2DMode && !isWalkthroughFPP;
     if (raisedBlueprintMesh) raisedBlueprintMesh.visible = isPlan;
     if (siteMapMesh) siteMapMesh.visible = isPlan && projectData.activeFloorIndex === Math.max(0, currentPlinth().index);
+    if (terrainMarks) terrainMarks.visible = isPlan && projectData.activeFloorIndex === Math.max(0, currentPlinth().index);
     if (isPlan !== shadowsForPlan) { // na planie dach nie rzuca cienia
         shadowsForPlan = isPlan;
         invalidateShadows();
@@ -2624,6 +2780,7 @@ function rebuildEntireScene() {
     buildPaving();
     syncPavingUI();
     buildSiteMap();
+    buildTerrainMarks();
 
     const activeIdx = projectData.activeFloorIndex;
 
@@ -3676,14 +3833,21 @@ function placeGround() {
     const ground = groundLevel(projectData), { index, height } = currentPlinth();
     gridHelper.position.y = ground - 0.002;
     grass.position.y = height ? ground : ground - 0.01; // przy podłodze równo z terenem płaszczyzny nie mogą się pokrywać
-    const rects = index > 0 ? projectData.floors.slice(0, index + 1).flatMap(f => storeyOutline(f).rects) : [], key = JSON.stringify(rects);
+    const surface = terrain();
+    if (surface) grass.position.y = height ? 0 : -0.01; // wierzchołki mają już wysokość terenu
+    // Teren ze spadkiem może wyjść ponad podłogę, więc zawsze omija dom
+    const upTo = surface ? Math.max(0, index) : index, rects = upTo > 0 || surface ? projectData.floors.slice(0, upTo + 1).filter(f => f.walls.length).flatMap(f => storeyOutline(f).rects) : [];
+    const key = JSON.stringify([rects, surface && terrainMemo.levels]);
     if (key === grassKey) return;
     grassKey = key;
     const pos = [], uvs = [], normals = [], indices = [];
     for (const r of groundAround(rects, GRASS_REACH)) {
-        const first = pos.length / 3;
-        for (const [x, z] of [[r.x0, r.z0], [r.x0, r.z1], [r.x1, r.z1], [r.x1, r.z0]]) { pos.push(x, 0, z); normals.push(0, 1, 0); uvs.push(x / GRASS_TILE, z / GRASS_TILE); }
-        indices.push(first, first + 1, first + 2, first, first + 2, first + 3);
+        const quad = [[r.x0, r.z0], [r.x0, r.z1], [r.x1, r.z1], [r.x1, r.z0]];
+        for (const piece of surface ? surface.clip(quad) : [quad.map(([x, z]) => [x, z, 0])]) {
+            const first = pos.length / 3;
+            for (const [x, z, y] of piece) { pos.push(x, y, z); normals.push(0, 1, 0); uvs.push(x / GRASS_TILE, z / GRASS_TILE); }
+            for (let i = 1; i + 1 < piece.length; i++) indices.push(first, first + i, first + i + 1);
+        }
     }
     grass.geometry.dispose();
     grass.geometry = new THREE.BufferGeometry();
@@ -3691,6 +3855,7 @@ function placeGround() {
     grass.geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     grass.geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     grass.geometry.setIndex(indices);
+    if (surface) grass.geometry.computeVertexNormals();
 }
 
 function buildFloorSlabAndStats(floor, floorGroup, floorIdx) {
@@ -4635,6 +4800,7 @@ canvas.addEventListener('wheel', e => {
 function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     clearPreviews();
     if (activeTool === 'MAP_PICK') { previewMapPick(clientX, clientY); return; }
+    if (activeTool === 'LEVEL_PICK') { const pt = getFloorIntersectionXZ(clientX, clientY); if (pt) showFloatingBadge(clientX, clientY, `Teren tutaj: ${levelLabel(terrainAt(pt.x, pt.z))} | kliknij, żeby wpisać rzędną`); return; }
     const floor = getActiveFloor();
 
     const pavingHandle = pavingHandleAt(clientX, clientY);
@@ -6539,6 +6705,12 @@ function addGroundLine(section, frame, out) {
     const house = projectData.floors.slice(0, index + 1).flatMap(f => storeyOutline(f).rects).map(rectLine)
         .concat(isOutdoorOn() ? getPavingLayout().filter(l => l.parts).flatMap(l => l.pieces) : []).flatMap(r => outlineSpans(frame, r));
     const spans = openSpans(...sectionSpan(section, housePoints(), 0.45), house);
+    if (terrain()) { // linia terenu idzie po spadku, próbkowana co 25 cm
+        const at = u => { const p = fromSection(frame, { u, y: 0 }); return terrainAt(p.x, p.z); };
+        out.lines(spans.flatMap(([a, b]) => { const n = Math.max(1, Math.ceil((b - a) / 0.25)), us = Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n); return us.slice(1).map((u, i) => [{ u: us[i], y: at(us[i]) }, { u, y: at(u) }]); }), 0x2b2f36);
+        out.lines(groundHatch(spans, 0).map(([p, q]) => { const h = at(q.u); return [{ u: p.u, y: p.y + h }, { u: q.u, y: h }]; }), 0x868e96);
+        return;
+    }
     out.lines(spans.map(([a, b]) => [{ u: a, y }, { u: b, y }]), 0x2b2f36);
     out.lines(groundHatch(spans, y), 0x868e96);
 }
@@ -7296,8 +7468,26 @@ function planDrawing(floorIdx) {
     return { title: `Rzut: ${floor.name} (${formatLevel(floor.elevationY)})`, items, pad, isPlan: true };
 }
 
+/** Warstwice i rzędne terenu na arkuszu otoczenia. */
+function printedTerrain() {
+    const surface = terrain();
+    if (!surface) return [];
+    const floor = projectData.floors[Math.max(0, currentPlinth().index)], rects = floor?.walls.length ? storeyOutline(floor).rects : [];
+    const inHouse = ([x, z]) => rects.some(r => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1), step = contourStep(surface.range), items = [];
+    for (const { y, lines } of surface.contours(step)) {
+        const kept = lines.filter(([p, q]) => !inHouse([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]));
+        const isMajor = Math.abs(y / (step * 5) - Math.round(y / (step * 5))) < 1e-6;
+        if (kept.length) items.push({ type: 'lines', lines: kept, width: isMajor ? 0.25 : 0.13, color: isMajor ? '#7f5539' : '#b08968' });
+    }
+    for (const level of projectData.outdoor.levels) {
+        items.push({ type: 'lines', lines: [[[level.x - 0.2, level.z], [level.x + 0.2, level.z]], [[level.x, level.z - 0.2], [level.x, level.z + 0.2]]], width: 0.2, color: '#7f5539' });
+        items.push({ type: 'text', x: level.x + 0.9, y: level.z - 0.35, rows: [levelLabel(level.y)], size: 1.8, color: '#7f5539' });
+    }
+    return items;
+}
+
 /** Czy jest co pokazać na arkuszu otoczenia: działka, nawierzchnie, płot albo ogród. */
-const hasSite = () => pavingAreas().length > 0 || (projectData.floors[Math.max(0, currentPlinth().index)]?.furnitures || []).some(f => isGardenAsset(f.assetId));
+const hasSite = () => pavingAreas().length > 0 || !!terrain() || (projectData.floors[Math.max(0, currentPlinth().index)]?.furnitures || []).some(f => isGardenAsset(f.assetId));
 
 /** Arkusz „Otoczenie domu”: obrys domu, nawierzchnie, taras, ogród, płot, granice i legenda z bilansem powierzchni. */
 function siteDrawing() {
@@ -7312,7 +7502,7 @@ function siteDrawing() {
         const xs = house.flat().map(p => p[0]), zs = house.flat().map(p => p[1]);
         items.push({ type: 'text', x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...zs) + Math.max(...zs)) / 2, rows: ['Budynek'], size: 2.6, color: ink });
     }
-    items.push(...printedPlot());
+    items.push(...printedPlot(), ...printedTerrain());
 
     const swatch = [[[0, 0], [1, 0], [1, 0.6], [0, 0.6], [0, 0]]], legend = [], share = v => `${v.toFixed(1).replace('.', ',')}%`;
     const { house: stats } = getBuildingStats(), balance = stats.plot;
@@ -7324,6 +7514,7 @@ function siteDrawing() {
     } else if (house.length) legend.push({ lines: swatch, color: ink, rows: ['Zabudowa', formatArea(stats.builtArea)] });
     const fences = fenceReport(pavingAreas().filter(isFence));
     if (fences.length) legend.push({ lines: [[[0, 0.3], [1, 0.3]], [[0.1, 0.15], [0.1, 0.45]], [[0.9, 0.15], [0.9, 0.45]]], color: ink, rows: ['Ogrodzenie', [meters(fences.length), fences.gates && `bram ${fences.gates}`, fences.wickets && `furtek ${fences.wickets}`].filter(Boolean).join(', ')] });
+    if (terrain()) legend.push({ lines: [[[0, 0.5], [0.3, 0.35], [0.7, 0.4], [1, 0.2]], [[0.5, 0], [0.5, 0.2]], [[0.4, 0.1], [0.6, 0.1]]], color: '#7f5539', rows: ['Warstwice i rzędne terenu', `co ${String(contourStep(terrain().range)).replace('.', ',')} m, od ${levelLabel(terrain().range[0])} do ${levelLabel(terrain().range[1])}`] });
     if (plants.length) legend.push({ lines: [Array.from({ length: 13 }, (_, i) => [0.5 + 0.4 * Math.cos(i * Math.PI / 6), 0.3 + 0.4 * Math.sin(i * Math.PI / 6)])], color: green, rows: ['Rośliny', `${plants.length} szt., wielkość po ${yearsLabel(gardenAge())}`] });
     return { title: `Otoczenie domu`, items, pad: { left: 6, right: 6, top: 6, bottom: 6 }, legend, isPlan: true };
 }
@@ -7939,6 +8130,9 @@ initMaterials();
 function syncOutdoorUI() {
     const input = document.getElementById('inp-ground'), { height } = currentPlinth();
     if (document.activeElement !== input) input.value = String(Math.round(-groundLevel(projectData) * 100));
+    input.disabled = !!terrain(); // z rzędnymi poziom przy domu wynika z terenu
+    input.title = terrain() ? 'Wynika z rzędnych terenu: najniższe miejsce terenu przy ścianach parteru. Zmienisz je przyciskiem „Rzędne”.' : 'Wysokość cokołu: od terenu do podłogi parteru (±0,00)';
+    document.getElementById('btn-terrain-levels').classList.toggle('active', !!terrain());
     document.getElementById('btn-toggle-grass').classList.toggle('active', isGrassOn());
     document.getElementById('btn-plinth-finish').disabled = !height;
     document.getElementById('btn-toggle-outdoor').classList.toggle('active', isOutdoorOn());
@@ -8177,6 +8371,10 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
 
     if (activeTool === 'MAP_PICK') {
         commitMapPick(clientX, clientY);
+        return;
+    }
+    if (activeTool === 'LEVEL_PICK') {
+        commitLevelPick(clientX, clientY);
         return;
     }
 
@@ -9289,7 +9487,7 @@ function isUnderHouse(x, z) {
 
 /** Najwyższe podłoże (teren, strop, stopień), na które można wejść z wysokości y. -Infinity, gdy żadnego nie ma. */
 function groundHeightAt(x, z, y) {
-    const levels = isUnderHouse(x, z) ? [] : [groundLevel(projectData) + raisedHeight(x, z)]; // pod tarasem nie ma gruntu, po którym dałoby się przejść
+    const levels = isUnderHouse(x, z) ? [] : [gardenBase(x, z)]; // pod tarasem nie ma gruntu, po którym dałoby się przejść
     projectData.floors.forEach((floor, i) => {
         if (getFootprint(floor.id, floor.walls, slabHoles(i)).contains(x, z)) levels.push(floor.elevationY);
         if (allBalconies(floor).some(b => isOnBalcony(b, floor, x, z))) levels.push(floor.elevationY);
@@ -9613,6 +9811,9 @@ function updateActiveToolSummary() {
         }
         case 'CALIBRATE':
             summaryEl.textContent = 'Kalibracja Rzutu 2D';
+            break;
+        case 'LEVEL_PICK':
+            summaryEl.textContent = 'Rzędne terenu';
             break;
         case 'MAP_PICK':
             summaryEl.textContent = mapPick.kind === 'SCALE' ? 'Skala mapy' : 'Przesuwanie mapy';
