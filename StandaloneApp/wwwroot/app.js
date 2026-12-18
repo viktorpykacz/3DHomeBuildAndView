@@ -30,7 +30,7 @@ import {
     outsideOfOpening, railLength, railRuns, raisedAt, raisedBy, stepsFor
 } from './terrace.js';
 import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
-import { countByType, itemKey, selectionSummary, toggleItem, withoutCovered } from './selection.js';
+import { countByType, dragMode, itemKey, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
 import {
     MEP_ITEM_COLUMNS, MEP_LAYERS, MEP_TYPES, MOUNTS, colorOf, cornerDistance, defaultSize, facePosition, formatAmount, hatch, heatingField, mepItemCells, mepReport, nearestFace,
@@ -4608,17 +4608,70 @@ const SELECTION_NAMES = {
     DIMENSION: ['wymiar', 'wymiary', 'wymiarów'], STAIR: ['schody', 'schody', 'schodów'], ROOF: ['dach', 'dachy', 'dachów'], COLUMN: ['słup', 'słupy', 'słupów']
 };
 
-/** Wszystko, co da się kliknąć na aktywnym piętrze, bez dachów, przekrojów i działki, które nie należą do piętra. */
-function selectAllOnFloor() {
-    const skip = new Set(['ROOF', 'SECTION', ...Object.keys(ROOF_ITEMS)]), seen = new Set(), items = [];
+/** Obiekty aktywnego piętra z ich elementami, bez dachów, przekrojów i działki, które nie należą do piętra. */
+function floorObjects() {
+    const skip = new Set(['ROOF', 'SECTION', ...Object.keys(ROOF_ITEMS)]), seen = new Set(), found = [];
     for (const object of selectableObjects) {
         const item = objectItem(object);
         if (!item || skip.has(item.type) || seen.has(itemKey(item))) continue;
         if (item.type === 'PAVING' && isPlotArea(object.userData.area)) continue;
         seen.add(itemKey(item));
-        items.push(item);
+        found.push({ item, object });
     }
-    return items;
+    return found;
+}
+
+const selectAllOnFloor = () => floorObjects().map(({ item }) => item);
+
+/** Obrys elementu na rzucie w metrach, do wyboru prostokątem. */
+function planShape(item, object) {
+    const d = object.userData;
+    if (item.type === 'WALL' || item.type === 'OPENING') {
+        const { start: a, end: b } = d.wall, length = dist2D(a, b) || 1, ux = (b.x - a.x) / length, uz = (b.z - a.z) / length;
+        if (item.type === 'OPENING') {
+            const { dist, width } = d.opening;
+            return { points: [[a.x + ux * (dist - width / 2), a.z + uz * (dist - width / 2)], [a.x + ux * (dist + width / 2), a.z + uz * (dist + width / 2)]], closed: false };
+        }
+        const t = (d.wall.thickness || 0.24) / 2, nx = -uz * t, nz = ux * t;
+        return { points: [[a.x + nx, a.z + nz], [b.x + nx, b.z + nz], [b.x - nx, b.z - nz], [a.x - nx, a.z - nz]], closed: true };
+    }
+    const area = item.type === 'PAVING' ? d.area : null;
+    if (area?.points?.length > 1 && area.kind !== 'COVER') return { points: area.points.map(p => [p.x, p.z]), closed: isFence(area) ? !!area.closed : !['PATH', 'LIMIT', 'HEDGE'].includes(area.kind) };
+    const box = new THREE.Box3().setFromObject(object);
+    if (box.isEmpty()) return null;
+    return { points: [[box.min.x, box.min.z], [box.max.x, box.min.z], [box.max.x, box.max.z], [box.min.x, box.max.z]], closed: true };
+}
+
+let marquee = null; // prostokąt zaznaczania na rzucie: { x0, y0 } w pikselach ekranu
+
+function drawMarquee(x, y) {
+    let el = document.getElementById('selection-marquee');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'selection-marquee';
+        el.style.cssText = 'position:fixed;pointer-events:none;z-index:50;border:1px solid var(--ui-accent);background:var(--ui-accent-soft)';
+        document.body.appendChild(el);
+    }
+    const { x0, y0 } = marquee;
+    Object.assign(el.style, { display: 'block', left: `${Math.min(x0, x)}px`, top: `${Math.min(y0, y)}px`, width: `${Math.abs(x - x0)}px`, height: `${Math.abs(y - y0)}px`, borderStyle: dragMode(x0, x) === 'WINDOW' ? 'solid' : 'dashed' });
+}
+
+/** Dokłada do zaznaczenia to, co obejmuje (w prawo) albo czego dotyka (w lewo) prostokąt narysowany na rzucie. */
+function finishMarquee(x, y) {
+    const start = marquee;
+    marquee = null;
+    document.getElementById('selection-marquee')?.style.setProperty('display', 'none');
+    const a = getFloorIntersectionXZ(start.x0, start.y0), b = getFloorIntersectionXZ(x, y);
+    if (!a || !b) return;
+    const found = floorObjects(), byKey = new Map(found.map(f => [itemKey(f.item), f.item]));
+    const shapes = found.map(({ item, object }) => ({ key: itemKey(item), ...planShape(item, object) })).filter(s => s.points);
+    const picked = rectSelect(shapes, { x0: a.x, z0: a.z, x1: b.x, z1: b.z }, dragMode(start.x0, x)).map(key => byKey.get(key));
+    const list = selectionList(), have = new Set(list.map(itemKey));
+    setSelection([...list, ...picked.filter(i => !have.has(itemKey(i)))]);
+    rebuildEntireScene();
+    updateActiveToolSummary();
+    const all = selectionList();
+    setTelemetry(all.length ? `${selectionSummary(all, SELECTION_NAMES)} (Shift+przeciągnij w prawo: całe w środku, w lewo: wszystko, czego dotknie)` : 'Prostokąt nie objął żadnego elementu.');
 }
 
 /** Ramki wokół zaznaczonych obiektów, gdy zaznaczony jest więcej niż jeden. */
@@ -4799,6 +4852,10 @@ canvas.addEventListener('mousedown', e => {
         // In SELECT mode (default), dragging LMB smoothly orbits/pans the camera; clicking without dragging selects
         if (activeTool === 'SELECT') {
             pendingClickButton = 0;
+            if (e.shiftKey && is2DOrthoMode && !isWallElevation2DMode) { // Shift+przeciąganie na rzucie: prostokąt zaznaczania
+                marquee = { x0: e.clientX, y0: e.clientY };
+                return;
+            }
             if (!is2DOrthoMode && !isWallElevation2DMode) isDraggingOrbit = true;
             else isDraggingPan = true;
             return;
@@ -4822,6 +4879,12 @@ window.addEventListener('mousemove', e => {
     }
     if (isDraggingWallEndpoint) {
         updateDraggingWallEndpoint(e.clientX, e.clientY, e.shiftKey);
+        return;
+    }
+
+    if (marquee) {
+        if (Math.hypot(e.clientX - marquee.x0, e.clientY - marquee.y0) > 4) hasDraggedSinceDown = true;
+        if (hasDraggedSinceDown) drawMarquee(e.clientX, e.clientY);
         return;
     }
 
@@ -4873,6 +4936,13 @@ window.addEventListener('mouseup', e => {
         finishDraggingWallEndpoint();
         return;
     }
+    if (marquee && hasDraggedSinceDown) {
+        finishMarquee(e.clientX, e.clientY);
+        pendingClickButton = -1;
+        hasDraggedSinceDown = false;
+        return;
+    }
+    marquee = null; // krótkie Shift+kliknięcie działa jak zwykłe
     if (!isWalkthroughFPP && !hasDraggedSinceDown && pendingClickButton !== -1) {
         if (pendingClickButton === 0 && activeTool === 'SELECT') {
             selectAdditive = e.ctrlKey || e.metaKey || e.shiftKey;
