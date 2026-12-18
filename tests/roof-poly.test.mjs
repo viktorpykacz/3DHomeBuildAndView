@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { maximalRects, ridgeHeight, roofFaces, visibleRoofPieces, undersideAt, roofLines, eaveRuns, polygonArea } from '../StandaloneApp/wwwroot/roof.js';
+
+const L = [{ x0: 0, z0: 0, x1: 10, z1: 4 }, { x0: 0, z0: 4, x1: 4, z1: 10 }];
+const poly = (rects, extra = {}) => ({ id: 'p', type: 'POLY', rects, x0: 0, z0: 0, x1: 10, z1: 10, ridge: 'X', pitch: 45, eave: 3, overhang: 0, thickness: 0.3, ...extra });
+const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
+
+test('maximalRects: prostokąt i L', () => {
+    assert.deepEqual(maximalRects([{ x0: 0, z0: 0, x1: 10, z1: 6 }]), [{ x0: 0, z0: 0, x1: 10, z1: 6 }]);
+    const rects = maximalRects(L);
+    assert.equal(rects.length, 2);
+    assert.ok(rects.some(r => r.x1 === 10 && r.z1 === 4) && rects.some(r => r.x1 === 4 && r.z1 === 10));
+});
+
+test('maximalRects: U ma trzy prostokąty', () => {
+    const U = [{ x0: 0, z0: 0, x1: 12, z1: 4 }, { x0: 0, z0: 4, x1: 4, z1: 10 }, { x0: 8, z0: 4, x1: 12, z1: 10 }];
+    assert.equal(maximalRects(U).length, 3);
+});
+
+test('dach POLY na L: wysokość to odległość w metryce maksimum od obrysu', () => {
+    const roof = poly(L), faces = roofFaces([roof]);
+    near(ridgeHeight(roof), 5);
+    // skrzydło poziome: kalenica z = 2
+    near(undersideAt(faces, 7, 2).top, 5);
+    // narożnik wewnętrzny (kosz): punkt (3,3) jest 1 m od wklęsłego narożnika
+    near(undersideAt(faces, 3, 3).top, 4);
+    // przy okapie
+    near(undersideAt(faces, 9, 0.5).top, 3.5);
+    near(undersideAt(faces, 2, 9.5).top, 3.5);
+});
+
+test('dach POLY na L: widoczne kawałki pokrywają obrys raz', () => {
+    const pieces = visibleRoofPieces([poly(L)]);
+    const area = pieces.reduce((s, p) => s + polygonArea(p.polygon), 0);
+    near(area, 64);
+});
+
+test('dach POLY na L: rynny tworzą obwód, linie mają kosz', () => {
+    const pieces = visibleRoofPieces([poly(L)]);
+    const runs = eaveRuns(pieces);
+    near(runs.reduce((s, r) => s + r.length, 0), 40);
+    const lines = roofLines(pieces);
+    const valley = lines.some(([p, q]) => [p, q].some(v => Math.abs(v.x - 4) < 1e-6 && Math.abs(v.z - 4) < 1e-6) && Math.abs(Math.abs(q.x - p.x) - Math.abs(q.z - p.z)) < 1e-6);
+    assert.ok(valley, 'brak kosza z narożnika wewnętrznego');
+});
+
+test('dach POLY z okapem: okap niżej o okap × spadek', () => {
+    const faces = roofFaces([poly(L, { overhang: 0.5 })]);
+    near(undersideAt(faces, 5, -0.4).top, 3 - 0.4);
+    near(undersideAt(faces, 7, 2).top, 5);
+});

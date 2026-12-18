@@ -6088,6 +6088,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         const pt = getFloorIntersectionXZ(clientX, clientY);
         if (!pt) return;
         const corner = snapToWallFaces(pt, floor.walls);
+        if (document.getElementById('sel-roof-type').value === 'POLY') { showFloatingBadge(clientX, clientY, 'Kliknij: dach wielospadowy nad obrysem ścian tej kondygnacji'); return; }
         const from = roofStart || { x: corner.x - 0.06, z: corner.z - 0.06 };
         const to = roofStart ? corner : { x: corner.x + 0.06, z: corner.z + 0.06 };
         const marker = createSlabOpeningMarker({ x0: from.x, z0: from.z, x1: to.x, z1: to.z }, 0xff922b, 0.35);
@@ -9893,11 +9894,21 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         const pt = getFloorIntersectionXZ(clientX, clientY);
         if (!pt) return;
         const corner = snapToWallFaces(pt, floor.walls);
-        if (!roofStart) {
+        const isPoly = document.getElementById('sel-roof-type').value === 'POLY';
+        if (!roofStart && !isPoly) {
             roofStart = corner;
             return;
         }
-        const roof = { id: nextId('roof'), ...readRoofOptions(roofStart, corner) };
+        let roof;
+        if (isPoly) {
+            // Dach nad obrysem aktywnej kondygnacji: prostokąty jej stropu bez otworów
+            const rects = floorFootprint(floor.walls).rects.map(r => ({ x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1 }));
+            if (!rects.length) { setTelemetry('Dach z obrysu: ta kondygnacja nie ma zamkniętych ścian.', true); return; }
+            const box = { x: Math.min(...rects.map(r => r.x0)), z: Math.min(...rects.map(r => r.z0)) }, far = { x: Math.max(...rects.map(r => r.x1)), z: Math.max(...rects.map(r => r.z1)) };
+            roof = { id: nextId('roof'), ...readRoofOptions(box, far), type: 'POLY', ridge: 'X', rects };
+        } else {
+            roof = { id: nextId('roof'), ...readRoofOptions(roofStart, corner) };
+        }
         if (roof.x1 - roof.x0 < 0.5 || roof.z1 - roof.z0 < 0.5) return;
         roofStart = null;
         selectedItem = { type: 'ROOF', id: roof.id };
@@ -9909,7 +9920,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         });
         selectTool('SELECT');
         loadRoofOptions(roof);
-        setTelemetry(`Dodano dach ${roofTypeName(roof)}: ${(roof.x1 - roof.x0).toFixed(2)} × ${(roof.z1 - roof.z0).toFixed(2)} m, ${roof.type === 'GABLE' ? 'kalenica' : 'wierzch'} ${formatElevation(ridgeHeight(roof))}. ${planned ? `Wstawiono okna odczytane z rzutu: ${planned}. ` : ''}Parametry zmienisz w pasku opcji.`);
+        setTelemetry(`Dodano dach ${roofTypeName(roof)}: ${(roof.x1 - roof.x0).toFixed(2)} × ${(roof.z1 - roof.z0).toFixed(2)} m, ${isPitched(roof) ? 'kalenica' : 'wierzch'} ${formatElevation(ridgeHeight(roof))}. ${planned ? `Wstawiono okna odczytane z rzutu: ${planned}. ` : ''}Parametry zmienisz w pasku opcji.`);
         return;
     }
 
@@ -11444,7 +11455,7 @@ function applyRoofDefaults() {
     document.getElementById('sel-roof-ridge').value = 'AUTO';
 }
 
-const ROOF_TYPE_NAMES = { GABLE: 'dwuspadowy', HIP: 'kopertowy', HALF_HIP: 'naczółkowy', FLAT: 'płaski' };
+const ROOF_TYPE_NAMES = { GABLE: 'dwuspadowy', HIP: 'kopertowy', HALF_HIP: 'naczółkowy', POLY: 'wielospadowy', FLAT: 'płaski' };
 const roofTypeName = roof => ROOF_TYPE_NAMES[roof.type] || 'płaski';
 
 function syncRoofUI() {
@@ -11452,7 +11463,7 @@ function syncRoofUI() {
     const isFlat = document.getElementById('sel-roof-type')?.value === 'FLAT';
     for (const id of ['sel-roof-ridge', 'inp-roof-pitch']) {
         const field = document.getElementById(id);
-        if (field) field.disabled = isFlat;
+        if (field) field.disabled = isFlat || (id === 'sel-roof-ridge' && document.getElementById('sel-roof-type')?.value === 'POLY');
     }
     const info = document.getElementById('lbl-roof-ridge');
     if (info) info.textContent = roof ? `${isPitched(roof) ? 'Kalenica' : 'Wierzch'}: ${formatElevation(ridgeHeight(roof))}` : 'Wskaż dwa przeciwległe narożniki';
@@ -11486,7 +11497,11 @@ document.getElementById('sel-roof-type')?.addEventListener('change', e => {
         document.getElementById('inp-roof-eave').value = (floor.elevationY + floor.defaultHeight + parseFloat(document.getElementById('inp-roof-thickness').value)).toFixed(2);
         document.getElementById('inp-roof-overhang').value = '0.00';
     }
-    editSelectedRoof('Zmień rodzaj dachu', roof => { roof.type = e.target.value; });
+    editSelectedRoof('Zmień rodzaj dachu', roof => {
+        // Wielospadowy bez obrysu stoi na swoim prostokącie
+        if (e.target.value === 'POLY' && !roof.rects?.length) roof.rects = [{ x0: roof.x0, z0: roof.z0, x1: roof.x1, z1: roof.z1 }];
+        roof.type = e.target.value;
+    });
     syncRoofUI();
 });
 document.getElementById('sel-roof-ridge')?.addEventListener('change', e => {

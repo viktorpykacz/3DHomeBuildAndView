@@ -13,7 +13,7 @@ const EPS = 1e-6;
 const JOIN_DISTANCE = 0.6;    // m, szczyt bliżej innego dachu jest do niego dociągany
 const EDGE_TOLERANCE = 0.03;  // m, punkt na samej krawędzi dachu liczy się jako przykryty
 
-export const isPitched = roof => roof?.type === 'GABLE' || roof?.type === 'HIP' || roof?.type === 'HALF_HIP';
+export const isPitched = roof => roof?.type === 'GABLE' || roof?.type === 'HIP' || roof?.type === 'HALF_HIP' || roof?.type === 'POLY';
 const slope = roof => isPitched(roof) ? Math.tan(roof.pitch * Math.PI / 180) : 0;
 
 /** Grubość dachu mierzona w pionie. */
@@ -21,6 +21,7 @@ export const verticalThickness = roof => roof.thickness * Math.hypot(1, slope(ro
 
 /** Wysokość kalenicy, a dla dachu płaskiego jego wierzchu. */
 export function ridgeHeight(roof) {
+    if (roof.type === 'POLY') return roof.eave + Math.max(0, ...polyParts(roof).map(r => Math.min(r.x1 - r.x0, r.z1 - r.z0) / 2)) * slope(roof);
     const width = roof.ridge === 'X' ? roof.z1 - roof.z0 : roof.x1 - roof.x0;
     return roof.eave + width / 2 * slope(roof);
 }
@@ -74,6 +75,10 @@ export function roofFaces(roofs) {
         const o = roof.overhang;
         const vt = verticalThickness(roof);
         const rect = (x0, z0, x1, z1) => [{ x: x0, z: z0 }, { x: x1, z: z0 }, { x: x1, z: z1 }, { x: x0, z: z1 }];
+        if (roof.type === 'POLY') {
+            return polyParts(roof).flatMap((rect, part) => roofFaces([{ ...roof, ...rect, type: 'HIP', ridge: rect.x1 - rect.x0 >= rect.z1 - rect.z0 ? 'X' : 'Z' }])
+                .map(face => ({ ...face, roof, part, side: `${face.side}${part}` })));
+        }
         if (!isPitched(roof)) {
             return [{ roof, vt, polygon: rect(roof.x0 - o, roof.z0 - o, roof.x1 + o, roof.z1 + o), a: 0, b: 0, c: roof.eave }];
         }
@@ -184,7 +189,7 @@ export function visibleRoofPieces(roofs) {
     faces.forEach((face, i) => {
         let parts = [face.polygon];
         faces.forEach((other, j) => {
-            if (other.roof === face.roof) return;
+            if (other.roof === face.roof && other.part === face.part) return;
             const tie = j < i ? EPS : -EPS;
             let region = other.polygon;
             if (!isPitched(face.roof) || !isPitched(other.roof) || other.roof.parent) {
@@ -215,11 +220,11 @@ function covers(face, x, z) {
 
 /** Właściwa (najwyższa) połać nad punktem: w obrębie jednego dachu obowiązuje jego obwiednia dolna, między dachami wyższy. */
 function bestFaceAt(faces, x, z) {
-    const byRoof = new Map();
+    const byRoof = new Map(), keyOf = face => face.part === undefined ? face.roof : `${face.roof.id}:${face.part}`;
     for (const face of faces) {
         if (!covers(face, x, z)) continue;
-        const prev = byRoof.get(face.roof);
-        if (!prev || heightOn(face, x, z) < heightOn(prev, x, z)) byRoof.set(face.roof, face);
+        const prev = byRoof.get(keyOf(face));
+        if (!prev || heightOn(face, x, z) < heightOn(prev, x, z)) byRoof.set(keyOf(face), face);
     }
     let best = null;
     for (const face of byRoof.values()) {
@@ -752,4 +757,49 @@ export function downpipes(runs) {
         z: g.reduce((s, p) => s + p.z, 0) / g.length,
         y: g.reduce((s, p) => s + p.y, 0) / g.length
     }));
+}
+
+// ---------------------------------------------------------------------------
+// Dach wielospadowy z obrysu ścian
+// ---------------------------------------------------------------------------
+// Dach POLY: { id, type: 'POLY', rects: [{ x0, z0, x1, z1 }], x0, z0, x1, z1, ridge, pitch, eave, overhang, thickness }.
+// rects to obrys kondygnacji złożony z prostokątów (boki prostopadłe). Przy jednakowym kącie połaci wysokość dachu
+// to odległość w metryce maksimum od krawędzi obrysu (szkielet prosty wielokąta o bokach prostopadłych pokrywa się
+// z osią środkową w tej metryce), czyli najwyższy z dachów kopertowych postawionych na największych prostokątach obrysu.
+
+const partsCache = new Map(); // klucz to obrys, bo dach bywa zmieniany w miejscu
+const polyParts = roof => {
+    const key = JSON.stringify(roof.rects || []);
+    if (!partsCache.has(key)) {
+        if (partsCache.size > 50) partsCache.clear();
+        partsCache.set(key, maximalRects(roof.rects || []));
+    }
+    return partsCache.get(key);
+};
+
+/** Największe prostokąty (nie dające się powiększyć w żadną stronę) mieszczące się w sumie prostokątów. */
+export function maximalRects(rects) {
+    const key = v => Math.round(v * 1e6) / 1e6;
+    const xs = [...new Set(rects.flatMap(r => [key(r.x0), key(r.x1)]))].sort((a, b) => a - b);
+    const zs = [...new Set(rects.flatMap(r => [key(r.z0), key(r.z1)]))].sort((a, b) => a - b);
+    const nx = xs.length - 1, nz = zs.length - 1;
+    if (nx < 1 || nz < 1) return [];
+    // Sumy prefiksowe komórek siatki leżących w obrysie
+    const sum = Array.from({ length: nx + 1 }, () => new Array(nz + 1).fill(0));
+    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+        const x = (xs[i] + xs[i + 1]) / 2, z = (zs[j] + zs[j + 1]) / 2;
+        const inside = rects.some(r => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1) ? 1 : 0;
+        sum[i + 1][j + 1] = inside + sum[i][j + 1] + sum[i + 1][j] - sum[i][j];
+    }
+    const full = (i0, i1, j0, j1) => i0 >= 0 && j0 >= 0 && i1 <= nx && j1 <= nz && sum[i1][j1] - sum[i0][j1] - sum[i1][j0] + sum[i0][j0] === (i1 - i0) * (j1 - j0);
+    const out = [];
+    for (let i0 = 0; i0 < nx; i0++) for (let j0 = 0; j0 < nz; j0++) {
+        for (let j1 = j0 + 1; j1 <= nz && full(i0, i0 + 1, j0, j1); j1++) {
+            for (let i1 = i0 + 1; i1 <= nx && full(i0, i1, j0, j1); i1++) {
+                const isMaximal = !full(i0 - 1, i1, j0, j1) && !full(i0, i1 + 1, j0, j1) && !full(i0, i1, j0 - 1, j1) && !full(i0, i1, j0, j1 + 1);
+                if (isMaximal) out.push({ x0: xs[i0], z0: zs[j0], x1: xs[i1], z1: zs[j1] });
+            }
+        }
+    }
+    return out;
 }
