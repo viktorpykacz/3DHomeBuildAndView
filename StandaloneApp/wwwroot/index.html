@@ -1535,6 +1535,7 @@
                         <button id="btn-rooms" class="ribbon-tool-btn lg" title="Lista pomieszczeń z powierzchnią; tu zmienisz ich nazwy"><svg class="ico" aria-hidden="true"><use href="#i-x-rooms"/></svg><span class="ribbon-label">Pomieszczenia</span></button>
                         <button id="btn-furniture-catalog" class="ribbon-tool-btn lg" title="Wszystkie meble i wyposażenie, z podglądem"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Katalog mebli</span></button>
                         <button id="tool-furniture" class="ribbon-tool-btn lg" data-tool="PLACE_FURNITURE" title="Aktywuj wstawianie wyposażenia"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Wstaw Mebel</span></button>
+                        <button id="tool-kitchen" class="ribbon-tool-btn lg" data-tool="DRAW_KITCHEN" title="Zabudowa kuchenna wzdłuż ściany: kliknij początek i koniec ciągu"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Kuchnia</span></button>
                         <div class="ribbon-btn-column">
                             <button class="ribbon-tool-btn sm catalog-btn active" data-catalog="cabinet_base_60" title="Szafka dolna stojąca 60 cm"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Szafka Dolna 60</span></button>
                             <button class="ribbon-tool-btn sm catalog-btn" data-catalog="cabinet_sink_80" title="Szafka zlewozmywakowa 80 cm"><svg class="ico" aria-hidden="true"><use href="#i-x-sink"/></svg><span class="ribbon-label">Zlew 80 cm</span></button>
@@ -2040,6 +2041,10 @@
             </div>
 
             <!-- Section Options -->
+            <div id="opt-kitchen" class="cad-opt-group">
+                <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg>KUCHNIA</span>
+                <span class="opt-hint">LPM na ścianie: początek ciągu, drugi LPM: koniec (ta sama strona ściany) | potem wybór zlewu, płyty, lodówki i szafek | Esc: anuluj</span>
+            </div>
             <div id="opt-note" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-type"/></svg>NOTATKA</span>
                 <label class="opt-field">Tekst: <input id="inp-note-text" class="dark-input" type="text" maxlength="160" value="Notatka" style="width: 240px;" /></label>

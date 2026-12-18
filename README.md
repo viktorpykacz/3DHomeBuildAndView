@@ -92,6 +92,7 @@
 * **Działka:** granice i linia zabudowy wczytane z rzutu PDF albo narysowane, odległości domu od każdego boku z ostrzeżeniami według § 11 warunków technicznych, procent zabudowy i zieleni, przesuwanie domu na działce.
 * **Słońce:** położenie słońca dla miejsca, daty i godziny, wschód i zachód, kompas z prawdziwą północą oraz godziny, w których słońce wpada do każdego pokoju (karta *Widok & Światło*).
 * **Jakość obrazu:** automatyczna, wysoka lub szybka, z licznikiem klatek (karta *Widok & Światło*). Automatyczna obniża rozdzielczość tylko w ruchu i tylko wtedy, gdy brakuje płynności.
+* **Kreator kuchni (karta *Wnętrza i meble*, przycisk *Kuchnia*):** kliknij początek i koniec ciągu na ścianie, wybierz zlew, zmywarkę, płytę, okap, szafki wiszące i słupek z lodówką; program dobiera szerokości szafek, blendy i blat, a szafki wiszące omijają okna i drzwi.
 * **Edycja precyzyjna (karta *Architektura*, grupa *Selekcja i edycja*):** lustro zaznaczenia (drzwi otwierają się na odbitą stronę), obrót o wpisany kąt, szyk kopii co odstęp, wyrównanie do krawędzi lub środka i rozłożenie co równy odstęp, notatki tekstowe na planie drukowane z rzutem.
 * **Zaznaczanie wielu elementów:** Ctrl/Shift+klik, Ctrl+A i prostokąt na rzucie; grupę można usunąć, przesunąć, obrócić, skopiować na inne piętro i powielić, a pasek opcji pokazuje, co jest zaznaczone, z przyciskami ujmującymi dany rodzaj.
 * **Pełny system Undo/Redo:** Historia poleceń z obsługą skrótów `Ctrl+Z` i `Ctrl+Y`.

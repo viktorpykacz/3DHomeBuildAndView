@@ -59,7 +59,8 @@ Dziś elewacja to kolory i wzory na płaskiej ścianie (domyślny materiał, pol
 - Ławy i ściany fundamentowe pod ścianami nośnymi, nadproża nad otworami (rysunek i ilości).
 - Gemini: `assemblies.js` (U, grubości, straty ciepła).
 
-### Etap 4: Kreator kuchni
+### Etap 4: Kreator kuchni (część 1 zrobiona 2026-12-18)
+Zrobione: narzędzie „Kuchnia” (dwa kliknięcia na licu ściany, wybór zlewu, zmywarki, płyty, okapu, szafek wiszących i lodówki), układ z `kitchen.js` (Gemini, moduły 80/60/50/45/40/30 i blendy do 15 cm), blat na całą strefę, szafki wiszące omijają okna i drzwi. Zostało: narożniki (ciąg L), fartuch i listwa, kolory frontów dla całej kuchni, widok ściany kuchni z wymiarami i lista elementów.
 - Ciąg szafek rysowany wzdłuż ściany: dobór szerokości do długości (60/40/30 + blenda), narożniki, słupki pod AGD.
 - Blat, cokół, listwa i panel ścienny (fartuch) powstają same; szafki wiszące nad dolnymi, okap.
 - Fronty, uchwyty i kolory dla całej kuchni naraz.
