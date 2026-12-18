@@ -30,7 +30,7 @@ import {
     outsideOfOpening, railLength, railRuns, raisedAt, raisedBy, stepsFor
 } from './terrace.js';
 import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
-import { countByType, dragMode, itemKey, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
+import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
 import {
     MEP_ITEM_COLUMNS, MEP_LAYERS, MEP_TYPES, MOUNTS, colorOf, cornerDistance, defaultSize, facePosition, formatAmount, hatch, heatingField, mepItemCells, mepReport, nearestFace,
@@ -2684,6 +2684,7 @@ let groundBlueprintMesh = null; // podkład najniższego piętra
 
 let roofSolidGroup = null; // bryła dachu: widok 3D, elewacja i spacer
 let planOnlyLines = [];    // strzałki schodów: tylko widok z góry
+let noteSprites = [];      // notatki: tylko widok z góry
 let roomLabels = [];       // nazwy i powierzchnie pokoi: tylko widok z góry
 let showRoomLabels = true;
 let dimensionGroup = null; // linie wymiarowe: plan i przekrój
@@ -2735,6 +2736,7 @@ function updateViewDependentVisibility() {
     mepWires.forEach(l => show(l, !isSectionView() && (!isPlan || mepLayersOn.has('POWER'))));
     planOnlyLines.forEach(l => { l.visible = isPlan; });
     roomLabels.forEach(l => { l.visible = isPlan && showRoomLabels; });
+    noteSprites.forEach(l => { l.visible = isPlan; });
 }
 
 // Podkład ma kilkanaście MB, więc nie wczytuje się ponownie przy każdej przebudowie
@@ -2783,6 +2785,7 @@ function rebuildEntireScene() {
     roofPlanGroup = null;
     planOnlyLines = [];
     roomLabels = [];
+    noteSprites = [];
     measureGeometryCache = null;
     currentKnees = collectKneeWindows();
     currentRoofFaces = roofFaces(expandRoofs(roofsWithoutMoving()));
@@ -2892,6 +2895,7 @@ function rebuildEntireScene() {
         // 4. Build Floor Slab from Wall Bounding Footprint
         buildFloorSlabAndStats(floor, floorGroup, fIdx);
         if (fIdx === activeIdx && !isWalkthroughFPP) addRoomLabels(fIdx, floorGroup);
+        if (fIdx === activeIdx && !isWalkthroughFPP) addNotes(fIdx, floorGroup);
 
         // 5. Build Stairs
         for (const stair of (floor.stairs || [])) {
@@ -3948,8 +3952,8 @@ function getRooms(floorIdx) {
 const formatArea = area => `${area.toFixed(2).replace('.', ',')} m²`;
 const roomLabelMaterials = new Map(); // treść podpisu -> { material, aspect }
 
-function roomLabelMaterial(lines, uncertain) {
-    const key = JSON.stringify([lines, uncertain]);
+function roomLabelMaterial(lines, uncertain, color = null) {
+    const key = JSON.stringify([lines, uncertain, color]);
     if (roomLabelMaterials.has(key)) return roomLabelMaterials.get(key);
     const size = 44, gap = 8, canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
     const font = i => `${i < lines.length - 1 ? 600 : 400} ${size}px "Segoe UI", sans-serif`;
@@ -3964,7 +3968,7 @@ function roomLabelMaterial(lines, uncertain) {
         ctx.lineWidth = 10;
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
         ctx.strokeText(line, canvas.width / 2, y);
-        ctx.fillStyle = uncertain ? '#c92a2a' : '#1b1f27';
+        ctx.fillStyle = color || (uncertain ? '#c92a2a' : '#1b1f27');
         ctx.fillText(line, canvas.width / 2, y);
     });
     const map = new THREE.CanvasTexture(canvas);
@@ -4596,6 +4600,7 @@ function objectItem(curr) {
     if (kind === 'STAIR') return { type: kind, id: d.stair.id };
     if (kind === 'ROOF') return { type: kind, id: d.roof.id };
     if (kind === 'COLUMN') return { type: kind, id: d.column.id };
+    if (kind === 'NOTE') return { type: kind, id: d.note.id };
     return null;
 }
 
@@ -4605,7 +4610,7 @@ const SELECTION_NAMES = {
     HEATING_FIELD: ['pole podłogówki', 'pola podłogówki', 'pól podłogówki'], SLAB_OPENING: ['otwór w stropie', 'otwory w stropie', 'otworów w stropie'],
     ROOF_WINDOW: ['okno dachowe', 'okna dachowe', 'okien dachowych'], DORMER: ['lukarna', 'lukarny', 'lukarn'], BALCONY: ['balkon', 'balkony', 'balkonów'],
     PAVING: ['element otoczenia', 'elementy otoczenia', 'elementów otoczenia'], SECTION: ['przekrój', 'przekroje', 'przekrojów'],
-    DIMENSION: ['wymiar', 'wymiary', 'wymiarów'], STAIR: ['schody', 'schody', 'schodów'], ROOF: ['dach', 'dachy', 'dachów'], COLUMN: ['słup', 'słupy', 'słupów']
+    DIMENSION: ['wymiar', 'wymiary', 'wymiarów'], NOTE: ['notatka', 'notatki', 'notatek'], STAIR: ['schody', 'schody', 'schodów'], ROOF: ['dach', 'dachy', 'dachów'], COLUMN: ['słup', 'słupy', 'słupów']
 };
 
 /** Obiekty aktywnego piętra z ich elementami, bez dachów, przekrojów i działki, które nie należą do piętra. */
@@ -4679,7 +4684,7 @@ let selectionMarks = null; // { outer, inner, pivot }: ramki zaznaczenia, które
 
 function addSelectionMarks() {
     selectionMarks = null;
-    if (selectionList().length < 2) return;
+    if (selectionList().length < 2 && movingObject?.type !== 'GROUP') return;
     const box = new THREE.Box3(), all = new THREE.Box3(), material = new THREE.LineBasicMaterial({ color: 0x1971c2, depthTest: false, transparent: true });
     const outer = new THREE.Group(), inner = new THREE.Group();
     outer.add(inner);
@@ -4713,6 +4718,8 @@ function placeSelectionMarks() {
 }
 
 const GROUP_FIXED = new Set(['ROOF', 'SECTION', 'ROOF_WINDOW', 'DORMER']);
+const ELEMENTS = ['element', 'elementy', 'elementów'];
+const countOf = (n, forms = ELEMENTS) => `${n} ${polishNounForm(n, forms)}`;
 
 // ---- Schowek: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D ----
 
@@ -4722,7 +4729,7 @@ let clipboard = null; // { elevation, entries: [{ type, data }], links }: kopie 
 const CLIP_LISTS = {
     WALL: ['walls', 'w'], FURNITURE: ['furnitures', 'furn'], COLUMN: ['columns', 'col'], SLAB_OPENING: ['slabOpenings', 'so'],
     HEATING_FIELD: ['floorHeating', 'fh'], BALCONY: ['balconies', 'ba'], STAIR: ['stairs', 'st'], DIMENSION: ['dimensions', 'dim'],
-    CEILING_LIGHT: ['ceilingLights', 'mep'], MEP: ['mepPoints', 'mep'], PAVING: [null, 'pav']
+    CEILING_LIGHT: ['ceilingLights', 'mep'], MEP: ['mepPoints', 'mep'], PAVING: [null, 'pav'], NOTE: ['notes', 'note']
 };
 
 /** Kopie danych zaznaczonych elementów. Otwory i punkty na ścianach jadą w swoich ścianach, a same nie są kopiowane. */
@@ -4747,9 +4754,21 @@ function pasteEntries(clip, what) {
         return;
     }
     if (isSectionView()) ensurePlanView();
+    let items = [];
+    executeWithUndo(what, () => { items = insertCopies(clip, getActiveFloor()); });
+    setSelection(items);
+    rebuildEntireScene();
+    updateActiveToolSummary();
+    if (items.length > 1) startMovingGroup();
+    else if (items.length) startMovingSelectedItem();
+    setTelemetry(`${what}: ${selectionSummary(items, SELECTION_NAMES)}. Stoją w tym samym miejscu planu: przesuń kursor i kliknij nowe miejsce albo Esc, żeby zostały.`);
+}
+
+/** Wstawia kopie ze schowka na piętro z nowymi identyfikatorami (wywoływać w executeWithUndo). Zwraca nowe elementy. */
+function insertCopies(clip, floor) {
     const items = [];
-    executeWithUndo(what, () => {
-        const floor = getActiveFloor(), lift = floor.elevationY - clip.elevation, ids = new Map();
+    {
+        const lift = floor.elevationY - clip.elevation, ids = new Map();
         const fresh = (old, prefix) => { const id = nextId(prefix); ids.set(old, id); return id; };
         const copies = clip.entries.map(({ type, data }) => {
             const copy = JSON.parse(JSON.stringify(data));
@@ -4768,13 +4787,198 @@ function pasteEntries(clip, what) {
         }
         const links = clip.links.map(l => ({ ...l, id: nextId('lnk'), switchId: ids.get(l.switchId), lightId: ids.get(l.lightId) }));
         if (links.length) floor.mepLinks = [...(floor.mepLinks || []), ...links];
-    });
-    setSelection(items);
+    }
+    return items;
+}
+
+// ---- Lustro, obrót o kąt, szyk, wyrównanie ----
+
+/** Prostokąty zaznaczonych elementów na planie (z brył sceny), po kluczu elementu. */
+function selectionBoxes(items) {
+    const keys = new Set(items.map(itemKey)), boxes = new Map(), box = new THREE.Box3();
+    for (const object of selectableObjects) {
+        const item = objectItem(object);
+        if (!item || !keys.has(itemKey(item))) continue;
+        box.setFromObject(object);
+        if (box.isEmpty()) continue;
+        const old = boxes.get(itemKey(item)), b = { key: itemKey(item), x0: box.min.x, z0: box.min.z, x1: box.max.x, z1: box.max.z };
+        boxes.set(b.key, old ? { key: b.key, x0: Math.min(old.x0, b.x0), z0: Math.min(old.z0, b.z0), x1: Math.max(old.x1, b.x1), z1: Math.max(old.z1, b.z1) } : b);
+    }
+    return boxes;
+}
+
+/** Zaznaczone elementy, które da się przekształcać, albo null z komunikatem. */
+function editableSelection(action) {
+    if (isSectionView()) { setTelemetry(`${action}: przełącz się na plan albo widok 3D.`, true); return null; }
+    const items = withoutCovered(selectionList()).filter(i => !GROUP_FIXED.has(i.type));
+    if (!items.length) { setTelemetry(`${action}: najpierw zaznacz elementy (Ctrl/Shift+klik, Ctrl+A albo prostokąt na rzucie).`, true); return null; }
+    return items;
+}
+
+/** Środek zaznaczenia na siatce 5 cm. */
+function selectionPivot(items) {
+    const boxes = [...selectionBoxes(items).values()];
+    if (!boxes.length) return { x: 0, z: 0 };
+    const grid = v => Math.round(v / 0.05) * 0.05;
+    return { x: grid((Math.min(...boxes.map(b => b.x0)) + Math.max(...boxes.map(b => b.x1))) / 2), z: grid((Math.min(...boxes.map(b => b.z0)) + Math.max(...boxes.map(b => b.z1))) / 2) };
+}
+
+function transformSelection(action, items, move) {
+    let changed = 0;
+    executeWithUndo(`${action} (${items.length})`, () => { changed = moveItems(getActiveFloor(), pavingAreas(), items, move); });
     rebuildEntireScene();
     updateActiveToolSummary();
-    if (items.length > 1) startMovingGroup();
-    else if (items.length) startMovingSelectedItem();
-    setTelemetry(`${what}: ${selectionSummary(items, SELECTION_NAMES)}. Stoją w tym samym miejscu planu: przesuń kursor i kliknij nowe miejsce albo Esc, żeby zostały.`);
+    setTelemetry(changed ? `${action}: zmieniono ${countOf(changed)}.` : `${action}: nic się nie zmieniło.`, !changed);
+}
+
+function mirrorSelection(axis) {
+    const items = editableSelection('Lustro');
+    if (items) transformSelection(axis === 'X' ? 'Lustro względem pionowej osi' : 'Lustro względem poziomej osi', items, { mirror: axis, c: selectionPivot(items) });
+}
+
+/** Okno z polami: fields = [{ id, label, value, step?, min?, max?, options? }]. Zwraca wartości albo null. */
+function askValues(title, fields) {
+    const dialog = document.getElementById('cad-values-dialog'), box = document.getElementById('values-dialog-fields');
+    document.getElementById('values-dialog-title').textContent = title;
+    box.innerHTML = '';
+    for (const f of fields) {
+        const label = document.createElement('label'), input = document.createElement(f.options ? 'select' : 'input');
+        label.textContent = f.label;
+        label.htmlFor = input.id = `values-${f.id}`;
+        input.className = f.options ? 'ribbon-select' : 'dark-input';
+        if (f.options) f.options.forEach(([value, text]) => input.add(new Option(text, value)));
+        else Object.assign(input, { type: 'number', step: f.step ?? 0.1, ...(f.min !== undefined && { min: f.min }), ...(f.max !== undefined && { max: f.max }) });
+        input.value = f.value;
+        box.append(label, input);
+    }
+    dialog.classList.add('show');
+    box.querySelector('input, select')?.focus();
+    box.querySelector('input')?.select();
+    return new Promise(resolve => {
+        const done = ok => {
+            dialog.classList.remove('show');
+            dialog.removeEventListener('keydown', onKey);
+            ['values-dialog-ok', 'values-dialog-cancel', 'values-dialog-close'].forEach(id => { document.getElementById(id).onclick = null; });
+            resolve(ok ? Object.fromEntries(fields.map(f => { const v = document.getElementById(`values-${f.id}`).value; return [f.id, f.options ? v : parseFloat(String(v).replace(',', '.'))]; })) : null);
+        };
+        const onKey = e => { if (e.key === 'Enter') { e.preventDefault(); done(true); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } };
+        dialog.addEventListener('keydown', onKey);
+        document.getElementById('values-dialog-ok').onclick = () => done(true);
+        document.getElementById('values-dialog-cancel').onclick = () => done(false);
+        document.getElementById('values-dialog-close').onclick = () => done(false);
+    });
+}
+
+let lastTurn = 90, lastArray = { count: 3, dx: 1, dz: 0 }, lastAlign = 'LEFT';
+
+async function rotateSelectionByAngle() {
+    const items = editableSelection('Obrót');
+    if (!items) return;
+    const values = await askValues('Obróć zaznaczone o kąt', [{ id: 'angle', label: 'Kąt [°], dodatni przeciwnie do wskazówek zegara na planie', value: lastTurn, step: 5 }]);
+    if (!values || !Number.isFinite(values.angle) || !values.angle) return;
+    lastTurn = values.angle;
+    if (!canTurn(items, values.angle)) {
+        setTelemetry('Schody, balkony, otwory w stropie i pola podłogówki obracają się tylko o wielokrotność 90°. Ujmij je z zaznaczenia albo wpisz taki kąt.', true);
+        return;
+    }
+    transformSelection(`Obrót o ${values.angle}°`, items, { angle: values.angle, c: selectionPivot(items) });
+}
+
+async function arraySelection() {
+    const items = editableSelection('Szyk');
+    if (!items) return;
+    const boxes = [...selectionBoxes(items).values()];
+    const width = boxes.length ? Math.max(...boxes.map(b => b.x1)) - Math.min(...boxes.map(b => b.x0)) : 1;
+    const values = await askValues('Szyk: kopie co odstęp', [
+        { id: 'count', label: 'Liczba kopii', value: lastArray.count, step: 1, min: 1, max: 50 },
+        { id: 'dx', label: 'Odstęp X [m] (w prawo)', value: lastArray.count === 3 && lastArray.dx === 1 ? Math.round(width * 100) / 100 || 1 : lastArray.dx, step: 0.05 },
+        { id: 'dz', label: 'Odstęp Z [m] (w dół planu)', value: lastArray.dz, step: 0.05 }
+    ]);
+    if (!values) return;
+    const count = Math.max(1, Math.min(50, Math.round(values.count || 0))), dx = values.dx || 0, dz = values.dz || 0;
+    if (!dx && !dz) { setTelemetry('Szyk: wpisz odstęp różny od zera.', true); return; }
+    lastArray = { count, dx, dz };
+    const clip = copySelection();
+    if (!clip) { setTelemetry('Szyk: tych elementów nie da się skopiować.', true); return; }
+    const all = [...items];
+    executeWithUndo(`Szyk: ${countOf(count, ['kopia', 'kopie', 'kopii'])}`, () => {
+        const floor = getActiveFloor();
+        for (let i = 1; i <= count; i++) {
+            const copies = insertCopies(clip, floor);
+            moveItems(floor, pavingAreas(), copies, { dx: dx * i, dz: dz * i });
+            all.push(...copies);
+        }
+    });
+    setSelection(all);
+    rebuildEntireScene();
+    updateActiveToolSummary();
+    setTelemetry(`Szyk: ${countOf(count, ['kopia', 'kopie', 'kopii'])} co ${dx.toFixed(2)} m × ${dz.toFixed(2)} m. ${selectionSummary(all, SELECTION_NAMES)}.`);
+}
+
+const ALIGN_MODES = [['LEFT', 'Do lewej krawędzi'], ['RIGHT', 'Do prawej krawędzi'], ['TOP', 'Do górnej krawędzi'], ['BOTTOM', 'Do dolnej krawędzi'],
+    ['CENTER_X', 'Środki w pionie (jedna kolumna)'], ['CENTER_Z', 'Środki w poziomie (jeden rząd)'], ['SPREAD_X', 'Rozłóż równo w poziomie'], ['SPREAD_Z', 'Rozłóż równo w pionie']];
+
+async function alignSelection() {
+    const items = editableSelection('Wyrównanie');
+    if (!items) return;
+    if (items.length < 2) { setTelemetry('Wyrównanie: zaznacz co najmniej dwa elementy.', true); return; }
+    const values = await askValues('Wyrównaj zaznaczone', [{ id: 'mode', label: 'Sposób', value: lastAlign, options: ALIGN_MODES }]);
+    if (!values) return;
+    lastAlign = values.mode;
+    const boxes = selectionBoxes(items), shifts = alignShifts([...boxes.values()], values.mode);
+    let changed = 0;
+    executeWithUndo(`Wyrównaj (${items.length})`, () => {
+        const floor = getActiveFloor();
+        for (const item of items) {
+            const s = shifts.get(itemKey(item));
+            if (s && (Math.abs(s.dx) > 1e-4 || Math.abs(s.dz) > 1e-4)) changed += moveItems(floor, pavingAreas(), [item], s);
+        }
+    });
+    rebuildEntireScene();
+    updateActiveToolSummary();
+    setTelemetry(changed ? `Wyrównano: przesunięto ${countOf(changed)} (${ALIGN_MODES.find(m => m[0] === values.mode)[1].toLowerCase()}).` : 'Elementy już są wyrównane.');
+}
+
+// ---- Notatki ----
+
+const isPlanMode = () => is2DOrthoMode && !isWallElevation2DMode;
+const noteRows = text => String(text || '').split('|').map(s => s.trim()).filter(Boolean);
+const readNoteOptions = () => ({ text: document.getElementById('inp-note-text').value.trim() || 'Notatka', size: Math.max(0.1, Math.min(1, parseFloat(document.getElementById('inp-note-size').value) || 0.25)) });
+
+function loadNoteOptions(note) {
+    document.getElementById('inp-note-text').value = note.text;
+    document.getElementById('inp-note-size').value = note.size;
+}
+
+function placeNote(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt) return;
+    const note = { id: nextId('note'), x: Math.round(pt.x * 100) / 100, z: Math.round(pt.z * 100) / 100, ...readNoteOptions() };
+    executeWithUndo('Dodaj notatkę', () => { (getActiveFloor().notes ||= []).push(note); });
+    setTelemetry('Wstawiono notatkę. Zmień jej tekst w pasku opcji albo kliknij, by wstawić następną (Esc: zakończ).');
+}
+
+function changeSelectedNote() {
+    if (selectedItem?.type !== 'NOTE') return;
+    const note = (getActiveFloor().notes || []).find(n => n.id === selectedItem.id), options = readNoteOptions();
+    if (!note || (note.text === options.text && note.size === options.size)) return;
+    executeWithUndo('Zmień notatkę', () => { Object.assign((getActiveFloor().notes || []).find(n => n.id === note.id), options); });
+}
+
+function addNotes(floorIdx, floorGroup) {
+    for (const note of projectData.floors[floorIdx].notes || []) {
+        const rows = noteRows(note.text);
+        if (!rows.length) continue;
+        const label = roomLabelMaterial(rows, false, isItemSelected('NOTE', note.id) ? '#1971c2' : '#5f3dc4'), scale = (note.size || 0.25) / 44;
+        const sprite = new THREE.Sprite(label.material);
+        sprite.scale.set(label.width * scale, label.height * scale, 1);
+        sprite.position.set(note.x, 0.12, note.z);
+        sprite.renderOrder = 7;
+        sprite.userData = { kind: 'NOTE', note };
+        noteSprites.push(sprite);
+        selectableObjects.push(sprite);
+        floorGroup.add(sprite);
+    }
 }
 
 function handleClipboardKey(key) {
@@ -4790,8 +4994,8 @@ function handleClipboardKey(key) {
     clipboard = clip;
     if (key === 'x') {
         deleteSelectedItem();
-        setTelemetry(`Wycięto do schowka ${clip.entries.length} elementów (Ctrl+V: wklej).${note}`);
-    } else setTelemetry(`Skopiowano do schowka ${clip.entries.length} elementów (Ctrl+V: wklej, także na innym piętrze).${note}`);
+        setTelemetry(`Wycięto do schowka ${countOf(clip.entries.length)} (Ctrl+V: wklej).${note}`);
+    } else setTelemetry(`Skopiowano do schowka ${countOf(clip.entries.length)} (Ctrl+V: wklej, także na innym piętrze).${note}`);
     return true;
 }
 
@@ -7762,6 +7966,10 @@ function printedFloor(floorIdx, isBackground) {
         ...roofs.flatMap(r => (r.windows || []).filter(w => isHere(roofWindowSill(r, w))).map(w => roofWindowRect(r, w))), ...expandRoofs(roofs).filter(r => r.parent && isHere(r.eave))
     ].map(rectLine);
     items.push({ type: 'lines', lines: overhead, closed: true, width: 0.15, color: isBackground ? thin : '#1971c2', dash: [1.4, 0.9] });
+    for (const note of floor.notes || []) {
+        const rows = noteRows(note.text);
+        if (rows.length) items.push({ type: 'text', x: note.x, y: note.z, rows, size: 2.5, color: ink });
+    }
     return { items, openings };
 }
 
@@ -8975,6 +9183,10 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         return;
     }
 
+    if (activeTool === 'PLACE_NOTE') {
+        placeNote(clientX, clientY);
+        return;
+    }
     if (activeTool === 'DRAW_BALCONY') {
         commitBalcony(clientX, clientY);
         return;
@@ -9185,7 +9397,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
         mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
         raycaster.setFromCamera(mouseNDC, activeCamera);
-        const hits = raycaster.intersectObjects(selectableObjects, true);
+        const hits = raycaster.intersectObjects(selectableObjects, true).filter(h => h.object.userData.kind !== 'NOTE' || isPlanMode());
         if (hits.length > 0) {
             const curr = pickedObject(hits[0]);
             if (curr) {
@@ -9297,6 +9509,11 @@ function handleSelectionByObject(curr, additive = false) {
         const { section } = curr.userData;
         selectedItem = { type: 'SECTION', id: section.id };
         setTelemetry(`Zaznaczono przekrój ${section.name} (M: przesuń, Delete: usuń). „Pokaż przekrój” otwiera widok.`);
+    } else if (kind === 'NOTE') {
+        const { note } = curr.userData;
+        selectedItem = { type: 'NOTE', id: note.id };
+        loadNoteOptions(note);
+        setTelemetry(`Zaznaczono notatkę „${note.text}” (pasek opcji: tekst i wielkość, M: przesuń, Delete: usuń)`);
     } else if (kind === 'DIMENSION') {
         const { dimension } = curr.userData;
         selectedItem = { type: 'DIMENSION', id: dimension.id };
@@ -9339,7 +9556,7 @@ function handleRightClickContextMenu(clientX, clientY) {
     mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
     mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouseNDC, activeCamera);
-    const hits = raycaster.intersectObjects(selectableObjects, true);
+    const hits = raycaster.intersectObjects(selectableObjects, true).filter(h => h.object.userData.kind !== 'NOTE' || isPlanMode());
 
     if (hits.length > 0) {
         const curr = pickedObject(hits[0]);
@@ -9413,7 +9630,7 @@ function hideContextMenu() {
 
 function startMovingSelectedItem() {
     if (!selectedItem) return;
-    if (selectionList().length > 1) { startMovingGroup(); return; }
+    if (selectionList().length > 1 || selectedItem.type === 'NOTE') { startMovingGroup(); return; }
     const item = selectedItem;
     const floor = getActiveFloor();
     hideContextMenu();
@@ -9763,6 +9980,8 @@ function removeItem(fl, item) {
         fl.mepLinks = (fl.mepLinks || []).filter(l => l.switchId !== item.id && l.lightId !== item.id);
     } else if (item.type === 'HEATING_FIELD') {
         fl.floorHeating = (fl.floorHeating || []).filter(f => f.id !== item.id);
+    } else if (item.type === 'NOTE') {
+        fl.notes = (fl.notes || []).filter(n => n.id !== item.id);
     }
 }
 
@@ -9780,7 +9999,7 @@ function deleteSelectedItem() {
     });
     rebuildEntireScene();
     updateActiveToolSummary();
-    setTelemetry(items.length > 1 ? `Usunięto ${items.length} elementów.` : `Usunięto obiekt [${items[0].id}].`);
+    setTelemetry(items.length > 1 ? `Usunięto ${countOf(items.length)}.` : `Usunięto obiekt [${items[0].id}].`);
 }
 
 // ============================================================================
@@ -10327,10 +10546,11 @@ function updateActiveToolSummary() {
     const isBalconyActive = activeTool === 'DRAW_BALCONY' || sel?.type === 'BALCONY';
     const isMeasureActive = activeTool === 'MEASURE' || activeTool === 'ROOM_SIZE';
     const isDimensionActive = activeTool === 'DRAW_DIMENSION' || sel?.type === 'DIMENSION';
+    const isNoteActive = activeTool === 'PLACE_NOTE' || sel?.type === 'NOTE';
     const isSectionActive = activeTool === 'DRAW_SECTION' || sel?.type === 'SECTION' || (isSectionView() && !sel && activeTool === 'SELECT');
     const isPaintActive = activeTool === 'PAINT';
     const isPavingActive = activeTool === 'DRAW_PAVING' || sel?.type === 'PAVING';
-    const isSelectActive = !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive;
+    const isSelectActive = !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isNoteActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive;
 
     if (optWall) optWall.classList.toggle('active', isWallActive);
     if (optOpening) optOpening.classList.toggle('active', isOpeningActive);
@@ -10348,6 +10568,7 @@ function updateActiveToolSummary() {
     document.getElementById('opt-balcony')?.classList.toggle('active', isBalconyActive);
     document.getElementById('opt-measure').classList.toggle('active', isMeasureActive);
     document.getElementById('opt-dimension').classList.toggle('active', isDimensionActive);
+    document.getElementById('opt-note').classList.toggle('active', isNoteActive);
     document.getElementById('opt-section').classList.toggle('active', isSectionActive);
     document.getElementById('opt-paint').classList.toggle('active', isPaintActive);
     if (isSectionActive) syncSectionUI();
@@ -10686,6 +10907,7 @@ function selectTool(toolName) {
     }
     activeTool = toolName;
     pavingDraft = [];
+    if (toolName === 'PLACE_NOTE') ensurePlanView(); // notatki widać tylko na planie
     if (isSectionView() && !['SELECT', 'MEASURE', 'DRAW_DIMENSION', 'MOVE_OBJECT'].includes(toolName)) ensurePlanView(); // rysuje się na planie
     wallChainStart = null;
     slabOpeningStart = null;
@@ -12238,6 +12460,13 @@ function initContextMenuAndModals() {
         startMovingSelectedItem();
     });
 
+    document.getElementById('btn-mirror-x')?.addEventListener('click', () => mirrorSelection('X'));
+    document.getElementById('btn-mirror-z')?.addEventListener('click', () => mirrorSelection('Z'));
+    document.getElementById('btn-rotate-angle')?.addEventListener('click', rotateSelectionByAngle);
+    document.getElementById('btn-array')?.addEventListener('click', arraySelection);
+    document.getElementById('btn-align')?.addEventListener('click', alignSelection);
+    document.getElementById('inp-note-text')?.addEventListener('change', changeSelectedNote);
+    document.getElementById('inp-note-size')?.addEventListener('change', changeSelectedNote);
     document.getElementById('btn-move-selected')?.addEventListener('click', () => {
         startMovingSelectedItem();
     });

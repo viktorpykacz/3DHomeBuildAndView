@@ -34,7 +34,8 @@ export function countByType(list) {
     return [...counts.entries()].map(([type, count]) => ({ type, count }));
 }
 
-function polishNounForm(count, forms, fallback) {
+/** Forma rzeczownika po liczbie: forms = [jeden, kilka, wiele]. */
+export function polishNounForm(count, forms, fallback = forms?.[2]) {
     if (!forms) return fallback;
     if (count === 1) return forms[0];
     const mod10 = count % 10, mod100 = count % 100;
@@ -97,34 +98,56 @@ export function rectSelect(shapes, rect, mode) {
 }
 
 // ---------------------------------------------------------------------------
-// Przesuwanie i obracanie grupy
+// Przesuwanie, obracanie i odbijanie grupy
 // ---------------------------------------------------------------------------
 
-const STAIR_TURN = { N: 'W', W: 'S', S: 'E', E: 'N' }; // kierunek po obrocie o 90° (jak rotation.y w Three.js)
-const round3 = v => Math.round(v * 1000) / 1000;
-
-/** Funkcja przekształcająca punkt {x, z}: obrót o quarter × 90° wokół c (jak rotation.y), potem przesunięcie o dx, dz. */
-export function groupTransform({ dx = 0, dz = 0, quarter = 0, c = { x: 0, z: 0 } }) {
-    const q = ((quarter % 4) + 4) % 4, cos = [1, 0, -1, 0][q], sin = [0, 1, 0, -1][q];
-    const point = p => {
-        const x = p.x - c.x, z = p.z - c.z;
-        return { ...p, x: round3(c.x + x * cos + z * sin + dx), z: round3(c.z - x * sin + z * cos + dz) };
-    };
-    const vector = v => ({ ...v, x: round3(v.x * cos + v.z * sin), z: round3(-v.x * sin + v.z * cos) });
-    const rect = r => {
-        const a = point({ x: r.x0, z: r.z0 }), b = point({ x: r.x1, z: r.z1 });
-        return { ...r, x0: Math.min(a.x, b.x), z0: Math.min(a.z, b.z), x1: Math.max(a.x, b.x), z1: Math.max(a.z, b.z) };
-    };
-    return { point, vector, rect, quarter: q };
-}
+const DIRECTIONS = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
+const round3 = v => Math.round(v * 1000) / 1000 + 0; // + 0 zamienia -0 na 0
+const RECT_TYPES = new Set(['SLAB_OPENING', 'HEATING_FIELD', 'BALCONY', 'STAIR']);
 
 /**
- * Przesuwa (i obraca) zaznaczone elementy piętra w miejscu. areas to projectData.outdoor.areas.
- * Otwory i punkty na ścianach jadą tylko ze swoją ścianą. Dachy, ich okna i przekroje zostają.
- * Zwraca liczbę przesuniętych elementów.
+ * Przekształcenie płaszczyzny planu: odbicie względem osi przez c (mirror 'X' zmienia znak x, 'Z' znak z),
+ * potem obrót o angle stopni wokół c (jak rotation.y w Three.js), na końcu przesunięcie o dx, dz.
+ */
+export function itemsTransform({ dx = 0, dz = 0, angle = 0, quarter = 0, mirror = null, c = { x: 0, z: 0 } }) {
+    const deg = angle + quarter * 90, a = deg * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+    const fx = mirror === 'X' ? -1 : 1, fz = mirror === 'Z' ? -1 : 1;
+    const square = Math.abs(deg / 90 - Math.round(deg / 90)) < 1e-9;
+    const exact = v => square ? Math.round(v) : v; // obrót o wielokrotność 90° bez błędów zaokrągleń
+    const [ec, es] = [exact(cos), exact(sin)];
+    const vector = v => { const x = v.x * fx, z = v.z * fz; return { ...v, x: round3(x * ec + z * es), z: round3(-x * es + z * ec) }; };
+    const point = p => { const v = vector({ x: p.x - c.x, z: p.z - c.z }); return { ...p, x: round3(c.x + v.x + dx), z: round3(c.z + v.z + dz) }; };
+    const rect = r => {
+        const p = point({ x: r.x0, z: r.z0 }), q = point({ x: r.x1, z: r.z1 });
+        return { ...r, x0: Math.min(p.x, q.x), z0: Math.min(p.z, q.z), x1: Math.max(p.x, q.x), z1: Math.max(p.z, q.z) };
+    };
+    /** Kąt obrotu obiektu w radianach (front +z obrócony jak rotation.y). */
+    const yaw = r => (mirror === 'X' ? -r : mirror === 'Z' ? Math.PI - r : r) + a;
+    const direction = d => {
+        if (!DIRECTIONS[d]) return d;
+        const [x, z] = DIRECTIONS[d], v = vector({ x, z });
+        return Object.keys(DIRECTIONS).find(k => DIRECTIONS[k][0] === Math.round(v.x) && DIRECTIONS[k][1] === Math.round(v.z)) || d;
+    };
+    return { point, vector, rect, yaw, direction, mirrored: !!mirror, square, quarter: ((Math.round(deg / 90) % 4) + 4) % 4 };
+}
+
+/** Zgodność wstecz: przesunięcie i obrót o quarter × 90°. */
+export const groupTransform = move => itemsTransform(move);
+
+/** Czy grupę da się obrócić o ten kąt: prostokąty (schody, balkony, otwory w stropie, podłogówka) tylko co 90°. */
+export const canTurn = (items, angle) => Math.abs(angle / 90 - Math.round(angle / 90)) < 1e-9 || !items.some(i => RECT_TYPES.has(i.type));
+
+const normalAngle = r => { const t = r % (Math.PI * 2), u = t < 0 ? t + Math.PI * 2 : t; return Math.abs(u - Math.PI * 2) < 1e-9 || Math.abs(u) < 1e-9 ? 0 : u; };
+
+/**
+ * Przesuwa, obraca albo odbija zaznaczone elementy piętra w miejscu. areas to projectData.outdoor.areas.
+ * Otwory i punkty na ścianach jadą tylko ze swoją ścianą. Dachy, ich okna i przekroje zostają,
+ * prostokąty zostają też przy obrocie nie o wielokrotność 90° (sprawdź wcześniej canTurn).
+ * Odbita ściana zmienia kierunek, żeby drzwi i wykończenia stron trafiły na odbitą stronę.
+ * Zwraca liczbę przekształconych elementów.
  */
 export function moveItems(floor, areas, items, move) {
-    const t = groupTransform(move), turn = t.quarter * Math.PI / 2;
+    const t = itemsTransform(move);
     const wallIds = new Set(items.filter(i => i.type === 'WALL').map(i => i.id));
     const ids = type => new Set(items.filter(i => i.type === type).map(i => i.id));
     let moved = 0;
@@ -132,29 +155,81 @@ export function moveItems(floor, areas, items, move) {
     const movePoint = m => { m.worldPos = t.point(m.worldPos); if (m.normal) m.normal = t.vector(m.normal); };
 
     each(floor.walls, 'WALL', w => {
-        w.start = t.point(w.start);
-        w.end = t.point(w.end);
+        const start = t.point(w.start), end = t.point(w.end);
         (w.mep || []).forEach(movePoint);
+        if (!t.mirrored) { w.start = start; w.end = end; return; }
+        const length = Math.hypot(w.end.x - w.start.x, w.end.z - w.start.z), back = u => round3(length - u);
+        w.start = end; w.end = start; // odwrócenie kierunku zachowuje strony po odbiciu
+        (w.openings || []).forEach(o => { o.dist = back(o.dist); o.flip = !o.flip; });
+        (w.finishes || []).forEach(f => { f.at = back(f.at); });
+        (w.fields || []).forEach(f => { if (typeof f.u0 === 'number') [f.u0, f.u1] = [back(f.u1), back(f.u0)]; });
     });
     each(floor.furnitures, 'FURNITURE', f => {
         f.pos = t.point(f.pos);
-        if (turn) f.rotY = ((f.rotY || 0) + turn) % (Math.PI * 2);
+        if (t.mirrored || move.angle || move.quarter) f.rotY = normalAngle(t.yaw(f.rotY || 0));
         if (f.wallId && !wallIds.has(f.wallId)) f.wallId = null;
     });
     each(floor.columns, 'COLUMN', c => {
         c.pos = t.point(c.pos);
-        if (t.quarter) c.rotY = ((c.rotY || 0) + t.quarter * 90) % 360;
+        if (t.mirrored || move.angle || move.quarter) c.rotY = round3(((normalAngle(t.yaw((c.rotY || 0) * Math.PI / 180)) * 180 / Math.PI) % 360));
     });
     const points = new Set([...ids('MEP'), ...ids('CEILING_LIGHT')]);
     [...(floor.ceilingLights || []), ...(floor.mepPoints || [])].forEach(m => { if (points.has(m.id)) { movePoint(m); moved++; } });
-    for (const [list, type] of [[floor.slabOpenings, 'SLAB_OPENING'], [floor.floorHeating, 'HEATING_FIELD'], [floor.balconies, 'BALCONY']]) {
-        each(list, type, r => Object.assign(r, t.rect(r)));
+    if (t.square) {
+        for (const [list, type] of [[floor.slabOpenings, 'SLAB_OPENING'], [floor.floorHeating, 'HEATING_FIELD'], [floor.balconies, 'BALCONY']]) {
+            each(list, type, r => Object.assign(r, t.rect(r)));
+        }
+        each(floor.stairs, 'STAIR', s => {
+            Object.assign(s, t.rect(s));
+            if (s.entry) s.entry = t.direction(s.entry);
+            if (t.mirrored && s.turn) s.turn = s.turn === 'LEFT' ? 'RIGHT' : 'LEFT';
+        });
     }
-    each(floor.stairs, 'STAIR', s => {
-        Object.assign(s, t.rect(s));
-        if (s.entry) for (let i = 0; i < t.quarter; i++) s.entry = STAIR_TURN[s.entry] || s.entry;
+    each(floor.notes, 'NOTE', n => { const p = t.point(n); n.x = p.x; n.z = p.z; });
+    each(floor.dimensions, 'DIMENSION', d => {
+        d.a = t.point(d.a); d.b = t.point(d.b);
+        if (t.mirrored && typeof d.offset === 'number') d.offset = -d.offset;
     });
-    each(floor.dimensions, 'DIMENSION', d => { d.a = t.point(d.a); d.b = t.point(d.b); });
-    each(areas, 'PAVING', a => { a.points = a.points.map(t.point); });
+    each(areas, 'PAVING', a => {
+        if (a.points) a.points = a.points.map(t.point);
+        if (t.mirrored) (a.gates || []).forEach(g => { g.flip = !g.flip; });
+    });
     return moved;
+}
+
+/**
+ * Przesunięcia wyrównujące prostokąty { key, x0, z0, x1, z1 }: LEFT, RIGHT, TOP (najmniejsze z), BOTTOM,
+ * CENTER_X, CENTER_Z (do środka całości) i SPREAD_X, SPREAD_Z (równe odstępy między skrajnymi).
+ * Zwraca Map klucz -> { dx, dz }.
+ */
+export function alignShifts(boxes, mode) {
+    const shifts = new Map(boxes.map(b => [b.key, { dx: 0, dz: 0 }]));
+    if (boxes.length < 2) return shifts;
+    const minX = Math.min(...boxes.map(b => b.x0)), maxX = Math.max(...boxes.map(b => b.x1));
+    const minZ = Math.min(...boxes.map(b => b.z0)), maxZ = Math.max(...boxes.map(b => b.z1));
+    const set = (b, dx, dz) => shifts.set(b.key, { dx: round3(dx), dz: round3(dz) });
+    const spread = axis => {
+        const [lo, hi] = axis === 'X' ? ['x0', 'x1'] : ['z0', 'z1'];
+        const sorted = [...boxes].sort((a, b) => (a[lo] + a[hi]) - (b[lo] + b[hi]));
+        if (sorted.length < 3) return;
+        const first = sorted[0], last = sorted.at(-1), sizes = sorted.reduce((s, b) => s + b[hi] - b[lo], 0);
+        const gap = (last[hi] - first[lo] - sizes) / (sorted.length - 1);
+        let at = first[lo];
+        for (const b of sorted) {
+            const d = at - b[lo];
+            axis === 'X' ? set(b, d, 0) : set(b, 0, d);
+            at += b[hi] - b[lo] + gap;
+        }
+    };
+    for (const b of boxes) {
+        if (mode === 'LEFT') set(b, minX - b.x0, 0);
+        else if (mode === 'RIGHT') set(b, maxX - b.x1, 0);
+        else if (mode === 'TOP') set(b, 0, minZ - b.z0);
+        else if (mode === 'BOTTOM') set(b, 0, maxZ - b.z1);
+        else if (mode === 'CENTER_X') set(b, (minX + maxX) / 2 - (b.x0 + b.x1) / 2, 0);
+        else if (mode === 'CENTER_Z') set(b, 0, (minZ + maxZ) / 2 - (b.z0 + b.z1) / 2);
+    }
+    if (mode === 'SPREAD_X') spread('X');
+    if (mode === 'SPREAD_Z') spread('Z');
+    return shifts;
 }

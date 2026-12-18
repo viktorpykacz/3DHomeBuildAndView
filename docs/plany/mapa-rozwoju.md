@@ -16,6 +16,7 @@ Import rzutów PDF, ściany, stolarka, piętra, dach dwuspadowy i płaski, okna 
 | Konstrukcja | ściany warstwowe (konstrukcja, ocieplenie, tynk) z kreskowaniem na przekroju, współczynnik U, fundamenty, nadproża |
 | Kuchnia | ciągi szafek dobierane do długości ściany, blat i cokół same, uchwyty i fronty, okap, widok ściany kuchni z wymiarami szafek |
 | Łazienka | układanie płytek (wzór, fuga, punkt startu), liczba płytek z zapasem, kabina, brodzik, zabudowa stelaża, wnęki |
+| Elewacja | lamele i blacha na ścianie (bryła, nie tylko kolor), płyty z fugami, opaski okienne, gzymsy, parapety zewnętrzne, rolety w kasetach, daszek nad wejściem, gotowe zestawy kolorów, m² materiałów elewacji |
 | Ściany i sufity | listwy przypodłogowe, sztukateria, lamele, tapety, sufit podwieszany, belki, materiał z własnego zdjęcia |
 | Wnętrza | zasłony i rolety, dywany, dekoracje, szafy wnękowe z konfiguratorem, schody kręcone i w kształcie L, balustrady schodów |
 | Światło i obraz | katalog opraw, barwa i moc światła, zrzut w wysokiej jakości, panorama 360°, nagranie przelotu |
@@ -26,8 +27,8 @@ Import rzutów PDF, ściany, stolarka, piętra, dach dwuspadowy i płaski, okna 
 
 ## Etapy
 
-### Etap 1: Precyzyjna edycja
-Naturalny ciąg dalszy zaznaczania wielu.
+### Etap 1: Precyzyjna edycja ✅ (2026-12-18)
+Naturalny ciąg dalszy zaznaczania wielu. Zrobione: lustro względem osi pionowej i poziomej przez środek zaznaczenia, obrót o wpisany kąt, szyk, wyrównanie i rozkładanie, notatki (bez strzałek). Logika w `selection.js` (`itemsTransform`, `moveItems`, `alignShifts`), napisana bez Gemini, bo rozszerza istniejący moduł. Na później: lustro względem osi wskazanej dwoma punktami i strzałki przy notatkach.
 - Lustro grupy względem osi (pionowej, poziomej albo wskazanej dwoma punktami); drzwi zmieniają stronę otwierania.
 - Szyk: N kopii co wpisany odstęp, w linii.
 - Obrót o wpisany kąt (meble i ściany rysowane ręcznie; prostokąty jak dziś co 90°).
@@ -41,6 +42,15 @@ Naturalny ciąg dalszy zaznaczania wielu.
 - Rynny i rury spustowe wzdłuż okapów, podbitka.
 - Przekrój, elewacje, statystyki dachu i ściany pod skosem korzystają z nowych połaci.
 - Gemini: `roof-skeleton.js` (połacie z obrysu, czysta geometria z testami).
+
+### Etap 2a: Elewacja
+Dziś elewacja to kolory i wzory na płaskiej ścianie (domyślny materiał, pola narzędzia „Maluj”, cokół).
+- Okładziny z bryłą: lamele (rozstaw, głębokość, kolor, pionowo lub poziomo), blacha na rąbek i płyty elewacyjne z fugami, nakładane na prostokąt ściany jak dzisiejsze pola.
+- Detale przy otworach: opaski okienne, parapety zewnętrzne w kolorze, rolety zewnętrzne w kasetach, daszek nad wejściem.
+- Gzymsy i boniowanie wzdłuż ściany.
+- Gotowe zestawy kolorów elewacji (tynk, okładzina, stolarka, dach) do szybkiego porównywania.
+- Zestawienie m² każdego materiału elewacji z odjętymi otworami; okładziny widoczne na wydruku elewacji i w przekroju.
+- Gemini: `cladding.js` (podział pola na lamele, panele i fugi, z testami).
 
 ### Etap 3: Przegrody warstwowe i fundamenty
 - Typy ścian, stropów i dachu jako warstwy (materiał, grubość, przewodność); ściana ma typ zamiast samej grubości, starsze projekty dostają typ jednowarstwowy.
@@ -100,4 +110,4 @@ Naturalny ciąg dalszy zaznaczania wielu.
 - Dziennik budowy: wpisy z datą i zdjęciami przypięte do miejsc w modelu.
 
 ## Propozycja kolejności
-1 → 4 → 5 → 2 → 6 → 7 → 8 → 3 → 9 → 10 → 11 → 12. Najpierw rzeczy, z których korzysta się co dzień przy urządzaniu domu (edycja, kuchnia, łazienka), potem duże tematy bryły (dach, przegrody) i dokumentacja.
+1 → 4 → 5 → 2 → 2a → 6 → 7 → 8 → 3 → 9 → 10 → 11 → 12. Najpierw rzeczy, z których korzysta się co dzień przy urządzaniu domu (edycja, kuchnia, łazienka), potem duże tematy bryły (dach, przegrody) i dokumentacja.

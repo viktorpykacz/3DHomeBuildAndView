@@ -1353,6 +1353,11 @@
         <symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /> <path d="M3 3v5h5" /></symbol>
         <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
         <symbol id="i-rotate-cw" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /></symbol>
+        <symbol id="i-flip-horizontal-2" viewBox="0 0 24 24"><path d="m3 7 5 5-5 5V7" /> <path d="m21 7-5 5 5 5V7" /> <path d="M12 20v2" /> <path d="M12 14v2" /> <path d="M12 8v2" /> <path d="M12 2v2" /></symbol>
+        <symbol id="i-flip-vertical-2" viewBox="0 0 24 24"><path d="m17 3-5 5-5-5h10" /> <path d="m17 21-5-5-5 5h10" /> <path d="M4 12H2" /> <path d="M10 12H8" /> <path d="M16 12h-2" /> <path d="M22 12h-2" /></symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
+        <symbol id="i-align-start-vertical" viewBox="0 0 24 24"><rect width="9" height="6" x="6" y="14" rx="2" /> <rect width="16" height="6" x="6" y="4" rx="2" /> <path d="M2 2v20" /></symbol>
+        <symbol id="i-type" viewBox="0 0 24 24"><polyline points="4 7 4 4 20 4 20 7" /> <line x1="9" x2="15" y1="20" y2="20" /> <line x1="12" x2="12" y1="4" y2="20" /></symbol>
         <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7" /> <path d="M12 19V5" /></symbol>
         <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7" /> <path d="M19 12H5" /></symbol>
         <symbol id="i-crosshair" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <line x1="22" x2="18" y1="12" y2="12" /> <line x1="6" x2="2" y1="12" y2="12" /> <line x1="12" x2="12" y1="6" y2="2" /> <line x1="12" x2="12" y1="22" y2="18" /></symbol>
@@ -1430,8 +1435,20 @@
                         <button id="tool-select" class="ribbon-tool-btn lg active" data-tool="SELECT" title="Tryb bezpiecznej nawigacji i wyboru obiektów (Esc)"><svg class="ico" aria-hidden="true"><use href="#i-mouse-pointer-2"/></svg><span class="ribbon-label">Wybierz</span></button>
                         <button id="btn-move-selected" class="ribbon-tool-btn lg" title="Przesuń zaznaczony obiekt (M / PPM -> Przesuń)"><svg class="ico" aria-hidden="true"><use href="#i-move"/></svg><span class="ribbon-label">Przesuń</span></button>
                         <button id="btn-delete-selected" class="ribbon-tool-btn lg danger" title="Usuń zaznaczony obiekt (Delete / PPM na obiekcie)"><svg class="ico" aria-hidden="true"><use href="#i-trash-2"/></svg><span class="ribbon-label">Usuń</span></button>
+                        <div class="ribbon-btn-column">
+                            <button id="btn-mirror-x" class="ribbon-tool-btn sm" title="Odbij zaznaczone względem pionowej osi przez ich środek"><svg class="ico" aria-hidden="true"><use href="#i-flip-horizontal-2"/></svg><span class="ribbon-label">Lustro ↔</span></button>
+                            <button id="btn-mirror-z" class="ribbon-tool-btn sm" title="Odbij zaznaczone względem poziomej osi przez ich środek"><svg class="ico" aria-hidden="true"><use href="#i-flip-vertical-2"/></svg><span class="ribbon-label">Lustro ↕</span></button>
+                        </div>
+                        <div class="ribbon-btn-column">
+                            <button id="btn-rotate-angle" class="ribbon-tool-btn sm" title="Obróć zaznaczone o wpisany kąt wokół ich środka"><svg class="ico" aria-hidden="true"><use href="#i-rotate-cw"/></svg><span class="ribbon-label">Obróć o kąt</span></button>
+                            <button id="btn-array" class="ribbon-tool-btn sm" title="Szyk: kopie zaznaczonych co wpisany odstęp"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="ribbon-label">Szyk</span></button>
+                        </div>
+                        <div class="ribbon-btn-column">
+                            <button id="btn-align" class="ribbon-tool-btn sm" title="Wyrównaj zaznaczone albo rozłóż je co równy odstęp"><svg class="ico" aria-hidden="true"><use href="#i-align-start-vertical"/></svg><span class="ribbon-label">Wyrównaj</span></button>
+                            <button id="tool-note" class="ribbon-tool-btn sm" data-tool="PLACE_NOTE" title="Notatka tekstowa na planie (drukuje się z rzutem)"><svg class="ico" aria-hidden="true"><use href="#i-type"/></svg><span class="ribbon-label">Notatka</span></button>
+                        </div>
                     </div>
-                    <div class="ribbon-panel-footer">SELEKCJA</div>
+                    <div class="ribbon-panel-footer">SELEKCJA I EDYCJA</div>
                 </div>
 
                 <div class="ribbon-divider"></div>
@@ -2023,6 +2040,12 @@
             </div>
 
             <!-- Section Options -->
+            <div id="opt-note" class="cad-opt-group">
+                <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-type"/></svg>NOTATKA</span>
+                <label class="opt-field">Tekst: <input id="inp-note-text" class="dark-input" type="text" maxlength="160" value="Notatka" style="width: 240px;" /></label>
+                <label class="opt-field">Litery [m]: <input id="inp-note-size" type="number" step="0.05" min="0.1" max="1" value="0.25" style="width: 60px;" /></label>
+                <span class="opt-hint">LPM: wstaw | znak | dzieli wiersze | M: przesuń | Del: usuń</span>
+            </div>
             <div id="opt-section" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-section"/></svg>PRZEKRÓJ</span>
                 <select id="sel-section" class="ribbon-select" aria-label="Wybierz przekrój"></select>
@@ -2429,6 +2452,20 @@
             <div class="cad-modal-footer">
                 <button id="confirm-dialog-cancel" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
                 <button id="confirm-dialog-ok" class="cad-btn danger-btn" style="padding: 5px 14px; font-weight: 600;">🗑️ Usuń Obiekt</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="cad-values-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
+        <div class="cad-modal-box" style="max-width: 400px;">
+            <div class="cad-modal-header">
+                <div class="cad-modal-title"><span id="values-dialog-title"></span></div>
+                <button id="values-dialog-close" class="cad-modal-close" title="Zamknij">✕</button>
+            </div>
+            <div id="values-dialog-fields" class="cad-modal-body" style="display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center;"></div>
+            <div class="cad-modal-footer">
+                <button id="values-dialog-cancel" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
+                <button id="values-dialog-ok" class="cad-btn" style="padding: 5px 14px; font-weight: 600;">OK</button>
             </div>
         </div>
     </div>

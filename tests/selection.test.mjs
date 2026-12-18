@@ -150,3 +150,50 @@ test('moveItems: obrót grupy obraca meble, słupy, schody i normalne punktów',
     assert.equal(floor.stairs[0].entry, 'W');
     assert.deepEqual([floor.stairs[0].x0, floor.stairs[0].z0, floor.stairs[0].x1, floor.stairs[0].z1], [0, -1, 3, 0]);
 });
+
+import { alignShifts, canTurn, itemsTransform } from '../StandaloneApp/wwwroot/selection.js';
+
+test('moveItems: lustro odwraca ścianę, żeby drzwi otwierały się na odbitą stronę', () => {
+    const floor = {
+        walls: [{ id: 'w1', start: { x: 1, z: 0 }, end: { x: 5, z: 0 }, openings: [{ id: 'd1', type: 'DOOR', dist: 1, width: 0.9, flip: false }],
+            finishes: [{ side: 1, at: 0.5, finish: { id: 'PAINT' } }], mep: [{ id: 'm1', worldPos: { x: 2, y: 0.3, z: 0.1 }, normal: { x: 0, y: 0, z: 1 } }] }],
+        furnitures: [{ id: 'f1', pos: { x: 2, y: 0, z: 1 }, rotY: Math.PI / 2 }],
+        stairs: [{ id: 's1', x0: 1, z0: 1, x1: 2, z1: 4, entry: 'E', turn: 'LEFT' }],
+        dimensions: [{ id: 'd', a: { x: 1, y: 0, z: 0 }, b: { x: 5, y: 0, z: 0 }, offset: 0.5 }]
+    };
+    const areas = [{ id: 'fe', kind: 'FENCE', points: [{ x: 0, z: 0 }, { x: 3, z: 0 }], gates: [{ id: 'g', side: 0, at: 1, flip: false }] }];
+    const items = [{ type: 'WALL', id: 'w1' }, { type: 'FURNITURE', id: 'f1' }, { type: 'STAIR', id: 's1' }, { type: 'DIMENSION', id: 'd' }, { type: 'PAVING', id: 'fe' }];
+    moveItems(floor, areas, items, { mirror: 'X', c: { x: 0, z: 0 } });
+    const w = floor.walls[0];
+    assert.deepEqual([w.start, w.end], [{ x: -5, z: 0 }, { x: -1, z: 0 }]);
+    assert.deepEqual([w.openings[0].dist, w.openings[0].flip, w.finishes[0].at, w.finishes[0].side], [3, true, 3.5, 1]);
+    assert.deepEqual(w.mep[0].worldPos, { x: -2, y: 0.3, z: 0.1 });
+    assert.ok(Math.abs(floor.furnitures[0].rotY - Math.PI * 1.5) < 1e-9, 'mebel patrzący w +x patrzy w −x');
+    assert.deepEqual([floor.stairs[0].x0, floor.stairs[0].x1, floor.stairs[0].entry, floor.stairs[0].turn], [-2, -1, 'W', 'RIGHT']);
+    assert.equal(floor.dimensions[0].offset, -0.5);
+    assert.equal(areas[0].gates[0].flip, true);
+});
+
+test('itemsTransform i canTurn: obrót o dowolny kąt', () => {
+    const t = itemsTransform({ angle: 30, c: { x: 0, z: 0 } });
+    const p = t.point({ x: 1, z: 0 });
+    assert.ok(Math.abs(p.x - 0.866) < 1e-3 && Math.abs(p.z + 0.5) < 1e-3);
+    assert.equal(t.square, false);
+    assert.equal(canTurn([{ type: 'WALL' }, { type: 'FURNITURE' }], 30), true);
+    assert.equal(canTurn([{ type: 'STAIR' }], 30), false);
+    assert.equal(canTurn([{ type: 'STAIR' }], 180), true);
+    const floor = { stairs: [{ id: 's', x0: 0, z0: 0, x1: 1, z1: 1 }], furnitures: [{ id: 'f', pos: { x: 1, y: 0, z: 0 }, rotY: 0 }] };
+    moveItems(floor, [], [{ type: 'STAIR', id: 's' }, { type: 'FURNITURE', id: 'f' }], { angle: 30 });
+    assert.equal(floor.stairs[0].x1, 1, 'schody zostają przy kącie innym niż 90°');
+    assert.ok(Math.abs(floor.furnitures[0].rotY - Math.PI / 6) < 1e-9);
+});
+
+test('alignShifts: wyrównanie i równe odstępy', () => {
+    const boxes = [{ key: 'a', x0: 0, z0: 0, x1: 1, z1: 1 }, { key: 'b', x0: 3, z0: 2, x1: 5, z1: 3 }, { key: 'c', x0: 9, z0: 1, x1: 10, z1: 4 }];
+    assert.deepEqual(alignShifts(boxes, 'LEFT').get('b'), { dx: -3, dz: 0 });
+    assert.deepEqual(alignShifts(boxes, 'BOTTOM').get('a'), { dx: 0, dz: 3 });
+    assert.deepEqual(alignShifts(boxes, 'CENTER_X').get('c'), { dx: -4.5, dz: 0 });
+    const spread = alignShifts(boxes, 'SPREAD_X'); // odstępy: (10 - 0 - 4) / 2 = 3
+    assert.deepEqual([spread.get('a').dx, spread.get('b').dx, spread.get('c').dx], [0, 1, 0]);
+    assert.deepEqual(alignShifts(boxes.slice(0, 1), 'LEFT').get('a'), { dx: 0, dz: 0 });
+});
