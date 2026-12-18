@@ -4608,6 +4608,19 @@ const SELECTION_NAMES = {
     DIMENSION: ['wymiar', 'wymiary', 'wymiarów'], STAIR: ['schody', 'schody', 'schodów'], ROOF: ['dach', 'dachy', 'dachów'], COLUMN: ['słup', 'słupy', 'słupów']
 };
 
+/** Wszystko, co da się kliknąć na aktywnym piętrze, bez dachów, przekrojów i działki, które nie należą do piętra. */
+function selectAllOnFloor() {
+    const skip = new Set(['ROOF', 'SECTION', ...Object.keys(ROOF_ITEMS)]), seen = new Set(), items = [];
+    for (const object of selectableObjects) {
+        const item = objectItem(object);
+        if (!item || skip.has(item.type) || seen.has(itemKey(item))) continue;
+        if (item.type === 'PAVING' && isPlotArea(object.userData.area)) continue;
+        seen.add(itemKey(item));
+        items.push(item);
+    }
+    return items;
+}
+
 /** Ramki wokół zaznaczonych obiektów, gdy zaznaczony jest więcej niż jeden. */
 function addSelectionMarks() {
     if (selectionList().length < 2) return;
@@ -11294,7 +11307,18 @@ window.addEventListener('keydown', e => {
         }
     }
 
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a' && !isWalkthroughFPP) {
+        e.preventDefault();
+        if (activeTool !== 'SELECT') selectTool('SELECT');
+        const items = selectAllOnFloor();
+        setSelection(items);
+        rebuildEntireScene();
+        updateActiveToolSummary();
+        setTelemetry(items.length ? `${selectionSummary(items, SELECTION_NAMES)} na piętrze ${getActiveFloor().name} (Delete: usuń, Esc: odznacz)` : 'Na tym piętrze nie ma czego zaznaczyć.');
+        return;
+    }
 
     if (e.key === 'Tab') {
         e.preventDefault();
