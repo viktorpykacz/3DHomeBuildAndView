@@ -36,7 +36,8 @@ Naturalny ciąg dalszy zaznaczania wielu. Zrobione: lustro względem osi pionowe
 - Notatki tekstowe i strzałki na planie (zapisywane z piętrem, drukowane).
 - Gemini: `transform.js` (lustro, szyk, wyrównanie na danych, jak `moveItems`).
 
-### Etap 2: Dachy dowolnego kształtu
+### Etap 2: Dachy dowolnego kształtu (część 1 zrobiona 2026-12-18)
+Zrobione: dach kopertowy i naczółkowy, komin z czapą, rynny i rury spustowe (geometria od Gemini, `dach-a`). Zostało: dach wielospadowy z obrysu ścian (szkielet prosty), podbitka, przesuwanie komina.
 - Dach kopertowy i naczółkowy, potem dach wielospadowy z obrysu ścian (szkielet prosty: każda ściana zewnętrzna dostaje połać o wpisanym kącie, krawędzie z ich przecięć).
 - Komin z czapą (przechodzi przez dach, wycina otwór).
 - Rynny i rury spustowe wzdłuż okapów, podbitka.

@@ -16,7 +16,7 @@ import {
 import {
     DORMER_WALL, autoRidge, clipOpeningToRoof, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, expandRoofs, facePoint, heightOn, insetShape,
     kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, polygonArea, roofWindowFromPlan, pointOnRoof, ridgeHeight, roofFaces, roofLines, roofWindowDist, roofWindowFits, roofWindowRect, roofWindowSill,
-    shapeTop, undersideAt, visibleRoofPieces, wallTopProfile
+    shapeTop, undersideAt, visibleRoofPieces, wallTopProfile, isPitched, cutChimneys, chimneyTop, eaveRuns, downpipes
 } from './roof.js';
 import {
     defaultRisers, defaultWinders, recognizeStairs, stairFromCorners, stairLayout, stairTreads, treadHeightAt
@@ -2936,6 +2936,7 @@ function rebuildEntireScene() {
     });
 
     buildRoofs();
+    buildChimneys();
     addMepPlan();
     addSectionMarks();
     buildSection();
@@ -3940,7 +3941,7 @@ function buildFloorSlabAndStats(floor, floorGroup, floorIdx) {
         if (base.index === floorIdx && base.height) addPlinth(base, floor, outline, thickness, floorGroup);
 
         // Sufit w trybie spaceru, z otworami stropu piętra wyżej
-        const isUnderSlopes = floorIdx === projectData.floors.length - 1 && (projectData.roofs || []).some(r => r.type === 'GABLE');
+        const isUnderSlopes = floorIdx === projectData.floors.length - 1 && (projectData.roofs || []).some(isPitched);
         if (isWalkthroughFPP && !isUnderSlopes) {
             const holesAbove = slabHoles(floorIdx + 1);
             const ceiling = getFootprint(`${floor.id}:sufit`, floor.walls, holesAbove);
@@ -4385,8 +4386,9 @@ function roofsWithoutMoving() {
 
 function buildRoofs() {
     const roofs = expandRoofs(roofsWithoutMoving());
+    roofSolidGroup = null;
     if (!roofs.length) return;
-    const pieces = cutRoofWindows(visibleRoofPieces(roofs)).filter(p => isRoofShown(p.roof.parent || p.roof));
+    const pieces = cutChimneys(cutRoofWindows(visibleRoofPieces(roofs)), projectData.chimneys || []).filter(p => isRoofShown(p.roof.parent || p.roof));
     roofSolidGroup = new THREE.Group();
     roofPlanGroup = new THREE.Group();
     buildingGroup.add(roofSolidGroup, roofPlanGroup);
@@ -4436,6 +4438,7 @@ function buildRoofs() {
         }
     }
 
+    addGutters(pieces.filter(p => !p.roof.parent), roofSolidGroup);
     const points = roofLines(pieces).flatMap(([p, q]) => [p, q]).map(p => new THREE.Vector3(p.x, 20, p.z));
     const lines = new THREE.LineSegments(
         new THREE.BufferGeometry().setFromPoints(points),
@@ -4548,6 +4551,84 @@ function createDormerWalls(own, faces, material = null) {
 }
 
 /** Grupa 0: wierzch z dachówką, grupa 1: spód i krawędzie. */
+/** Rynny pod okapami i rury spustowe do terenu. Nic z tego nie jest zapisane: wynikają z połaci. */
+function addGutters(pieces, parent) {
+    const runs = eaveRuns(pieces);
+    if (!runs.length) return;
+    const metal = finishMaterial(houseFinish('trim')), ground = groundLevel(projectData), group = new THREE.Group();
+    const below = run => run.y - (pieces.find(p => Math.abs(heightOn(p, run.p.x, run.p.z) - run.y) < 0.02)?.vt || 0.3) - 0.04;
+    for (const run of runs) {
+        const dx = run.q.x - run.p.x, dz = run.q.z - run.p.z, length = Math.hypot(dx, dz);
+        if (length < 0.1) continue;
+        const gutter = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, length, 10, 1, false, 0, Math.PI), metal);
+        gutter.position.set((run.p.x + run.q.x) / 2, below(run), (run.p.z + run.q.z) / 2);
+        gutter.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx / length, 0, dz / length));
+        gutter.rotateY(Math.PI / 2);
+        group.add(gutter);
+        run.bottom = gutter.position.y;
+    }
+    for (const pipe of downpipes(runs)) {
+        const top = (runs.find(r => Math.hypot(r.p.x - pipe.x, r.p.z - pipe.z) < 0.4 || Math.hypot(r.q.x - pipe.x, r.q.z - pipe.z) < 0.4)?.bottom ?? pipe.y) - 0.05;
+        // Rura schodzi przy ścianie: od rynny ukośne kolano do lica, dalej pionowo do terenu
+        const roof = pieces.find(p => Math.abs(heightOn(p, pipe.x, pipe.z) - pipe.y) < 0.05)?.roof;
+        const wx = roof ? Math.min(Math.max(pipe.x, roof.x0 - 0.1), roof.x1 + 0.1) : pipe.x, wz = roof ? Math.min(Math.max(pipe.z, roof.z0 - 0.1), roof.z1 + 0.1) : pipe.z;
+        const reach = Math.hypot(wx - pipe.x, wz - pipe.z), knee = top - Math.max(0.15, reach);
+        const base = terrainAt(wx, wz);
+        if (knee - base < 0.3) continue;
+        if (reach > 0.02) {
+            const from = new THREE.Vector3(pipe.x, top, pipe.z), to = new THREE.Vector3(wx, knee, wz), dir = to.clone().sub(from);
+            const elbow = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, dir.length(), 10), metal);
+            elbow.position.copy(from).add(to).multiplyScalar(0.5);
+            elbow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+            group.add(elbow);
+        }
+        const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, knee - base, 10), metal);
+        tube.position.set(wx, (knee + base) / 2, wz);
+        group.add(tube);
+    }
+    group.traverse(o => { o.castShadow = true; });
+    group.userData = { kind: 'GUTTER' };
+    parent.add(group);
+}
+
+/** Kominy: od stropu najniższej kondygnacji do czapy ponad dachem. */
+function buildChimneys() {
+    const chimneys = projectData.chimneys || [];
+    if (!chimneys.length || !roofSolidGroup || !(projectData.roofs || []).some(isRoofShown)) return;
+    const faces = roofFaces(expandRoofs(projectData.roofs || [])), base = Math.min(...projectData.floors.map(f => f.elevationY));
+    const brick = finishMaterial(readFinish({ id: 'brick', color: '#8b4a36', size: '25x6.5' })), cap = finishMaterial(readFinish({ id: 'concrete', color: '#9a9ea2' }));
+    for (const ch of chimneys) {
+        const top = chimneyTopOf(ch, faces), isSelected = isItemSelected('CHIMNEY', ch.id), group = new THREE.Group();
+        const shaft = new THREE.Mesh(metricBox(ch.width, top - 0.08 - base, ch.depth), isSelected ? MAT.roofSelected : brick);
+        shaft.position.set(ch.x, (top - 0.08 + base) / 2, ch.z);
+        const slab = new THREE.Mesh(metricBox(ch.width + 0.12, 0.08, ch.depth + 0.12), isSelected ? MAT.roofSelected : cap);
+        slab.position.set(ch.x, top - 0.04, ch.z);
+        group.add(shaft, slab);
+        group.traverse(o => { o.castShadow = true; o.receiveShadow = true; });
+        group.userData = { kind: 'CHIMNEY', chimney: ch };
+        roofSolidGroup.add(group);
+        if (!isWalkthroughFPP) selectableObjects.push(group);
+    }
+}
+
+const chimneyTopOf = (ch, faces = roofFaces(expandRoofs(projectData.roofs || []))) =>
+    ch.top ?? chimneyTop(faces, ch) ?? Math.max(...projectData.floors.map(f => f.elevationY + (f.defaultHeight || 2.7))) + 1;
+
+async function placeChimney(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt) return;
+    const values = await askValues('Komin', [
+        { id: 'width', label: 'Szerokość [m] (X)', value: 0.5, step: 0.05, min: 0.2, max: 3 },
+        { id: 'depth', label: 'Głębokość [m] (Z)', value: 0.5, step: 0.05, min: 0.2, max: 3 },
+        { id: 'top', label: 'Wierzch czapy [m] (0 = 60 cm nad najwyższym punktem dachu)', value: 0, step: 0.05 }
+    ]);
+    if (!values) return;
+    const ch = { id: `ch_${Date.now().toString(36)}`, x: Math.round(pt.x * 100) / 100, z: Math.round(pt.z * 100) / 100, width: Math.max(0.2, values.width || 0.5), depth: Math.max(0.2, values.depth || 0.5) };
+    if (values.top > 0) ch.top = values.top;
+    executeWithUndo('Komin', () => { (projectData.chimneys ||= []).push(ch); });
+    setTelemetry(`Dodano komin ${ch.width.toFixed(2)} × ${ch.depth.toFixed(2)} m, czapa na ${formatElevation(chimneyTopOf(ch))}. Delete: usuń po zaznaczeniu.`);
+}
+
 function buildRoofGeometry(pieces) {
     const pos = [], uvs = [], topIdx = [], bottomIdx = [], edgeIdx = [];
     const push = (x, y, z, u, v) => { pos.push(x, y, z); uvs.push(u, v); return pos.length / 3 - 1; };
@@ -4637,6 +4718,7 @@ function objectItem(curr) {
     if (kind === 'ROOF') return { type: kind, id: d.roof.id };
     if (kind === 'COLUMN') return { type: kind, id: d.column.id };
     if (kind === 'NOTE') return { type: kind, id: d.note.id };
+    if (kind === 'CHIMNEY') return { type: kind, id: d.chimney.id };
     return null;
 }
 
@@ -4646,7 +4728,7 @@ const SELECTION_NAMES = {
     HEATING_FIELD: ['pole podłogówki', 'pola podłogówki', 'pól podłogówki'], SLAB_OPENING: ['otwór w stropie', 'otwory w stropie', 'otworów w stropie'],
     ROOF_WINDOW: ['okno dachowe', 'okna dachowe', 'okien dachowych'], DORMER: ['lukarna', 'lukarny', 'lukarn'], BALCONY: ['balkon', 'balkony', 'balkonów'],
     PAVING: ['element otoczenia', 'elementy otoczenia', 'elementów otoczenia'], SECTION: ['przekrój', 'przekroje', 'przekrojów'],
-    DIMENSION: ['wymiar', 'wymiary', 'wymiarów'], NOTE: ['notatka', 'notatki', 'notatek'], STAIR: ['schody', 'schody', 'schodów'], ROOF: ['dach', 'dachy', 'dachów'], COLUMN: ['słup', 'słupy', 'słupów']
+    DIMENSION: ['wymiar', 'wymiary', 'wymiarów'], NOTE: ['notatka', 'notatki', 'notatek'], CHIMNEY: ['komin', 'kominy', 'kominów'], STAIR: ['schody', 'schody', 'schodów'], ROOF: ['dach', 'dachy', 'dachów'], COLUMN: ['słup', 'słupy', 'słupów']
 };
 
 /** Obiekty aktywnego piętra z ich elementami, bez dachów, przekrojów i działki, które nie należą do piętra. */
@@ -5897,6 +5979,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     if (activeTool === 'MAP_PICK') { previewMapPick(clientX, clientY); return; }
     if (activeTool === 'DRAW_KITCHEN') { previewKitchen(clientX, clientY); return; }
     if (activeTool === 'TILE') { previewTile(clientX, clientY); return; }
+    if (activeTool === 'PLACE_CHIMNEY') { showFloatingBadge(clientX, clientY, 'Kliknij środek komina'); return; }
     if (activeTool === 'LEVEL_PICK') { const pt = getFloorIntersectionXZ(clientX, clientY); if (pt) showFloatingBadge(clientX, clientY, `Teren tutaj: ${levelLabel(terrainAt(pt.x, pt.z))} | kliknij, żeby wpisać rzędną`); return; }
     const floor = getActiveFloor();
 
@@ -6353,7 +6436,7 @@ function roofPointAt(clientX, clientY) {
     if (is2DOrthoMode && !isWallElevation2DMode) {
         const pt = getFloorIntersectionXZ(clientX, clientY);
         const hit = pt && undersideAt(currentRoofFaces, pt.x, pt.z);
-        return hit && hit.roof.type === 'GABLE' && !hit.roof.parent ? { roofId: hit.roof.id, x: pt.x, z: pt.z } : null;
+        return hit && isPitched(hit.roof) && !hit.roof.parent ? { roofId: hit.roof.id, x: pt.x, z: pt.z } : null;
     }
     if (!roofSolidGroup) return null;
     mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
@@ -6362,7 +6445,7 @@ function roofPointAt(clientX, clientY) {
     const [hit] = raycaster.intersectObjects(roofSolidGroup.children, true);
     let object = hit?.object;
     while (object && !object.userData.kind) object = object.parent;
-    if (object?.userData.kind !== 'ROOF' || object.userData.roof.type !== 'GABLE') return null;
+    if (object?.userData.kind !== 'ROOF' || !isPitched(object.userData.roof)) return null;
     return { roofId: object.userData.roof.id, x: hit.point.x, z: hit.point.z };
 }
 
@@ -7625,7 +7708,7 @@ document.getElementById('btn-save-place-dialog').addEventListener('click', () =>
 // a przecięte bryły dostają wypełnienie policzone z tej samej geometrii, którą rysuje scena.
 const CUT_COLORS = {
     WALL: 0x4a4f57, SLAB: 0x646b74, BALCONY: 0x646b74, COLUMN: 0x343a40, STAIR: 0x8a7560, ROOF: 0x7b4a3c, DORMER: 0x4a4f57,
-    PLINTH: 0x646b74, TERRACE: 0x8a8f96, OPENING: 0x26292e, ROOF_WINDOW: 0x26292e, GLASS: 0x74c0fc, FURNITURE: 0xd8cfc2
+    PLINTH: 0x646b74, TERRACE: 0x8a8f96, CHIMNEY: 0x7b4a3c, OPENING: 0x26292e, ROOF_WINDOW: 0x26292e, GLASS: 0x74c0fc, FURNITURE: 0xd8cfc2
 };
 const STRUCTURE = ['WALL', 'SLAB', 'BALCONY', 'COLUMN', 'ROOF', 'DORMER', 'ROOF_WINDOW']; // wyznaczają wysokość w świetle
 const CUT_DEPTH = 0.002; // m za płaszczyzną cięcia, żeby kamera nie obcięła wypełnienia
@@ -9670,7 +9753,7 @@ document.getElementById('chk-open-balcony')?.addEventListener('change', e => {
 
 function startRoofItemTool(toolName) {
     selectedItem = null;
-    const hasGable = (projectData.roofs || []).some(r => r.type === 'GABLE');
+    const hasGable = (projectData.roofs || []).some(isPitched);
     if (hasGable) {
         // Dach musi być widoczny, żeby dało się w niego kliknąć
         projectData.showRoofMesh = true;
@@ -9761,6 +9844,10 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         placeNote(clientX, clientY);
         return;
     }
+    if (activeTool === 'PLACE_CHIMNEY') {
+        placeChimney(clientX, clientY);
+        return;
+    }
     if (activeTool === 'TILE') {
         tileRoom(clientX, clientY);
         return;
@@ -9822,7 +9909,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         });
         selectTool('SELECT');
         loadRoofOptions(roof);
-        setTelemetry(`Dodano dach ${roof.type === 'GABLE' ? 'dwuspadowy' : 'płaski'}: ${(roof.x1 - roof.x0).toFixed(2)} × ${(roof.z1 - roof.z0).toFixed(2)} m, ${roof.type === 'GABLE' ? 'kalenica' : 'wierzch'} ${formatElevation(ridgeHeight(roof))}. ${planned ? `Wstawiono okna odczytane z rzutu: ${planned}. ` : ''}Parametry zmienisz w pasku opcji.`);
+        setTelemetry(`Dodano dach ${roofTypeName(roof)}: ${(roof.x1 - roof.x0).toFixed(2)} × ${(roof.z1 - roof.z0).toFixed(2)} m, ${roof.type === 'GABLE' ? 'kalenica' : 'wierzch'} ${formatElevation(ridgeHeight(roof))}. ${planned ? `Wstawiono okna odczytane z rzutu: ${planned}. ` : ''}Parametry zmienisz w pasku opcji.`);
         return;
     }
 
@@ -10105,11 +10192,15 @@ function handleSelectionByObject(curr, additive = false) {
         selectedItem = { type: 'STAIR', id: stair.id };
         loadStairOptions(stair);
         setTelemetry(`Zaznaczono schody | ${describeStair(stair)} (Delete: usuń)`);
+    } else if (kind === 'CHIMNEY') {
+        const { chimney } = curr.userData;
+        selectedItem = { type: 'CHIMNEY', id: chimney.id };
+        setTelemetry(`Zaznaczono komin ${chimney.width.toFixed(2)} × ${chimney.depth.toFixed(2)} m, czapa na ${formatElevation(chimneyTopOf(chimney))} (Delete: usuń)`);
     } else if (kind === 'ROOF') {
         const { roof } = curr.userData;
         selectedItem = { type: 'ROOF', id: roof.id };
         loadRoofOptions(roof);
-        setTelemetry(`Zaznaczono dach ${roof.type === 'GABLE' ? 'dwuspadowy' : 'płaski'} | ${(roof.x1 - roof.x0).toFixed(2)} × ${(roof.z1 - roof.z0).toFixed(2)} m, ${roof.type === 'GABLE' ? 'kalenica' : 'wierzch'} ${formatElevation(ridgeHeight(roof))} (Delete: usuń)`);
+        setTelemetry(`Zaznaczono dach ${roofTypeName(roof)} | ${(roof.x1 - roof.x0).toFixed(2)} × ${(roof.z1 - roof.z0).toFixed(2)} m, ${isPitched(roof) ? 'kalenica' : 'wierzch'} ${formatElevation(ridgeHeight(roof))} (Delete: usuń)`);
     } else if (kind === 'COLUMN') {
         const col = curr.userData.column;
         selectedItem = { type: 'COLUMN', id: col.id };
@@ -10555,6 +10646,8 @@ function removeItem(fl, item) {
         fl.stairs = (fl.stairs || []).filter(s => s.id !== item.id);
     } else if (item.type === 'ROOF') {
         projectData.roofs = (projectData.roofs || []).filter(r => r.id !== item.id);
+    } else if (item.type === 'CHIMNEY') {
+        projectData.chimneys = (projectData.chimneys || []).filter(c => c.id !== item.id);
     } else if (item.type === 'FURNITURE') {
         fl.furnitures = fl.furnitures.filter(f => f.id !== item.id);
     } else if (isMepItem(item)) {
@@ -11345,11 +11438,14 @@ function loadRoofOptions(roof) {
 /** Nowy dach przejmuje parametry ostatniego; pierwszy dostaje wysokość z aktywnego piętra. */
 function applyRoofDefaults() {
     const floor = getActiveFloor();
-    const last = (projectData.roofs || []).filter(r => r.type === 'GABLE').pop();
+    const last = (projectData.roofs || []).filter(isPitched).pop();
     const isUpper = projectData.activeFloorIndex > 0;
     loadRoofOptions(last || { type: 'GABLE', ridge: 'X', pitch: 45, eave: floor.elevationY + (isUpper ? 1.7 : floor.defaultHeight + 0.3), overhang: 0.5, thickness: 0.3 });
     document.getElementById('sel-roof-ridge').value = 'AUTO';
 }
+
+const ROOF_TYPE_NAMES = { GABLE: 'dwuspadowy', HIP: 'kopertowy', HALF_HIP: 'naczółkowy', FLAT: 'płaski' };
+const roofTypeName = roof => ROOF_TYPE_NAMES[roof.type] || 'płaski';
 
 function syncRoofUI() {
     const roof = selectedRoof();
@@ -11359,7 +11455,7 @@ function syncRoofUI() {
         if (field) field.disabled = isFlat;
     }
     const info = document.getElementById('lbl-roof-ridge');
-    if (info) info.textContent = roof ? `${roof.type === 'GABLE' ? 'Kalenica' : 'Wierzch'}: ${formatElevation(ridgeHeight(roof))}` : 'Wskaż dwa przeciwległe narożniki';
+    if (info) info.textContent = roof ? `${isPitched(roof) ? 'Kalenica' : 'Wierzch'}: ${formatElevation(ridgeHeight(roof))}` : 'Wskaż dwa przeciwległe narożniki';
     const btn = document.getElementById('btn-toggle-roof');
     if (btn) {
         btn.disabled = !(projectData.roofs || []).length;
