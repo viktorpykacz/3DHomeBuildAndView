@@ -1,4 +1,4 @@
-// Zaznaczanie wielu elementów: operacje na liście zaznaczenia, opis po polsku, wybór prostokątem na rzucie i kopiowanie z nowymi id.
+// Zaznaczanie wielu elementów: operacje na liście zaznaczenia, opis po polsku, wybór prostokątem na rzucie oraz przesuwanie i obracanie grupy.
 // Czyste funkcje bez DOM i Three.js (testy: tests/selection.test.mjs).
 //
 // Element: { type, id, wallId? } (wallId występuje tylko dla OPENING).
@@ -94,17 +94,6 @@ export function rectSelect(shapes, rect, mode) {
             || shapeCrossesRect(points, closed, minX, maxX, minZ, maxZ)
             || (Boolean(closed) && points.length >= 3 && polygonContains(points, cx, cz));
     }).map(shape => shape.key);
-}
-
-/** Tworzy głęboką kopię obiektów i tablic, zastępując każde pole `id` wynikiem `newId()` bez zmiany oryginału. */
-export function cloneWithNewIds(value, newId) {
-    if (value === null || typeof value !== 'object') return value;
-    if (Array.isArray(value)) return value.map(item => cloneWithNewIds(item, newId));
-    const copy = {};
-    for (const [key, entry] of Object.entries(value)) {
-        copy[key] = key === 'id' ? newId() : cloneWithNewIds(entry, newId);
-    }
-    return copy;
 }
 
 // ---------------------------------------------------------------------------

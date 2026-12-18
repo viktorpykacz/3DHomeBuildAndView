@@ -4714,6 +4714,87 @@ function placeSelectionMarks() {
 
 const GROUP_FIXED = new Set(['ROOF', 'SECTION', 'ROOF_WINDOW', 'DORMER']);
 
+// ---- Schowek: Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D ----
+
+let clipboard = null; // { elevation, entries: [{ type, data }], links }: kopie danych, bez scen
+
+/** Lista piętra albo projektu, w której leży element danego rodzaju (do kopiowania i wklejania). */
+const CLIP_LISTS = {
+    WALL: ['walls', 'w'], FURNITURE: ['furnitures', 'furn'], COLUMN: ['columns', 'col'], SLAB_OPENING: ['slabOpenings', 'so'],
+    HEATING_FIELD: ['floorHeating', 'fh'], BALCONY: ['balconies', 'ba'], STAIR: ['stairs', 'st'], DIMENSION: ['dimensions', 'dim'],
+    CEILING_LIGHT: ['ceilingLights', 'mep'], MEP: ['mepPoints', 'mep'], PAVING: [null, 'pav']
+};
+
+/** Kopie danych zaznaczonych elementów. Otwory i punkty na ścianach jadą w swoich ścianach, a same nie są kopiowane. */
+function copySelection() {
+    const floor = getActiveFloor(), items = withoutCovered(selectionList()), entries = [];
+    for (const item of items) {
+        const [list] = CLIP_LISTS[item.type] || [];
+        const source = item.type === 'PAVING' ? pavingAreas() : list && floor[list];
+        const data = source?.find(x => x.id === item.id);
+        if (data) entries.push({ type: item.type, data: JSON.parse(JSON.stringify(data)) });
+    }
+    const ids = new Set(entries.flatMap(e => [e.data.id, ...(e.data.mep || []).map(m => m.id)]));
+    const links = (floor.mepLinks || []).filter(l => ids.has(l.switchId) && ids.has(l.lightId)).map(l => ({ ...l }));
+    const skipped = items.filter(i => !ids.has(i.id)).length; // punkty na skopiowanych ścianach jadą z nimi
+    return entries.length ? { elevation: floor.elevationY, entries, links, skipped } : null;
+}
+
+/** Wkleja kopie na aktywne piętro w tym samym miejscu planu, z nowymi identyfikatorami, i zaczyna ich przesuwanie. */
+function pasteEntries(clip, what) {
+    if (!clip) {
+        setTelemetry('Schowek jest pusty. Zaznacz elementy i naciśnij Ctrl+C.', true);
+        return;
+    }
+    if (isSectionView()) ensurePlanView();
+    const items = [];
+    executeWithUndo(what, () => {
+        const floor = getActiveFloor(), lift = floor.elevationY - clip.elevation, ids = new Map();
+        const fresh = (old, prefix) => { const id = nextId(prefix); ids.set(old, id); return id; };
+        const copies = clip.entries.map(({ type, data }) => {
+            const copy = JSON.parse(JSON.stringify(data));
+            copy.id = fresh(data.id, CLIP_LISTS[type][1]);
+            (copy.openings || []).forEach(o => { o.id = fresh(o.id, 'op'); });
+            (copy.mep || []).forEach(m => { m.id = fresh(m.id, 'mep'); });
+            (copy.gates || []).forEach(g => { g.id = fresh(g.id, 'gate'); });
+            if (type === 'DIMENSION') for (const end of [copy.a, copy.b]) if (typeof end.y === 'number') end.y += lift;
+            return { type, copy };
+        });
+        for (const { type, copy } of copies) {
+            if (type === 'FURNITURE' && copy.wallId) copy.wallId = ids.get(copy.wallId) || (floor.walls.some(w => w.id === copy.wallId) ? copy.wallId : null);
+            if (type === 'PAVING') (projectData.outdoor ||= {}).areas = [...pavingAreas(), copy];
+            else floor[CLIP_LISTS[type][0]] = [...(floor[CLIP_LISTS[type][0]] || []), copy];
+            items.push({ type, id: copy.id });
+        }
+        const links = clip.links.map(l => ({ ...l, id: nextId('lnk'), switchId: ids.get(l.switchId), lightId: ids.get(l.lightId) }));
+        if (links.length) floor.mepLinks = [...(floor.mepLinks || []), ...links];
+    });
+    setSelection(items);
+    rebuildEntireScene();
+    updateActiveToolSummary();
+    if (items.length > 1) startMovingGroup();
+    else if (items.length) startMovingSelectedItem();
+    setTelemetry(`${what}: ${selectionSummary(items, SELECTION_NAMES)}. Stoją w tym samym miejscu planu: przesuń kursor i kliknij nowe miejsce albo Esc, żeby zostały.`);
+}
+
+function handleClipboardKey(key) {
+    if (key === 'v') { pasteEntries(clipboard, 'Wklej'); return true; }
+    if (!selectionList().length) return false;
+    const clip = copySelection();
+    if (!clip) {
+        setTelemetry('Tych elementów nie da się skopiować (dachy, okna dachowe i przekroje kopiuje się osobno).', true);
+        return true;
+    }
+    const note = clip.skipped ? ` Pominięto ${clip.skipped}: dachy, okna dachowe, przekroje oraz otwory i punkty bez swojej ściany.` : '';
+    if (key === 'd') { pasteEntries(clip, 'Powiel'); return true; }
+    clipboard = clip;
+    if (key === 'x') {
+        deleteSelectedItem();
+        setTelemetry(`Wycięto do schowka ${clip.entries.length} elementów (Ctrl+V: wklej).${note}`);
+    } else setTelemetry(`Skopiowano do schowka ${clip.entries.length} elementów (Ctrl+V: wklej, także na innym piętrze).${note}`);
+    return true;
+}
+
 function startMovingGroup() {
     if (isSectionView()) {
         setTelemetry('Grupę przesuwa się na planie albo w widoku 3D, nie w przekroju.', true);
@@ -11452,6 +11533,15 @@ window.addEventListener('keydown', e => {
     }
 
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
+
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && ['c', 'x', 'v', 'd'].includes(e.key.toLowerCase()) && !isWalkthroughFPP) {
+        if (['SELECT', 'MOVE_OBJECT'].includes(activeTool) || e.key.toLowerCase() === 'v') {
+            e.preventDefault();
+            if (activeTool === 'MOVE_OBJECT') selectTool('SELECT');
+            handleClipboardKey(e.key.toLowerCase());
+        }
+        return; // nie przełącza widoku ściany (V)
+    }
 
     if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a' && !isWalkthroughFPP) {
         e.preventDefault();

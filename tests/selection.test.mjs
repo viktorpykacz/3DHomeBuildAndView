@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    cloneWithNewIds, countByType, dragMode, hasItem, itemKey, rectSelect, selectionSummary, toggleItem, withoutCovered
+    countByType, dragMode, hasItem, itemKey, rectSelect, selectionSummary, toggleItem, withoutCovered
 } from '../StandaloneApp/wwwroot/selection.js';
 
 const NAMES = {
@@ -95,19 +95,6 @@ test('rectSelect obsługuje odcinki, wielokąty, otwarte łamane i punkty w obu 
     const pointRect = { x0: 0, z0: 0, x1: 5, z1: 5 };
     assert.deepEqual(rectSelect([point], pointRect, 'WINDOW'), ['p']);
     assert.deepEqual(rectSelect([point], pointRect, 'CROSSING'), ['p']);
-});
-
-test('cloneWithNewIds tworzy głęboką kopię i nadaje nowe id na każdym poziomie', () => {
-    const original = { id: 'w', start: { x: 0 }, openings: [{ id: 'o' }] };
-    let seq = 0;
-    const cloned = cloneWithNewIds(original, () => `n${++seq}`);
-
-    assert.deepEqual(cloned, { id: 'n1', start: { x: 0 }, openings: [{ id: 'n2' }] });
-    assert.deepEqual(original, { id: 'w', start: { x: 0 }, openings: [{ id: 'o' }] });
-    assert.notStrictEqual(cloned, original);
-    assert.notStrictEqual(cloned.start, original.start);
-    assert.notStrictEqual(cloned.openings, original.openings);
-    assert.notStrictEqual(cloned.openings[0], original.openings[0]);
 });
 
 import { groupTransform, moveItems } from '../StandaloneApp/wwwroot/selection.js';
