@@ -1,0 +1,103 @@
+# Mapa rozwoju: co jeszcze dodać
+
+> Stan na 2026-12-18. Kolejność etapów jest propozycją; każdy etap zaczyna się dopiero po zgodzie i dostaje własny plan w `docs/plany/`. Etap mieści się mniej więcej w jednej dłuższej sesji. Przy każdym zaznaczono, co może zrobić Gemini (czyste moduły z testami).
+
+## Skąd ta lista
+Przejrzałem, co oferują popularne programy do projektowania domów (od darmowych planerów po programy dla projektantów i wykonawców) oraz programy do aranżacji wnętrz, kuchni i łazienek. Powtarzają się w nich grupy funkcji: dachy dowolnego kształtu, przegrody warstwowe, kreator kuchni, układanie płytek, wykończenie ścian i sufitów, oświetlenie i ładne zrzuty, dokumentacja z automatycznymi wymiarami i zestawieniami, wymiana plików (DXF, modele 3D), warianty projektu oraz sprawdzanie ergonomii.
+
+## Co już mamy (skrót)
+Import rzutów PDF, ściany, stolarka, piętra, dach dwuspadowy i płaski, okna dachowe i lukarny, schody, balkony, pomieszczenia i statystyki, przekrój i elewacje, wydruk PDF w skali, materiały i malowanie, instalacje i podłogówka, słońce, meble z katalogu i z rzutu, spacer, otoczenie (teren ze spadkiem, nawierzchnie, taras, działka, ogród, płot, mapa), autozapis i kopie, wymiary, zaznaczanie wielu elementów ze schowkiem.
+
+## Czego brakuje (z porównania)
+| Grupa | Brakuje u nas |
+| :--- | :--- |
+| Edycja | lustro, szyk (kopie co odstęp), obrót o wpisany kąt, wyrównanie, notatki tekstowe na planie |
+| Dach | dach kopertowy i wielospadowy, komin, rynny i rury spustowe, podbitka |
+| Konstrukcja | ściany warstwowe (konstrukcja, ocieplenie, tynk) z kreskowaniem na przekroju, współczynnik U, fundamenty, nadproża |
+| Kuchnia | ciągi szafek dobierane do długości ściany, blat i cokół same, uchwyty i fronty, okap, widok ściany kuchni z wymiarami szafek |
+| Łazienka | układanie płytek (wzór, fuga, punkt startu), liczba płytek z zapasem, kabina, brodzik, zabudowa stelaża, wnęki |
+| Ściany i sufity | listwy przypodłogowe, sztukateria, lamele, tapety, sufit podwieszany, belki, materiał z własnego zdjęcia |
+| Wnętrza | zasłony i rolety, dywany, dekoracje, szafy wnękowe z konfiguratorem, schody kręcone i w kształcie L, balustrady schodów |
+| Światło i obraz | katalog opraw, barwa i moc światła, zrzut w wysokiej jakości, panorama 360°, nagranie przelotu |
+| Dokumentacja | wymiary zewnętrzne łańcuchowe same, zestawienie stolarki, karta wykończeń pomieszczeń, tabliczka rysunkowa |
+| Pliki | eksport planu do DXF, eksport modelu do GLB/OBJ, zapis obrazu PNG, import DXF |
+| Kontrola | doświetlenie pokoi (okna do podłogi 1:8), szerokości przejść, kolizje mebli z drzwiami, wysokości pomieszczeń według warunków technicznych |
+| Projekt | warianty i ich porównanie, dziennik budowy (wcześniej odłożone) |
+
+## Etapy
+
+### Etap 1: Precyzyjna edycja
+Naturalny ciąg dalszy zaznaczania wielu.
+- Lustro grupy względem osi (pionowej, poziomej albo wskazanej dwoma punktami); drzwi zmieniają stronę otwierania.
+- Szyk: N kopii co wpisany odstęp, w linii.
+- Obrót o wpisany kąt (meble i ściany rysowane ręcznie; prostokąty jak dziś co 90°).
+- Wyrównanie zaznaczonych do lewej, prawej, góry, dołu i rozłożenie co równy odstęp.
+- Notatki tekstowe i strzałki na planie (zapisywane z piętrem, drukowane).
+- Gemini: `transform.js` (lustro, szyk, wyrównanie na danych, jak `moveItems`).
+
+### Etap 2: Dachy dowolnego kształtu
+- Dach kopertowy i naczółkowy, potem dach wielospadowy z obrysu ścian (szkielet prosty: każda ściana zewnętrzna dostaje połać o wpisanym kącie, krawędzie z ich przecięć).
+- Komin z czapą (przechodzi przez dach, wycina otwór).
+- Rynny i rury spustowe wzdłuż okapów, podbitka.
+- Przekrój, elewacje, statystyki dachu i ściany pod skosem korzystają z nowych połaci.
+- Gemini: `roof-skeleton.js` (połacie z obrysu, czysta geometria z testami).
+
+### Etap 3: Przegrody warstwowe i fundamenty
+- Typy ścian, stropów i dachu jako warstwy (materiał, grubość, przewodność); ściana ma typ zamiast samej grubości, starsze projekty dostają typ jednowarstwowy.
+- Przekrój i rzut w skali 1:50 kreskują warstwy.
+- Współczynnik U przegród i orientacyjne straty ciepła pokoi i domu (bez projektu instalacji).
+- Ławy i ściany fundamentowe pod ścianami nośnymi, nadproża nad otworami (rysunek i ilości).
+- Gemini: `assemblies.js` (U, grubości, straty ciepła).
+
+### Etap 4: Kreator kuchni
+- Ciąg szafek rysowany wzdłuż ściany: dobór szerokości do długości (60/40/30 + blenda), narożniki, słupki pod AGD.
+- Blat, cokół, listwa i panel ścienny (fartuch) powstają same; szafki wiszące nad dolnymi, okap.
+- Fronty, uchwyty i kolory dla całej kuchni naraz.
+- Widok ściany kuchni z wymiarami szafek do wydruku i lista elementów.
+- Gemini: `kitchen.js` (podział długości na moduły, z testami).
+
+### Etap 5: Łazienka i płytki
+- Narzędzie „Płytki”: rozmiar, wzór (prosto, cegiełka, jodełka), fuga i jej kolor, punkt startu, obrót; na ścianie lub podłodze, w pasie do wysokości.
+- Liczba płytek i paczek z zapasem na docinki, metry fugi; w zestawieniu materiałów.
+- Kabina (drzwi przesuwne, walk-in), brodzik, odpływ liniowy, zabudowa stelaża WC, wnęka w ścianie.
+- Gemini: `tiles.js` (rozkład płytek i liczenie docinek).
+
+### Etap 6: Ściany i sufity we wnętrzu
+- Listwy przypodłogowe i sufitowe same wzdłuż ścian pokoju, z przerwą na drzwi.
+- Lamele, boazeria, tapeta (wzór z rapportem), sztukateria.
+- Sufit podwieszany z obniżeniem i wnęką LED, belki stropowe dekoracyjne.
+- Materiał z własnego zdjęcia (tekstura w zadanym rozmiarze, zapisana w projekcie jak podkład).
+
+### Etap 7: Światło i wizualizacja
+- Katalog opraw (wiszące, plafony, oczka, taśmy LED, kinkiety) z barwą i jasnością; sceny światła na pokój.
+- Zrzut w wysokiej jakości: zatrzymana kamera, kilkadziesiąt klatek z przesuniętą próbką (wygładzanie, miękkie cienie, okluzja), zapis PNG.
+- Panorama 360° z punktu w spacerze i nagranie przelotu po zadanej ścieżce (plik wideo przez host).
+- Kamery zapisane w projekcie (nazwane widoki).
+
+### Etap 8: Dokumentacja jak u projektanta
+- Wymiary zewnętrzne łańcuchowe (otwory, osie ścian, całość) generowane same na wydruku rzutu.
+- Zestawienie stolarki (symbol na rzucie, tabela wymiarów) i karta wykończeń pomieszczeń (podłoga, ściany, sufit, powierzchnie).
+- Tabliczka rysunkowa i numeracja arkuszy, wydruk kilku arkuszy do jednego PDF.
+- Gemini: `schedules.js` (zestawienia z danych).
+
+### Etap 9: Wymiana plików
+- Eksport rzutu do DXF (warstwy: ściany, otwory, wymiary, meble), eksport modelu do GLB i OBJ, zapis widoku do PNG.
+- Import DXF jako podkład i źródło rozpoznawania (ta sama ścieżka co PDF).
+- Gemini: `dxf.js` (zapis i odczyt DXF w czystym JS, z testami).
+
+### Etap 10: Wnętrza: katalog i schody
+- Zasłony, rolety, żaluzje dopasowane do okna; dywany, dekoracje, rośliny w donicach, telewizor, kominek.
+- Szafa wnękowa z konfiguratorem (półki, drążki, szuflady, drzwi przesuwne).
+- Schody w kształcie L, kręcone i ażurowe, balustrady schodów i antresoli.
+
+### Etap 11: Kontrola projektu
+- Raport: doświetlenie pokoi (okna do podłogi co najmniej 1:8), wysokość pomieszczeń, szerokość drzwi i przejść, ciąg roboczy kuchni, kolizje mebli z otwieraniem drzwi i okien.
+- Znaczniki problemów na planie z przejściem do miejsca.
+- Gemini: `checks.js` (reguły na danych, progi tylko w jednej stałej).
+
+### Etap 12: Warianty i dziennik budowy (odłożone wcześniej, tylko na sygnał)
+- Warianty w jednym pliku (np. „kuchnia otwarta / zamknięta”), przełączanie i porównanie statystyk.
+- Dziennik budowy: wpisy z datą i zdjęciami przypięte do miejsc w modelu.
+
+## Propozycja kolejności
+1 → 4 → 5 → 2 → 6 → 7 → 8 → 3 → 9 → 10 → 11 → 12. Najpierw rzeczy, z których korzysta się co dzień przy urządzaniu domu (edycja, kuchnia, łazienka), potem duże tematy bryły (dach, przegrody) i dokumentacja.
