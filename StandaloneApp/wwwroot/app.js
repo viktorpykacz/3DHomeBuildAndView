@@ -47,8 +47,9 @@ import {
 } from './drawing.js';
 import { cornerViews, elevationSides } from './elevation.js';
 import {
-    COLORS, DEFAULT_FINISHES, MATERIALS, PLACE_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials
+    COLORS, DEFAULT_FINISHES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials
 } from './materials.js';
+import { packFor, tileEstimate } from './tiles.js';
 import { SnapshotStore } from './project-snapshot.js';
 import { MotionScale, QUALITIES, maxRatio } from './render-quality.js';
 import { MAX_STEP, boxSolid, movePerson, startPlace, wallSolids } from './walk.js';
@@ -3559,7 +3560,7 @@ function patternCanvas(finish, pxPerMeter = 512, maxSize = 1024) {
     canvas.height = Math.round(tile.height * scale);
     const base = new THREE.Color().setStyle(finish.color, THREE.LinearSRGBColorSpace);
     const shaded = k => `rgb(${[base.r, base.g, base.b].map(v => Math.round(Math.max(0, Math.min(1, v * k)) * 255)).join()})`;
-    ctx.fillStyle = shaded(tile.joint);
+    ctx.fillStyle = tile.jointColor ? new THREE.Color(tile.jointColor).getStyle() : shaded(tile.joint);
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     const sx = canvas.width / tile.width, sy = canvas.height / tile.height, isFlat = isGrainFlat(finish);
     tile.cells.forEach((c, i) => {
@@ -3806,7 +3807,29 @@ function getMaterialReport() {
         addWall(front.wall, miter, computeWallShape(front.wall, miter, { elevationY: front.base }, currentRoofFaces, true), dormerPaint(roof, front.wall, front.base));
         add('frames', houseFinish('frames'), front.wall.openings.length, 'szt.');
     }
-    return materialReport(entries);
+    return withTileCounts(materialReport(entries), entries);
+}
+
+/** Dopisuje do płytek przybliżoną liczbę sztuk i paczek (z zapasem na docinki). Obwód każdego kawałka szacowany jak dla kwadratu. */
+function withTileCounts(report, entries) {
+    const byName = new Map();
+    for (const e of entries) {
+        if (e.unit !== 'm²') continue;
+        const spec = MATERIALS[e.finish.id], size = spec?.layouts ? e.finish.size || spec.size : spec?.custom ? `${spec.tile.width * 100}x${spec.tile.height * 100}` : null;
+        if (!size || !/^\d+(\.\d+)?x\d+(\.\d+)?$/.test(size)) continue;
+        const key = `${e.place}|${finishName(e.finish)}`, sum = byName.get(key) || { size, finish: e.finish, area: 0, perimeter: 0 };
+        sum.area += e.amount;
+        sum.perimeter += 4 * Math.sqrt(Math.max(0, e.amount));
+        byName.set(key, sum);
+    }
+    for (const group of report) for (const row of group.rows) {
+        const sum = byName.get(`${group.place}|${row.name}`);
+        if (!sum) continue;
+        const [w, h] = sum.size.split('x').map(v => parseFloat(v) / 100);
+        const est = tileEstimate({ area: sum.area, perimeter: sum.perimeter, width: w, height: h, joint: sum.finish.joint ?? 2, layout: sum.finish.layout || 'GRID', packArea: packFor(sum.size) });
+        if (est.tiles) row.name += ` — ok. ${est.tiles} szt.${est.packs ? `, ${countOf(est.packs, ['paczka', 'paczki', 'paczek'])}` : ''} (zapas ${est.wastePercent}%)`;
+    }
+    return report;
 }
 
 /** Wysokość do pokonania: do podłogi następnego piętra, a bez niego do wysokości, na której powstanie. */
@@ -5427,12 +5450,15 @@ function fillTileSizes() {
     (spec?.sizes || []).forEach(s => sizes.add(new Option(/\d/.test(s) ? `${s.replace('x', '×')} cm` : s, s)));
     sizes.disabled = !spec?.sizes;
     document.getElementById('inp-tile-color').disabled = !!spec?.custom;
+    for (const k of ['inp-tile-layout', 'inp-tile-joint', 'inp-tile-joint-color']) document.getElementById(k).disabled = !spec?.layouts;
+    const layouts = document.getElementById('inp-tile-layout');
+    if (!layouts.options.length) Object.entries(LAYOUT_NAMES).forEach(([k, n]) => layouts.add(new Option(n, k)));
     if (spec?.sizes) sizes.value = spec.sizes.includes(current) ? current : spec.size;
 }
 
 const tileFinish = () => {
-    const id = document.getElementById('inp-tile-material').value || 'tiles';
-    return readFinish({ id, color: document.getElementById('inp-tile-color').value, size: document.getElementById('inp-tile-size').value });
+    const id = document.getElementById('inp-tile-material').value || 'tiles', value = k => document.getElementById(k).value;
+    return readFinish({ id, color: value('inp-tile-color'), size: value('inp-tile-size'), layout: value('inp-tile-layout'), joint: parseFloat(value('inp-tile-joint')), jointColor: value('inp-tile-joint-color') });
 };
 
 /** Odcinki lic ścian zwróconych do pokoju: { wall, side, u0, u1 }. */

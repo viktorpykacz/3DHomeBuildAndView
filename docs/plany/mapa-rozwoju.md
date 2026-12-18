@@ -78,8 +78,8 @@ Materiały ze zrzutów ekranu ze sklepów (płytki, blaty, fronty, panele, okła
 - Dostępny w oknie Materiały, w „Maluj”, w kolorach frontów kuchni i w płytkach (etap 5); nazwa i numer w zestawieniu materiałów.
 - Gemini: wykrywanie prostokąta zdjęcia i rozbiór tekstu OCR na wymiar, nazwę i numer (czyste funkcje z testami).
 
-### Etap 5: Łazienka i płytki (część 1 zrobiona 2026-12-18)
-Zrobione: narzędzie „Płytki” (klik w pokój: podłoga i ściany do wysokości, także własne materiały). Czeka na limit Gemini zlecenie `tools/zlecenia/laz-a.md`: układy płytek z fugą (szerokość, kolor), liczenie płytek i paczek, modele brodzika, kabin, odpływu, zabudowy stelaża i wnęki; potem liczba płytek w zestawieniu materiałów.
+### Etap 5: Łazienka i płytki ✅ (2026-12-18)
+Zrobione: narzędzie „Płytki” (klik w pokój: podłoga i ściany do wysokości, także własne materiały), układy płytek z fugą (szerokość, kolor), liczba płytek i paczek w zestawieniu, modele brodzika, kabin, odpływu liniowego, zabudowy stelaża i wnęki (Gemini, `laz-a`). Na później: układ i fuga także w oknie „Maluj”, płytki dekoracyjne (pas, listwa).
 - Narzędzie „Płytki”: rozmiar, wzór (prosto, cegiełka, jodełka), fuga i jej kolor, punkt startu, obrót; na ścianie lub podłodze, w pasie do wysokości.
 - Liczba płytek i paczek z zapasem na docinki, metry fugi; w zestawieniu materiałów.
 - Kabina (drzwi przesuwne, walk-in), brodzik, odpływ liniowy, zabudowa stelaża WC, wnęka w ścianie.
