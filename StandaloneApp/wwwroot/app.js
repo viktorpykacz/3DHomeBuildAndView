@@ -30,7 +30,7 @@ import {
     outsideOfOpening, railLength, railRuns, raisedAt, raisedBy, stepsFor
 } from './terrace.js';
 import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
-import { countByType, dragMode, itemKey, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
+import { countByType, dragMode, itemKey, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
 import {
     MEP_ITEM_COLUMNS, MEP_LAYERS, MEP_TYPES, MOUNTS, colorOf, cornerDistance, defaultSize, facePosition, formatAmount, hatch, heatingField, mepItemCells, mepReport, nearestFace,
@@ -4675,9 +4675,15 @@ function finishMarquee(x, y) {
 }
 
 /** Ramki wokół zaznaczonych obiektów, gdy zaznaczony jest więcej niż jeden. */
+let selectionMarks = null; // { outer, inner, pivot }: ramki zaznaczenia, które przesuwa podgląd przesuwania grupy
+
 function addSelectionMarks() {
+    selectionMarks = null;
     if (selectionList().length < 2) return;
-    const box = new THREE.Box3(), material = new THREE.LineBasicMaterial({ color: 0x1971c2, depthTest: false, transparent: true });
+    const box = new THREE.Box3(), all = new THREE.Box3(), material = new THREE.LineBasicMaterial({ color: 0x1971c2, depthTest: false, transparent: true });
+    const outer = new THREE.Group(), inner = new THREE.Group();
+    outer.add(inner);
+    buildingGroup.add(outer);
     for (const object of selectableObjects) {
         const item = objectItem(object);
         if (!item || !isItemSelected(item.type, item.id)) continue;
@@ -4687,8 +4693,67 @@ function addSelectionMarks() {
         const lines = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size.x, size.y, size.z)), material);
         lines.position.copy(center);
         lines.renderOrder = 10;
-        buildingGroup.add(lines);
+        inner.add(lines);
+        all.union(box);
     }
+    if (all.isEmpty()) return;
+    const grid = v => Math.round(v / 0.05) * 0.05, middle = all.getCenter(new THREE.Vector3());
+    selectionMarks = { outer, inner, pivot: { x: grid(middle.x), z: grid(middle.z) } };
+    placeSelectionMarks();
+}
+
+/** Ustawia ramki zgodnie z przesuwaną grupą (wektor i obrót z movingObject). */
+function placeSelectionMarks() {
+    if (!selectionMarks) return;
+    const { outer, inner, pivot } = selectionMarks, move = movingObject?.type === 'GROUP' ? movingObject : { delta: { x: 0, z: 0 }, quarter: 0 };
+    outer.position.set(pivot.x + move.delta.x, 0, pivot.z + move.delta.z);
+    outer.rotation.y = move.quarter * Math.PI / 2;
+    inner.position.set(-pivot.x, 0, -pivot.z);
+    wakeRenderer();
+}
+
+const GROUP_FIXED = new Set(['ROOF', 'SECTION', 'ROOF_WINDOW', 'DORMER']);
+
+function startMovingGroup() {
+    if (isSectionView()) {
+        setTelemetry('Grupę przesuwa się na planie albo w widoku 3D, nie w przekroju.', true);
+        return;
+    }
+    const items = withoutCovered(selectionList()), fixed = items.filter(i => GROUP_FIXED.has(i.type)).length;
+    hideContextMenu();
+    const grip = hoverPointer && getFloorIntersectionXZ(hoverPointer.x, hoverPointer.y); // punkt chwytu: kursor w chwili M
+    movingObject = { type: 'GROUP', items, basePt: grip ? { x: grip.x, z: grip.z } : null, delta: { x: 0, z: 0 }, quarter: 0 };
+    selectTool('MOVE_OBJECT');
+    rebuildEntireScene();
+    setTelemetry(`Przesuwanie grupy: ${selectionSummary(items, SELECTION_NAMES)}. Przesuń kursor i kliknij nowe miejsce (R: obrót o 90°, Esc: anuluj).${fixed ? ` Dachy i przekroje zostają na miejscu.` : ''}`);
+}
+
+function previewGroupMove(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt) return;
+    movingObject.basePt ||= { ...pt };
+    const grid = v => Math.round(v / 0.05) * 0.05;
+    movingObject.delta = { x: grid(pt.x - movingObject.basePt.x), z: grid(pt.z - movingObject.basePt.z) };
+    placeSelectionMarks();
+    showFloatingBadge(clientX, clientY, `ΔX ${movingObject.delta.x.toFixed(2)} m, ΔZ ${movingObject.delta.z.toFixed(2)} m${movingObject.quarter ? `, ${movingObject.quarter * 90}°` : ''}`);
+}
+
+function commitGroupMove(clientX, clientY) {
+    if (!movingObject.basePt) { // pierwszy klik bez ruchu myszy wyznacza punkt chwytu
+        previewGroupMove(clientX, clientY);
+        return;
+    }
+    const { items, delta, quarter } = movingObject, pivot = selectionMarks?.pivot || { x: 0, z: 0 };
+    let moved = 0;
+    if (Math.abs(delta.x) > 0.001 || Math.abs(delta.z) > 0.001 || quarter) {
+        executeWithUndo(`Przesuń grupę (${items.length})`, () => {
+            moved = moveItems(getActiveFloor(), pavingAreas(), items, { dx: delta.x, dz: delta.z, quarter, c: pivot });
+        });
+    }
+    document.getElementById('floating-dim-badge').style.display = 'none';
+    selectTool('SELECT'); // przebudowuje scenę; zaznaczenie zostaje, bo identyfikatory się nie zmieniają
+    updateActiveToolSummary();
+    setTelemetry(moved ? `Przesunięto ${moved} z ${items.length} zaznaczonych elementów.` : 'Grupa została na miejscu.');
 }
 let movingObject = null;
 let lastHoveredWallInfo = null;
@@ -5126,6 +5191,10 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     }
 
     if (activeTool === 'MOVE_OBJECT' && movingObject) {
+        if (movingObject.type === 'GROUP') {
+            previewGroupMove(clientX, clientY);
+            return;
+        }
         if (movingObject.type === 'PAVING') {
             const moved = movedPaving(clientX, clientY);
             if (!moved) return;
@@ -9263,6 +9332,7 @@ function hideContextMenu() {
 
 function startMovingSelectedItem() {
     if (!selectedItem) return;
+    if (selectionList().length > 1) { startMovingGroup(); return; }
     const item = selectedItem;
     const floor = getActiveFloor();
     hideContextMenu();
@@ -9380,6 +9450,10 @@ function commitMovingObject(clientX, clientY) {
     if (!movingObject) return;
     const fl = getActiveFloor();
 
+    if (movingObject.type === 'GROUP') {
+        commitGroupMove(clientX, clientY);
+        return;
+    }
     if (isMepItem(movingObject)) {
         commitMep(clientX, clientY);
         return;
@@ -11426,6 +11500,12 @@ window.addEventListener('keydown', e => {
         return;
     }
     if (e.key.toLowerCase() === 'r') {
+        if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'GROUP') {
+            movingObject.quarter = (movingObject.quarter + 1) % 4;
+            placeSelectionMarks();
+            setTelemetry(`Obrót grupy o ${movingObject.quarter * 90}° wokół środka zaznaczenia (LPM: postaw, Esc: anuluj).`);
+            return;
+        }
         if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'FURNITURE') {
             freeFurnitureYaw = (freeFurnitureYaw + Math.PI / 4) % (Math.PI * 2);
             movingObject.currentSnap = null; // kliknięcie bez ruchu myszy też weźmie nowy kąt

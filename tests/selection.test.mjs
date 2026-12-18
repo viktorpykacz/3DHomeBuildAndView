@@ -109,3 +109,57 @@ test('cloneWithNewIds tworzy głęboką kopię i nadaje nowe id na każdym pozio
     assert.notStrictEqual(cloned.openings, original.openings);
     assert.notStrictEqual(cloned.openings[0], original.openings[0]);
 });
+
+import { groupTransform, moveItems } from '../StandaloneApp/wwwroot/selection.js';
+
+test('groupTransform: przesunięcie i obrót o 90° jak rotation.y', () => {
+    const t = groupTransform({ dx: 1, dz: 2, quarter: 1, c: { x: 0, z: 0 } });
+    assert.deepEqual(t.point({ x: 0, z: -1, y: 5 }), { x: 0, z: 2, y: 5 }); // północ (−Z) przechodzi na zachód (−X), potem przesunięcie
+    assert.deepEqual(t.rect({ x0: 0, z0: 0, x1: 2, z1: 1, rail: 'GLASS' }), { x0: 1, z0: 0, x1: 2, z1: 2, rail: 'GLASS' });
+    assert.equal(groupTransform({ quarter: -1 }).quarter, 3);
+});
+
+test('moveItems: ściana zabiera otwory i punkty, mebel bez swojej ściany traci przyczepienie', () => {
+    const floor = {
+        walls: [
+            { id: 'w1', start: { x: 0, z: 0 }, end: { x: 4, z: 0 }, openings: [{ id: 'o1', dist: 1 }], mep: [{ id: 'm1', worldPos: { x: 1, y: 0.3, z: 0.1 }, normal: { x: 0, y: 0, z: 1 } }] },
+            { id: 'w2', start: { x: 0, z: 0 }, end: { x: 0, z: 4 }, openings: [], mep: [{ id: 'm2', worldPos: { x: 0.1, y: 0.3, z: 1 }, normal: { x: 1, y: 0, z: 0 } }] }
+        ],
+        furnitures: [{ id: 'f1', pos: { x: 1, y: 0, z: 1 }, rotY: 0, wallId: 'w2' }, { id: 'f2', pos: { x: 3, y: 0, z: 3 } }],
+        stairs: [{ id: 's1', x0: 0, z0: 0, x1: 1, z1: 3, entry: 'N' }],
+        mepPoints: [{ id: 'p1', worldPos: { x: 2, y: 0, z: 2 } }]
+    };
+    const areas = [{ id: 'a1', kind: 'AREA', points: [{ x: 0, z: 0 }, { x: 1, z: 0 }, { x: 1, z: 1 }] }];
+    const items = [{ type: 'WALL', id: 'w1' }, { type: 'OPENING', id: 'o1', wallId: 'w1' }, { type: 'MEP', id: 'm2' }, { type: 'FURNITURE', id: 'f1' },
+        { type: 'STAIR', id: 's1' }, { type: 'MEP', id: 'p1' }, { type: 'PAVING', id: 'a1' }, { type: 'ROOF', id: 'r1' }];
+    const n = moveItems(floor, areas, items, { dx: 1, dz: 0 });
+    assert.equal(n, 5); // ściana, mebel, schody, punkt na podłodze, nawierzchnia; otwór i punkt cudzej ściany nie liczą się osobno
+    assert.deepEqual(floor.walls[0].start, { x: 1, z: 0 });
+    assert.equal(floor.walls[0].openings[0].dist, 1);
+    assert.equal(floor.walls[0].mep[0].worldPos.x, 2);
+    assert.equal(floor.walls[1].mep[0].worldPos.x, 0.1, 'punkt na niezaznaczonej ścianie zostaje');
+    assert.equal(floor.furnitures[0].pos.x, 2);
+    assert.equal(floor.furnitures[0].wallId, null);
+    assert.equal(floor.furnitures[1].pos.x, 3);
+    assert.equal(floor.stairs[0].x0, 1);
+    assert.equal(floor.mepPoints[0].worldPos.x, 3);
+    assert.equal(areas[0].points[1].x, 2);
+});
+
+test('moveItems: obrót grupy obraca meble, słupy, schody i normalne punktów', () => {
+    const floor = {
+        walls: [{ id: 'w1', start: { x: 0, z: 0 }, end: { x: 2, z: 0 }, mep: [{ id: 'm1', worldPos: { x: 1, y: 1, z: 0.1 }, normal: { x: 0, y: 0, z: 1 } }] }],
+        furnitures: [{ id: 'f1', pos: { x: 1, y: 0, z: 1 }, rotY: 0, wallId: 'w1' }],
+        columns: [{ id: 'c1', pos: { x: 2, z: 2 }, rotY: 0 }],
+        stairs: [{ id: 's1', x0: 0, z0: 0, x1: 1, z1: 3, entry: 'N' }]
+    };
+    const items = ['WALL:w1', 'FURNITURE:f1', 'COLUMN:c1', 'STAIR:s1'].map(k => ({ type: k.split(':')[0], id: k.split(':')[1] }));
+    moveItems(floor, [], items, { quarter: 1, c: { x: 0, z: 0 } });
+    assert.deepEqual(floor.walls[0].end, { x: 0, z: -2 });
+    assert.deepEqual(floor.walls[0].mep[0].normal, { x: 1, y: 0, z: 0 });
+    assert.ok(Math.abs(floor.furnitures[0].rotY - Math.PI / 2) < 1e-9);
+    assert.equal(floor.furnitures[0].wallId, 'w1', 'ściana jedzie z meblem');
+    assert.equal(floor.columns[0].rotY, 90);
+    assert.equal(floor.stairs[0].entry, 'W');
+    assert.deepEqual([floor.stairs[0].x0, floor.stairs[0].z0, floor.stairs[0].x1, floor.stairs[0].z1], [0, -1, 3, 0]);
+});
