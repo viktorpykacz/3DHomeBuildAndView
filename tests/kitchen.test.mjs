@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MODULES, planKitchen } from '../StandaloneApp/wwwroot/kitchen.js';
+import { MODULES, planKitchen, planKitchenL, kitchenList } from '../StandaloneApp/wwwroot/kitchen.js';
 
 const near = (a, b, tol = 1e-3, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg ? `${msg}: ` : ''}${a} != ${b}`);
 const inModules = w => MODULES.some(m => Math.abs(m - w) < 1e-6);
@@ -219,5 +219,284 @@ test('mniejsza liczba szafek przy równej reszcie, wybór DRAWERS przy płycie i
     const hobOnly = planKitchen(0.9, { sink: false, dishwasher: false });
     assert.equal(hobOnly.error, undefined);
     assert.deepEqual(hobOnly.base.map(b => [b.kind, b.width]), [['HOB', 0.6], ['DRAWERS', 0.3]]);
+});
+
+function assertEmptyRun(run) {
+    assert.deepEqual(run.base, []);
+    assert.deepEqual(run.tall, []);
+    assert.deepEqual(run.wall, []);
+    assert.deepEqual(run.fillers, []);
+    assert.equal(run.worktop, null);
+}
+
+function checkLInvariants(lengthA, lengthB, options, res) {
+    const opts = options || {};
+    const fridge = opts.fridge ?? 'NONE';
+    const hasSink = opts.sink ?? true;
+    const hasDishwasher = opts.dishwasher ?? true;
+    const hasHob = opts.hob ?? true;
+
+    const wetAMm = (hasDishwasher ? 0.6 : 0) + (hasSink ? 0.8 : 0);
+    const minA = (fridge === 'A' ? 0.6 : 0) + wetAMm + 0.3 + 0.9;
+    const minB = 0.6 + (fridge === 'B' ? 0.6 : 0) + (hasHob ? 0.6 + 0.4 + 0.3 : 0.3);
+
+    if (lengthA + 1e-6 < minA || lengthB + 1e-6 < minB) {
+        assert.ok(typeof res.error === 'string' && res.error.length > 0);
+        assertEmptyRun(res.a);
+        assertEmptyRun(res.b);
+        return;
+    }
+
+    assert.equal(res.error, undefined);
+    assert.ok(res.a.worktop !== null && res.b.worktop !== null);
+
+    for (const run of [res.a, res.b]) {
+        for (const list of [run.base, run.tall, run.wall, run.fillers]) {
+            for (let i = 1; i < list.length; i++) assert.ok(list[i].u0 >= list[i - 1].u0 - 1e-9);
+        }
+    }
+
+    // Ramię A: słupek (opcjonalnie na 0), blenda na wolnym końcu, moduły i CORNER (0,9 m przy narożniku)
+    const baseFillersA = res.a.fillers.filter(f => f.row === 'BASE');
+    const lowerA = [...res.a.tall, ...baseFillersA, ...res.a.base].sort((x, y) => x.u0 - y.u0);
+    assertAscendingAndDisjoint(lowerA, 0, lengthA);
+    assertAscendingAndDisjoint([...baseFillersA, ...res.a.base].sort((x, y) => x.u0 - y.u0), res.a.worktop.u0, res.a.worktop.u1);
+    near(res.a.worktop.u1, lengthA, 1e-6, 'blat A sięga narożnika');
+
+    const corner = res.a.base.at(-1);
+    assert.equal(corner.kind, 'CORNER');
+    near(corner.width, 0.9, 1e-6);
+    near(corner.u0, lengthA - 0.9, 1e-6);
+
+    for (const b of res.a.base) {
+        if (b.kind === 'CORNER') near(b.width, 0.9, 1e-6);
+        else assert.ok(inModules(b.width), `moduł dolny A spoza MODULES: ${b.width}`);
+    }
+    for (const w of res.a.wall) assert.ok(inModules(w.width), `moduł wiszący A spoza MODULES: ${w.width}`);
+    for (const f of res.a.fillers) {
+        assert.ok(f.width > 0 && f.width <= 0.15 + 1e-6, `blenda A > 0,15 m: ${f.width}`);
+        // Blenda na A tylko po stronie wolnego końca (nigdy przy narożniku)
+        near(f.u0, res.a.worktop.u0, 1e-6, 'blenda A przy wolnym końcu');
+    }
+
+    if (fridge === 'A') {
+        assert.equal(res.a.tall.length, 1);
+        near(res.a.tall[0].u0, 0, 1e-6);
+        near(res.a.tall[0].width, 0.6, 1e-6);
+    } else {
+        assert.equal(res.a.tall.length, 0);
+    }
+
+    // Ramię B: strefa narożna [0, 0,6], moduły dolne, blenda na wolnym końcu i słupek (opcjonalnie na końcu)
+    const baseFillersB = res.b.fillers.filter(f => f.row === 'BASE');
+    const cornerZoneB = { u0: 0, width: 0.6 };
+    const lowerB = [cornerZoneB, ...res.b.base, ...baseFillersB, ...res.b.tall].sort((x, y) => x.u0 - y.u0);
+    assertAscendingAndDisjoint(lowerB, 0, lengthB);
+    assertAscendingAndDisjoint([...res.b.base, ...baseFillersB].sort((x, y) => x.u0 - y.u0), res.b.worktop.u0, res.b.worktop.u1);
+    near(res.b.worktop.u0, 0.6, 1e-6, 'blat B zaczyna się za strefą narożną 0,6 m');
+
+    for (const b of res.b.base) {
+        assert.ok(b.u0 >= 0.6 - 1e-6, 'szafka dolna B w strefie narożnej');
+        assert.ok(inModules(b.width), `moduł dolny B spoza MODULES: ${b.width}`);
+    }
+    for (const w of res.b.wall) {
+        assert.ok(w.u0 >= 0.35 - 1e-6, 'szafka wisząca B poniżej u = 0,35');
+        assert.ok(inModules(w.width), `moduł wiszący B spoza MODULES: ${w.width}`);
+    }
+    for (const f of res.b.fillers) {
+        assert.ok(f.width > 0 && f.width <= 0.15 + 1e-6, `blenda B > 0,15 m: ${f.width}`);
+        // Blenda na B tylko przy wolnym końcu strefy dolnej (nigdy przy narożniku u = 0,6)
+        near(f.u0 + f.width, res.b.worktop.u1, 1e-6, 'blenda B przy wolnym końcu');
+    }
+
+    if (fridge === 'B') {
+        assert.equal(res.b.tall.length, 1);
+        near(res.b.tall[0].u0, lengthB - 0.6, 1e-6);
+        near(res.b.tall[0].width, 0.6, 1e-6);
+    } else {
+        assert.equal(res.b.tall.length, 0);
+    }
+}
+
+test('planKitchenL: lengthA i lengthB od 1,8 do 4,0 m co 0,1 m i każde fridge — pokrycie, moduły i CORNER', () => {
+    for (const fridge of ['NONE', 'A', 'B']) {
+        for (let dmA = 18; dmA <= 40; dmA++) {
+            for (let dmB = 18; dmB <= 40; dmB++) {
+                const lengthA = dmA / 10, lengthB = dmB / 10;
+                checkLInvariants(lengthA, lengthB, { fridge }, planKitchenL(lengthA, lengthB, { fridge }));
+            }
+        }
+    }
+
+    // Długości niepodzielne przez 5 cm: blendy <= 0,15 m tylko przy wolnych końcach
+    for (const fridge of ['NONE', 'A', 'B']) {
+        for (let mmA = 3213; mmA <= 3950; mmA += 73) {
+            for (let mmB = 2517; mmB <= 3450; mmB += 89) {
+                checkLInvariants(mmA / 1000, mmB / 1000, { fridge }, planKitchenL(mmA / 1000, mmB / 1000, { fridge }));
+            }
+        }
+    }
+});
+
+test('planKitchenL: odstępy przy urządzeniach, DRAWERS przy płycie i wyłączanie urządzeń', () => {
+    for (const fridge of ['NONE', 'A', 'B']) {
+        for (let dmA = 26; dmA <= 40; dmA += 2) {
+            for (let dmB = 19; dmB <= 40; dmB += 2) {
+                const res = planKitchenL(dmA / 10, dmB / 10, { fridge });
+                if (res.error) continue;
+
+                const dw = res.a.base.find(b => b.kind === 'DISHWASHER');
+                const sink = res.a.base.find(b => b.kind === 'SINK');
+                const corner = res.a.base.find(b => b.kind === 'CORNER');
+                const hob = res.b.base.find(b => b.kind === 'HOB');
+                assert.ok(dw && sink && corner && hob);
+
+                // Na A zmywarka stoi przy zlewie po stronie wolnego końca, a od zlewu do CORNER >= 0,30 m szafek
+                near(dw.u0 + dw.width, sink.u0, 1e-6, 'zmywarka po stronie wolnego końca przy zlewie');
+                assert.ok(corner.u0 - (sink.u0 + sink.width) >= 0.3 - 1e-6, 'od zlewu do CORNER >= 0,30 m');
+
+                // Na B od strefy narożnej (0,6) do płyty >= 0,40 m szafek i od płyty do końca strefy dolnej >= 0,30 m
+                const cabsBeforeHob = res.b.base.filter(b => b.u0 + b.width <= hob.u0 + 1e-6).reduce((s, b) => s + b.width, 0);
+                const cabsAfterHob = res.b.base.filter(b => b.u0 >= hob.u0 + hob.width - 1e-6).reduce((s, b) => s + b.width, 0);
+                assert.ok(hob.u0 - 0.6 >= 0.4 - 1e-6 && cabsBeforeHob >= 0.4 - 1e-6, 'od 0,6 do płyty >= 0,40 m szafek');
+                assert.ok(res.b.worktop.u1 - (hob.u0 + hob.width) >= 0.3 - 1e-6 && cabsAfterHob >= 0.3 - 1e-6, 'za płytą >= 0,30 m szafek');
+            }
+        }
+    }
+
+    // Wąska szafka przy płycie na B staje się DRAWERS
+    const compact = planKitchenL(2.6, 1.9);
+    assert.equal(compact.error, undefined);
+    assert.deepEqual(compact.b.base.map(b => [b.kind, b.width]), [['CABINET', 0.4], ['HOB', 0.6], ['DRAWERS', 0.3]]);
+
+    // Wyłączenie urządzeń usuwa je razem z ich odstępami (już od 1,8 m mieszczą się ze słupkiem)
+    const minimal = planKitchenL(1.8, 1.8, { sink: false, dishwasher: false, hob: false, fridge: 'A' });
+    checkLInvariants(1.8, 1.8, { sink: false, dishwasher: false, hob: false, fridge: 'A' }, minimal);
+});
+
+test('planKitchenL: szafki wiszące przy narożniku, okap nad płytą i przerwy gapsA / gapsB', () => {
+    const gapsA = [{ u0: 0.5, u1: 1.3 }];
+    const gapsB = [{ u0: 1.8, u1: 2.3 }];
+    const res = planKitchenL(3.5, 3.0, { fridge: 'B', gapsA, gapsB });
+    assert.equal(res.error, undefined);
+
+    // Na A nad CORNER (2,6..3,5) wisi CABINET 0,60 m przy narożniku (u0 = 2,9), a nad 2,6..2,9 nic nie wisi
+    const cornerWall = res.a.wall.at(-1);
+    assert.deepEqual(cornerWall, { kind: 'CABINET', u0: 2.9, width: 0.6 });
+    assert.ok(!res.a.wall.some(w => w.u0 + w.width > 2.6 + 1e-6 && w.u0 < 2.9 - 1e-6), 'puste 0,30 m nad CORNER');
+
+    // Na B brak szafek wiszących poniżej u = 0,35 (ani w strefie 0,35..0,6), okap dokładnie nad płytą
+    for (const w of [...res.b.wall, ...res.b.fillers.filter(f => f.row === 'WALL')]) {
+        assert.ok(w.u0 >= 0.35 - 1e-6);
+        assert.ok(w.u0 >= 0.6 - 1e-6);
+    }
+    const hob = res.b.base.find(b => b.kind === 'HOB');
+    const hood = res.b.wall.find(w => w.kind === 'HOOD');
+    assert.ok(hob && hood);
+    assert.equal(hood.u0, hob.u0);
+    assert.equal(hood.width, hob.width);
+
+    // Brak elementów wiszących zachodzących na gapsA, gapsB oraz nad słupkiem lodówki
+    for (const w of [...res.a.wall, ...res.a.fillers.filter(f => f.row === 'WALL')]) {
+        for (const g of gapsA) assert.ok(w.u0 + w.width <= g.u0 + 1e-6 || w.u0 >= g.u1 - 1e-6);
+    }
+    const [fridgeB] = res.b.tall;
+    for (const w of [...res.b.wall, ...res.b.fillers.filter(f => f.row === 'WALL')]) {
+        for (const g of gapsB) assert.ok(w.u0 + w.width <= g.u0 + 1e-6 || w.u0 >= g.u1 - 1e-6);
+        assert.ok(w.u0 + w.width <= fridgeB.u0 + 1e-6 || w.u0 >= fridgeB.u0 + fridgeB.width - 1e-6);
+    }
+
+    // Przerwa na końcu A usuwa również szafkę wiszącą znad narożnika
+    const cornerGap = planKitchenL(2.8, 2.0, { gapsA: [{ u0: 2.3, u1: 2.7 }] });
+    assert.ok(!cornerGap.a.wall.some(w => Math.abs(w.u0 - 2.2) < 1e-6));
+
+    // wallCabinets: false zostawia tylko okap na B i puste wall na A
+    const onlyHood = planKitchenL(2.8, 2.1, { wallCabinets: false });
+    assert.deepEqual(onlyHood.a.wall, []);
+    assert.deepEqual(onlyHood.b.wall.map(w => w.kind), ['HOOD']);
+});
+
+test('planKitchenL: za krótkie ramię A lub B zwraca czytelny error i puste oba ramiona', () => {
+    const cases = [
+        [2.55, 2.2, {}, 'ściana A', '2,60'],
+        [3.15, 2.2, { fridge: 'A' }, 'ściana A', '3,20'],
+        [1.95, 2.2, { dishwasher: false }, 'ściana A', '2,00'],
+        [2.8, 1.85, {}, 'ściana B', '1,90'],
+        [2.8, 2.45, { fridge: 'B' }, 'ściana B', '2,50'],
+        [2.8, 0.85, { hob: false }, 'ściana B', '0,90'],
+        [0, 2.2, {}, 'ściana A', '2,60']
+    ];
+    for (const [lenA, lenB, opts, expectedWall, expectedMin] of cases) {
+        const res = planKitchenL(lenA, lenB, opts);
+        assert.ok(res.error?.includes(expectedWall), `oczekiwano '${expectedWall}' w: ${res.error}`);
+        assert.ok(res.error?.includes(expectedMin), `oczekiwano '${expectedMin}' w: ${res.error}`);
+        assertEmptyRun(res.a);
+        assertEmptyRun(res.b);
+    }
+});
+
+test('kitchenList: łączenie pozycji, kolejność grup, sortowanie po width i osobne blaty ramion', () => {
+    // Plan z błędem daje pustą listę
+    assert.deepEqual(kitchenList(planKitchen(1.0)), []);
+    assert.deepEqual(kitchenList(planKitchenL(1.5, 1.5)), []);
+
+    // Kuchnia jednorzędowa z lodówką i dwiema równymi blendami po 0,015 m (3,38 m -> 3,35 m + 0,03 m)
+    const single = planKitchen(3.38, { fridge: 'START' });
+    const singleList = kitchenList(single);
+    const order = ['Szafki dolne', 'Słupki', 'Szafki wiszące', 'Blendy', 'Blat'];
+    let lastGroupIdx = 0;
+    for (let i = 0; i < singleList.length; i++) {
+        const gIdx = order.indexOf(singleList[i].group);
+        assert.ok(gIdx >= lastGroupIdx, 'kolejność grup');
+        if (i > 0 && singleList[i].group === singleList[i - 1].group) {
+            assert.ok(singleList[i].width <= singleList[i - 1].width + 1e-9, 'malejąco po width w grupie');
+        }
+        lastGroupIdx = gIdx;
+    }
+    assert.deepEqual(singleList.filter(x => x.group === 'Słupki'), [{ group: 'Słupki', kind: 'FRIDGE', width: 0.6, count: 1 }]);
+    assert.deepEqual(singleList.filter(x => x.group === 'Blendy'), [
+        { group: 'Blendy', kind: 'BASE', width: 0.015, count: 2 },
+        { group: 'Blendy', kind: 'WALL', width: 0.015, count: 2 }
+    ]);
+    assert.deepEqual(singleList.filter(x => x.group === 'Blat'), [{ group: 'Blat', kind: 'WORKTOP', width: 2.78, count: 1 }]);
+
+    // Kuchnia w kształcie L, gdzie oba blaty mają identyczną długość 2,60 m (A: 0..2,60; B: 0,60..3,20)
+    const lPlan = planKitchenL(2.6, 3.2);
+    const lList = kitchenList(lPlan);
+
+    // Dwa blaty są osobnymi pozycjami (count: 1 każdy), mimo tej samej długości 2,60 m
+    const worktops = lList.filter(x => x.group === 'Blat');
+    assert.deepEqual(worktops, [
+        { group: 'Blat', kind: 'WORKTOP', width: 2.6, count: 1 },
+        { group: 'Blat', kind: 'WORKTOP', width: 2.6, count: 1 }
+    ]);
+
+    // Szafki wiszące CABINET 0,60 m z obu ramion łączą się w jedną pozycję (count > 1)
+    const expectedWall60 = [...lPlan.a.wall, ...lPlan.b.wall].filter(w => w.kind === 'CABINET' && Math.abs(w.width - 0.6) < 1e-6).length;
+    assert.ok(expectedWall60 >= 2);
+    const wall60 = lList.find(x => x.group === 'Szafki wiszące' && x.kind === 'CABINET' && Math.abs(x.width - 0.6) < 1e-6);
+    assert.equal(wall60?.count, expectedWall60);
+
+    // Suma szerokości elementów dolnych + słupków + blend BASE + 0,60 m narożnika B = lengthA + lengthB
+    const lowerSum = lList
+        .filter(x => x.group === 'Szafki dolne' || x.group === 'Słupki' || (x.group === 'Blendy' && x.kind === 'BASE'))
+        .reduce((s, x) => s + x.width * x.count, 0);
+    near(lowerSum + 0.6, 2.6 + 3.2, 1e-6, 'bilans długości w kitchenList');
+
+    // Kolejność grup i sortowanie malejąco po width dla kuchni L ze słupkiem i równymi blendami na obu ramionach
+    const lWithExtras = kitchenList(planKitchenL(3.23, 1.93, { fridge: 'A' }));
+    assert.deepEqual(lWithExtras.filter(x => x.group === 'Blendy'), [
+        { group: 'Blendy', kind: 'BASE', width: 0.03, count: 2 },
+        { group: 'Blendy', kind: 'WALL', width: 0.03, count: 2 }
+    ]);
+    let prevIdx = 0;
+    for (let i = 0; i < lWithExtras.length; i++) {
+        const idx = order.indexOf(lWithExtras[i].group);
+        assert.ok(idx >= prevIdx);
+        if (i > 0 && lWithExtras[i].group === lWithExtras[i - 1].group) {
+            assert.ok(lWithExtras[i].width <= lWithExtras[i - 1].width + 1e-9);
+        }
+        prevIdx = idx;
+    }
 });
 
