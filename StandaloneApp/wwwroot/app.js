@@ -5408,6 +5408,83 @@ function renderMaterialLibrary(materials) {
     });
 }
 
+// ---- Płytki w pomieszczeniu ----
+
+/** Materiały, które można położyć jako płytki: na podłodze i na ścianach (katalogowe i własne). */
+const tileMaterials = () => Object.entries(MATERIALS).filter(([id, s]) => s.where.includes('floors') && s.where.includes('walls') && (s.sizes || s.custom));
+
+function fillTileOptions() {
+    const select = document.getElementById('inp-tile-material'), current = select.value || 'tiles';
+    select.innerHTML = '';
+    tileMaterials().forEach(([id, s]) => select.add(new Option(s.custom ? `${s.name} (własny)` : s.name, id)));
+    select.value = MATERIALS[current] ? current : 'tiles';
+    fillTileSizes();
+}
+
+function fillTileSizes() {
+    const spec = MATERIALS[document.getElementById('inp-tile-material').value], sizes = document.getElementById('inp-tile-size'), current = sizes.value;
+    sizes.innerHTML = '';
+    (spec?.sizes || []).forEach(s => sizes.add(new Option(/\d/.test(s) ? `${s.replace('x', '×')} cm` : s, s)));
+    sizes.disabled = !spec?.sizes;
+    document.getElementById('inp-tile-color').disabled = !!spec?.custom;
+    if (spec?.sizes) sizes.value = spec.sizes.includes(current) ? current : spec.size;
+}
+
+const tileFinish = () => {
+    const id = document.getElementById('inp-tile-material').value || 'tiles';
+    return readFinish({ id, color: document.getElementById('inp-tile-color').value, size: document.getElementById('inp-tile-size').value });
+};
+
+/** Odcinki lic ścian zwróconych do pokoju: { wall, side, u0, u1 }. */
+function roomWallSpans(floorIdx, key) {
+    const out = [];
+    for (const wall of projectData.floors[floorIdx].walls) {
+        const length = wallDirection(wall).length, { spans } = wallPaint(floorIdx, wall);
+        for (const side of [1, -1]) for (const span of spans[side]) {
+            if (span.place?.kind !== 'ROOM' || span.place.key !== key) continue;
+            const u0 = Math.max(0, span.u0), u1 = Math.min(length, span.u1);
+            if (u1 - u0 > 0.02) out.push({ wall, side, u0: Math.round(u0 * 1000) / 1000, u1: Math.round(u1 * 1000) / 1000 });
+        }
+    }
+    return out;
+}
+
+function tileTarget(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY), floorIdx = projectData.floors.indexOf(getActiveFloor());
+    const place = pt && roomPlace(floorIdx, pt.x, pt.z);
+    return place?.kind === 'ROOM' && place.floorIdx === floorIdx ? { floorIdx, room: place.room, key: place.key } : null;
+}
+
+function previewTile(clientX, clientY) {
+    const target = tileTarget(clientX, clientY), finish = tileFinish();
+    if (!target) { showFloatingBadge(clientX, clientY, 'Wskaż pokój (obrys z planu albo zamknięty ścianami)'); return; }
+    const height = parseFloat(document.getElementById('inp-tile-height').value) || 0, floor = document.getElementById('inp-tile-floor').checked;
+    showFloatingBadge(clientX, clientY, `${target.room.name || 'Pokój'}: ${finish ? finishName(finish) : 'płytki'} | ${[floor && 'podłoga', height > 0 && `ściany do ${height.toFixed(2)} m`].filter(Boolean).join(' + ') || 'nic nie wybrano'}`);
+}
+
+function tileRoom(clientX, clientY) {
+    const target = tileTarget(clientX, clientY), finish = tileFinish();
+    if (!target) { setTelemetry('Płytki: kliknij wewnątrz pokoju.', true); return; }
+    if (!finish) { setTelemetry('Płytki: wybierz materiał.', true); return; }
+    const height = Math.max(0, Math.min(4, parseFloat(document.getElementById('inp-tile-height').value) || 0)), onFloor = document.getElementById('inp-tile-floor').checked;
+    if (!onFloor && !height) { setTelemetry('Płytki: zaznacz podłogę albo wpisz wysokość na ścianach.', true); return; }
+    const spans = height ? roomWallSpans(target.floorIdx, target.key) : [];
+    executeWithUndo(`Płytki: ${target.room.name || 'pokój'}`, () => {
+        if (onFloor) setRoomFinish(target.floorIdx, target.room, 'floors', { ...finish });
+        for (const { wall, side, u0, u1 } of spans) {
+            const holder = projectData.floors[target.floorIdx].walls.find(w => w.id === wall.id);
+            const covers = f => f.side === side && f.u0 >= u0 - 1e-3 && f.u1 <= u1 + 1e-3 && f.y0 >= -1e-3 && f.y1 <= height + 1e-3;
+            holder.fields = [...(holder.fields || []).filter(f => !covers(f)), { side, u0, u1, y0: 0, y1: height, finish: { ...finish } }];
+        }
+    });
+    const wallArea = spans.reduce((s, x) => s + (x.u1 - x.u0) * height, 0);
+    setTelemetry(`Płytki w pokoju ${target.room.name || ''}: ${finishName(finish)}${onFloor ? ', podłoga' : ''}${spans.length ? `, ${countOf(spans.length, ['odcinek', 'odcinki', 'odcinków'])} ścian do ${height.toFixed(2).replace('.', ',')} m (ok. ${wallArea.toFixed(1).replace('.', ',')} m² z otworami)` : ''}. Pojedyncze pola zmienisz narzędziem „Maluj”.`);
+}
+
+{
+    document.getElementById('inp-tile-material').addEventListener('change', fillTileSizes);
+}
+
 // ---- Notatki ----
 
 const isPlanMode = () => is2DOrthoMode && !isWallElevation2DMode;
@@ -5793,6 +5870,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     clearPreviews();
     if (activeTool === 'MAP_PICK') { previewMapPick(clientX, clientY); return; }
     if (activeTool === 'DRAW_KITCHEN') { previewKitchen(clientX, clientY); return; }
+    if (activeTool === 'TILE') { previewTile(clientX, clientY); return; }
     if (activeTool === 'LEVEL_PICK') { const pt = getFloorIntersectionXZ(clientX, clientY); if (pt) showFloatingBadge(clientX, clientY, `Teren tutaj: ${levelLabel(terrainAt(pt.x, pt.z))} | kliknij, żeby wpisać rzędną`); return; }
     const floor = getActiveFloor();
 
@@ -9657,6 +9735,10 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         placeNote(clientX, clientY);
         return;
     }
+    if (activeTool === 'TILE') {
+        tileRoom(clientX, clientY);
+        return;
+    }
     if (activeTool === 'DRAW_KITCHEN') {
         clickKitchen(clientX, clientY);
         return;
@@ -11022,10 +11104,11 @@ function updateActiveToolSummary() {
     const isDimensionActive = activeTool === 'DRAW_DIMENSION' || sel?.type === 'DIMENSION';
     const isNoteActive = activeTool === 'PLACE_NOTE' || sel?.type === 'NOTE';
     const isKitchenActive = activeTool === 'DRAW_KITCHEN';
+    const isTileActive = activeTool === 'TILE';
     const isSectionActive = activeTool === 'DRAW_SECTION' || sel?.type === 'SECTION' || (isSectionView() && !sel && activeTool === 'SELECT');
     const isPaintActive = activeTool === 'PAINT';
     const isPavingActive = activeTool === 'DRAW_PAVING' || sel?.type === 'PAVING';
-    const isSelectActive = !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isNoteActive && !isKitchenActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive;
+    const isSelectActive = !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isNoteActive && !isKitchenActive && !isTileActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive;
 
     if (optWall) optWall.classList.toggle('active', isWallActive);
     if (optOpening) optOpening.classList.toggle('active', isOpeningActive);
@@ -11045,6 +11128,8 @@ function updateActiveToolSummary() {
     document.getElementById('opt-dimension').classList.toggle('active', isDimensionActive);
     document.getElementById('opt-note').classList.toggle('active', isNoteActive);
     document.getElementById('opt-kitchen').classList.toggle('active', isKitchenActive);
+    document.getElementById('opt-tile').classList.toggle('active', isTileActive);
+    if (isTileActive) fillTileOptions();
     document.getElementById('opt-section').classList.toggle('active', isSectionActive);
     document.getElementById('opt-paint').classList.toggle('active', isPaintActive);
     if (isSectionActive) syncSectionUI();
