@@ -28,3 +28,37 @@ for (const [id, item] of Object.entries(FURNITURE)) {
 test('mebel bez własnego modelu nie ma brył', () => {
     assert.equal(furnitureParts('cabinet_base_60', { x: 0.6, y: 0.85, z: 0.6 }), null);
 });
+
+test('nowe wyposażenie łazienki: właściwości katalogowe, materiały i detale konstrukcyjne', () => {
+    assert.equal(FURNITURE.shower_tray.group, 'BATH');
+    assert.deepEqual(FURNITURE.shower_tray.size, { x: 0.90, y: 0.05, z: 0.90 });
+    assert.ok(furnitureParts('shower_tray', FURNITURE.shower_tray.size).every(p => p.mat === 'ceramic'));
+
+    assert.equal(FURNITURE.shower_walkin.snapWall, false);
+    assert.deepEqual(FURNITURE.shower_walkin.size, { x: 1.20, y: 2.00, z: 0.05 });
+    const walkinMats = new Set(furnitureParts('shower_walkin', FURNITURE.shower_walkin.size).map(p => p.mat));
+    assert.deepEqual(walkinMats, new Set(['glass', 'metal']));
+
+    assert.deepEqual(FURNITURE.shower_sliding.size, { x: 1.20, y: 2.00, z: 0.90 });
+    const sliding = furnitureParts('shower_sliding', FURNITURE.shower_sliding.size);
+    assert.deepEqual(new Set(sliding.map(p => p.mat)), new Set(['ceramic', 'glass', 'metal']));
+    const frontPanes = sliding.filter(p => p.mat === 'glass' && p.w > p.d);
+    assert.equal(frontPanes.length, 2);
+    near(Math.abs(frontPanes[0].z - frontPanes[1].z), 0.02, 1e-6, 'przesunięcie tafli o 2 cm');
+
+    assert.equal(FURNITURE.linear_drain.snapWall, true);
+    assert.deepEqual(FURNITURE.linear_drain.size, { x: 0.80, y: 0.01, z: 0.06 });
+    assert.ok(furnitureParts('linear_drain', FURNITURE.linear_drain.size).every(p => p.mat === 'inox'));
+
+    assert.deepEqual(FURNITURE.wc_frame.size, { x: 0.60, y: 1.20, z: 0.20 });
+    const wcParts = furnitureParts('wc_frame', FURNITURE.wc_frame.size);
+    const button = wcParts.find(p => p.mat === 'metal');
+    assert.ok(button);
+    near(button.y + button.h / 2, 1.0, 0.1, 'przycisk spłukiwania na wysokości ok. 1 m');
+
+    assert.equal(FURNITURE.wall_niche.mountY, 1.10);
+    assert.deepEqual(FURNITURE.wall_niche.size, { x: 0.60, y: 0.40, z: 0.12 });
+    const niche = furnitureParts('wall_niche', FURNITURE.wall_niche.size);
+    assert.equal(niche.filter(p => p.mat === 'white').length, 4);
+    assert.equal(niche.filter(p => p.mat === 'dark').length, 1);
+});

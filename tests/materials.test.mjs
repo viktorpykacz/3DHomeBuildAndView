@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../StandaloneApp/wwwroot/materials.js', import.meta.url), 'utf8');
-const { DEFAULT_FINISHES, MATERIALS, PLACE_NAMES, carryFinishes, colorName, finishName, materialReport, patternTile, readFinish, sideSpans, splitFace } =
+const { DEFAULT_FINISHES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, colorName, finishKey, finishName, materialReport, patternTile, readFinish, sideSpans, splitFace } =
     await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const area = pts => Math.abs(pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
@@ -23,12 +23,168 @@ test('nieznany albo niepasujący materiał jest odrzucany, a złe pola są popra
     assert.deepEqual(readFinish({ id: 'tiles', color: 'czerwony', size: '1x1' }, 'floors'), { id: 'tiles', color: MATERIALS.tiles.color, size: '60x60' });
 });
 
-test('wzór ma prawdziwe wymiary: płytka 60×60 to 59,7 cm i 3 mm fugi', () => {
-    const tile = patternTile({ id: 'tiles', color: '#ffffff', size: '60x60' });
-    near(tile.width, 1.2);
-    near(tile.height, 1.2);
-    assert.equal(tile.cells.length, 4);
-    near(tile.cells[0].w, 0.597);
+test('wzór ma prawdziwe wymiary: płytka 60×60 to domyślnie 59,8 cm i 2 mm fugi, a przy 3 mm — 59,7 cm', () => {
+    const def = patternTile({ id: 'tiles', color: '#ffffff', size: '60x60' });
+    near(def.width, 1.2);
+    near(def.height, 1.2);
+    assert.equal(def.cells.length, 4);
+    near(def.cells[0].w, 0.598);
+    assert.equal(def.jointColor, '#d9d9d9');
+    assert.equal(def.joint, 0.72);
+
+    const tile3 = patternTile({ id: 'tiles', color: '#ffffff', size: '60x60', joint: 3, jointColor: '#223344' });
+    near(tile3.cells[0].w, 0.597);
+    assert.equal(tile3.jointColor, '#223344');
+});
+
+test('układy i parametry fugi płytek: readFinish, finishKey i finishName', () => {
+    assert.deepEqual(MATERIALS.tiles.layouts, ['GRID', 'BRICK', 'THIRD', 'HERRINGBONE']);
+    assert.deepEqual(LAYOUT_NAMES, { GRID: 'Prosto', BRICK: 'Cegiełka 1/2', THIRD: 'Przesunięcie 1/3', HERRINGBONE: 'Jodełka' });
+
+    // Domyślne i niepoprawne wartości dla tiles nie trafiają do wyniku
+    assert.deepEqual(
+        readFinish({ id: 'tiles', color: '#f3f2ee', size: '60x30', layout: 'GRID', joint: 2, jointColor: '#D9D9D9' }, 'walls'),
+        { id: 'tiles', color: '#f3f2ee', size: '60x30' }
+    );
+    assert.deepEqual(
+        readFinish({ id: 'tiles', color: '#f3f2ee', size: '60x30', layout: 'NIEZNANY', joint: 'abc', jointColor: 'biały' }, 'walls'),
+        { id: 'tiles', color: '#f3f2ee', size: '60x30' }
+    );
+
+    // Poprawne nie-domyślne wartości i przycinanie joint do 0–10
+    assert.deepEqual(
+        readFinish({ id: 'tiles', color: '#F3F2EE', size: '60x30', layout: 'BRICK', joint: 3, jointColor: '#1B1C1E' }, 'floors'),
+        { id: 'tiles', color: '#f3f2ee', size: '60x30', layout: 'BRICK', joint: 3, jointColor: '#1b1c1e' }
+    );
+    assert.equal(readFinish({ id: 'tiles', color: '#f3f2ee', joint: -4 }, 'floors').joint, 0);
+    assert.equal(readFinish({ id: 'tiles', color: '#f3f2ee', joint: 0 }, 'floors').joint, 0);
+    assert.equal(readFinish({ id: 'tiles', color: '#f3f2ee', joint: 25 }, 'floors').joint, 10);
+
+    // Materiały bez layouts nie zachowują layout, joint ani jointColor
+    assert.deepEqual(
+        readFinish({ id: 'brick', color: '#a4553a', size: '25x6.5', layout: 'THIRD', joint: 5, jointColor: '#000000' }, 'walls'),
+        { id: 'brick', color: '#a4553a', size: '25x6.5' }
+    );
+
+    // finishKey rozróżnia układ, szerokość i kolor fugi, a wartości domyślne traktuje jednakowo
+    const base = { id: 'tiles', color: '#f3f2ee', size: '60x30' };
+    assert.equal(finishKey(base), finishKey({ ...base, layout: 'GRID', joint: 2, jointColor: '#D9D9D9' }));
+    const keys = new Set([
+        finishKey(base),
+        finishKey({ ...base, layout: 'BRICK' }),
+        finishKey({ ...base, layout: 'THIRD' }),
+        finishKey({ ...base, layout: 'HERRINGBONE' }),
+        finishKey({ ...base, joint: 0 }),
+        finishKey({ ...base, joint: 3 }),
+        finishKey({ ...base, jointColor: '#1b1c1e' })
+    ]);
+    assert.equal(keys.size, 7);
+
+    // finishName dopisuje układ (gdy nie GRID) i fugę (gdy różna od domyślnej)
+    assert.equal(
+        finishName({ id: 'tiles', color: '#f3f2ee', size: '60x30', layout: 'BRICK', joint: 3 }),
+        'Płytki 60×30 cm, biały, cegiełka 1/2, fuga 3 mm'
+    );
+    assert.equal(finishName({ id: 'tiles', color: '#f3f2ee', size: '60x30', layout: 'HERRINGBONE' }), 'Płytki 60×30 cm, biały, jodełka');
+    assert.equal(finishName({ id: 'tiles', color: '#f3f2ee', size: '60x30', joint: 0 }), 'Płytki 60×30 cm, biały, fuga 0 mm');
+    assert.equal(finishName({ id: 'tiles', color: '#f3f2ee', size: '60x30' }), 'Płytki 60×30 cm, biały');
+});
+
+test('każdy układ płytek ma właściwe przesunięcia i powtarza się bez szwu', () => {
+    const clipCells = tile => tile.cells
+        .map(c => ({
+            x0: Math.max(0, c.x), y0: Math.max(0, c.y),
+            x1: Math.min(tile.width, c.x + c.w), y1: Math.min(tile.height, c.y + c.h),
+            shade: c.shade
+        }))
+        .filter(c => c.x1 - c.x0 > 1e-9 && c.y1 - c.y0 > 1e-9);
+
+    const mergeSeam = (rects, axis, seam) => {
+        const k0 = axis === 'x' ? 'x0' : 'y0', k1 = axis === 'x' ? 'x1' : 'y1';
+        const o0 = axis === 'x' ? 'y0' : 'x0', o1 = axis === 'x' ? 'y1' : 'x1';
+        const left = rects.filter(r => Math.abs(r[k1] - seam) < 1e-7);
+        const right = rects.filter(r => Math.abs(r[k0] - seam) < 1e-7);
+        const rest = rects.filter(r => Math.abs(r[k1] - seam) >= 1e-7 && Math.abs(r[k0] - seam) >= 1e-7);
+        const usedRight = new Set();
+        for (const l of left) {
+            const idx = right.findIndex((r, i) => !usedRight.has(i) && Math.abs(r[o0] - l[o0]) < 1e-7 && Math.abs(r[o1] - l[o1]) < 1e-7 && Math.abs(r.shade - l.shade) < 1e-9);
+            if (idx >= 0) {
+                usedRight.add(idx);
+                rest.push({ ...l, [k1]: right[idx][k1] });
+            } else {
+                rest.push(l);
+            }
+        }
+        right.forEach((r, i) => { if (!usedRight.has(i)) rest.push(r); });
+        return rest;
+    };
+
+    for (const layout of MATERIALS.tiles.layouts) {
+        for (const size of MATERIALS.tiles.sizes) {
+            const [sw, sh] = size.split('x').map(v => parseFloat(v) / 100);
+            for (const joint of [0, 2, 6]) {
+                for (const turn of [false, true]) {
+                    const tile = patternTile({ id: 'tiles', color: '#ffffff', size, layout, joint, jointColor: '#8899aa', turn });
+                    assert.equal(tile.jointColor, '#8899aa');
+                    assert.ok(Math.max(tile.width, tile.height) <= 6.1);
+
+                    const gap = joint / 1000, ew = sw - gap, eh = sh - gap;
+                    const clipped = clipCells(tile);
+
+                    // Dokładne pokrycie powierzchni jednym kaflem i brak nakładania komórek
+                    const covered = clipped.reduce((s, c) => s + (c.x1 - c.x0) * (c.y1 - c.y0), 0);
+                    near(covered, tile.width * tile.height * (ew * eh) / (sw * sh), 1e-6);
+                    for (let i = 0; i < clipped.length; i++) {
+                        for (let j = i + 1; j < clipped.length; j++) {
+                            const a = clipped[i], b = clipped[j];
+                            const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+                            const oy = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
+                            assert.ok(ox <= 1e-8 || oy <= 1e-8, `nakładanie w ${layout} ${size}`);
+                        }
+                    }
+
+                    // Układ 2×2 kafli: po sklejeniu na szwach x = width i y = height każda wewnętrzna płytka ma pełny wymiar
+                    let grid2x2 = [];
+                    for (const dx of [0, tile.width]) {
+                        for (const dy of [0, tile.height]) {
+                            for (const c of clipped) grid2x2.push({ x0: c.x0 + dx, y0: c.y0 + dy, x1: c.x1 + dx, y1: c.y1 + dy, shade: c.shade });
+                        }
+                    }
+                    if (joint > 0) {
+                        grid2x2 = mergeSeam(mergeSeam(grid2x2, 'x', tile.width), 'y', tile.height);
+                        const inner = grid2x2.filter(r => r.x0 > 1e-7 && r.y0 > 1e-7 && r.x1 < 2 * tile.width - 1e-7 && r.y1 < 2 * tile.height - 1e-7);
+                        assert.ok(inner.length > 0);
+                        for (const r of inner) {
+                            const rw = r.x1 - r.x0, rh = r.y1 - r.y0;
+                            const ok = (Math.abs(rw - ew) < 1e-6 && Math.abs(rh - eh) < 1e-6) || (Math.abs(rw - eh) < 1e-6 && Math.abs(rh - ew) < 1e-6);
+                            assert.ok(ok, `szew w ${layout} ${size} turn=${turn}: ${rw}×${rh}`);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Sprawdzenie przesunięcia rzędów (także na styku ostatniego rzędu z pierwszym rzędem kolejnego kafla)
+    for (const [layout, step] of [['GRID', 0], ['BRICK', 1 / 2], ['THIRD', 1 / 3]]) {
+        const tile = patternTile({ id: 'tiles', color: '#ffffff', size: '60x30', layout, joint: 2 });
+        const w = 0.6, h = 0.3, rowsCount = Math.round(tile.height / h);
+        const rowStarts = Array.from({ length: rowsCount }, (_, r) => {
+            const yMid = r * h + h / 2;
+            const inRow = tile.cells.filter(c => c.y < yMid && c.y + c.h > yMid && c.x >= 0);
+            return Math.min(...inRow.map(c => c.x));
+        });
+        for (let r = 0; r < rowsCount; r++) {
+            const next = rowStarts[(r + 1) % rowsCount];
+            const diff = ((next - rowStarts[r]) % w + w) % w;
+            near(diff, step * w, 1e-6);
+        }
+    }
+
+    // Jodełka dla płytki podłużnej ma zarówno elementy poziome, jak i pionowe
+    const hb = patternTile({ id: 'tiles', color: '#ffffff', size: '60x30', layout: 'HERRINGBONE', joint: 2 });
+    assert.ok(hb.cells.some(c => Math.abs(c.w - 0.598) < 1e-6 && Math.abs(c.h - 0.298) < 1e-6));
+    assert.ok(hb.cells.some(c => Math.abs(c.w - 0.298) < 1e-6 && Math.abs(c.h - 0.598) < 1e-6));
 });
 
 test('każdy wzór wypełnia swój kafel i nie wychodzi poza niego', () => {

@@ -51,6 +51,12 @@ export const FURNITURE = {
     vanity: item('BATH', 'Szafka z umywalką', 0.90, 0.97, 0.50),
     bathtub: item('BATH', 'Wanna', 1.70, 0.62, 0.75),
     shower: item('BATH', 'Prysznic', 0.90, 2.05, 0.90),
+    shower_tray: item('BATH', 'Brodzik', 0.90, 0.05, 0.90),
+    shower_walkin: item('BATH', 'Kabina walk-in', 1.20, 2.00, 0.05, free),
+    shower_sliding: item('BATH', 'Kabina z drzwiami przesuwnymi', 1.20, 2.00, 0.90),
+    linear_drain: item('BATH', 'Odpływ liniowy', 0.80, 0.01, 0.06),
+    wc_frame: item('BATH', 'Zabudowa stelaża WC', 0.60, 1.20, 0.20),
+    wall_niche: item('BATH', 'Wnęka w ścianie (półka)', 0.60, 0.40, 0.12, { mountY: 1.10 }),
     washer: item('BATH', 'Pralka', 0.60, 0.85, 0.60)
 };
 
@@ -173,6 +179,53 @@ const MODELS = {
         box('glass', 0, 0.04, d - 0.006, w, h - 0.04, 0.008),
         box('inox', 0, 0.9, 0.02, 0.025, h - 0.9, 0.025), box('inox', 0, h - 0.03, 0.17, 0.02, 0.02, 0.3), tube('inox', 0, h - 0.05, Math.min(0.32, d / 2), 0.1, 0.02)
     ],
+    shower_tray: (w, h, d) => {
+        const rim = Math.min(0.04, w * 0.1, d * 0.1), base = h * 0.6, top = h - base;
+        return [
+            box('ceramic', 0, 0, d / 2, w, base, d),
+            box('ceramic', 0, base, rim / 2, w, top, rim), box('ceramic', 0, base, d - rim / 2, w, top, rim),
+            box('ceramic', -w / 2 + rim / 2, base, d / 2, rim, top, d - 2 * rim), box('ceramic', w / 2 - rim / 2, base, d / 2, rim, top, d - 2 * rim)
+        ];
+    },
+    shower_walkin: (w, h, d) => {
+        const bar = Math.min(0.02, h * 0.05), glassT = Math.min(0.01, d * 0.5);
+        return [box('glass', 0, 0, d / 2, w, h - bar, glassT), box('metal', 0, h - bar, d / 2, w, bar, d)];
+    },
+    shower_sliding: (w, h, d) => {
+        const tray = Math.min(0.05, h * 0.1), prof = Math.min(0.025, w * 0.08, d * 0.08), railD = Math.min(0.04, d * 0.25);
+        const cabH = h - tray, paneH = cabH - 2 * prof, paneW = (w - 2 * prof) / 2 + Math.min(0.02, w * 0.03);
+        const shift = Math.min(0.02, railD * 0.6), zFront = d - (railD - shift) / 2, zBack = zFront - shift;
+        const sideX = w / 2 - prof / 2, sideD = d - railD - prof;
+        return [
+            box('ceramic', 0, 0, d / 2, w, tray, d),
+            box('metal', 0, tray, d - railD / 2, w, prof, railD),
+            box('metal', 0, h - prof, d - railD / 2, w, prof, railD),
+            box('metal', -w / 2 + prof / 2, tray + prof, d - railD / 2, prof, paneH, railD),
+            box('metal', sideX, tray + prof, d - railD / 2, prof, paneH, railD),
+            box('glass', -w / 2 + prof + paneW / 2, tray + prof, zFront, paneW, paneH, 0.008),
+            box('glass', w / 2 - prof - paneW / 2, tray + prof, zBack, paneW, paneH, 0.008),
+            box('metal', sideX, tray, prof / 2, prof, cabH, prof),
+            box('metal', sideX, h - prof, prof + sideD / 2, prof, prof, sideD),
+            box('glass', sideX, tray, prof + sideD / 2, 0.008, cabH - prof, sideD)
+        ];
+    },
+    linear_drain: (w, h, d) => {
+        const gap = Math.min(0.006, d * 0.15, w * 0.05);
+        return [box('inox', 0, 0, d / 2, w, h * 0.5, d), box('inox', 0, h * 0.5, d / 2, w - 2 * gap, h * 0.5, d - 2 * gap)];
+    },
+    wc_frame: (w, h, d) => {
+        const plateT = Math.min(0.006, d * 0.1), plateW = Math.min(0.24, w * 0.5), plateH = Math.min(0.16, h * 0.2);
+        const plateY = Math.max(0.04, Math.min(1 - plateH / 2, h - plateH - 0.06));
+        return [box('white', 0, 0, (d - plateT) / 2, w, h, d - plateT), box('metal', 0, plateY, d - plateT / 2, plateW, plateH, plateT)];
+    },
+    wall_niche: (w, h, d) => {
+        const frame = Math.min(0.025, w * 0.12, h * 0.12), back = Math.min(0.02, d * 0.25);
+        return [
+            box('white', 0, 0, d / 2, w, frame, d), box('white', 0, h - frame, d / 2, w, frame, d),
+            box('white', -w / 2 + frame / 2, frame, d / 2, frame, h - 2 * frame, d), box('white', w / 2 - frame / 2, frame, d / 2, frame, h - 2 * frame, d),
+            box('dark', 0, frame, back / 2, w - 2 * frame, h - 2 * frame, back)
+        ];
+    },
     washer: (w, h, d) => [
         box('white', 0, 0, (d - 0.02) / 2, w, h, d - 0.02), box('metal', 0, h - 0.13, d - 0.015, w * 0.9, 0.09, 0.01),
         box('metal', 0, h * 0.25, d - 0.015, w * 0.6, w * 0.6, 0.01), box('dark', 0, h * 0.25 + w * 0.08, d - 0.005, w * 0.44, w * 0.44, 0.01)
