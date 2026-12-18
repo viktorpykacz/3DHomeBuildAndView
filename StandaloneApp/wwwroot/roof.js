@@ -1,9 +1,10 @@
 // Geometria dachu: połacie, łączenie kilku dachów i wysokość pod dachem.
 // Czyste funkcje bez DOM i Three.js (testy: tests/roof.test.mjs).
 //
-// Dach: { id, type: 'GABLE' | 'FLAT', x0, z0, x1, z1, ridge: 'X' | 'Z', pitch, eave, overhang, thickness }
-// Dach dwuspadowy może mieć windows[] i dormers[]. Ich położenie: side ('LOW' | 'HIGH') to połać od strony mniejszej
-// albo większej współrzędnej, along to współrzędna wzdłuż kalenicy, a odległości w głąb liczy się w rzucie od lica ściany.
+// Dach: { id, type: 'GABLE' | 'HIP' | 'HALF_HIP' | 'FLAT', x0, z0, x1, z1, ridge: 'X' | 'Z', pitch, eave, overhang, thickness, hipRatio? }
+// Dach spadzisty może mieć windows[] (na połaciach LOW i HIGH), a dwuspadowy także dormers[]. Ich położenie: side ('LOW' | 'HIGH')
+// to połać od strony mniejszej albo większej współrzędnej, along to współrzędna wzdłuż kalenicy, a odległości w głąb liczy się w rzucie od lica ściany.
+// Komin: { id, x, z, width, depth, top? } (środek i wymiary w rzucie, top = wysokość wierzchu czapy).
 // Okno: { id, side, along, dist, width, height } (along = środek, dist = dolna krawędź, height wzdłuż spadku)
 // Lukarna: { id, side, along, width, setback, type: 'FLAT' | 'GABLE', top, pitch } (top = jej wierzch albo okap)
 // Obrys to zewnętrzne lica ścian, eave to wysokość wierzchu dachu nad obrysem, pitch w stopniach.
@@ -12,7 +13,8 @@ const EPS = 1e-6;
 const JOIN_DISTANCE = 0.6;    // m, szczyt bliżej innego dachu jest do niego dociągany
 const EDGE_TOLERANCE = 0.03;  // m, punkt na samej krawędzi dachu liczy się jako przykryty
 
-const slope = roof => roof.type === 'GABLE' ? Math.tan(roof.pitch * Math.PI / 180) : 0;
+export const isPitched = roof => roof?.type === 'GABLE' || roof?.type === 'HIP' || roof?.type === 'HALF_HIP';
+const slope = roof => isPitched(roof) ? Math.tan(roof.pitch * Math.PI / 180) : 0;
 
 /** Grubość dachu mierzona w pionie. */
 export const verticalThickness = roof => roof.thickness * Math.hypot(1, slope(roof));
@@ -26,7 +28,7 @@ export function ridgeHeight(roof) {
 /** Domyślny kierunek kalenicy: skrzydło przy okapie innego dachu biegnie do niego prostopadle, reszta wzdłuż dłuższego boku. */
 export function autoRidge(rect, roofs) {
     const main = roofs.find(r => {
-        if (r.type !== 'GABLE' || r === rect || r.id === rect.id) return false;
+        if (!isPitched(r) || r === rect || r.id === rect.id) return false;
         const [side, along] = r.ridge === 'X' ? [['z0', 'z1'], ['x0', 'x1']] : [['x0', 'x1'], ['z0', 'z1']];
         const centre = (rect[along[0]] + rect[along[1]]) / 2;
         const isBeside = centre > r[along[0]] && centre < r[along[1]] && rect[along[1]] - rect[along[0]] < r[along[1]] - r[along[0]];
@@ -45,7 +47,7 @@ function ridgeSpan(roof, roofs) {
     let joinedFrom = false, joinedTo = false;
     const centre = (roof[across[0]] + roof[across[1]]) / 2;
     for (const other of roofs) {
-        if (roof.parent || other.parent || other === roof || other.type !== 'GABLE' || other.ridge === roof.ridge) continue;
+        if (roof.parent || other.parent || other === roof || !isPitched(other) || other.ridge === roof.ridge) continue;
         if (centre < other[across[0]] || centre > other[across[1]]) continue;
         const a = other[along[0]], b = other[along[1]], mid = (a + b) / 2;
         if (roof[along[0]] < a && roof[along[1]] >= a - JOIN_DISTANCE && roof[along[1]] <= b) { to = Math.max(to, mid); joinedTo = true; }
@@ -54,28 +56,71 @@ function ridgeSpan(roof, roofs) {
     return { from: from - (joinedFrom ? 0 : roof.overhang), to: to + (joinedTo ? 0 : roof.overhang) };
 }
 
-/** Połacie jako prostokąty w rzucie z płaszczyzną y = a·x + b·z + c (wierzch dachu). */
+/** Usuwa duplikaty i współliniowe punkty na krawędziach wielokąta wypukłego. */
+function cleanPolygon(polygon) {
+    const distinct = polygon.filter((p, i) => {
+        const prev = polygon[(i + polygon.length - 1) % polygon.length];
+        return Math.hypot(p.x - prev.x, p.z - prev.z) > 1e-5;
+    });
+    return distinct.filter((p, i) => {
+        const a = distinct[(i + distinct.length - 1) % distinct.length], b = distinct[(i + 1) % distinct.length];
+        return Math.abs((p.x - a.x) * (b.z - a.z) - (p.z - a.z) * (b.x - a.x)) > 1e-6;
+    });
+}
+
+/** Połacie jako wielokąty wypukłe w rzucie z płaszczyzną y = a·x + b·z + c (wierzch dachu). */
 export function roofFaces(roofs) {
     return roofs.flatMap(roof => {
         const o = roof.overhang;
         const vt = verticalThickness(roof);
         const rect = (x0, z0, x1, z1) => [{ x: x0, z: z0 }, { x: x1, z: z0 }, { x: x1, z: z1 }, { x: x0, z: z1 }];
-        if (roof.type !== 'GABLE') {
+        if (!isPitched(roof)) {
             return [{ roof, vt, polygon: rect(roof.x0 - o, roof.z0 - o, roof.x1 + o, roof.z1 + o), a: 0, b: 0, c: roof.eave }];
         }
-        const t = slope(roof), { from, to } = ridgeSpan(roof, roofs);
-        if (roof.ridge === 'X') {
-            const mid = (roof.z0 + roof.z1) / 2;
+        const t = slope(roof);
+        if (roof.type === 'GABLE') {
+            const { from, to } = ridgeSpan(roof, roofs);
+            if (roof.ridge === 'X') {
+                const mid = (roof.z0 + roof.z1) / 2;
+                return [
+                    { roof, vt, side: 'LOW', polygon: rect(from, roof.z0 - o, to, mid), a: 0, b: t, c: roof.eave - roof.z0 * t },
+                    { roof, vt, side: 'HIGH', polygon: rect(from, mid, to, roof.z1 + o), a: 0, b: -t, c: roof.eave + roof.z1 * t }
+                ];
+            }
+            const mid = (roof.x0 + roof.x1) / 2;
             return [
-                { roof, vt, side: 'LOW', polygon: rect(from, roof.z0 - o, to, mid), a: 0, b: t, c: roof.eave - roof.z0 * t },
-                { roof, vt, side: 'HIGH', polygon: rect(from, mid, to, roof.z1 + o), a: 0, b: -t, c: roof.eave + roof.z1 * t }
+                { roof, vt, side: 'LOW', polygon: rect(roof.x0 - o, from, mid, to), a: t, b: 0, c: roof.eave - roof.x0 * t },
+                { roof, vt, side: 'HIGH', polygon: rect(mid, from, roof.x1 + o, to), a: -t, b: 0, c: roof.eave + roof.x1 * t }
             ];
         }
-        const mid = (roof.x0 + roof.x1) / 2;
-        return [
-            { roof, vt, side: 'LOW', polygon: rect(roof.x0 - o, from, mid, to), a: t, b: 0, c: roof.eave - roof.x0 * t },
-            { roof, vt, side: 'HIGH', polygon: rect(mid, from, roof.x1 + o, to), a: -t, b: 0, c: roof.eave + roof.x1 * t }
+        const ratio = roof.type === 'HIP' ? 1 : Math.max(0, Math.min(1, roof.hipRatio ?? 0.4));
+        const width = roof.ridge === 'X' ? roof.z1 - roof.z0 : roof.x1 - roof.x0;
+        const shift = (1 - ratio) * width / 2;
+        const box = rect(roof.x0 - o, roof.z0 - o, roof.x1 + o, roof.z1 + o);
+        const planes = roof.ridge === 'X' ? [
+            { side: 'LOW', dx: 0, dz: 1, dc: -roof.z0 },
+            { side: 'HIGH', dx: 0, dz: -1, dc: roof.z1 },
+            ...(ratio > EPS ? [
+                { side: 'END0', dx: 1, dz: 0, dc: shift - roof.x0 },
+                { side: 'END1', dx: -1, dz: 0, dc: shift + roof.x1 }
+            ] : [])
+        ] : [
+            { side: 'LOW', dx: 1, dz: 0, dc: -roof.x0 },
+            { side: 'HIGH', dx: -1, dz: 0, dc: roof.x1 },
+            ...(ratio > EPS ? [
+                { side: 'END0', dx: 0, dz: 1, dc: shift - roof.z0 },
+                { side: 'END1', dx: 0, dz: -1, dc: shift + roof.z1 }
+            ] : [])
         ];
+        return planes.flatMap(p => {
+            let polygon = box;
+            for (const q of planes) {
+                if (q !== p) polygon = clip(polygon, { a: q.dx - p.dx, b: q.dz - p.dz, c: q.dc - p.dc });
+            }
+            polygon = cleanPolygon(polygon);
+            if (!isReal(polygon)) return [];
+            return [{ roof, vt, side: p.side, polygon, a: p.dx * t, b: p.dz * t, c: roof.eave + p.dc * t }];
+        });
     });
 }
 
@@ -142,7 +187,7 @@ export function visibleRoofPieces(roofs) {
             if (other.roof === face.roof) return;
             const tie = j < i ? EPS : -EPS;
             let region = other.polygon;
-            if (face.roof.type !== 'GABLE' || other.roof.type !== 'GABLE' || other.roof.parent) {
+            if (!isPitched(face.roof) || !isPitched(other.roof) || other.roof.parent) {
                 const r = other.roof;
                 [{ a: 1, b: 0, c: -r.x0 }, { a: -1, b: 0, c: r.x1 }, { a: 0, b: 1, c: -r.z0 }, { a: 0, b: -1, c: r.z1 }]
                     .forEach(h => { region = clip(region, h); });
@@ -156,26 +201,39 @@ export function visibleRoofPieces(roofs) {
     return pieces;
 }
 
-/** Przeciwległe narożniki połaci (prostokąt równoległy do osi). Daszek lukarny liczy się bez okapu, bo jej ścianki stoją na obrysie. */
-function coverage({ polygon: [p, , q], roof: r }) {
-    if (!r.parent) return [p, q];
-    return [{ x: Math.max(p.x, r.x0), z: Math.max(p.z, r.z0) }, { x: Math.min(q.x, r.x1), z: Math.min(q.z, r.z1) }];
+/** Wielokąt połaci w rzucie. Daszek lukarny liczy się bez okapu, bo jej ścianki stoją na obrysie. */
+function coveragePolygon({ polygon, roof: r }) {
+    if (!r.parent) return polygon;
+    return [{ a: 1, b: 0, c: -r.x0 }, { a: -1, b: 0, c: r.x1 }, { a: 0, b: 1, c: -r.z0 }, { a: 0, b: -1, c: r.z1 }]
+        .reduce((poly, h) => poly.length ? clip(poly, h) : poly, polygon);
 }
 
 function covers(face, x, z) {
-    const [p, q] = coverage(face);
-    return x >= p.x - EDGE_TOLERANCE && x <= q.x + EDGE_TOLERANCE && z >= p.z - EDGE_TOLERANCE && z <= q.z + EDGE_TOLERANCE;
+    const poly = coveragePolygon(face);
+    return isReal(poly) && halfPlanes(poly).every(h => h.a * x + h.b * z + h.c >= -EDGE_TOLERANCE * Math.hypot(h.a, h.b));
+}
+
+/** Właściwa (najwyższa) połać nad punktem: w obrębie jednego dachu obowiązuje jego obwiednia dolna, między dachami wyższy. */
+function bestFaceAt(faces, x, z) {
+    const byRoof = new Map();
+    for (const face of faces) {
+        if (!covers(face, x, z)) continue;
+        const prev = byRoof.get(face.roof);
+        if (!prev || heightOn(face, x, z) < heightOn(prev, x, z)) byRoof.set(face.roof, face);
+    }
+    let best = null;
+    for (const face of byRoof.values()) {
+        if (!best || heightOn(face, x, z) > heightOn(best, x, z)) best = face;
+    }
+    return best;
 }
 
 /** Spód najwyższego dachu nad punktem: { y, roof } albo null, gdy nic nie przykrywa. */
 export function undersideAt(faces, x, z) {
-    let best = null;
-    for (const face of faces) {
-        if (!covers(face, x, z)) continue;
-        const top = heightOn(face, x, z);
-        if (!best || top > best.top) best = { top, y: top - face.vt, roof: face.roof };
-    }
-    return best;
+    const best = bestFaceAt(faces, x, z);
+    if (!best) return null;
+    const top = heightOn(best, x, z);
+    return { top, y: top - best.vt, roof: best.roof };
 }
 
 /** Miejsca (0..1) na odcinku p→q, w których spód dachu się załamuje albo zaczyna i kończy. */
@@ -188,9 +246,9 @@ export function roofBreaks(faces, p, q) {
         if (t > EPS && t < 1 - EPS) ts.push(t);
     };
     faces.forEach((f, i) => {
-        const [a, b] = coverage(f);
-        [a.x, b.x].forEach(x => add(p.x - x, dx));
-        [a.z, b.z].forEach(z => add(p.z - z, dz));
+        const poly = coveragePolygon(f);
+        if (!isReal(poly)) return;
+        halfPlanes(poly).forEach(h => add(h.a * p.x + h.b * p.z + h.c, h.a * dx + h.b * dz));
         for (let j = 0; j < i; j++) {
             const g = faces[j], da = f.a - g.a, db = f.b - g.b;
             add(da * p.x + db * p.z + f.c - g.c, da * dx + db * dz);
@@ -252,11 +310,7 @@ export function facePoint(line, axis, t) {
 export function wallTopProfile(faces, { front, back, axis = front, height, base = 0, reach = false }) {
     const at = (line, t) => facePoint(line, axis, t);
     const under = (line, t) => {
-        const p = at(line, t);
-        let best = null;
-        for (const f of faces) {
-            if (covers(f, p.x, p.z) && (!best || heightOn(f, p.x, p.z) > heightOn(best, p.x, p.z))) best = f;
-        }
+        const p = at(line, t), best = bestFaceAt(faces, p.x, p.z);
         if (!best) return null;
         return s => { const r = at(line, s); return heightOn(best, r.x, r.z) - best.vt - base; };
     };
@@ -408,7 +462,8 @@ export const expandRoofs = roofs => roofs.flatMap(r => [r, ...(r.dormers || []).
 export function cutRoofWindows(pieces) {
     return pieces.flatMap(piece => {
         const { roof, side } = piece;
-        const onSide = list => roof.type === 'GABLE' ? (list || []).filter(x => x.side === side) : [];
+        const canCut = isPitched(roof) && (side === 'LOW' || side === 'HIGH');
+        const onSide = list => canCut ? (list || []).filter(x => x.side === side) : [];
         const holes = [
             ...onSide(roof.windows).map(w => w.knee // okno kolankowe przerywa też okap
                 ? planRect(roof, side, w.along - w.width / 2, w.along + w.width / 2, -roof.overhang, w.height * Math.cos(roof.pitch * Math.PI / 180))
@@ -440,7 +495,7 @@ const without = (roofs, id) => roofs.map(r => ({
 }));
 
 export function roofWindowFits(roofs, roof, w) {
-    if (roof.type !== 'GABLE') return false;
+    if (!isPitched(roof) || (w.side !== 'LOW' && w.side !== 'HIGH')) return false;
     const depth = w.height * Math.cos(roof.pitch * Math.PI / 180);
     if (w.dist < MARGIN || w.dist + depth > halfSpan(roof) - MARGIN) return false;
     return isFree(without(roofs, w.id), roof, w.side, roofWindowRect(roof, { ...w, width: w.width + 2 * MARGIN }));
@@ -503,9 +558,9 @@ export function kneeWindowFits(roofs, { roof, window }) {
  */
 export function roofWindowFromPlan(roofs, plan) {
     const x = (plan.x0 + plan.x1) / 2, z = (plan.z0 + plan.z1) / 2;
-    const own = undersideAt(roofFaces(expandRoofs(roofs)), x, z)?.roof;
-    const roof = roofs.find(r => r === own || r.id === own?.id);
-    if (!roof || roof.type !== 'GABLE' || roof.ridge !== plan.along) return null;
+    const face = bestFaceAt(roofFaces(expandRoofs(roofs)), x, z);
+    const roof = roofs.find(r => r === face?.roof || r.id === face?.roof?.id);
+    if (!roof || !isPitched(roof) || (face.side !== 'LOW' && face.side !== 'HIGH') || roof.ridge !== plan.along) return null;
     const { side, along } = locateOnRoof(roof, x, z), { across } = axes(roof);
     const low = side === 'LOW' ? plan[`${across}0`] - roof[`${across}0`] : roof[`${across}1`] - plan[`${across}1`];
     return { roof, window: { side, along: Math.round(along * 100) / 100, dist: Math.max(MARGIN, Math.round(low * 100) / 100), width: plan.width, height: plan.height } };
@@ -522,4 +577,179 @@ export function lowerRoofLine(roofLine, { u0, u1, sill, lowHeight }) {
     };
     const drop = Math.min(at(u0), at(u1)) - (sill + lowHeight);
     return drop > 0 && Number.isFinite(drop) ? roofLine.map(s => ({ ...s, y0: s.y0 - drop, y1: s.y1 - drop })) : roofLine;
+}
+
+// ---------------------------------------------------------------------------
+// Kominy, rynny i rury spustowe
+// ---------------------------------------------------------------------------
+
+const chimneyRect = c => ({
+    x0: c.x - c.width / 2, z0: c.z - c.depth / 2,
+    x1: c.x + c.width / 2, z1: c.z + c.depth / 2
+});
+
+/** Najwyższy punkt dachu nad prostokątem komina plus 0,6 m, zaokrąglony w górę do 0,05 m; null, gdy nic go nie przykrywa. */
+export function chimneyTop(faces, chimney) {
+    if (!chimney || !(chimney.width > EPS) || !(chimney.depth > EPS)) return null;
+    const planes = halfPlanes(rectPolygon(chimneyRect(chimney)));
+    let maxTop = -Infinity;
+    for (const face of faces) {
+        const common = planes.reduce((poly, h) => poly.length ? clip(poly, h) : poly, face.polygon);
+        if (!isReal(common)) continue;
+        for (const p of common) maxTop = Math.max(maxTop, heightOn(face, p.x, p.z));
+    }
+    return Number.isFinite(maxTop) ? Math.ceil((maxTop + 0.6) * 20 - 1e-9) / 20 : null;
+}
+
+/** Wycina prostokąty kominów z widocznych kawałków połaci. */
+export function cutChimneys(pieces, chimneys = []) {
+    const holes = (chimneys || [])
+        .filter(c => c && c.width > EPS && c.depth > EPS)
+        .map(c => {
+            const poly = rectPolygon(chimneyRect(c));
+            return { poly, planes: halfPlanes(poly) };
+        });
+    if (!holes.length) return pieces;
+    return pieces.flatMap(piece => {
+        const parts = holes.reduce((list, hole) => list.flatMap(part => {
+            const common = hole.planes.reduce((poly, h) => poly.length ? clip(poly, h) : poly, part);
+            return isReal(common) ? subtract(part, hole.poly) : [part];
+        }), [piece.polygon]);
+        return parts.map(polygon => ({ ...piece, polygon }));
+    });
+}
+
+function mergeCollinearRuns(runs) {
+    const out = runs.map(r => ({ ...r }));
+    let merged = true;
+    while (merged) {
+        merged = false;
+        for (let i = 0; i < out.length && !merged; i++) {
+            const a = out[i];
+            const ux = (a.q.x - a.p.x) / a.length, uz = (a.q.z - a.p.z) / a.length;
+            for (let j = i + 1; j < out.length; j++) {
+                const b = out[j];
+                if (Math.abs(a.y - b.y) > 1e-3) continue;
+                const bx = (b.q.x - b.p.x) / b.length, bz = (b.q.z - b.p.z) / b.length;
+                if (ux * bx + uz * bz < 1 - 1e-5) continue;
+                if (Math.abs((b.p.x - a.p.x) * uz - (b.p.z - a.p.z) * ux) > 1e-3) continue;
+                const s0 = (b.p.x - a.p.x) * ux + (b.p.z - a.p.z) * uz;
+                const s1 = (b.q.x - a.p.x) * ux + (b.q.z - a.p.z) * uz;
+                const lo = Math.min(s0, s1), hi = Math.max(s0, s1);
+                if (lo > a.length + 1e-3 || hi < -1e-3) continue;
+                const from = Math.min(0, lo), to = Math.max(a.length, hi);
+                out[i] = {
+                    p: { x: a.p.x + ux * from, z: a.p.z + uz * from },
+                    q: { x: a.p.x + ux * to, z: a.p.z + uz * to },
+                    y: (a.y + b.y) / 2,
+                    length: to - from
+                };
+                out.splice(j, 1);
+                merged = true;
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+/** Poziome dolne krawędzie połaci (okapy) jako [{ p: {x, z}, q: {x, z}, y, length }]; dach płaski nie ma rynien. */
+export function eaveRuns(pieces) {
+    const faceMin = new Map(), roofIds = new Map();
+    const keyOf = p => {
+        if (!roofIds.has(p.roof)) roofIds.set(p.roof, roofIds.size);
+        return `${roofIds.get(p.roof)}:${p.a.toFixed(6)}:${p.b.toFixed(6)}:${p.c.toFixed(6)}`;
+    };
+    for (const piece of pieces) {
+        if (!isPitched(piece.roof) || Math.hypot(piece.a, piece.b) < EPS) continue;
+        const key = keyOf(piece);
+        const low = Math.min(...piece.polygon.map(v => heightOn(piece, v.x, v.z)));
+        faceMin.set(key, Math.min(faceMin.get(key) ?? Infinity, low));
+    }
+
+    const otherBounds = pieces.map(p => ({ piece: p, planes: halfPlanes(p.polygon) }));
+    const raw = [];
+
+    for (const piece of pieces) {
+        if (!isPitched(piece.roof) || Math.hypot(piece.a, piece.b) < EPS) continue;
+        const minY = faceMin.get(keyOf(piece));
+        const poly = piece.polygon;
+        const cx = poly.reduce((s, v) => s + v.x, 0) / poly.length;
+        const cz = poly.reduce((s, v) => s + v.z, 0) / poly.length;
+
+        poly.forEach((v0, i) => {
+            const v1 = poly[(i + 1) % poly.length];
+            const y0 = heightOn(piece, v0.x, v0.z), y1 = heightOn(piece, v1.x, v1.z);
+            if (Math.abs(y0 - y1) > 1e-4 || Math.abs((y0 + y1) / 2 - minY) > 1e-4) return;
+            const y = (y0 + y1) / 2;
+            const edgeLen = Math.hypot(v1.x - v0.x, v1.z - v0.z);
+            if (edgeLen < 1e-3) return;
+
+            const orient = -(v1.z - v0.z) * (cx - v0.x) + (v1.x - v0.x) * (cz - v0.z);
+            const p = orient >= 0 ? v0 : v1, q = orient >= 0 ? v1 : v0;
+            const outX = (q.z - p.z) / edgeLen, outZ = -(q.x - p.x) / edgeLen;
+            const px = p.x + outX * 1e-3, pz = p.z + outZ * 1e-3;
+            const dx = q.x - p.x, dz = q.z - p.z;
+
+            let spans = [[0, 1]];
+            for (const { piece: other, planes } of otherBounds) {
+                if (other === piece) continue;
+                let lo = 0, hi = 1;
+                for (const h of [...planes, { a: other.a, b: other.b, c: other.c - (y - 0.05) }]) {
+                    const val = h.a * px + h.b * pz + h.c, rate = h.a * dx + h.b * dz;
+                    if (Math.abs(rate) < 1e-12) {
+                        if (val < -1e-9) { lo = 1; hi = 0; break; }
+                    } else {
+                        const t = -val / rate;
+                        if (rate > 0) lo = Math.max(lo, t);
+                        else hi = Math.min(hi, t);
+                        if (lo >= hi) break;
+                    }
+                }
+                if (hi - lo > 1e-6) {
+                    spans = spans.flatMap(([a, b]) => {
+                        if (hi <= a + 1e-6 || lo >= b - 1e-6) return [[a, b]];
+                        const left = lo > a + 1e-6 ? [[a, lo]] : [];
+                        const right = hi < b - 1e-6 ? [[hi, b]] : [];
+                        return [...left, ...right];
+                    });
+                    if (!spans.length) break;
+                }
+            }
+
+            for (const [a, b] of spans) {
+                const len = (b - a) * edgeLen;
+                if (len < 1e-3) continue;
+                raw.push({
+                    p: { x: p.x + dx * a, z: p.z + dz * a },
+                    q: { x: p.x + dx * b, z: p.z + dz * b },
+                    y,
+                    length: len
+                });
+            }
+        });
+    }
+
+    return mergeCollinearRuns(raw);
+}
+
+/** Punkty { x, z, y } rur spustowych: jedna na końcu q do 10 m, dwie na obu końcach powyżej; bliższe niż 0,3 m łączą się w narożniku. */
+export function downpipes(runs) {
+    const raw = [];
+    for (const r of runs) {
+        const len = r.length ?? Math.hypot(r.q.x - r.p.x, r.q.z - r.p.z);
+        if (len > 10 + EPS) raw.push({ x: r.p.x, z: r.p.z, y: r.y });
+        raw.push({ x: r.q.x, z: r.q.z, y: r.y });
+    }
+    const groups = [];
+    for (const pt of raw) {
+        const g = groups.find(list => list.some(o => Math.hypot(o.x - pt.x, o.z - pt.z, o.y - pt.y) < 0.3));
+        if (g) g.push(pt);
+        else groups.push([pt]);
+    }
+    return groups.map(g => ({
+        x: g.reduce((s, p) => s + p.x, 0) / g.length,
+        z: g.reduce((s, p) => s + p.z, 0) / g.length,
+        y: g.reduce((s, p) => s + p.y, 0) / g.length
+    }));
 }

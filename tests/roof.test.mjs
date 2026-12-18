@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    autoRidge, clipOpeningToRoof, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, expandRoofs, heightOn, insetShape, kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, roofWindowFromPlan,
+    autoRidge, chimneyTop, clipOpeningToRoof, cutChimneys, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, downpipes, eaveRuns, expandRoofs, heightOn, insetShape, isPitched, kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, roofWindowFromPlan,
     pointOnRoof, polygonArea, ridgeHeight, roofBreaks, roofFaces, roofLines, roofWindowDist, roofWindowFits,
     roofWindowRect, roofWindowSill, shapeTop, undersideAt, visibleRoofPieces, wallTopProfile
 } from '../StandaloneApp/wwwroot/roof.js';
 
 const near = (a, b, eps = 0.01) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const gable = (id, x0, z0, x1, z1, ridge, extra = {}) => ({ id, type: 'GABLE', x0, z0, x1, z1, ridge, pitch: 45, eave: 5, overhang: 0, thickness: 0.3, ...extra });
+const hip = (id, x0, z0, x1, z1, ridge, extra = {}) => ({ id, type: 'HIP', x0, z0, x1, z1, ridge, pitch: 45, eave: 5, overhang: 0, thickness: 0.3, ...extra });
+const halfHip = (id, x0, z0, x1, z1, ridge, extra = {}) => ({ id, type: 'HALF_HIP', x0, z0, x1, z1, ridge, pitch: 45, eave: 5, overhang: 0, thickness: 0.3, ...extra });
 const flat = (id, x0, z0, x1, z1, eave, extra = {}) => ({ id, type: 'FLAT', x0, z0, x1, z1, eave, ridge: 'X', pitch: 0, overhang: 0, thickness: 0.3, ...extra });
 const area = pieces => pieces.reduce((s, p) => s + polygonArea(p.polygon), 0);
 const inside = (polygon, x, z) => { // promień w prawo
@@ -273,4 +275,202 @@ test('okno "(132)240" ma od strony okapu 1,32 m, a wyżej biegnie równolegle do
     assert.deepEqual(shape.map(p => [p.u, p.y].map(v => +v.toFixed(2))), [[1, 0], [3.4, 0], [3.4, 2.4], [2.08, 2.4], [1, 1.32]]);
     const tight = [{ u0: 0, y0: 0.2, u1: 4, y1: 4.2 }];
     assert.equal(lowerRoofLine(tight, op), tight); // dach niżej niż w opisie
+});
+
+// ---------------------------------------------------------------------------
+// Dach kopertowy (HIP), naczółkowy (HALF_HIP), komin i rynny
+// ---------------------------------------------------------------------------
+
+test('isPitched rozpoznaje dachy spadziste, a wysokość kalenicy zachowuje wzór', () => {
+    const h = hip('h', 0, 0, 10, 8, 'X', { pitch: 30 });
+    const hh = halfHip('hh', 0, 0, 10, 8, 'X', { pitch: 30 });
+    assert.equal(isPitched(MAIN), true);
+    assert.equal(isPitched(h), true);
+    assert.equal(isPitched(hh), true);
+    assert.equal(isPitched(flat('f', 0, 0, 5, 5, 3)), false);
+    near(ridgeHeight(h), 5 + 4 * Math.tan(Math.PI / 6));
+    near(ridgeHeight(hh), 5 + 4 * Math.tan(Math.PI / 6));
+});
+
+test('HIP 10 x 8 m: 2 trapezy i 2 trójkąty, pole 80 m², kalenica od 4 do 6 i narożniki na poziomie eave', () => {
+    const r = hip('h', 0, 0, 10, 8, 'X', { pitch: 30, eave: 4.2, overhang: 0 });
+    const faces = roofFaces([r]);
+    assert.equal(faces.length, 4);
+    const sides = Object.fromEntries(faces.map(f => [f.side, f]));
+    assert.equal(sides.LOW.polygon.length, 4);
+    assert.equal(sides.HIGH.polygon.length, 4);
+    assert.equal(sides.END0.polygon.length, 3);
+    assert.equal(sides.END1.polygon.length, 3);
+    near(area(faces), 80);
+
+    const ridgePts = sides.LOW.polygon.filter(p => Math.abs(p.z - 4) < 1e-4).map(p => p.x).sort((a, b) => a - b);
+    assert.equal(ridgePts.length, 2);
+    near(ridgePts[0], 4);
+    near(ridgePts[1], 6);
+
+    for (const [x, z, side] of [[0, 0, 'LOW'], [10, 0, 'LOW'], [10, 8, 'HIGH'], [0, 8, 'HIGH'], [0, 0, 'END0'], [10, 8, 'END1']]) {
+        near(heightOn(sides[side], x, z), 4.2);
+    }
+    near(area(visibleRoofPieces([hip('ho', 0, 0, 10, 8, 'Z', { overhang: 0.5 })])), 11 * 9);
+});
+
+test('kwadratowy HIP tworzy namiot z czterech trójkątów', () => {
+    const r = hip('tent', 0, 0, 8, 8, 'X', { pitch: 35, overhang: 0.4 });
+    const faces = roofFaces([r]);
+    assert.equal(faces.length, 4);
+    assert.ok(faces.every(f => f.polygon.length === 3));
+    near(area(faces), 8.8 * 8.8);
+    const peak = ridgeHeight(r);
+    for (const f of faces) near(heightOn(f, 4, 4), peak);
+});
+
+test('HALF_HIP z hipRatio 0,5 skraca kalenicę z obu końców i zostawia pionową część szczytu na dole', () => {
+    const r = halfHip('hh', 0, 0, 10, 8, 'X', { hipRatio: 0.5 });
+    const faces = roofFaces([r]);
+    assert.equal(faces.length, 4);
+    near(area(faces), 80);
+    const sides = Object.fromEntries(faces.map(f => [f.side, f]));
+    assert.equal(sides.END0.polygon.length, 3);
+    assert.equal(sides.END1.polygon.length, 3);
+
+    const ridgePts = sides.LOW.polygon.filter(p => Math.abs(p.z - 4) < 1e-4).map(p => p.x).sort((a, b) => a - b);
+    near(ridgePts[0], 2); // w GABLE 0..10, tu cofnięta po 2 m z obu końców
+    near(ridgePts[1], 8);
+
+    const vt = 0.3 * Math.SQRT2;
+    const top = wallTopProfile(faces, { front: line(0, 0, 0, 8), back: line(0.4, 0, 0.4, 8), height: 2.7, base: 3, reach: true });
+    const frontHeights = top.flatMap(s => s.front);
+    near(Math.min(...frontHeights), 5 - vt - 3); // przy okapie
+    near(Math.max(...frontHeights), 7 - vt - 3); // ścięte naczółkiem w połowie wysokości (kalenica byłaby 9 - vt - 3)
+
+    // Domyślne hipRatio = 0,4: cofnięcie kalenicy o 0,4 * 4 = 1,6 m z obu końców
+    const defLow = roofFaces([halfHip('hhd', 0, 0, 10, 8, 'X')]).find(f => f.side === 'LOW');
+    const defRidge = defLow.polygon.filter(p => Math.abs(p.z - 4) < 1e-4).map(p => p.x).sort((a, b) => a - b);
+    near(defRidge[0], 1.6);
+    near(defRidge[1], 8.4);
+});
+
+test('HIP przy innym dachu nie przedłuża się do jego kalenicy', () => {
+    const hipWing = hip('hw', 6, -6, 12, 0, 'Z');
+    const pieces = visibleRoofPieces([MAIN, hipWing]);
+    const hw = pieces.filter(p => p.roof.id === 'hw');
+    assert.ok(hw.every(p => p.polygon.every(v => v.z <= 0.001)));
+});
+
+test('undersideAt w środku i przy narożniku HIP', () => {
+    const r = hip('h', 0, 0, 10, 8, 'X');
+    const faces = roofFaces([r]), vt = 0.3 * Math.SQRT2;
+    near(undersideAt(faces, 5, 4).y, 9 - vt);       // środek na kalenicy
+    near(undersideAt(faces, 0, 0).y, 5 - vt);       // sam narożnik
+    near(undersideAt(faces, 0.2, 1.5).y, 5.2 - vt); // połać szczytowa blisko narożnika
+    near(undersideAt(faces, 0, 0.02).y, 5 - vt);    // krawędź szczytowa tuż przy narożniku
+    assert.equal(undersideAt(faces, -0.1, 4), null);
+});
+
+test('wallTopProfile ściany szczytowej pod HIP ma stałą wysokość okapu i nie sięga kalenicy', () => {
+    const faces = roofFaces([hip('h', 0, 0, 10, 8, 'X')]);
+    const vt = 0.3 * Math.SQRT2;
+    const top = wallTopProfile(faces, { front: line(0, 0, 0, 8), back: line(0.3, 0, 0.3, 8), height: 2.7, base: 3, reach: true });
+    assert.ok(top.every(s => s.roofed));
+    for (const s of top) {
+        near(s.front[0], 2 - vt);
+        near(s.front[1], 2 - vt);
+        assert.ok(Math.max(...s.back) < 2.35 - vt); // daleko poniżej kalenicy (6 - vt)
+    }
+});
+
+test('roofLines dla HIP: 4 linie narożne, kalenica i 4 krawędzie okapu', () => {
+    const ls = roofLines(visibleRoofPieces([hip('h', 0, 0, 10, 8, 'X')]));
+    const key = p => `${p.x.toFixed(2)},${p.z.toFixed(2)}`;
+    const unique = new Map();
+    for (const [a, b] of ls) {
+        const ka = key(a), kb = key(b);
+        unique.set(ka < kb ? `${ka}-${kb}` : `${kb}-${ka}`, [a, b]);
+    }
+    const segs = [...unique.values()];
+    const hipEdges = segs.filter(([a, b]) => Math.abs(a.x - b.x) > 0.1 && Math.abs(a.z - b.z) > 0.1);
+    const ridgeEdges = segs.filter(([a, b]) => Math.abs(a.z - 4) < 0.05 && Math.abs(b.z - 4) < 0.05);
+    const eaveEdges = segs.filter(s => !hipEdges.includes(s) && !ridgeEdges.includes(s));
+    assert.equal(segs.length, 9);
+    assert.equal(hipEdges.length, 4);
+    assert.equal(ridgeEdges.length, 1);
+    assert.equal(eaveEdges.length, 4);
+});
+
+test('okna dachowe na HIP i HALF_HIP działają tylko na połaciach LOW i HIGH, lukarny i kolankowe tylko na GABLE', () => {
+    const h = hip('h', 0, 0, 12, 8, 'X');
+    const midWin = { id: 'w1', side: 'LOW', along: 6, dist: 1, width: 0.78, height: 1.4 };
+    assert.ok(roofWindowFits([h], h, midWin));
+    assert.ok(!roofWindowFits([h], h, { ...midWin, along: 1.5, dist: 1.5 })); // wchodzi na narożnik połaci
+    assert.ok(!roofWindowFits([h], h, { ...midWin, side: 'END0' }));
+    const cut = cutRoofWindows(visibleRoofPieces([{ ...h, windows: [midWin] }]));
+    near(area(cut), 96 - 0.78 * 1.4 * Math.SQRT1_2);
+
+    const hh = halfHip('hh', 0, 0, 12, 8, 'X');
+    assert.ok(roofWindowFits([hh], hh, midWin));
+    assert.equal(dormerRoof(h, DORMER), null);
+    assert.equal(dormerFits([h], h, DORMER), false);
+    assert.equal(kneeWindow([h], KNEE_WALL, { id: 'k', dist: 5, width: 0.78, knee: 1.4 }), null);
+});
+
+test('komin: wysokość 0,6 m ponad połać i kalenicę (w górę do 0,05 m) oraz wycinanie otworu', () => {
+    const faces = roofFaces([MAIN]);
+    // Środek połaci LOW: z od 1.6 do 2.4 -> najwyżej z = 2.4 => y = 5 + 2.4 = 7.4; + 0.6 = 8.00
+    const midChimney = { id: 'c1', x: 5, z: 2, width: 0.6, depth: 0.8 };
+    near(chimneyTop(faces, midChimney), 8.0, 1e-6);
+
+    // Zaokrąglenie w górę do 0,05 m: najwyżej z = 2.41 => y = 7.41; + 0.6 = 8.01 -> 8.05
+    near(chimneyTop(faces, { id: 'c2', x: 5, z: 2.01, width: 0.6, depth: 0.8 }), 8.05, 1e-6);
+
+    // Komin okrakiem na kalenicy (z = 4): rogi mają y = 8.6, ale środek leży pod kalenicą y = 9.0; + 0.6 = 9.60
+    const ridgeChimney = { id: 'c3', x: 10, z: 4, width: 0.6, depth: 0.8 };
+    near(chimneyTop(faces, ridgeChimney), 9.6, 1e-6);
+
+    // Poza dachem
+    assert.equal(chimneyTop(faces, { id: 'c4', x: 30, z: 4, width: 0.6, depth: 0.8 }), null);
+
+    const cut = cutChimneys(visibleRoofPieces([MAIN]), [midChimney, ridgeChimney]);
+    near(area(cut), 160 - 0.6 * 0.8 * 2);
+});
+
+test('rynny i rury spustowe: dwuspadowy ma 2 odcinki, kopertowy 4 w obwód, płaski 0, narożniki łączą rury', () => {
+    assert.deepEqual(eaveRuns(visibleRoofPieces([flat('f', 0, 0, 10, 8, 3.2)])), []);
+
+    const gableRuns = eaveRuns(visibleRoofPieces([MAIN]));
+    assert.equal(gableRuns.length, 2);
+    for (const r of gableRuns) {
+        near(r.y, 5);
+        near(r.length, 20);
+    }
+    assert.equal(downpipes(gableRuns).length, 4); // oba odcinki > 10 m -> po 2 rury
+
+    // Łączenie współliniowych odcinków po wycięciu otworu w połaci oraz krótki dach <= 10 m
+    const shortGable = gable('sg', 0, 0, 8, 6, 'X');
+    const shortRuns = eaveRuns(cutRoofWindows(visibleRoofPieces([{ ...shortGable, windows: [{ ...WINDOW, along: 4 }] }])));
+    assert.equal(shortRuns.length, 2);
+    assert.equal(downpipes(shortRuns).length, 2); // odcinki 8 m <= 10 m -> po 1 rurze na końcu q
+
+    // Kopertowy 12 x 8 m z okapem 0,5 m -> obwód 13 x 9 m (dwa odcinki > 10 m, dwa <= 10 m)
+    const hipRoof = hip('h', 0, 0, 12, 8, 'X', { overhang: 0.5 });
+    const hipRuns = eaveRuns(visibleRoofPieces([hipRoof]));
+    assert.equal(hipRuns.length, 4);
+    near(hipRuns.reduce((s, r) => s + r.length, 0), 2 * (13 + 9));
+    for (const r of hipRuns) {
+        near(r.y, 4.5);
+        // Koniec q każdego odcinka pokrywa się z początkiem p kolejnego w obwodzie
+        assert.ok(hipRuns.some(o => o !== r && Math.hypot(o.p.x - r.q.x, o.p.z - r.q.z) < 1e-3));
+    }
+    // 2 długie rynny (4 końce) + 2 krótkie (2 końce q) = 6 kandydatów -> po połączeniu w narożnikach dokładnie 4 rury
+    const pipes = downpipes(hipRuns);
+    assert.equal(pipes.length, 4);
+    for (const [cx, cz] of [[-0.5, -0.5], [12.5, -0.5], [12.5, 8.5], [-0.5, 8.5]]) {
+        assert.ok(pipes.some(p => Math.hypot(p.x - cx, p.z - cz) < 0.01 && Math.abs(p.y - 4.5) < 0.01));
+    }
+
+    // Punkty bliższe niż 0,3 m łączą się w jeden
+    const closePipes = downpipes([
+        { p: { x: 0, z: 0 }, q: { x: 5, z: 0 }, y: 3, length: 5 },
+        { p: { x: 5.2, z: 5 }, q: { x: 5.2, z: 0.1 }, y: 3, length: 4.9 }
+    ]);
+    assert.equal(closePipes.length, 1);
 });
