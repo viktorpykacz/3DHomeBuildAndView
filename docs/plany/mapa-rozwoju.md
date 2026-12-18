@@ -59,13 +59,23 @@ Dziś elewacja to kolory i wzory na płaskiej ścianie (domyślny materiał, pol
 - Ławy i ściany fundamentowe pod ścianami nośnymi, nadproża nad otworami (rysunek i ilości).
 - Gemini: `assemblies.js` (U, grubości, straty ciepła).
 
-### Etap 4: Kreator kuchni (część 1 zrobiona 2026-12-18)
-Zrobione: narzędzie „Kuchnia” (dwa kliknięcia na licu ściany, wybór zlewu, zmywarki, płyty, okapu, szafek wiszących i lodówki), układ z `kitchen.js` (Gemini, moduły 80/60/50/45/40/30 i blendy do 15 cm), blat na całą strefę, szafki wiszące omijają okna i drzwi. Zostało: narożniki (ciąg L), fartuch i listwa, kolory frontów dla całej kuchni, widok ściany kuchni z wymiarami i lista elementów.
+### Etap 4: Kreator kuchni (prawie cały zrobiony 2026-12-18)
+Zrobione: narzędzie „Kuchnia” (dwa kliknięcia na licu ściany, wybór zlewu, zmywarki, płyty, okapu, szafek wiszących i lodówki), układ z `kitchen.js` (Gemini, moduły 80/60/50/45/40/30 i blendy do 15 cm), blat na całą strefę, szafki wiszące omijają okna i drzwi. Potem: kuchnia w kształcie L (drugie kliknięcie na sąsiedniej ścianie, szafka narożna 90 cm, `planKitchenL` od Gemini), fartuch z płytek jako pole ściany, kolor frontów (przy wstawianiu i przyciskiem „Fronty”), zestawienie elementów po wstawieniu (`kitchenList`). Zostało: listwa przyblatowa, kuchnia w kształcie U i wyspa, wydruk ściany kuchni z wymiarami szafek.
 - Ciąg szafek rysowany wzdłuż ściany: dobór szerokości do długości (60/40/30 + blenda), narożniki, słupki pod AGD.
 - Blat, cokół, listwa i panel ścienny (fartuch) powstają same; szafki wiszące nad dolnymi, okap.
 - Fronty, uchwyty i kolory dla całej kuchni naraz.
 - Widok ściany kuchni z wymiarami szafek do wydruku i lista elementów.
 - Gemini: `kitchen.js` (podział długości na moduły, z testami).
+
+### Etap 4a: Kreator własnych materiałów
+Materiały ze zrzutów ekranu ze sklepów (płytki, blaty, fronty, panele, okładziny, tkaniny).
+- Okno „Nowy materiał”: wklejenie zrzutu (Ctrl+V) albo pliku.
+- Odczyt tekstu wbudowanym OCR Windows (C#, bez internetu): wymiar („60x60 cm”, „120×60”), nazwa, numer referencyjny lub EAN; pola do poprawienia ręcznie.
+- Wycinek tekstury: program proponuje prostokąt zdjęcia produktu, użytkownik poprawia rogi; wymiar ustala skalę tekstury w metrach.
+- Rodzaj i miejsce użycia, fuga i jej kolor, połysk.
+- Biblioteka na dysku wspólna dla projektów; użyty materiał zapisuje się w projekcie (obraz raz, jak podkłady).
+- Dostępny w oknie Materiały, w „Maluj”, w kolorach frontów kuchni i w płytkach (etap 5); nazwa i numer w zestawieniu materiałów.
+- Gemini: wykrywanie prostokąta zdjęcia i rozbiór tekstu OCR na wymiar, nazwę i numer (czyste funkcje z testami).
 
 ### Etap 5: Łazienka i płytki
 - Narzędzie „Płytki”: rozmiar, wzór (prosto, cegiełka, jodełka), fuga i jej kolor, punkt startu, obrót; na ścianie lub podłodze, w pasie do wysokości.
@@ -111,4 +121,4 @@ Zrobione: narzędzie „Kuchnia” (dwa kliknięcia na licu ściany, wybór zlew
 - Dziennik budowy: wpisy z datą i zdjęciami przypięte do miejsc w modelu.
 
 ## Propozycja kolejności
-1 → 4 → 5 → 2 → 2a → 6 → 7 → 8 → 3 → 9 → 10 → 11 → 12. Najpierw rzeczy, z których korzysta się co dzień przy urządzaniu domu (edycja, kuchnia, łazienka), potem duże tematy bryły (dach, przegrody) i dokumentacja.
+1 → 4 → 4a → 5 → 2 → 2a → 6 → 7 → 8 → 3 → 9 → 10 → 11 → 12. Najpierw rzeczy, z których korzysta się co dzień przy urządzaniu domu (edycja, kuchnia, łazienka), potem duże tematy bryły (dach, przegrody) i dokumentacja.
