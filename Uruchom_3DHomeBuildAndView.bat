@@ -19,5 +19,5 @@ if %ERRORLEVEL% NEQ 0 (
 )
 
 echo [2/2] Uruchamianie aplikacji 3DHomeBuildAndView.exe...
-cd /d "%~dp0StandaloneApp\bin\Release\net9.0-windows"
+cd /d "%~dp0StandaloneApp\bin\Release\net9.0-windows10.0.19041.0"
 start "" "3DHomeBuildAndView.exe"

@@ -309,6 +309,18 @@ namespace HomeBuilderStandalone
                     case "IMPORT_GLTF_MODEL":
                         HandleImportGltfModel();
                         break;
+                    case "OCR_IMAGE":
+                        HandleOcrImage(root.Clone());
+                        break;
+                    case "SAVE_MATERIAL":
+                        HandleSaveMaterial(root);
+                        break;
+                    case "DELETE_MATERIAL":
+                        HandleDeleteMaterial(root);
+                        break;
+                    case "LIST_MATERIALS":
+                        HandleListMaterials();
+                        break;
                 }
             }
             catch (Exception ex)

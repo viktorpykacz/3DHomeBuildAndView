@@ -67,7 +67,8 @@ Zrobione: narzędzie „Kuchnia” (dwa kliknięcia na licu ściany, wybór zlew
 - Widok ściany kuchni z wymiarami szafek do wydruku i lista elementów.
 - Gemini: `kitchen.js` (podział długości na moduły, z testami).
 
-### Etap 4a: Kreator własnych materiałów
+### Etap 4a: Kreator własnych materiałów ✅ (2026-12-18)
+Zrobione: okno „Własne materiały” (wklejenie albo plik, prostokąt zdjęcia proponowany przez `findPhotoRect`, OCR Windows w `MaterialHost.cs`, rozbiór tekstu w `material-import.js` od Gemini), fuga, połysk, miejsca użycia, biblioteka `materialy/` w folderze danych, kopia użytych materiałów w pliku projektu, fronty kuchni. Na później: nazwa i numer materiału w zestawieniu materiałów, edycja zapisanego materiału.
 Materiały ze zrzutów ekranu ze sklepów (płytki, blaty, fronty, panele, okładziny, tkaniny).
 - Okno „Nowy materiał”: wklejenie zrzutu (Ctrl+V) albo pliku.
 - Odczyt tekstu wbudowanym OCR Windows (C#, bez internetu): wymiar („60x60 cm”, „120×60”), nazwa, numer referencyjny lub EAN; pola do poprawienia ręcznie.

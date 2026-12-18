@@ -4,6 +4,7 @@ import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, furnitureParts } from './furniture.js';
 import { kitchenList, planKitchen, planKitchenL } from './kitchen.js';
+import { averageColor, findPhotoRect, parseProductText, textureSize } from './material-import.js';
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
 import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade } from './plants.js';
 import { groundParts, lightHeight } from './mep.js';
@@ -46,7 +47,7 @@ import {
 } from './drawing.js';
 import { cornerViews, elevationSides } from './elevation.js';
 import {
-    COLORS, DEFAULT_FINISHES, MATERIALS, PLACE_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, sideSpans, splitFace
+    COLORS, DEFAULT_FINISHES, MATERIALS, PLACE_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials
 } from './materials.js';
 import { SnapshotStore } from './project-snapshot.js';
 import { MotionScale, QUALITIES, maxRatio } from './render-quality.js';
@@ -3509,9 +3510,10 @@ function finishMaterial(finish) {
     const key = finishKey(finish);
     let entry = finishMaterials.get(key);
     if (!entry) {
-        const spec = MATERIALS[finish.id], canvas = patternCanvas(finish);
-        const material = new THREE.MeshStandardMaterial({ color: canvas ? 0xffffff : finish.color, roughness: spec.roughness, metalness: spec.metalness || 0.02, side: THREE.DoubleSide });
-        material.color.multiply(toneLift(finish.color));
+        const spec = MATERIALS[finish.id], canvas = spec.custom ? null : patternCanvas(finish);
+        const material = new THREE.MeshStandardMaterial({ color: canvas || spec.custom ? 0xffffff : finish.color, roughness: spec.roughness, metalness: spec.metalness || 0.02, side: THREE.DoubleSide });
+        if (!spec.custom) material.color.multiply(toneLift(finish.color));
+        if (spec.custom) material.map = imageTexture(spec.image, 1 / spec.tile.width, 1 / spec.tile.height);
         if (canvas) {
             const { width, height } = patternTile(finish), map = new THREE.CanvasTexture(canvas);
             map.wrapS = map.wrapT = THREE.RepeatWrapping;
@@ -3526,6 +3528,16 @@ function finishMaterial(finish) {
     }
     entry.generation = sceneGeneration;
     return entry.material;
+}
+
+/** Tekstura z obrazu (dataUrl); powtarza się co 1/repeat metra. Po wczytaniu odświeża obraz. */
+function imageTexture(dataUrl, repeatX = 1, repeatY = 1) {
+    const map = new THREE.TextureLoader().load(dataUrl, () => { invalidateShadows(); wakeRenderer(); });
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(repeatX, repeatY);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 8;
+    return map;
 }
 
 function evictFinishes() {
@@ -5043,7 +5055,7 @@ async function clickKitchen(clientX, clientY) {
         { id: 'hood', label: 'Okap nad płytą', value: '1', options: YES_NO },
         { id: 'wallCabinets', label: 'Szafki wiszące', value: '1', options: YES_NO },
         { id: 'backsplash', label: 'Fartuch z płytek nad blatem', value: '1', options: YES_NO },
-        { id: 'front', label: 'Kolor frontów', value: lastFront, options: KITCHEN_FRONTS }
+        { id: 'front', label: 'Kolor frontów', value: lastFront, options: frontOptions() }
     ]);
     if (!values) return;
     const flag = id => values[id] === '1';
@@ -5130,6 +5142,8 @@ function kitchenFurniture(run, plan, front) {
 const KITCHEN_FRONTS = [['#f1f3f5', 'Biały'], ['#b9c2cb', 'Szary jasny'], ['#868e96', 'Szary'], ['#495057', 'Grafit'], ['#2b3035', 'Antracyt'],
     ['#c89b66', 'Dąb'], ['#8a5a3b', 'Orzech'], ['#3b5d50', 'Butelkowa zieleń'], ['#2b3a55', 'Granat'], ['#d8c3a5', 'Kaszmir']];
 let lastFront = '#b9c2cb';
+/** Kolory frontów i własne materiały przeznaczone na fronty. */
+const frontOptions = () => [...KITCHEN_FRONTS, ...Object.entries(MATERIALS).filter(([, s]) => s.custom && s.where.includes('fronts')).map(([id, s]) => [id, `${s.name} (własny)`])];
 const BACKSPLASH = { y0: 0.9, y1: 1.45, finish: { id: 'tiles', color: '#e9ecef', size: '30x10' } };
 
 /** Fartuch: pole płytek na licu ściany nad blatem (u wzdłuż osi ściany, jak pola narzędzia „Maluj”). */
@@ -5144,7 +5158,8 @@ function addBacksplash(run, worktop) {
 const frontMaterials = new Map();
 function frontMaterial(color) {
     if (!frontMaterials.has(color)) {
-        const material = matte(new THREE.Color(color).getHex(), 0.6);
+        const spec = MATERIALS[color]?.custom ? MATERIALS[color] : null;
+        const material = spec ? new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: spec.roughness, metalness: 0, map: imageTexture(spec.image) }) : matte(new THREE.Color(color).getHex(), 0.6);
         material.userData.shared = true;
         frontMaterials.set(color, material);
     }
@@ -5156,12 +5171,241 @@ async function changeKitchenFronts() {
     const targets = chosen.length ? floor.furnitures.filter(f => chosen.includes(f.id)) : floor.furnitures.filter(f => f.assetId.startsWith('kitchen_'));
     if (!targets.length) { setTelemetry('Fronty: zaznacz szafki albo wstaw kuchnię na tym piętrze.', true); return; }
     const values = await askValues(chosen.length ? `Kolor frontów zaznaczonych mebli (${targets.length})` : `Kolor frontów kuchni na tym piętrze (${targets.length})`,
-        [{ id: 'front', label: 'Kolor frontów', value: targets[0].front || lastFront, options: KITCHEN_FRONTS }]);
+        [{ id: 'front', label: 'Kolor frontów', value: targets[0].front || lastFront, options: frontOptions() }]);
     if (!values) return;
     lastFront = values.front;
     const ids = new Set(targets.map(f => f.id));
     executeWithUndo('Kolor frontów', () => { getActiveFloor().furnitures.forEach(f => { if (ids.has(f.id)) f.front = values.front; }); });
-    setTelemetry(`Fronty: ${KITCHEN_FRONTS.find(f => f[0] === values.front)[1].toLowerCase()} (${countOf(targets.length, ['mebel', 'meble', 'mebli'])}).`);
+    setTelemetry(`Fronty: ${frontOptions().find(f => f[0] === values.front)[1].toLowerCase()} (${countOf(targets.length, ['mebel', 'meble', 'mebli'])}).`);
+}
+
+// ---- Własne materiały ze zrzutów ekranu ----
+
+const customDefinitions = new Map(); // id -> definicja z obrazem (biblioteka i wczytane projekty)
+const WHERE_CHOICES = ['walls', 'floors', 'facade', 'plinth', 'paving', 'fronts'];
+const editor = { image: null, rect: null, drag: null, scale: 1, ox: 0, oy: 0, ocrId: 0 };
+
+/** Projekt z definicjami użytych własnych materiałów (żeby plik otworzył się z nimi na innym komputerze). */
+function withCustomMaterials(project) {
+    const used = usedCustomMaterials(JSON.stringify(project), customDefinitions);
+    return used.length ? { ...project, customMaterials: used } : project;
+}
+
+function onMaterialsListed(materials) {
+    for (const m of materials) if (registerCustomMaterial(m)) customDefinitions.set(m.id, m);
+    renderMaterialLibrary(materials);
+}
+
+function openMaterialDialog() {
+    const where = document.getElementById('material-where');
+    if (!where.children.length) where.append(...WHERE_CHOICES.map(place => {
+        const label = document.createElement('label'), box = Object.assign(document.createElement('input'), { type: 'checkbox', value: place, checked: ['walls', 'floors'].includes(place) });
+        label.append(box, ` ${PLACE_NAMES[place]}`);
+        return label;
+    }));
+    document.getElementById('material-dialog').classList.add('show');
+    drawMaterialEditor();
+    postToHost({ type: 'LIST_MATERIALS' });
+}
+
+function closeMaterialDialog() {
+    document.getElementById('material-dialog').classList.remove('show');
+}
+
+/** Wczytuje zrzut: obraz do edytora, propozycja prostokąta zdjęcia i odczyt tekstu w C#. */
+function loadMaterialImage(blob) {
+    const url = URL.createObjectURL(blob), image = new Image();
+    image.onload = () => {
+        editor.image = image;
+        const canvas = document.getElementById('material-canvas');
+        editor.scale = Math.min(canvas.width / image.width, canvas.height / image.height, 1);
+        editor.ox = (canvas.width - image.width * editor.scale) / 2;
+        editor.oy = (canvas.height - image.height * editor.scale) / 2;
+        const small = scaledPixels(image, 600), found = findPhotoRect(small.gray, small.width, small.height);
+        const k = image.width / small.width;
+        editor.rect = found ? { x0: found.x0 * k, y0: found.y0 * k, x1: found.x1 * k, y1: found.y1 * k } : { x0: image.width * 0.25, y0: image.height * 0.25, x1: image.width * 0.75, y1: image.height * 0.75 };
+        materialStatus(found ? 'Zaznaczono zdjęcie produktu. Odczytuję tekst…' : 'Nie znalazłem zdjęcia: zaznacz je prostokątem. Odczytuję tekst…');
+        drawMaterialEditor();
+        const ocr = scaledCanvas(image, 2400);
+        postToHost({ type: 'OCR_IMAGE', requestId: String(++editor.ocrId), dataUrl: ocr.toDataURL('image/png') });
+    };
+    image.src = url;
+}
+
+function scaledCanvas(image, maxSide) {
+    const k = Math.min(1, maxSide / Math.max(image.width, image.height)), canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.width * k));
+    canvas.height = Math.max(1, Math.round(image.height * k));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas;
+}
+
+function scaledPixels(image, maxSide) {
+    const canvas = scaledCanvas(image, maxSide), { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+    const gray = new Uint8Array(canvas.width * canvas.height);
+    for (let i = 0; i < gray.length; i++) gray[i] = Math.round(data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114);
+    return { gray, width: canvas.width, height: canvas.height };
+}
+
+function onOcrResult(msg) {
+    if (msg.requestId !== String(editor.ocrId)) return; // starszy zrzut
+    if (msg.error) { materialStatus(`${msg.error} Wpisz dane ręcznie.`); return; }
+    const found = parseProductText((msg.lines || []).map(l => l.text));
+    const set = (id, value) => { if (value !== null && value !== undefined && !document.getElementById(id).value) document.getElementById(id).value = value; };
+    set('material-name', found.name);
+    set('material-code', found.code);
+    set('material-width', found.widthCm);
+    set('material-height', found.heightCm);
+    const read = [found.name && 'nazwę', found.code && 'kod', found.widthCm && 'wymiar'].filter(Boolean);
+    materialStatus(read.length ? `Odczytano ${read.join(', ')}. Sprawdź pola i prostokąt zdjęcia.` : 'Nie odczytałem nazwy ani wymiaru: wpisz je ręcznie.');
+    drawMaterialEditor();
+}
+
+const materialStatus = text => { document.getElementById('material-status').textContent = text; };
+
+/** Wycinek zdjęcia jako tekstura (najwyżej 512 px) z fugą na prawej i dolnej krawędzi. */
+function materialTexture() {
+    const { image, rect } = editor;
+    if (!image || !rect) return null;
+    const w = Math.abs(rect.x1 - rect.x0), h = Math.abs(rect.y1 - rect.y0);
+    if (w < 8 || h < 8) return null;
+    const k = Math.min(1, 512 / Math.max(w, h)), canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+    canvas.width = Math.round(w * k);
+    canvas.height = Math.round(h * k);
+    ctx.drawImage(image, Math.min(rect.x0, rect.x1), Math.min(rect.y0, rect.y1), w, h, 0, 0, canvas.width, canvas.height);
+    const joint = parseFloat(document.getElementById('material-joint').value) || 0, size = materialSize(canvas);
+    if (joint > 0) {
+        ctx.fillStyle = document.getElementById('material-joint-color').value;
+        const jx = Math.max(1, Math.round(canvas.width * joint / 1000 / size.width)), jy = Math.max(1, Math.round(canvas.height * joint / 1000 / size.height));
+        ctx.fillRect(canvas.width - jx, 0, jx, canvas.height);
+        ctx.fillRect(0, canvas.height - jy, canvas.width, jy);
+    }
+    return canvas;
+}
+
+function materialSize(canvas) {
+    const cm = id => parseFloat(String(document.getElementById(id).value).replace(',', '.')) || null;
+    return textureSize(cm('material-width'), cm('material-height'), { x0: 0, y0: 0, x1: canvas.width, y1: canvas.height });
+}
+
+function drawMaterialEditor() {
+    const canvas = document.getElementById('material-canvas'), ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const preview = document.getElementById('material-preview'), pctx = preview.getContext('2d');
+    pctx.clearRect(0, 0, preview.width, preview.height);
+    if (!editor.image) {
+        ctx.fillStyle = '#868e96';
+        ctx.font = '15px Segoe UI';
+        ctx.textAlign = 'center';
+        ctx.fillText('Wklej zrzut ekranu strony produktu (Ctrl+V)', canvas.width / 2, canvas.height / 2);
+        return;
+    }
+    const { scale: s, ox, oy, rect } = editor;
+    ctx.drawImage(editor.image, ox, oy, editor.image.width * s, editor.image.height * s);
+    if (!rect) return;
+    const x0 = ox + Math.min(rect.x0, rect.x1) * s, y0 = oy + Math.min(rect.y0, rect.y1) * s, x1 = ox + Math.max(rect.x0, rect.x1) * s, y1 = oy + Math.max(rect.y0, rect.y1) * s;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.fillRect(0, 0, canvas.width, y0); ctx.fillRect(0, y1, canvas.width, canvas.height - y1); ctx.fillRect(0, y0, x0, y1 - y0); ctx.fillRect(x1, y0, canvas.width - x1, y1 - y0);
+    ctx.strokeStyle = '#4dabf7';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.fillStyle = '#4dabf7';
+    for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) ctx.fillRect(x - 5, y - 5, 10, 10);
+    const texture = materialTexture();
+    if (!texture) return;
+    // podgląd: kawałek 1,2 × 1,2 m z powtórzeniami
+    const size = materialSize(texture), cell = preview.width / 1.2;
+    for (let y = 0; y < 1.2; y += size.height) for (let x = 0; x < 1.2; x += size.width) pctx.drawImage(texture, x * cell, y * cell, size.width * cell, size.height * cell);
+}
+
+function materialPointer(e) {
+    const canvas = document.getElementById('material-canvas'), box = canvas.getBoundingClientRect();
+    return { x: (e.clientX - box.left - editor.ox) / editor.scale, y: (e.clientY - box.top - editor.oy) / editor.scale };
+}
+
+function onMaterialMouseDown(e) {
+    if (!editor.image) return;
+    const p = materialPointer(e), r = editor.rect, tol = 10 / editor.scale;
+    const corners = r ? [['x0', 'y0'], ['x1', 'y0'], ['x0', 'y1'], ['x1', 'y1']] : [];
+    const corner = corners.find(([kx, ky]) => Math.abs(p.x - r[kx]) < tol && Math.abs(p.y - r[ky]) < tol);
+    const inside = r && p.x > Math.min(r.x0, r.x1) && p.x < Math.max(r.x0, r.x1) && p.y > Math.min(r.y0, r.y1) && p.y < Math.max(r.y0, r.y1);
+    if (corner) editor.drag = { corner };
+    else if (inside) editor.drag = { move: p, start: { ...r } };
+    else { editor.rect = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; editor.drag = { corner: ['x1', 'y1'] }; }
+}
+
+function onMaterialMouseMove(e) {
+    if (!editor.drag) return;
+    const p = materialPointer(e), clamp = (v, max) => Math.max(0, Math.min(max, v)), { width, height } = editor.image;
+    if (editor.drag.corner) {
+        const [kx, ky] = editor.drag.corner;
+        editor.rect[kx] = clamp(p.x, width);
+        editor.rect[ky] = clamp(p.y, height);
+    } else {
+        const { move, start } = editor.drag, dx = p.x - move.x, dy = p.y - move.y;
+        editor.rect = { x0: start.x0 + dx, y0: start.y0 + dy, x1: start.x1 + dx, y1: start.y1 + dy };
+    }
+    drawMaterialEditor();
+}
+
+function saveCustomMaterial() {
+    const texture = materialTexture();
+    if (!texture) { materialStatus('Najpierw wklej zrzut i zaznacz prostokąt zdjęcia.'); return; }
+    const where = [...document.querySelectorAll('#material-where input:checked')].map(b => b.value);
+    if (!where.length) { materialStatus('Zaznacz, gdzie można użyć materiału.'); return; }
+    const size = materialSize(texture), small = texture.getContext('2d').getImageData(0, 0, texture.width, texture.height);
+    const name = document.getElementById('material-name').value.trim() || 'Własny materiał';
+    const material = {
+        id: `u_${Date.now().toString(36)}`, name, code: document.getElementById('material-code').value.trim() || null,
+        width: size.width, height: size.height, where, roughness: parseFloat(document.getElementById('material-gloss').value),
+        color: averageColor(small.data, texture.width, { x0: 0, y0: 0, x1: texture.width, y1: texture.height }), dataUrl: texture.toDataURL('image/jpeg', 0.85)
+    };
+    registerCustomMaterial(material);
+    customDefinitions.set(material.id, material);
+    postToHost({ type: 'SAVE_MATERIAL', material });
+    editor.image = editor.rect = null;
+    ['material-name', 'material-code', 'material-width', 'material-height'].forEach(id => { document.getElementById(id).value = ''; });
+    drawMaterialEditor();
+    materialStatus(`Zapisano „${name}”. Jest w oknie Materiały, w „Maluj” w grupie „Własne”${where.includes('fronts') ? ' i w kolorach frontów kuchni' : ''}.`);
+}
+
+function renderMaterialLibrary(materials) {
+    const box = document.getElementById('material-library');
+    box.innerHTML = '';
+    if (!materials.length) { box.textContent = 'Biblioteka jest pusta.'; return; }
+    for (const m of materials) {
+        const item = document.createElement('div'), img = Object.assign(document.createElement('img'), { src: m.dataUrl, alt: '' });
+        item.style.cssText = 'width: 96px; font-size: 11px; position: relative;';
+        img.style.cssText = 'width: 96px; height: 64px; object-fit: cover; border-radius: 4px; display: block;';
+        const caption = document.createElement('div');
+        caption.textContent = `${m.name} ${Math.round(m.width * 100)}×${Math.round(m.height * 100)}`;
+        caption.title = [m.name, m.code, m.where.map(p => PLACE_NAMES[p]).join(', ')].filter(Boolean).join(' | ');
+        caption.style.cssText = 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
+        const remove = Object.assign(document.createElement('button'), { textContent: '✕', title: 'Usuń z biblioteki (w projektach, które go używają, zostaje)' });
+        remove.style.cssText = 'position: absolute; top: 2px; right: 2px; padding: 0 5px; font-size: 11px;';
+        remove.className = 'cad-btn';
+        remove.addEventListener('click', () => { if (confirm(`Usunąć „${m.name}” z biblioteki? Projekty, które go używają, zachowają swoją kopię.`)) postToHost({ type: 'DELETE_MATERIAL', id: m.id }); });
+        item.append(img, caption, remove);
+        box.append(item);
+    }
+}
+
+{
+    const canvas = document.getElementById('material-canvas');
+    canvas.addEventListener('mousedown', onMaterialMouseDown);
+    window.addEventListener('mousemove', e => { if (editor.drag) onMaterialMouseMove(e); });
+    window.addEventListener('mouseup', () => { editor.drag = null; });
+    document.getElementById('btn-custom-materials').addEventListener('click', openMaterialDialog);
+    ['material-close', 'material-cancel'].forEach(id => document.getElementById(id).addEventListener('click', closeMaterialDialog));
+    document.getElementById('material-save').addEventListener('click', saveCustomMaterial);
+    document.getElementById('material-file').addEventListener('click', () => document.getElementById('material-file-input').click());
+    document.getElementById('material-file-input').addEventListener('change', e => { const [file] = e.target.files; if (file) loadMaterialImage(file); e.target.value = ''; });
+    ['material-width', 'material-height', 'material-joint', 'material-joint-color'].forEach(id => document.getElementById(id).addEventListener('input', drawMaterialEditor));
+    window.addEventListener('paste', e => {
+        if (!document.getElementById('material-dialog').classList.contains('show')) return;
+        const file = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'))?.getAsFile();
+        if (file) { e.preventDefault(); loadMaterialImage(file); }
+    });
 }
 
 // ---- Notatki ----
@@ -12186,7 +12430,7 @@ function autosave() {
     clearTimeout(autosaveTimer);
     autosaveTimer = null;
     if (!isProjectDirty()) return;
-    const payload = snapshots.pack(projectData);
+    const payload = snapshots.pack(withCustomMaterials(projectData));
     const newImages = SnapshotStore.imageIds(payload).filter(id => !autosavedImages.has(id));
     newImages.forEach(id => autosavedImages.add(id));
     postToHost({
@@ -12220,6 +12464,8 @@ const formatDateTime = iso => new Date(iso).toLocaleString('pl-PL', { dateStyle:
 
 /** Zastępuje cały projekt. unsaved: treści nie ma w żadnym pliku użytkownika (autozapis, kopia). */
 function replaceProject(loaded, name, unsaved) {
+    (loaded.customMaterials || []).forEach(m => { if (registerCustomMaterial(m) && !customDefinitions.has(m.id)) customDefinitions.set(m.id, m); });
+    delete loaded.customMaterials; // w pamięci żyją w katalogu MATERIALS, do pliku trafiają przy zapisie
     projectData = { ...loaded, name };
     selectedItem = null;
     highlightedRoom = null;
@@ -12299,7 +12545,7 @@ function saveProject() {
     if (pendingSave || !window.chrome?.webview) return Promise.resolve(false);
     return new Promise(resolve => {
         pendingSave = { revision: projectRevision, finish: isSaved => { pendingSave = null; resolve(isSaved); } };
-        postToHost({ type: 'SAVE_PROJECT_JSON', name: projectData.name || 'Nowy projekt', payload: JSON.stringify(projectData, null, 2) });
+        postToHost({ type: 'SAVE_PROJECT_JSON', name: projectData.name || 'Nowy projekt', payload: JSON.stringify(withCustomMaterials(projectData), null, 2) });
     });
 }
 
@@ -12550,6 +12796,10 @@ if (window.chrome && window.chrome.webview) {
             recoverProject(msg);
         } else if (msg.type === 'BACKUPS_LISTED') {
             renderBackups(msg);
+        } else if (msg.type === 'MATERIALS_LISTED') {
+            onMaterialsListed(msg.materials || []);
+        } else if (msg.type === 'OCR_RESULT') {
+            onOcrResult(msg);
         } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED' && msg.purpose === 'MAP') {
             loadSiteMap(msg.dataUrl, msg.fileName);
         } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED') {
@@ -14150,4 +14400,5 @@ updateCameraTransform();
 rebuildEntireScene();
 syncProjectTitle();
 postToHost({ type: 'APP_READY' });
+postToHost({ type: 'LIST_MATERIALS' });
 requestAnimationFrame(animate);

@@ -45,7 +45,7 @@ export const DEFAULT_FINISHES = {
 
 export const PLACE_NAMES = {
     facade: 'Elewacja', plinth: 'Cokół', walls: 'Ściany w środku', floors: 'Podłogi', roof: 'Dach', trim: 'Krawędzie i spód dachu', frames: 'Ramy okien i drzwi', doors: 'Skrzydła drzwi', gates: 'Bramy garażowe',
-    paving: 'Nawierzchnie', kerb: 'Krawężniki', fence: 'Ogrodzenie', fencePosts: 'Słupki ogrodzenia', fenceGates: 'Bramy wjazdowe', fenceWickets: 'Furtki'
+    fronts: 'Fronty mebli', paving: 'Nawierzchnie', kerb: 'Krawężniki', fence: 'Ogrodzenie', fencePosts: 'Słupki ogrodzenia', fenceGates: 'Bramy wjazdowe', fenceWickets: 'Furtki'
 };
 
 export const COLORS = [
@@ -60,6 +60,22 @@ const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 export function colorName(hex) {
     const c = rgb(hex), [best] = COLORS.map(([name, value]) => ({ name, gap: Math.max(...rgb(value).map((v, i) => Math.abs(v - c[i]))) })).sort((a, b) => a.gap - b.gap);
     return best.gap <= 6 ? best.name.toLowerCase() : hex;
+}
+
+/** Materiał użytkownika (ze zrzutu ze sklepu) dopisany do katalogu; ten sam id podmienia wcześniejszy. */
+export function registerCustomMaterial(m) {
+    if (!/^u_[a-z0-9_-]+$/.test(m?.id || '') || !m.dataUrl) return false;
+    MATERIALS[m.id] = {
+        name: m.name || 'Własny materiał', group: 'Własne', where: m.where?.length ? m.where : ['walls'], color: m.color || '#cccccc', roughness: m.roughness ?? 0.5,
+        custom: true, image: m.dataUrl, tile: { width: m.width || 0.6, height: m.height || 0.6 }, ...(m.code && { code: m.code })
+    };
+    return true;
+}
+
+/** Definicje własnych materiałów użytych w projekcie (do zapisu razem z nim). */
+export function usedCustomMaterials(json, definitions) {
+    const ids = new Set([...json.matchAll(/"(u_[a-z0-9_-]+)"/g)].map(m => m[1]));
+    return [...ids].map(id => definitions.get(id)).filter(Boolean);
 }
 
 /** Poprawne wykończenie dla danego miejsca albo null, gdy materiału nie ma w katalogu lub tam nie pasuje. */
@@ -77,6 +93,7 @@ export const finishKey = f => [f.id, f.color, f.size || '', f.turn ? 'T' : ''].j
 
 export function finishName(f) {
     const spec = MATERIALS[f.id], size = f.size === spec.sizes?.[0] && f.id === 'concrete' ? '' : f.size;
+    if (spec.custom) return `${spec.name}${spec.code ? ` (${spec.code})` : ''}`;
     return `${spec.name}${size ? ` ${size.replace('x', '×').replace('.', ',')} cm` : ''}, ${colorName(f.color)}`;
 }
 

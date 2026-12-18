@@ -1523,6 +1523,7 @@
                     <div class="ribbon-panel-content">
                         <button id="tool-paint" class="ribbon-tool-btn lg" data-tool="PAINT" title="Pomaluj ścianę, elewację, podłogę, dach, okno albo drzwi"><svg class="ico" aria-hidden="true"><use href="#i-paint-roller"/></svg><span class="ribbon-label">Maluj</span></button>
                         <button id="btn-materials" class="ribbon-tool-btn lg" title="Materiały całego domu, pięter i pokoi w jednym oknie"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Materiały</span></button>
+                        <button id="btn-custom-materials" class="ribbon-tool-btn lg" title="Własny materiał ze zrzutu ekranu ze sklepu (płytki, blaty, fronty, panele)"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="ribbon-label">Własne materiały</span></button>
                     </div>
                     <div class="ribbon-panel-footer">MATERIAŁY</div>
                 </div>
@@ -2472,6 +2473,46 @@
             <div class="cad-modal-footer">
                 <button id="values-dialog-cancel" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
                 <button id="values-dialog-ok" class="cad-btn" style="padding: 5px 14px; font-weight: 600;">OK</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="material-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
+        <div class="cad-modal-box" style="max-width: 1060px; width: 96vw;">
+            <div class="cad-modal-header">
+                <div class="cad-modal-title">Własne materiały ze zrzutów ekranu</div>
+                <button id="material-close" class="cad-modal-close" title="Zamknij">✕</button>
+            </div>
+            <div class="cad-modal-body" style="display: grid; grid-template-columns: 640px 1fr; gap: 14px;">
+                <div>
+                    <canvas id="material-canvas" width="640" height="420" style="width: 640px; height: 420px; background: #1b1f27; border-radius: 6px; cursor: crosshair; display: block;"></canvas>
+                    <div style="display: flex; gap: 8px; align-items: center; margin-top: 6px;">
+                        <button id="material-file" class="cad-btn" style="padding: 4px 10px;">Wybierz plik…</button>
+                        <input id="material-file-input" type="file" accept="image/*" style="display: none;" />
+                        <span id="material-status" class="opt-hint">Wklej zrzut strony produktu (Ctrl+V) albo wybierz plik. Potem popraw prostokąt zdjęcia: przeciągnij róg albo środek.</span>
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: auto 1fr; gap: 7px 10px; align-content: start;">
+                    <label for="material-name">Nazwa</label><input id="material-name" class="dark-input" type="text" maxlength="80" />
+                    <label for="material-code">Kod / EAN</label><input id="material-code" class="dark-input" type="text" maxlength="40" />
+                    <label for="material-width">Szerokość [cm]</label><input id="material-width" class="dark-input" type="number" step="0.1" min="1" max="400" />
+                    <label for="material-height">Wysokość [cm]</label><input id="material-height" class="dark-input" type="number" step="0.1" min="1" max="400" />
+                    <label for="material-gloss">Powierzchnia</label>
+                    <select id="material-gloss" class="ribbon-select"><option value="0.85">Matowa</option><option value="0.5" selected>Satyna</option><option value="0.2">Połysk</option></select>
+                    <label for="material-joint">Fuga [mm]</label>
+                    <div style="display: flex; gap: 6px;"><input id="material-joint" class="dark-input" type="number" step="1" min="0" max="20" value="0" style="width: 70px;" /><input id="material-joint-color" type="color" value="#d9d9d9" title="Kolor fugi" /></div>
+                    <span>Gdzie użyć</span>
+                    <div id="material-where" style="display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 12px;"></div>
+                    <span>Podgląd</span><canvas id="material-preview" width="160" height="160" style="width: 160px; height: 160px; border-radius: 4px; background: #2b3035;"></canvas>
+                </div>
+            </div>
+            <div style="padding: 0 16px 8px;">
+                <div class="opt-hint" style="margin-bottom: 4px;">Biblioteka (wspólna dla wszystkich projektów; materiał użyty w projekcie zapisuje się też w pliku projektu):</div>
+                <div id="material-library" style="display: flex; flex-wrap: wrap; gap: 8px; max-height: 150px; overflow: auto;"></div>
+            </div>
+            <div class="cad-modal-footer">
+                <button id="material-cancel" class="cad-btn" style="padding: 5px 12px;">Zamknij</button>
+                <button id="material-save" class="cad-btn" style="padding: 5px 14px; font-weight: 600;">Zapisz w bibliotece</button>
             </div>
         </div>
     </div>
