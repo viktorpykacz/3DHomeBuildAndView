@@ -14,6 +14,13 @@ export const FURNITURE_GROUPS = { KITCHEN: 'Kuchnia', LIVING: 'Salon i jadalnia'
 /** assetId → opis w formacie katalogu aplikacji. */
 export const FURNITURE = {
     kitchen_worktop: item('KITCHEN', 'Blat z szafkami', 1.80, 0.90, 0.60),
+    kitchen_base: item('KITCHEN', 'Szafka dolna', 0.60, 0.86, 0.58),
+    kitchen_drawers: item('KITCHEN', 'Szafka z szufladami', 0.60, 0.86, 0.58),
+    kitchen_countertop: item('KITCHEN', 'Blat', 1.80, 0.04, 0.62, { mountY: 0.86 }),
+    kitchen_dishwasher: item('KITCHEN', 'Zmywarka w zabudowie', 0.60, 0.86, 0.58),
+    kitchen_fridge: item('KITCHEN', 'Słupek z lodówką', 0.60, 2.10, 0.60),
+    kitchen_hood: item('KITCHEN', 'Okap', 0.60, 0.50, 0.50, { mountY: 1.55 }),
+    kitchen_filler: item('KITCHEN', 'Blenda', 0.05, 0.86, 0.58),
     kitchen_island: item('KITCHEN', 'Wyspa kuchenna', 2.40, 0.90, 0.90, free),
     kitchen_tall: item('KITCHEN', 'Szafka wysoka', 0.60, 2.20, 0.60),
     kitchen_wall: item('KITCHEN', 'Szafki wiszące', 1.20, 0.70, 0.35, { mountY: 1.45 }),
@@ -72,6 +79,16 @@ function cabinet(w, h, d, { y = 0, module = 0.6, plinth = 0, rows = 1, front = '
 
 const MODELS = {
     kitchen_worktop: (w, h, d) => [...cabinet(w, h - 0.04, d - 0.02, { plinth: 0.1 }), box('wood', 0, h - 0.04, d / 2, w, 0.04, d)],
+    kitchen_base: (w, h, d) => cabinet(w, h, d, { plinth: 0.1, module: w }),
+    kitchen_drawers: (w, h, d) => cabinet(w, h, d, { plinth: 0.1, module: w, rows: 3 }),
+    kitchen_countertop: (w, h, d) => [box('wood', 0, 0, d / 2, w, h, d)],
+    kitchen_dishwasher: (w, h, d) => cabinet(w, h, d, { plinth: 0.1, module: w }),
+    kitchen_fridge: (w, h, d) => cabinet(w, h, d, { plinth: 0.1, module: w, rows: 2 }),
+    kitchen_hood: (w, h, d) => {
+        const body = Math.min(0.08, h * 0.25), chimney = Math.min(0.26, d * 0.55);
+        return [box('inox', 0, 0, d / 2, w, body, d), box('inox', 0, body, chimney / 2, w * 0.45, h - body, chimney)];
+    },
+    kitchen_filler: (w, h, d) => [box('front', 0, 0, d / 2, w, h, d)],
     kitchen_island: (w, h, d) => [ // blat wystaje z tyłu, nad miejscami siedzącymi
         ...cabinet(w - 0.04, h - 0.04, d * 0.7, { plinth: 0.1 }).map(p => ({ ...p, z: p.z + d * 0.3 - 0.01 })), box('wood', 0, h - 0.04, d / 2, w, 0.04, d)
     ],
