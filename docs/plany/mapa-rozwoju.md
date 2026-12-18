@@ -122,5 +122,24 @@ Zrobione: narzędzie „Płytki” (klik w pokój: podłoga i ściany do wysoko�
 - Warianty w jednym pliku (np. „kuchnia otwarta / zamknięta”), przełączanie i porównanie statystyk.
 - Dziennik budowy: wpisy z datą i zdjęciami przypięte do miejsc w modelu.
 
+### Etap 13: AR na budowie (dalsza przyszłość, około stanu surowego zamkniętego)
+Telefon z LiDAR-em (iPhone) pokazuje projekt w skali 1:1 na budowie, w trybie spaceru. Safari na iPhonie nie obsługuje WebXR, więc obecny silnik Three.js na telefonie odpada; model przechodzi plikiem.
+- **Krok wspólny:** eksport domu z aplikacji desktopowej do GLB i USDZ (gotowe eksportery Three.js), osobno warstwa instalacji. Robi się na Windowsie, bez Maca.
+- **Wariant A, najprostszy:** plik USDZ otwarty w AR Quick Look na iPhonie, bez własnej aplikacji. Model trzeba ręcznie przesunąć i obrócić, dokładność kilkanaście centymetrów; wystarczy do obejrzenia, nie do pomiarów.
+- **Wariant B, własna aplikacja:**
+  - dopasowanie po 2–3 narożnikach wskazanych na budowie i na planie;
+  - LiDAR do zasłaniania modelu prawdziwymi ścianami;
+  - tryb spaceru z meblami i wykończeniami;
+  - nakładka instalacji w ścianach przed tynkowaniem (gniazdka, rury, podłogówka) i zdjęcia „gdzie biegnie rura”;
+  - porównanie wykonania z planem;
+  - zapamiętana mapa miejsca albo ponowne dopasowanie w każdym pokoju przeciw dryfowi.
+- **Technologia wariantu B, dwie drogi:**
+  - **Swift (ARKit i RealityKit):** wymaga Maca z Xcode;
+  - **Expo (React Native) z własną kompilacją, nie Expo Go:** ViroReact (`@reactvision/react-viro`, wtyczka do Expo) albo własny moduł Expo w Swifcie na RealityKit z LiDAR-em; reszta aplikacji w JS/TypeScript. Kompilację robi EAS Build w chmurze, więc Mac nie jest potrzebny. To preferowana droga.
+- **Wymagania:**
+  - płatne konto Apple Developer (99 USD rocznie);
+  - testy części AR tylko na prawdziwym iPhonie, bo symulator nie ma kamery ani LiDAR-u.
+- **Do sprawdzenia przed startem:** czy ViroReact korzysta z LiDAR-u (zasłanianie, siatka sceny), czy potrzebny jest własny moduł.
+
 ## Propozycja kolejności
-1 → 4 → 4a → 5 → 2 → 2a → 6 → 7 → 8 → 3 → 9 → 10 → 11 → 12. Najpierw rzeczy, z których korzysta się co dzień przy urządzaniu domu (edycja, kuchnia, łazienka), potem duże tematy bryły (dach, przegrody) i dokumentacja.
+1 → 4 → 4a → 5 → 2 → 2a → 6 → 7 → 8 → 3 → 9 → 10 → 11 → 12, a etap 13 (AR) dopiero przy stanie surowym zamkniętym. Najpierw rzeczy, z których korzysta się co dzień przy urządzaniu domu (edycja, kuchnia, łazienka), potem duże tematy bryły (dach, przegrody) i dokumentacja.
