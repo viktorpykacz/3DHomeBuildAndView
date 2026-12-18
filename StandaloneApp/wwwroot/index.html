@@ -519,6 +519,11 @@
             color: var(--ui-text);
             white-space: nowrap;
         }
+        .sel-chip {
+            margin-left: 4px; padding: 1px 6px; border: 1px solid var(--ui-line); border-radius: 10px;
+            background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer;
+        }
+        .sel-chip:hover { background: rgba(25, 113, 194, 0.12); }
         .opt-hint {
             margin-left: auto;
             color: #8c8c8c;
@@ -2199,7 +2204,7 @@
             <div id="opt-select" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-mouse-pointer-2"/></svg>WYBIERZ I MODYFIKUJ</span>
                 <span id="opt-selection-info" class="opt-text">Brak zaznaczenia</span>
-                <span class="opt-hint">LPM: zaznacz | LPM drag: obrót | ŚPM: pan | Klawisz R: obrót mebla | Del: usuń | Tab: Spacer FPP</span>
+                <span class="opt-hint">LPM: zaznacz | Ctrl/Shift+LPM: dodaj lub ujmij | LPM drag: obrót | ŚPM: pan | R: obrót mebla | Del: usuń | Esc: odznacz | Tab: Spacer FPP</span>
             </div>
         </div>
 

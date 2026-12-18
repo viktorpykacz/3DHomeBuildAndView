@@ -30,6 +30,7 @@ import {
     outsideOfOpening, railLength, railRuns, raisedAt, raisedBy, stepsFor
 } from './terrace.js';
 import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
+import { countByType, itemKey, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
 import {
     MEP_ITEM_COLUMNS, MEP_LAYERS, MEP_TYPES, MOUNTS, colorOf, cornerDistance, defaultSize, facePosition, formatAmount, hatch, heatingField, mepItemCells, mepReport, nearestFace,
@@ -2869,7 +2870,7 @@ function rebuildEntireScene() {
         }
 
         // 3b. Build Interactive Wall Endpoint Handles if a wall is selected on this floor
-        if (fIdx === activeIdx && selectedItem && selectedItem.type === 'WALL' && !isWalkthroughFPP && !isSectionView()) {
+        if (fIdx === activeIdx && selectedItem && selectedItem.type === 'WALL' && selectionList().length < 2 && !isWalkthroughFPP && !isSectionView()) {
             const selWall = floor.walls.find(w => w.id === selectedItem.id);
             if (selWall) {
                 const wL = document.getElementById('inp-wall-length');
@@ -2932,6 +2933,7 @@ function rebuildEntireScene() {
     addSectionMarks();
     buildSection();
     addDimensions();
+    addSelectionMarks();
     isRebuilding = false;
     switchTilts.forEach(update => update());
     applyTimeOfDay(projectData.timeOfDayHours ?? 14.5);
@@ -4559,6 +4561,69 @@ let pendingSwitchId = null, pendingSwitchKey = 0;
 let heatingStart = null;
 let sectionStart = null;
 let selectedItem = null;
+let selectedItems = []; // zaznaczenie wielu elementów; selectedItem jest w nim elementem głównym
+let selectAdditive = false; // Ctrl albo Shift przy ostatnim kliknięciu
+
+/** Zaznaczone elementy: lista, gdy jest w niej element główny, inaczej sam element główny (ustawiany w wielu miejscach). */
+function selectionList() {
+    if (!selectedItem) return [];
+    return selectedItems.some(i => itemKey(i) === itemKey(selectedItem)) ? selectedItems : [selectedItem];
+}
+
+function isItemSelected(type, id) {
+    return selectionList().some(i => i.id === id && (!type || i.type === type));
+}
+
+function setSelection(items, primary = null) {
+    selectedItems = items;
+    selectedItem = primary ?? items.at(-1) ?? null;
+}
+
+/** Element danych, który przedstawia obiekt sceny, w tej samej postaci co selectedItem. */
+function objectItem(curr) {
+    const d = curr.userData, kind = d.kind;
+    if (kind === 'WALL') return { type: 'WALL', id: d.wall.id };
+    if (kind === 'OPENING') return { type: 'OPENING', id: d.opening.id, wallId: d.wall.id, opening: d.opening };
+    if (kind === 'FURNITURE') return { type: 'FURNITURE', id: d.furn.id };
+    if (kind === 'MEP' || kind === 'CEILING_LIGHT') return { type: kind, id: d.mep.id };
+    if (kind === 'HEATING_FIELD') return { type: kind, id: d.field.id };
+    if (kind === 'SLAB_OPENING') return { type: kind, id: d.slabOpening.id };
+    if (ROOF_ITEMS[kind]) return { type: kind, id: d.roofItem.id };
+    if (kind === 'BALCONY') return { type: kind, id: d.balcony.id };
+    if (isPavingKind(kind)) return { type: 'PAVING', id: d.area.id };
+    if (kind === 'SECTION') return { type: kind, id: d.section.id };
+    if (kind === 'DIMENSION') return { type: kind, id: d.dimension.id };
+    if (kind === 'STAIR') return { type: kind, id: d.stair.id };
+    if (kind === 'ROOF') return { type: kind, id: d.roof.id };
+    if (kind === 'COLUMN') return { type: kind, id: d.column.id };
+    return null;
+}
+
+const SELECTION_NAMES = {
+    WALL: ['ściana', 'ściany', 'ścian'], OPENING: ['otwór', 'otwory', 'otworów'], FURNITURE: ['mebel', 'meble', 'mebli'],
+    MEP: ['punkt instalacji', 'punkty instalacji', 'punktów instalacji'], CEILING_LIGHT: ['lampa', 'lampy', 'lamp'],
+    HEATING_FIELD: ['pole podłogówki', 'pola podłogówki', 'pól podłogówki'], SLAB_OPENING: ['otwór w stropie', 'otwory w stropie', 'otworów w stropie'],
+    ROOF_WINDOW: ['okno dachowe', 'okna dachowe', 'okien dachowych'], DORMER: ['lukarna', 'lukarny', 'lukarn'], BALCONY: ['balkon', 'balkony', 'balkonów'],
+    PAVING: ['element otoczenia', 'elementy otoczenia', 'elementów otoczenia'], SECTION: ['przekrój', 'przekroje', 'przekrojów'],
+    DIMENSION: ['wymiar', 'wymiary', 'wymiarów'], STAIR: ['schody', 'schody', 'schodów'], ROOF: ['dach', 'dachy', 'dachów'], COLUMN: ['słup', 'słupy', 'słupów']
+};
+
+/** Ramki wokół zaznaczonych obiektów, gdy zaznaczony jest więcej niż jeden. */
+function addSelectionMarks() {
+    if (selectionList().length < 2) return;
+    const box = new THREE.Box3(), material = new THREE.LineBasicMaterial({ color: 0x1971c2, depthTest: false, transparent: true });
+    for (const object of selectableObjects) {
+        const item = objectItem(object);
+        if (!item || !isItemSelected(item.type, item.id)) continue;
+        box.setFromObject(object);
+        if (box.isEmpty()) continue;
+        const size = box.getSize(new THREE.Vector3()).addScalar(0.04), center = box.getCenter(new THREE.Vector3());
+        const lines = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size.x, size.y, size.z)), material);
+        lines.position.copy(center);
+        lines.renderOrder = 10;
+        buildingGroup.add(lines);
+    }
+}
 let movingObject = null;
 let lastHoveredWallInfo = null;
 
@@ -4797,7 +4862,9 @@ window.addEventListener('mouseup', e => {
     }
     if (!isWalkthroughFPP && !hasDraggedSinceDown && pendingClickButton !== -1) {
         if (pendingClickButton === 0 && activeTool === 'SELECT') {
+            selectAdditive = e.ctrlKey || e.metaKey || e.shiftKey;
             handleLeftClickToolAction(e.clientX, e.clientY, e.shiftKey);
+            selectAdditive = false;
         } else if (pendingClickButton === 2) {
             handleRightClickContextMenu(e.clientX, e.clientY);
         }
@@ -8889,11 +8956,12 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         if (hits.length > 0) {
             const curr = pickedObject(hits[0]);
             if (curr) {
-                handleSelectionByObject(curr);
+                handleSelectionByObject(curr, selectAdditive);
                 return;
             }
         }
-        selectedItem = null;
+        if (selectAdditive) return; // Ctrl/Shift w puste miejsce nie gubi zaznaczenia
+        setSelection([]);
         rebuildEntireScene();
         updateActiveToolSummary();
     }
@@ -8910,8 +8978,19 @@ function pickedObject(hit) {
     return selectableObjects.find(o => opening && o.userData.kind === 'OPENING' && o.userData.opening?.id === opening.id) || object;
 }
 
-function handleSelectionByObject(curr) {
+function handleSelectionByObject(curr, additive = false) {
     const { kind, wall, opening, furn, mep } = curr.userData;
+    if (additive) {
+        const item = objectItem(curr);
+        if (!item) return;
+        setSelection(toggleItem(selectionList(), item));
+        rebuildEntireScene();
+        updateActiveToolSummary();
+        const list = selectionList();
+        setTelemetry(list.length ? `${selectionSummary(list, SELECTION_NAMES)} (Ctrl/Shift+klik: dodaj lub ujmij, Delete: usuń, Esc: odznacz)` : 'Brak zaznaczenia');
+        return;
+    }
+    selectedItems = [];
     if (kind === 'WALL') {
         selectedItem = { type: 'WALL', id: wall.id };
         const wThick = document.getElementById('inp-wall-thickness');
@@ -9372,6 +9451,12 @@ function requestDeleteSelectedItemWithConfirm() {
     }
     const dialog = document.getElementById('cad-confirm-dialog');
     const msgEl = document.getElementById('confirm-dialog-msg');
+    if (selectionList().length > 1) {
+        const list = selectionList(), parts = selectionSummary(list, SELECTION_NAMES).replace(/^Zaznaczono \d+: /, '');
+        if (msgEl) msgEl.textContent = `Czy na pewno chcesz usunąć zaznaczone elementy (${list.length}): ${parts}?`;
+        if (dialog) dialog.classList.add('show');
+        return;
+    }
     let itemLabel = selectedItem.type;
     if (selectedItem.type === 'WALL') itemLabel = 'Ściana';
     else if (selectedItem.type === 'OPENING') itemLabel = 'Stolarka otworowa (Okno / Drzwi)';
@@ -9406,52 +9491,58 @@ function requestDeleteSelectedItemWithConfirm() {
     if (dialog) dialog.classList.add('show');
 }
 
+/** Usuwa jeden element z danych piętra albo projektu. */
+function removeItem(fl, item) {
+    if (item.type === 'WALL') {
+        fl.walls = fl.walls.filter(w => w.id !== item.id);
+    } else if (item.type === 'OPENING') {
+        const w = fl.walls.find(x => x.id === item.wallId);
+        if (w) w.openings = w.openings.filter(o => o.id !== item.id);
+    } else if (item.type === 'COLUMN') {
+        fl.columns = (fl.columns || []).filter(c => c.id !== item.id);
+    } else if (item.type === 'SLAB_OPENING') {
+        fl.slabOpenings = (fl.slabOpenings || []).filter(h => h.id !== item.id);
+    } else if (ROOF_ITEMS[item.type]) {
+        const { list } = ROOF_ITEMS[item.type];
+        projectData.roofs.forEach(r => { r[list] = (r[list] || []).filter(x => x.id !== item.id); });
+    } else if (item.type === 'BALCONY') {
+        fl.balconies = allBalconies(fl).filter(b => b.id !== item.id);
+    } else if (item.type === 'DIMENSION') {
+        const owner = dimensionOwner();
+        owner.dimensions = allDimensions(owner).filter(d => d.id !== item.id);
+    } else if (item.type === 'PAVING') {
+        projectData.outdoor.areas = pavingAreas().filter(a => a.id !== item.id);
+    } else if (item.type === 'SECTION') {
+        projectData.sections = allSections().filter(s => s.id !== item.id);
+    } else if (item.type === 'STAIR') {
+        fl.stairs = (fl.stairs || []).filter(s => s.id !== item.id);
+    } else if (item.type === 'ROOF') {
+        projectData.roofs = (projectData.roofs || []).filter(r => r.id !== item.id);
+    } else if (item.type === 'FURNITURE') {
+        fl.furnitures = fl.furnitures.filter(f => f.id !== item.id);
+    } else if (isMepItem(item)) {
+        removePoint(fl, item.id);
+        fl.mepLinks = (fl.mepLinks || []).filter(l => l.switchId !== item.id && l.lightId !== item.id);
+    } else if (item.type === 'HEATING_FIELD') {
+        fl.floorHeating = (fl.floorHeating || []).filter(f => f.id !== item.id);
+    }
+}
+
 function deleteSelectedItem() {
     if (!selectedItem) {
-        setTelemetry('Brak zaznaczonego obiektu. Użyj narzędzia "🖱️ Wybierz" i kliknij obiekt lub kliknij PPM bezpośrednio na obiekcie w scenie 3D.', true);
+        setTelemetry('Brak zaznaczonego obiektu. Kliknij obiekt narzędziem „Wybierz”.', true);
         return;
     }
-    const item = { ...selectedItem };
-    selectedItem = null;
-    executeWithUndo(`Usuń zaznaczony obiekt (${item.type})`, () => {
+    const items = withoutCovered(selectionList());
+    setSelection([]);
+    const what = items.length > 1 ? selectionSummary(items, SELECTION_NAMES).replace('Zaznaczono', 'Usuń') : `Usuń zaznaczony obiekt (${items[0].type})`;
+    executeWithUndo(what, () => {
         const fl = getActiveFloor();
-        if (item.type === 'WALL') {
-            fl.walls = fl.walls.filter(w => w.id !== item.id);
-        } else if (item.type === 'OPENING') {
-            const w = fl.walls.find(x => x.id === item.wallId);
-            if (w) w.openings = w.openings.filter(o => o.id !== item.id);
-        } else if (item.type === 'COLUMN') {
-            fl.columns = (fl.columns || []).filter(c => c.id !== item.id);
-        } else if (item.type === 'SLAB_OPENING') {
-            fl.slabOpenings = (fl.slabOpenings || []).filter(h => h.id !== item.id);
-        } else if (ROOF_ITEMS[item.type]) {
-            const { list } = ROOF_ITEMS[item.type];
-            projectData.roofs.forEach(r => { r[list] = (r[list] || []).filter(x => x.id !== item.id); });
-        } else if (item.type === 'BALCONY') {
-            fl.balconies = allBalconies(fl).filter(b => b.id !== item.id);
-        } else if (item.type === 'DIMENSION') {
-            const owner = dimensionOwner();
-            owner.dimensions = allDimensions(owner).filter(d => d.id !== item.id);
-        } else if (item.type === 'PAVING') {
-            projectData.outdoor.areas = pavingAreas().filter(a => a.id !== item.id);
-        } else if (item.type === 'SECTION') {
-            projectData.sections = allSections().filter(s => s.id !== item.id);
-        } else if (item.type === 'STAIR') {
-            fl.stairs = (fl.stairs || []).filter(s => s.id !== item.id);
-        } else if (item.type === 'ROOF') {
-            projectData.roofs = (projectData.roofs || []).filter(r => r.id !== item.id);
-        } else if (item.type === 'FURNITURE') {
-            fl.furnitures = fl.furnitures.filter(f => f.id !== item.id);
-        } else if (isMepItem(item)) {
-            removePoint(fl, item.id);
-            fl.mepLinks = (fl.mepLinks || []).filter(l => l.switchId !== item.id && l.lightId !== item.id);
-        } else if (item.type === 'HEATING_FIELD') {
-            fl.floorHeating = (fl.floorHeating || []).filter(f => f.id !== item.id);
-        }
+        items.forEach(item => removeItem(fl, item));
     });
     rebuildEntireScene();
     updateActiveToolSummary();
-    setTelemetry(`Usunięto obiekt [${item.id}].`);
+    setTelemetry(items.length > 1 ? `Usunięto ${items.length} elementów.` : `Usunięto obiekt [${items[0].id}].`);
 }
 
 // ============================================================================
@@ -9983,23 +10074,24 @@ function updateActiveToolSummary() {
     const optCalibrate = document.getElementById('opt-calibrate');
     const optSelect = document.getElementById('opt-select');
 
-    const isWallActive = activeTool === 'DRAW_WALL' || selectedItem?.type === 'WALL';
-    const isGarageDoorActive = activeTool === 'PLACE_GARAGE_DOOR' || (selectedItem?.type === 'OPENING' && selectedItem?.opening?.type === 'GARAGE_DOOR');
-    const isOpeningActive = (activeTool === 'PLACE_WINDOW' || activeTool === 'PLACE_DOOR' || selectedItem?.type === 'OPENING') && !isGarageDoorActive;
-    const isColumnActive = activeTool === 'PLACE_COLUMN' || selectedItem?.type === 'COLUMN';
-    const isFurnitureActive = selectedItem?.type === 'FURNITURE';
-    const isMepActive = ['PLACE_MEP', 'LINK_MEP', 'DRAW_HEATING'].includes(activeTool) || isMepItem(selectedItem) || selectedItem?.type === 'HEATING_FIELD';
+    const sel = selectionList().length > 1 ? null : selectedItem; // przy wielu zaznaczonych pasek pokazuje samo zaznaczenie
+    const isWallActive = activeTool === 'DRAW_WALL' || sel?.type === 'WALL';
+    const isGarageDoorActive = activeTool === 'PLACE_GARAGE_DOOR' || (sel?.type === 'OPENING' && sel?.opening?.type === 'GARAGE_DOOR');
+    const isOpeningActive = (activeTool === 'PLACE_WINDOW' || activeTool === 'PLACE_DOOR' || sel?.type === 'OPENING') && !isGarageDoorActive;
+    const isColumnActive = activeTool === 'PLACE_COLUMN' || sel?.type === 'COLUMN';
+    const isFurnitureActive = sel?.type === 'FURNITURE';
+    const isMepActive = ['PLACE_MEP', 'LINK_MEP', 'DRAW_HEATING'].includes(activeTool) || isMepItem(sel) || sel?.type === 'HEATING_FIELD';
     const isCalibrateActive = activeTool === 'CALIBRATE';
-    const isRoofActive = activeTool === 'DRAW_ROOF' || selectedItem?.type === 'ROOF';
-    const isStairActive = activeTool === 'DRAW_STAIRS' || selectedItem?.type === 'STAIR';
-    const isRoofWindowActive = activeTool === 'PLACE_ROOF_WINDOW' || selectedItem?.type === 'ROOF_WINDOW';
-    const isDormerActive = activeTool === 'PLACE_DORMER' || selectedItem?.type === 'DORMER';
-    const isBalconyActive = activeTool === 'DRAW_BALCONY' || selectedItem?.type === 'BALCONY';
+    const isRoofActive = activeTool === 'DRAW_ROOF' || sel?.type === 'ROOF';
+    const isStairActive = activeTool === 'DRAW_STAIRS' || sel?.type === 'STAIR';
+    const isRoofWindowActive = activeTool === 'PLACE_ROOF_WINDOW' || sel?.type === 'ROOF_WINDOW';
+    const isDormerActive = activeTool === 'PLACE_DORMER' || sel?.type === 'DORMER';
+    const isBalconyActive = activeTool === 'DRAW_BALCONY' || sel?.type === 'BALCONY';
     const isMeasureActive = activeTool === 'MEASURE' || activeTool === 'ROOM_SIZE';
-    const isDimensionActive = activeTool === 'DRAW_DIMENSION' || selectedItem?.type === 'DIMENSION';
-    const isSectionActive = activeTool === 'DRAW_SECTION' || selectedItem?.type === 'SECTION' || (isSectionView() && !selectedItem && activeTool === 'SELECT');
+    const isDimensionActive = activeTool === 'DRAW_DIMENSION' || sel?.type === 'DIMENSION';
+    const isSectionActive = activeTool === 'DRAW_SECTION' || sel?.type === 'SECTION' || (isSectionView() && !sel && activeTool === 'SELECT');
     const isPaintActive = activeTool === 'PAINT';
-    const isPavingActive = activeTool === 'DRAW_PAVING' || selectedItem?.type === 'PAVING';
+    const isPavingActive = activeTool === 'DRAW_PAVING' || sel?.type === 'PAVING';
     const isSelectActive = !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive;
 
     if (optWall) optWall.classList.toggle('active', isWallActive);
@@ -10029,7 +10121,19 @@ function updateActiveToolSummary() {
         optSelect.classList.toggle('active', isSelectActive);
         const selInfo = document.getElementById('opt-selection-info');
         if (selInfo) {
-            selInfo.textContent = selectedItem ? `Zaznaczono: ${(selectedPaving() ? pavingName(selectedPaving()).toLowerCase() : SELECTION_LABELS[selectedItem.type]) || selectedItem.type} [${selectedItem.id.slice(0, 8)}]` : 'Brak zaznaczenia';
+            const list = selectionList();
+            if (list.length > 1) {
+                selInfo.innerHTML = '';
+                selInfo.append(selectionSummary(list, SELECTION_NAMES) + ' ');
+                countByType(list).forEach(({ type }) => {
+                    const chip = document.createElement('button');
+                    chip.className = 'sel-chip';
+                    chip.textContent = `${(SELECTION_NAMES[type] || [type, type, type])[2]} ✕`;
+                    chip.title = 'Ujmij ten rodzaj z zaznaczenia';
+                    chip.addEventListener('click', () => { setSelection(list.filter(i => i.type !== type)); rebuildEntireScene(); updateActiveToolSummary(); });
+                    selInfo.append(chip);
+                });
+            } else selInfo.textContent = selectedItem ? `Zaznaczono: ${(selectedPaving() ? pavingName(selectedPaving()).toLowerCase() : SELECTION_LABELS[selectedItem.type]) || selectedItem.type} [${selectedItem.id.slice(0, 8)}]` : 'Brak zaznaczenia';
         }
     }
 
@@ -11264,7 +11368,9 @@ window.addEventListener('keydown', e => {
         wallChainStart = null;
         clearPreviews();
         closeAllDropdownMenus();
+        const hadSelection = selectionList().length > 0 && activeTool === 'SELECT' && !document.querySelector('.cad-dialog.show, .show[id^="cad-"]');
         selectTool('SELECT');
+        if (hadSelection) { setSelection([]); rebuildEntireScene(); updateActiveToolSummary(); }
         hideContextMenu();
         document.getElementById('cad-confirm-dialog')?.classList.remove('show');
         document.getElementById('cad-new-project-dialog')?.classList.remove('show');
