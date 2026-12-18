@@ -92,6 +92,7 @@
 * **Działka:** granice i linia zabudowy wczytane z rzutu PDF albo narysowane, odległości domu od każdego boku z ostrzeżeniami według § 11 warunków technicznych, procent zabudowy i zieleni, przesuwanie domu na działce.
 * **Słońce:** położenie słońca dla miejsca, daty i godziny, wschód i zachód, kompas z prawdziwą północą oraz godziny, w których słońce wpada do każdego pokoju (karta *Widok & Światło*).
 * **Jakość obrazu:** automatyczna, wysoka lub szybka, z licznikiem klatek (karta *Widok & Światło*). Automatyczna obniża rozdzielczość tylko w ruchu i tylko wtedy, gdy brakuje płynności.
+* **Zaznaczanie wielu elementów:** Ctrl/Shift+klik, Ctrl+A i prostokąt na rzucie; grupę można usunąć, przesunąć, obrócić, skopiować na inne piętro i powielić, a pasek opcji pokazuje, co jest zaznaczone, z przyciskami ujmującymi dany rodzaj.
 * **Pełny system Undo/Redo:** Historia poleceń z obsługą skrótów `Ctrl+Z` i `Ctrl+Y`.
 
 ---
@@ -161,9 +162,14 @@ dotnet build StandaloneApp/HomeBuilderStandalone.csproj -c Release
 | **Shift** | Przyciąganie kąta co 45° podczas rysowania ścian; bieg w trybie spaceru |
 | **Tab** | Włączenie / wyłączenie trybu spaceru FPP |
 | **V** | Widok elewacji ściany 2D |
-| **M** | Narzędzie przesuwania zaznaczonego obiektu |
-| **R** | Obrót mebla o 45° podczas wstawiania lub przesuwania |
-| **Delete / Backspace** | Usunięcie zaznaczonego elementu |
+| **Ctrl / Shift + LPM** | Dodanie elementu do zaznaczenia albo ujęcie go |
+| **Shift + przeciągnięcie LPM** (rzut) | Zaznaczenie prostokątem: w prawo to, co w całości w środku, w lewo wszystko, czego dotknie |
+| **Ctrl + A** | Zaznaczenie wszystkiego na bieżącym piętrze |
+| **M** | Przesuwanie zaznaczonego obiektu albo całej grupy |
+| **R** | Obrót mebla o 45° podczas wstawiania lub przesuwania; grupy o 90° |
+| **Delete / Backspace** | Usunięcie zaznaczonych elementów (grupa w jednym kroku cofania) |
+| **Ctrl + C / X / V** | Kopiuj, wytnij, wklej (także na inne piętro, w tym samym miejscu planu) |
+| **Ctrl + D** | Powielenie zaznaczenia bez zmiany schowka |
 | **Ctrl + N** | Nowy projekt |
 | **Ctrl + S** | Zapisz projekt do pliku JSON |
 | **Ctrl + O** | Wczytaj projekt z pliku JSON |
