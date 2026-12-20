@@ -11,6 +11,10 @@ export const MATERIALS = {
     tiles: { name: 'Płytki', group: 'Kamień i ceramika', where: ['floors', 'walls', 'facade', 'plinth'], color: '#cfccc6', roughness: 0.35, pattern: 'grid', sizes: ['60x60', '120x60', '120x120', '80x80', '60x30', '30x30', '20x20', '30x10'], size: '60x60', layouts: ['GRID', 'BRICK', 'THIRD', 'HERRINGBONE'] },
     concrete: { name: 'Beton', group: 'Kamień i ceramika', where: ['facade', 'walls', 'floors', 'trim', 'plinth', 'paving', 'kerb'], color: '#a3a6a8', roughness: 0.88, pattern: 'slabs', sizes: ['bez podziału', '120x60', '120x260', '300x150'], size: 'bez podziału' },
     brick: { name: 'Cegła', group: 'Kamień i ceramika', where: ['facade', 'walls', 'plinth'], color: '#a4553a', roughness: 0.9, pattern: 'brick', sizes: ['25x6.5', '24x7.1'], size: '25x6.5' },
+    // Okładziny z bryłą (cladding.js): lico ściany ma kolor podkładu, a elementy kolor materiału. turn = poziomo.
+    slats: { name: 'Lamele elewacyjne', group: 'Okładziny z bryłą', where: ['facade', 'walls'], color: '#9a6638', roughness: 0.7, relief: 'SLATS', backing: '#2a2622', sizes: ['4', '6', '8', '12'], size: '6' },
+    seam: { name: 'Blacha na rąbek', group: 'Okładziny z bryłą', where: ['facade', 'walls'], color: '#3d4044', roughness: 0.45, metalness: 0.3, relief: 'SEAM', sizes: ['33', '50', '60'], size: '50' },
+    panels: { name: 'Płyty elewacyjne', group: 'Okładziny z bryłą', where: ['facade', 'walls'], color: '#cfc8bd', roughness: 0.6, relief: 'PANELS', backing: '#4a4a4a', sizes: ['60x120', '120x240', '100x300'], size: '60x120' },
     carpet: { name: 'Wykładzina', group: 'Gładkie', where: ['floors'], color: '#8d8f94', roughness: 1 },
     rooftile: { name: 'Dachówka', group: 'Dach i blacha', where: ['roof'], color: '#3d434b', roughness: 0.7, metalness: 0.1, pattern: 'rooftile', sizes: ['30x34', '25x40'], size: '30x34' },
     metal: { name: 'Blacha na rąbek', group: 'Dach i blacha', where: ['roof', 'facade', 'trim'], color: '#3a3f46', roughness: 0.55, metalness: 0.2, pattern: 'seam', sizes: ['52', '33'], size: '52' },
@@ -94,7 +98,7 @@ export function readFinish(finish, place) {
     const out = {
         id: finish.id, color: /^#[0-9a-f]{6}$/i.test(finish.color) ? finish.color.toLowerCase() : spec.color,
         ...(spec.sizes && { size: spec.sizes.includes(finish.size) ? finish.size : spec.size }),
-        ...(spec.pattern && finish.turn && { turn: true })
+        ...((spec.pattern || spec.relief) && finish.turn && { turn: true })
     };
     if (spec.layouts) {
         if (spec.layouts.includes(finish.layout) && finish.layout !== 'GRID') out.layout = finish.layout;
@@ -121,6 +125,7 @@ export function finishName(f) {
     const spec = MATERIALS[f.id], size = f.size === spec.sizes?.[0] && f.id === 'concrete' ? '' : f.size;
     if (spec.custom) return `${spec.name}${spec.code ? ` (${spec.code})` : ''}`;
     const parts = [`${spec.name}${size ? ` ${size.replace('x', '×').replace('.', ',')} cm` : ''}`, colorName(f.color)];
+    if (spec.relief && spec.relief !== 'PANELS') parts.push(f.turn ? 'poziomo' : 'pionowo');
     if (spec.layouts) {
         if (spec.layouts.includes(f.layout) && f.layout !== 'GRID') parts.push(LAYOUT_NAMES[f.layout].toLowerCase());
         const joint = clampJoint(f.joint);

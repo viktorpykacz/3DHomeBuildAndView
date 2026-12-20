@@ -49,6 +49,7 @@ import { cornerViews, elevationSides } from './elevation.js';
 import {
     COLORS, DEFAULT_FINISHES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials
 } from './materials.js';
+import { claddingBoxes } from './cladding.js';
 import { packFor, tileEstimate } from './tiles.js';
 import { SnapshotStore } from './project-snapshot.js';
 import { MotionScale, QUALITIES, maxRatio } from './render-quality.js';
@@ -878,7 +879,8 @@ function buildProceduralWallGeometry(wall, miter, shape = flatWallShape(wall, mi
 
 /** Ściana z materiałami: geometria i materiały jej grup. */
 const paintedWall = (wall, miter, shape, paint) => groupedMesh(wallPieces(wall, miter, shape, isPlainScene ? null : paint)
-    .map(p => ({ ...p, material: p.finish ? finishMaterial(p.finish) : MAT.wallFront })));
+    .map(p => ({ ...p, material: !p.finish ? MAT.wallFront : p.side && MATERIALS[p.finish.id].backing ? finishMaterial({ id: 'paint', color: MATERIALS[p.finish.id].backing }) : finishMaterial(p.finish) })));
+// Lico pod lamelami i płytami ma kolor podkładu (szczeliny); boki, nadproża i pasy stropu zostają w kolorze okładziny
 
 
 function buildWallEndpointHandles(wall, floorGroup) {
@@ -2851,7 +2853,9 @@ function rebuildEntireScene() {
 
             const shape = computeWallShape(wall, miter, floor);
             const isSelected = selectedItem && selectedItem.type === 'WALL' && selectedItem.id === wall.id;
-            const wallMesh = paintedWall(wall, miter, shape, wallPaint(fIdx, wall));
+            const paint = wallPaint(fIdx, wall);
+            const wallMesh = paintedWall(wall, miter, shape, paint);
+            if (!isPlainScene) addCladding(floorGroup, wall, miter, shape, paint);
             if (isSelected) wallMesh.material = MAT.wallSelected;
             wallMesh.castShadow = true;
             wallMesh.receiveShadow = true;
@@ -2869,6 +2873,7 @@ function rebuildEntireScene() {
                 const opShape = shape.openings.get(op.id);
                 if (!opShape) continue;
                 const opGroup = createOpening3DAssembly(wall, op, miter, opShape);
+                if (!isPlainScene && opShape.length === 4) addFacadeDetails(opGroup, wall, op, [1, -1].find(s => paint.spans[s].find(sp => op.dist <= sp.u1)?.place?.kind === 'FACADE'));
                 Object.assign(opGroup.userData, { kind: 'OPENING', floorIdx: fIdx, wall, opening: op });
                 floorGroup.add(opGroup);
                 if (fIdx === activeIdx) selectableObjects.push(opGroup);
@@ -3506,6 +3511,114 @@ const MAX_FINISHES = 40;           // tyle materiałów zostaje w pamięci na wy
 function toneLift(color) {
     const base = new THREE.Color(color), lift = v => Math.pow(Math.max(v, 0.01), -0.22);
     return new THREE.Color(lift(base.r), lift(base.g), lift(base.b));
+}
+
+// ---- Detale elewacji: parapety zewnętrzne, opaski i rolety (projectData.facadeDetails, dla całego domu) ----
+const FACADE_DEFAULTS = { sills: true, trims: 0, blinds: false };
+const facadeDetails = () => ({ ...FACADE_DEFAULTS, ...(projectData.facadeDetails || {}) });
+
+/** Dokłada detale od strony elewacji do bryły okna (układ okna: z wzdłuż normalnej ściany, strona 1 to +z). */
+function addFacadeDetails(group, wall, op, out) {
+    if (!out || op.type !== 'WINDOW' || op.balconyDoor || currentKnees.has(op.id) || isTerraceDoor(wall, op)) return;
+    const det = facadeDetails(), mat = finishMaterial(houseFinish('trim')), face = wall.thickness / 2;
+    const box = (w, h, d, x, y, z) => {
+        const m = new THREE.Mesh(boxGeometry(w, h, d), mat);
+        m.position.set(x, y, z * out);
+        m.castShadow = true;
+        m.receiveShadow = true;
+        group.add(m);
+    };
+    if (det.sills && op.sill > 0.05) box(op.width + 0.08, 0.025, 0.1, 0, -0.035, face + 0.025); // wystaje 7,5 cm przed lico
+    const t = Math.min(0.2, Math.max(0, det.trims || 0));
+    if (t > 0) {
+        for (const s of [-1, 1]) box(t, op.height + t, 0.02, s * (op.width + t) / 2, (op.height + t) / 2 - (det.sills ? 0 : t / 2), face + 0.01);
+        box(op.width, t, 0.02, 0, op.height + t / 2, face + 0.01);
+        if (!det.sills) box(op.width, t, 0.02, 0, -t / 2, face + 0.01);
+    }
+    if (det.blinds) {
+        box(op.width + 0.1, 0.2, 0.14, 0, op.height + 0.1, face + 0.07);
+        for (const s of [-1, 1]) box(0.035, op.height, 0.05, s * (op.width / 2 + 0.0175), op.height / 2, face + 0.025);
+    }
+}
+
+async function editFacadeDetails() {
+    const det = facadeDetails();
+    const values = await askValues('Detale elewacji (cały dom)', [
+        { id: 'sills', label: 'Parapety zewnętrzne', value: det.sills ? 'yes' : 'no', options: [['yes', 'tak'], ['no', 'nie']] },
+        { id: 'trims', label: 'Opaski wokół okien [cm] (0 = bez)', value: Math.round((det.trims || 0) * 100), step: 1, min: 0, max: 20 },
+        { id: 'blinds', label: 'Rolety zewnętrzne w kasetach', value: det.blinds ? 'yes' : 'no', options: [['no', 'nie'], ['yes', 'tak']] }
+    ]);
+    if (!values) return;
+    executeWithUndo('Detale elewacji', () => {
+        projectData.facadeDetails = { sills: values.sills === 'yes', trims: Math.max(0, Math.min(20, values.trims || 0)) / 100, blinds: values.blinds === 'yes' };
+    });
+    setTelemetry(`Detale elewacji: parapety ${values.sills === 'yes' ? 'tak' : 'nie'}, opaski ${values.trims ? `${values.trims} cm` : 'brak'}, rolety ${values.blinds === 'yes' ? 'tak' : 'nie'}. Kolor: obróbki w oknie Materiały.`);
+}
+
+/** Materiał elementów okładziny (lamele, rąbki, płyty) w kolorze wykończenia. */
+function reliefMaterial(finish) {
+    const key = `bryła|${finishKey(finish)}`;
+    let entry = finishMaterials.get(key);
+    if (!entry) {
+        const spec = MATERIALS[finish.id], material = new THREE.MeshStandardMaterial({ color: finish.color, roughness: spec.roughness, metalness: spec.metalness || 0.02 });
+        material.color.multiply(toneLift(finish.color));
+        material.userData.shared = true;
+        entry = { material };
+        finishMaterials.set(key, entry);
+    }
+    entry.generation = sceneGeneration;
+    return entry.material;
+}
+
+const claddingBox = new THREE.BoxGeometry(1, 1, 1);
+claddingBox.userData.shared = true;
+
+/** Okładziny z bryłą na obu licach ściany: pola i odcinki z materiałem z `relief`, bez otworów. Nic z tego nie jest zapisane. */
+function addCladding(group, wall, miter, shape, paint) {
+    const { length } = shape;
+    if (length < 0.1 || !paint) return;
+    const d = wallDirection(wall), axis = [wall.start, wall.end], lines = { 1: [miter.startLeft, miter.endLeft], [-1]: [miter.startRight, miter.endRight] };
+    const openingRects = [...shape.openings.values()].map(o => ({ u0: Math.min(...o.map(p => p.u)), u1: Math.max(...o.map(p => p.u)), y0: Math.min(...o.map(p => p.y)), y1: Math.max(...o.map(p => p.y)) }));
+    // Górna krawędź lica (strona 1 to front profilu), liniowo w każdym odcinku
+    const topOf = side => u => {
+        const t = Math.max(0, Math.min(1, u / length)), part = shape.top.find(q => t >= q.t0 - 1e-9 && t <= q.t1 + 1e-9) || shape.top.at(-1);
+        const [y0, y1] = side === 1 ? part.front : part.back, k = part.t1 > part.t0 ? (t - part.t0) / (part.t1 - part.t0) : 0;
+        return y0 + (y1 - y0) * k;
+    };
+    const byFinish = new Map();
+    for (const side of [1, -1]) {
+        const topAt = topOf(side);
+        const fields = paint.fields[side];
+        // Lico w narożniku wychodzi poza oś ściany: okładzina sięga do jego końców
+        const [from, to] = lines[side].map(q => (q.x - wall.start.x) * d.x + (q.z - wall.start.z) * d.z).sort((a, b) => a - b);
+        const areas = [
+            ...paint.spans[side].filter(s => s.place && s.place.kind !== 'INNER').map(s => ({ u0: s.u0 <= 1e-3 ? from : s.u0, u1: s.u1 >= length - 1e-3 ? to : s.u1, y0: 0, y1: 50, finish: s.finish, holes: [...openingRects, ...fields] })),
+            ...fields.map((f, i) => ({ u0: f.u0, u1: f.u1, y0: f.y0, y1: f.y1, finish: f.finish, holes: [...openingRects, ...fields.slice(i + 1)] }))
+        ];
+        for (const area of areas) {
+            const spec = MATERIALS[area.finish?.id];
+            if (!spec?.relief) continue;
+            const boxes = claddingBoxes({ kind: spec.relief, ...area, size: area.finish.size, vertical: !area.finish.turn, top: topAt });
+            const key = finishKey(area.finish), list = byFinish.get(key) || { finish: area.finish, items: [] };
+            boxes.forEach(b => list.items.push({ ...b, side }));
+            byFinish.set(key, list);
+        }
+    }
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(-d.z, d.x)), s = new THREE.Vector3(), p = new THREE.Vector3();
+    for (const { finish, items } of byFinish.values()) {
+        if (!items.length) continue;
+        const mesh = new THREE.InstancedMesh(claddingBox, reliefMaterial(finish), items.length);
+        items.forEach((b, i) => {
+            const c = facePoint(lines[b.side], axis, (b.u0 + b.u1) / 2 / length);
+            p.set(c.x + d.nx * b.side * b.depth / 2, (b.y0 + b.y1) / 2, c.z + d.nz * b.side * b.depth / 2);
+            s.set(b.u1 - b.u0, b.y1 - b.y0, b.depth);
+            mesh.setMatrixAt(i, m.compose(p, q, s));
+        });
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        mesh.userData = { kind: 'CLADDING' };
+        group.add(mesh);
+    }
 }
 
 function finishMaterial(finish) {
@@ -5501,6 +5614,7 @@ function renderMaterialLibrary(materials) {
     window.addEventListener('mousemove', e => { if (editor.drag) onMaterialMouseMove(e); });
     window.addEventListener('mouseup', () => { editor.drag = null; });
     document.getElementById('btn-custom-materials').addEventListener('click', openMaterialDialog);
+    document.getElementById('btn-facade-details').addEventListener('click', editFacadeDetails);
     ['material-close', 'material-cancel'].forEach(id => document.getElementById(id).addEventListener('click', closeMaterialDialog));
     document.getElementById('material-save').addEventListener('click', saveCustomMaterial);
     document.getElementById('material-file').addEventListener('click', () => document.getElementById('material-file-input').click());
@@ -9466,11 +9580,12 @@ function finishControls({ value, place = null, emptyLabel = '', label, onChange 
     color.setAttribute('list', 'finish-colors');
     color.addEventListener('change', () => onChange({ ...value, color: color.value }));
     box.append(color);
-    if (spec.pattern) {
-        const turn = Object.assign(document.createElement('label'), { className: 'finish-turn', title: 'Obróć wzór o 90°' }), check = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!value.turn });
-        check.setAttribute('aria-label', `Obróć wzór: ${label}`);
+    if (spec.pattern || spec.relief) {
+        const caption = spec.relief ? 'Poziomo' : 'Obróć';
+        const turn = Object.assign(document.createElement('label'), { className: 'finish-turn', title: spec.relief ? 'Lamele, rąbki i dłuższy bok płyt poziomo' : 'Obróć wzór o 90°' }), check = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!value.turn });
+        check.setAttribute('aria-label', `${caption}: ${label}`);
         check.addEventListener('change', () => onChange(readFinish({ ...value, turn: check.checked })));
-        turn.append(check, 'Obróć');
+        turn.append(check, caption);
         box.append(turn);
     }
     return box;
