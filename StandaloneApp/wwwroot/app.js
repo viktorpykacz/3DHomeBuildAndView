@@ -53,6 +53,7 @@ import { claddingBoxes } from './cladding.js';
 import { baseboardRuns, insetOutline, readInterior, runsLength } from './interior.js';
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
 import { toDxf } from './dxf.js';
+import { CHECK_RULES, checkDoors, checkRooms, checkSwings } from './checks.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
 import { ASSEMBLIES, GROUND_FACTOR, LAYERS, RULES as U_RULES, assemblyThickness, readEnvelope, roomHeatLoss, roomTemperature, uValue } from './assemblies.js';
 import { packFor, tileEstimate } from './tiles.js';
@@ -2708,6 +2709,7 @@ let mepSolids = [];        // bryły instalacji: wszędzie poza widokiem z góry
 let mepPlanItems = [];     // { group, layer }: symbole instalacji, tylko widok z góry
 let mepWires = [];         // połączenia włączników z lampami
 const mepLayersOn = new Set(Object.keys(MEP_LAYERS)); // warstwy instalacji widoczne na planie
+let checkMarks = []; // { floorIdx, x, z } znaczniki problemów z kontroli projektu, widok, niezapisywane
 let highlightedRoom = null; // { floorId, outline } po wybraniu w statystykach, do następnego kliknięcia
 let roofPlanGroup = null;  // linie dachu: widok z góry, żeby nie zasłaniać rzutu
 
@@ -4257,6 +4259,14 @@ function roomLabelMaterial(lines, uncertain, color = null) {
 
 /** Nazwa i powierzchnia na środku pokoju, zmniejszone, gdy pokój jest wąski. */
 function addRoomLabels(floorIdx, floorGroup) {
+    for (const mark of checkMarks.filter(m => m.floorIdx === floorIdx)) {
+        const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.44, 32), new THREE.MeshBasicMaterial({ color: 0xe03131, transparent: true, opacity: 0.85, depthTest: false }));
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(mark.x, 0.05, mark.z);
+        ring.renderOrder = 5;
+        planOnlyLines.push(ring);
+        floorGroup.add(ring);
+    }
     if (highlightedRoom?.floorId === projectData.floors[floorIdx].id) {
         const shape = new THREE.Shape(highlightedRoom.outline.map(([x, z]) => new THREE.Vector2(x, -z)));
         const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: 0x339af0, transparent: true, opacity: 0.35, depthTest: false }));
@@ -4467,6 +4477,89 @@ function renderStatsDialog() {
     );
     return stats;
 }
+
+// ---- Kontrola projektu (checks.js): problemy z miejscem na planie, nic nie jest zapisane ----
+function getProjectChecks() {
+    const stats = getBuildingStats(), top = projectData.floors.length - 1, pitched = (projectData.roofs || []).some(isPitched);
+    const located = [];
+    projectData.floors.forEach((floor, floorIdx) => {
+        const rooms = getRooms(floorIdx), statRooms = stats.floors[floorIdx]?.rooms || [];
+        const at = (room, extra) => { const p = labelPlace(room.outline) || { x: room.outline[0][0], z: room.outline[0][1] }; return { floorIdx, x: p.x, z: p.z, outline: room.outline, ...extra }; };
+        const roomInput = statRooms.map((r, i) => ({ key: `room:${floorIdx}:${i}`, name: r.name, area: r.area, glass: r.glass, height: floorIdx === top && pitched ? null : floor.defaultHeight, room: r }));
+        for (const issue of checkRooms(roomInput)) located.push({ ...issue, place: at(roomInput.find(r => r.key === issue.key).room) });
+        const outer = new Set(outerWalls(floor.walls).map(w => w.id)), miters = solveWallMiters(floor.walls);
+        const roomAt = (x, z) => rooms.find(r => polygonContains(r.outline, x, z));
+        const doors = [], swings = [], places = new Map();
+        for (const wall of floor.walls) {
+            const d = wallDirection(wall), m = miters.get(wall.id);
+            for (const op of (wall.openings || []).filter(o => o.type === 'DOOR')) {
+                const cx = wall.start.x + d.x * op.dist, cz = wall.start.z + d.z * op.dist, reach = wall.thickness / 2 + 0.2, key = `door:${op.id}`;
+                const names = [1, -1].map(s => roomAt(cx + d.nx * reach * s, cz + d.nz * reach * s)?.name).filter(Boolean);
+                doors.push({ key, width: op.width, isEntrance: outer.has(wall.id), rooms: names });
+                places.set(key, { floorIdx, x: cx, z: cz });
+                if (m) { // skrzydło otwiera się na stronę -normal, jak na rzucie
+                    const side = -1, off = wall.thickness / 2 + op.width / 2;
+                    swings.push({ key, rect: { cx: cx + m.normal.x * side * off, cz: cz + m.normal.z * side * off, w: op.width, d: op.width, angle: Math.atan2(-d.z, d.x) } });
+                }
+            }
+        }
+        for (const issue of checkDoors(doors)) located.push({ ...issue, place: places.get(issue.key) });
+        const furniture = (floor.furnitures || []).filter(f => !isGardenAsset(f.assetId)).flatMap(f => {
+            const cat = CATALOG_ITEMS[f.assetId], size = f.customSize || cat?.size;
+            if (!size || size.y < 0.03 || (f.pos.y || 0) >= 2.05) return [];
+            const a = f.rotY || 0, cx = f.pos.x + Math.sin(a) * size.z / 2, cz = f.pos.z + Math.cos(a) * size.z / 2;
+            places.set(`furn:${f.id}`, { floorIdx, x: cx, z: cz });
+            return [{ key: `furn:${f.id}`, name: cat?.name || 'Mebel', rect: { cx, cz, w: size.x, d: size.z, angle: a } }];
+        });
+        for (const issue of checkSwings(swings, furniture)) located.push({ ...issue, place: places.get(issue.key) });
+    });
+    return located;
+}
+
+const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi' };
+
+function renderChecksDialog() {
+    const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
+    const issues = getProjectChecks();
+    checkMarks = issues.map(i => i.place).filter(Boolean);
+    const box = document.getElementById('box-checks'), parts = [];
+    if (!issues.length) parts.push(el('p', 'Nie znaleziono problemów.'));
+    else parts.push(el('p', `Znaleziono ${issues.length}. Czerwone okręgi na rzucie pokazują miejsca; „Pokaż” przechodzi do rzutu.`));
+    for (const [kind, title] of Object.entries(CHECK_TITLES)) {
+        const own = issues.filter(i => i.kind === kind);
+        if (!own.length) continue;
+        parts.push(el('h3', `${title} (${own.length})`));
+        for (const issue of own) {
+            const row = el('div', '', 'check-row'), button = el('button', 'Pokaż', 'cad-btn');
+            button.addEventListener('click', () => showCheckPlace(issue.place));
+            row.append(el('span', `${projectData.floors[issue.place.floorIdx]?.name}: ${issue.message}`), button);
+            parts.push(row);
+        }
+    }
+    parts.push(el('p', `Progi: okna co najmniej 1:${CHECK_RULES.daylight} powierzchni podłogi pokoi, wysokość ${String(CHECK_RULES.height).replace('.', ',')} m (bez kondygnacji pod skosami), drzwi do pokoi ${Math.round(CHECK_RULES.door * 100)} cm, do łazienki ${Math.round(CHECK_RULES.wetDoor * 100)} cm, wejściowe ${Math.round(CHECK_RULES.entrance * 100)} cm (szerokość otworu). Kontrola pomocnicza, nie zastępuje sprawdzenia projektu.`));
+    box.replaceChildren(...parts);
+    rebuildEntireScene();
+}
+
+function showCheckPlace(place) {
+    document.getElementById('cad-checks-dialog').classList.remove('show');
+    isWallElevation2DMode = false;
+    is2DOrthoMode = true;
+    highlightedRoom = place.outline ? { floorId: projectData.floors[place.floorIdx].id, outline: place.outline } : null;
+    switchFloor(place.floorIdx);
+    camOrbit.target.set(place.x, projectData.floors[place.floorIdx].elevationY + 0.8, place.z);
+    camOrbit.orthoScale = 5;
+    updateCameraTransform();
+    rebuildEntireScene();
+}
+
+document.getElementById('btn-checks').addEventListener('click', () => {
+    closeAllDropdownMenus();
+    renderChecksDialog();
+    document.getElementById('cad-checks-dialog').classList.add('show');
+});
+['btn-close-checks-dialog', 'btn-done-checks-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('cad-checks-dialog').classList.remove('show')));
+document.getElementById('btn-hide-check-marks').addEventListener('click', () => { checkMarks = []; rebuildEntireScene(); setTelemetry('Ukryto znaczniki kontroli.'); });
 
 /** Zamyka statystyki i pokazuje pokój na planie, z wypełnionym obrysem. */
 function showRoomOnPlan(floorIdx, room) {
