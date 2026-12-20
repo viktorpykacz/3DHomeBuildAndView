@@ -43,7 +43,7 @@ import {
     sectionLevels, sectionSpan, spreadLabels, straightEnd, toSection
 } from './section.js';
 import {
-    FORMATS, SCALES, buildSheet, chainItems, chainPad, depthMap, fitsSheet, furnitureItems, isPictureSheet, itemBounds, openingItems, outerChains, suggestSheets, visibleEdges, wallPolygons
+    FORMATS, SCALES, buildSheet, chainItems, chainPad, depthMap, fitsSheet, furnitureItems, isPictureSheet, itemBounds, openingItems, outerChains, suggestSheets, visibleEdges, wallLayerPolygons, wallPolygons
 } from './drawing.js';
 import { cornerViews, elevationSides } from './elevation.js';
 import {
@@ -57,6 +57,7 @@ import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkRooms, checkS
 import { JOURNAL_KINDS, formatDate, isValidDate, journalSummary, photoSize, sortedEntries } from './journal.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
+import { BEARING, FROST_ZONES, foundationLayout, lintelSchedule, readFoundation } from './foundations.js';
 import { ASSEMBLIES, GROUND_FACTOR, LAYERS, RULES as U_RULES, assemblyThickness, readEnvelope, roomHeatLoss, roomTemperature, uValue } from './assemblies.js';
 import { packFor, tileEstimate } from './tiles.js';
 import { SnapshotStore } from './project-snapshot.js';
@@ -4296,6 +4297,114 @@ function railSolids() {
 }
 
 /** Cokół od spodu płyty podłogi do terenu, także pod słupami stojącymi poza domem. */
+// ---- Fundamenty i nadproża (projectData.foundation: width, height, zone; bryły i ilości liczone, nie zapisane) ----
+const foundationSettings = () => readFoundation(projectData.foundation);
+
+function getFoundations() {
+    const floor = projectData.floors[0];
+    return foundationLayout(floor?.walls || [], { floorLevel: floor?.elevationY || 0, slab: slabThickness(projectData.floors, 0), ground: groundLevel(projectData), ...foundationSettings() });
+}
+
+const projectLintels = () => lintelSchedule(projectData.floors.flatMap(f => f.walls.flatMap(w => (w.openings || []).map(o => ({ width: o.width, thickness: w.thickness, toRoof: o.toRoof })))));
+
+/** Ławy i ściany fundamentowe pod ścianami nośnymi najniższej kondygnacji: tylko w przekroju (widoku i wydruku), bo leżą w ziemi. */
+function addFoundations(floor, floorGroup) {
+    const f = getFoundations();
+    if (!f.runs.length) return;
+    const group = new THREE.Group(), base = floor.elevationY;
+    group.userData = { kind: 'FOUNDATION' };
+    const piece = (run, width, length, y0, y1) => {
+        if (y1 - y0 < 0.01) return;
+        const dx = run.end.x - run.start.x, dz = run.end.z - run.start.z, mesh = new THREE.Mesh(boxGeometry(length, y1 - y0, width), MAT.concreteColumn);
+        mesh.position.set((run.start.x + run.end.x) / 2, (y0 + y1) / 2 - base, (run.start.z + run.end.z) / 2);
+        mesh.rotation.y = Math.atan2(-dz, dx);
+        group.add(mesh);
+    };
+    for (const run of f.runs) {
+        piece(run, run.footingWidth, run.length + run.footingWidth, run.bottom, run.top); // ława zachodzi w narożnikach
+        piece(run, run.thickness, run.length + run.thickness, run.top, run.wallTop);
+    }
+    floorGroup.add(group);
+}
+
+async function editFoundation() {
+    const f = foundationSettings();
+    const values = await askValues('Fundamenty', [
+        { id: 'width', label: 'Szerokość ławy [cm]', value: Math.round(f.width * 100), step: 5, min: 30, max: 150 },
+        { id: 'height', label: 'Wysokość ławy [cm]', value: Math.round(f.height * 100), step: 5, min: 20, max: 100 },
+        { id: 'zone', label: 'Strefa przemarzania gruntu', value: String(f.zone), options: Object.entries(FROST_ZONES).map(([z, d]) => [z, `${z} (${String(d).replace('.', ',')} m)`]) }
+    ]);
+    if (!values) return;
+    executeWithUndo('Fundamenty', () => { projectData.foundation = readFoundation({ width: values.width / 100, height: values.height / 100, zone: Number(values.zone) }); });
+    renderStatsDialog();
+}
+
+function foundationSection(el, table) {
+    const f = getFoundations(), s = foundationSettings(), lintels = projectLintels(), fmt = (v, d = 2) => v.toFixed(d).replace('.', ',');
+    const button = el('button', 'Zmień fundamenty…', 'cad-btn');
+    button.addEventListener('click', editFoundation);
+    const wallHeight = Math.max(0, f.wallTop - f.top);
+    return [
+        el('h3', 'Fundamenty i nadproża'),
+        f.runs.length ? table(['Element', 'Wymiary', 'Ilość'], [
+            ['Ławy fundamentowe', `${Math.round(s.width * 100)} × ${Math.round(s.height * 100)} cm, spód ${formatLevel(f.bottom)}`, `${fmt(f.length, 1)} m, ${fmt(f.footingVolume, 1)} m³ betonu`],
+            ['Ściany fundamentowe', `wys. ${fmt(wallHeight)} m, do ${formatLevel(f.wallTop)}`, `${fmt(f.wallArea, 1)} m², ${fmt(f.wallVolume, 1)} m³`],
+            ['Wykop pod ławy', `głęb. ${fmt(f.depth)} m od terenu`, `${fmt(f.trench, 1)} m³`]
+        ]) : el('p', `Na najniższej kondygnacji nie ma ścian nośnych (od ${Math.round(BEARING * 100)} cm), więc nie ma ław.`),
+        lintels.length ? table(['Nadproże', 'Ściana', 'Sztuk'], lintels.map(l => [`${fmt(l.length)} m`, `${Math.round(l.thickness * 100)} cm ${l.bearing ? 'nośna' : 'działowa'}`, String(l.count)])) : el('p', 'Brak otworów, więc brak nadproży.'),
+        el('p', `Orientacyjnie, po osiach ścian: spód ławy na głębokości przemarzania (strefa ${s.zone}: ${fmt(FROST_ZONES[s.zone], 1)} m) pod najniższym punktem terenu przy domu, wykop z odsadzką 30 cm. Nadproża z oparciem 15 cm na murze nośnym i 10 cm na działowym, długości co 25 cm. Wymiary ustala konstruktor.`),
+        button
+    ];
+}
+
+function foundationDrawing() {
+    const f = getFoundations(), s = foundationSettings(), fmt = (v, d = 2) => v.toFixed(d).replace('.', ','), lintels = projectLintels();
+    const wallHeight = Math.max(0, f.wallTop - f.top);
+    return { title: 'Fundamenty i nadproża', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, tables: [
+        { title: `Fundamenty (spód ławy ${formatLevel(f.bottom)}, strefa przemarzania ${s.zone})`, columns: [{ name: 'Element', width: 40 }, { name: 'Wymiary', width: 70 }, { name: 'Długość [m]', width: 25, align: 'end' }, { name: 'Ilość', width: 40, align: 'end' }], rows: f.runs.length ? [
+            ['Ławy fundamentowe', `${Math.round(s.width * 100)} × ${Math.round(s.height * 100)} cm`, fmt(f.length, 1), `${fmt(f.footingVolume, 1)} m³`],
+            ['Ściany fundamentowe', `wys. ${fmt(wallHeight)} m, grubość jak ściana`, fmt(f.length, 1), `${fmt(f.wallArea, 1)} m² / ${fmt(f.wallVolume, 1)} m³`],
+            ['Wykop', `głęb. ${fmt(f.depth)} m, odsadzka 30 cm`, fmt(f.length, 1), `${fmt(f.trench, 1)} m³`]
+        ] : [['–', 'brak ścian nośnych na najniższej kondygnacji', '', '']] },
+        { title: 'Nadproża (oparcie 15 cm na murze nośnym, 10 cm na działowym)', columns: [{ name: 'Długość [m]', width: 30, align: 'end' }, { name: 'Ściana', width: 50 }, { name: 'Sztuk', width: 20, align: 'end' }], rows: lintels.length ? lintels.map(l => [fmt(l.length), `${Math.round(l.thickness * 100)} cm ${l.bearing ? 'nośna' : 'działowa'}`, String(l.count)]) : [['–', 'brak otworów', '']] }
+    ] };
+}
+
+/** Obrys ław na rzucie najniższej kondygnacji, kreską przerywaną. */
+function printedFootings() {
+    const f = getFoundations();
+    if (!f.runs.length) return [];
+    const walls = f.runs.map((r, i) => ({ id: `f${i}`, start: r.start, end: r.end, thickness: r.footingWidth, openings: [] })), miters = solveWallMiters(walls);
+    return [{ type: 'lines', lines: walls.filter(w => miters.has(w.id)).flatMap(w => wallPolygons(w, miters.get(w.id), [])), closed: true, width: 0.15, color: '#5c636e', dash: [2, 1], layer: 'FUNDAMENTY' }];
+}
+
+/** Warstwy ścian z typem przegrody na rzucie w skali 1:50 i dokładniejszej: kolory warstw od strony wnętrza. */
+function printedWallLayers(floorIdx) {
+    if (printState.scale > 50) return [];
+    const floor = projectData.floors[floorIdx], miters = solveWallMiters(floor.walls), outline = storeyOutline(floor), byColor = new Map(), seams = [];
+    for (const wall of floor.walls) {
+        const id = wallAssembly(wall), miter = miters.get(wall.id);
+        if (!id || !miter) continue;
+        const { openings: shapes } = computeWallShape(wall, miter, floor), cut = (wall.openings || []).filter(o => shapes.has(o.id));
+        let layers = ASSEMBLIES[id].layers;
+        // Warstwy są od wnętrza: przy ścianie zewnętrznej wnętrze jest po stronie zawartej w obrysie piętra
+        const mid = side => { const a = side === 'L' ? miter.startLeft : miter.startRight, b = side === 'L' ? miter.endLeft : miter.endRight; return { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 }; };
+        const l = mid('L'), r = mid('R'), out = { x: (l.x - r.x) / wall.thickness * 0.3, z: (l.z - r.z) / wall.thickness * 0.3 };
+        const leftInside = outline.contains(l.x + out.x, l.z + out.z), rightInside = outline.contains(r.x - out.x, r.z - out.z);
+        if (!leftInside && rightInside) layers = [...layers].reverse();
+        let at = 0;
+        const fractions = [0, ...layers.map(([, d]) => (at += d) / wall.thickness)];
+        fractions[fractions.length - 1] = 1;
+        wallLayerPolygons(wall, miter, cut, fractions).forEach((polygons, i) => {
+            const color = LAYERS[layers[i][0]].color;
+            byColor.set(color, [...(byColor.get(color) || []), ...polygons]);
+            if (i) seams.push(...polygons.map(p => [p[0], p[1]]));
+        });
+    }
+    return [...[...byColor].map(([fill, polygons]) => ({ type: 'area', polygons, fill, layer: 'WARSTWY' })),
+        ...(seams.length ? [{ type: 'lines', lines: seams, width: 0.13, color: '#1b1f27', layer: 'WARSTWY' }] : [])];
+}
+
 function addPlinth({ height, isBuilt }, floor, outline, slab, floorGroup) {
     const group = new THREE.Group(), material = finishMaterial(houseFinish('plinth'));
     group.userData = { kind: 'PLINTH' };
@@ -4357,6 +4466,7 @@ function buildFloorSlabAndStats(floor, floorGroup, floorIdx) {
         floorGroup.add(slabMesh);
         if (!isPlainScene) addRoomFloors(floorIdx, footprint, floorGroup);
         if (!isPlainScene) addInterior(floorIdx, floorGroup);
+        if (floorIdx === 0 && (isPlainScene || isSectionView())) addFoundations(floor, floorGroup);
         if (base.index === floorIdx && base.height) addPlinth(base, floor, outline, thickness, floorGroup);
 
         // Sufit w trybie spaceru, z otworami stropu piętra wyżej
@@ -4515,6 +4625,18 @@ function getBuildingStats() {
 // ---- Przegrody i orientacyjne straty ciepła (projectData.envelope; nic z wyników nie jest zapisane) ----
 const envelope = () => readEnvelope(projectData.envelope);
 
+/** Typ przegrody ściany, gdy jest znany i zgadza się z grubością ściany; inaczej null. */
+const wallAssembly = wall => wall.assembly && ASSEMBLIES[wall.assembly] && Math.abs(assemblyThickness(wall.assembly) - wall.thickness) < 0.005 ? wall.assembly : null;
+
+/** Typ wybrany w pasku opcji ściany, jeśli pasuje do grubości nowej ściany. */
+function chosenAssembly(thickness) {
+    const id = document.getElementById('sel-wall-assembly')?.value;
+    return id && ASSEMBLIES[id] && Math.abs(assemblyThickness(id) - thickness) < 0.005 ? id : null;
+}
+
+/** U ściany zewnętrznej: jej własny typ zewnętrzny albo typ ścian domu. */
+const outerWallU = (wall, env) => { const id = wallAssembly(wall); return uValue(id && ASSEMBLIES[id].kind === 'WALL' ? id : env.wall); };
+
 /** Straty ciepła pomieszczeń: ściany zewnętrzne dzielone na pokoje próbkami wzdłuż osi, dach nad najwyższą kondygnacją, grunt pod najniższą. */
 function getHeatLoss() {
     const env = envelope(), u = { wall: uValue(env.wall), roof: uValue(env.roof), ground: uValue(env.ground) };
@@ -4523,25 +4645,26 @@ function getHeatLoss() {
     const result = projectData.floors.flatMap((floor, floorIdx) => {
         const rooms = getRooms(floorIdx).filter(r => !r.unlisted);
         if (!rooms.length) return [];
-        const parts = new Map(rooms.map(r => [r, { wall: 0, window: 0, door: 0, roofWindow: 0 }]));
+        const parts = new Map(rooms.map(r => [r, { wall: 0, wallUA: 0, window: 0, door: 0, roofWindow: 0 }]));
         const roomAt = (x, z) => rooms.find(r => polygonContains(r.outline, x, z));
         const miters = solveWallMiters(floor.walls), outer = new Set(outerWalls(floor.walls).map(w => w.id));
         for (const wall of floor.walls.filter(w => outer.has(w.id) && miters.has(w.id))) {
             const shape = computeWallShape(wall, miters.get(wall.id), floor, currentRoofFaces), d = wallDirection(wall), reach = wall.thickness / 2 + 0.1;
             const gross = shape.length * shape.top.reduce((s, q) => s + (q.t1 - q.t0) * (q.front[0] + q.front[1] + q.back[0] + q.back[1]) / 4, 0);
             const inside = u => { for (const s of [1, -1]) { const r = roomAt(wall.start.x + d.x * u + d.nx * reach * s, wall.start.z + d.z * u + d.nz * reach * s); if (r) return r; } return null; };
-            const n = Math.max(2, Math.ceil(shape.length / 0.25));
-            for (let k = 0; k < n; k++) { const r = inside((k + 0.5) / n * shape.length); if (r) parts.get(r).wall += gross / n; }
+            const n = Math.max(2, Math.ceil(shape.length / 0.25)), uw = outerWallU(wall, env);
+            for (let k = 0; k < n; k++) { const r = inside((k + 0.5) / n * shape.length); if (r) { parts.get(r).wall += gross / n; parts.get(r).wallUA += uw * gross / n; } }
             for (const op of wall.openings || []) {
                 const polygon = shape.openings.get(op.id), r = polygon && inside(op.dist);
                 if (!r) continue;
                 const area = shapeArea(polygon), p = parts.get(r);
                 p.wall -= area;
+                p.wallUA -= uw * area;
                 p[op.type === 'WINDOW' ? 'window' : 'door'] += area;
             }
         }
         return rooms.map(room => {
-            const p = parts.get(room), list = [{ area: p.wall, u: u.wall }, { area: p.window, u: env.windowU }, { area: p.door, u: env.doorU }];
+            const p = parts.get(room), list = [{ area: p.wall, u: p.wall > 1e-6 ? p.wallUA / p.wall : u.wall }, { area: p.window, u: env.windowU }, { area: p.door, u: env.doorU }];
             if (floorIdx === top) {
                 const windows = roofWindows.filter(w => polygonContains(room.outline, w.x, w.z)).reduce((s, w) => s + w.area, 0);
                 list.push({ area: room.area - windows, u: u.roof }, { area: windows, u: U_RULES.ROOF_WINDOW });
@@ -4650,7 +4773,8 @@ function renderStatsDialog() {
         el('h3', 'Materiały'), Object.assign(table(MATERIAL_COLUMNS, materialCells(getMaterialReport(), PLACE_NAMES)), { className: 'materials-table' }),
         el('p', 'Powierzchnie bez otworów, a dach razem z oknami. Ściany przy schodach należą do pokoju, z którego się na nie wchodzi. Glify okien i wierzchy ścian nie są liczone. Nawierzchnie zachodzące na siebie liczą się raz, bez miejsca pod domem.'),
         el('h3', 'Instalacje'), ...mepSections,
-        ...envelopeSection(el, table)
+        ...envelopeSection(el, table),
+        ...foundationSection(el, table)
     );
     return stats;
 }
@@ -8461,7 +8585,7 @@ document.getElementById('btn-save-place-dialog').addEventListener('click', () =>
 // a przecięte bryły dostają wypełnienie policzone z tej samej geometrii, którą rysuje scena.
 const CUT_COLORS = {
     WALL: 0x4a4f57, SLAB: 0x646b74, BALCONY: 0x646b74, COLUMN: 0x343a40, STAIR: 0x8a7560, ROOF: 0x7b4a3c, DORMER: 0x4a4f57,
-    PLINTH: 0x646b74, TERRACE: 0x8a8f96, CHIMNEY: 0x7b4a3c, OPENING: 0x26292e, ROOF_WINDOW: 0x26292e, GLASS: 0x74c0fc, FURNITURE: 0xd8cfc2
+    PLINTH: 0x646b74, FOUNDATION: 0x8d9299, TERRACE: 0x8a8f96, CHIMNEY: 0x7b4a3c, OPENING: 0x26292e, ROOF_WINDOW: 0x26292e, GLASS: 0x74c0fc, FURNITURE: 0xd8cfc2
 };
 const STRUCTURE = ['WALL', 'SLAB', 'BALCONY', 'COLUMN', 'ROOF', 'DORMER', 'ROOF_WINDOW']; // wyznaczają wysokość w świetle
 const CUT_DEPTH = 0.002; // m za płaszczyzną cięcia, żeby kamera nie obcięła wypełnienia
@@ -9268,7 +9392,7 @@ const PRINT_CUTS = new Map([
     ['WALL', '#8d939c'], ['SLAB', '#a9aeb6'], ['COLUMN', '#5c636e'], ['STAIR', '#cbbfae'], ['ROOF', '#b9968a'], ['OPENING', '#41464e'], ['GLASS', '#9fd0f5'], ['FURNITURE', '#ece6dc'], ['TERRACE', '#c6c2ba']
 ].map(([kind, color]) => [CUT_COLORS[kind], color]));
 
-const printState = { sheets: new Set(), shown: null, scale: 100, format: 'A4', isPortrait: false, furniture: true, chains: true, dimensions: true, marks: true, joinery: true, paving: false, plot: false, layers: new Set(Object.keys(MEP_LAYERS)) };
+const printState = { sheets: new Set(), shown: null, scale: 100, format: 'A4', isPortrait: false, furniture: true, chains: true, dimensions: true, marks: true, joinery: true, paving: false, plot: false, footings: false, layers: new Set(Object.keys(MEP_LAYERS)) };
 let printSections = new Map(), isPrinting = false;
 
 const rectLine = r => [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]];
@@ -9405,6 +9529,8 @@ function printedSectionMarks() {
 
 function planDrawing(floorIdx) {
     const floor = projectData.floors[floorIdx], { items, openings } = printedFloor(floorIdx, false);
+    items.push(...printedWallLayers(floorIdx));
+    if (printState.footings && floorIdx === 0) items.unshift(...printedFootings());
     items.push(...printedRooms(floorIdx, '#1b1f27'));
     const isOnGround = floorIdx === Math.max(0, currentPlinth().index);
     if (isOnGround) items.unshift(...printedTerraces()); // linie wymiarowe stają dalej niż taras
@@ -9589,7 +9715,7 @@ function printedNotes(items) {
 // Elewacja to przekrój, którego płaszczyzna stoi przed domem: krawędzie liczy depthMap jak w przekroju,
 // a kolory wykończeń rysuje karta graficzna kamerą ortogonalną z płaskimi materiałami.
 
-const ELEVATION_KINDS = new Set([...Object.keys(CUT_COLORS).filter(kind => kind !== 'FURNITURE'), 'CLADDING']); // dom bez mebli, ogrodu i instalacji
+const ELEVATION_KINDS = new Set([...Object.keys(CUT_COLORS).filter(kind => kind !== 'FURNITURE' && kind !== 'FOUNDATION'), 'CLADDING']); // dom bez mebli, ogrodu i instalacji
 const ELEVATION_PX = 120; // pikseli na metr w obrazie kolorów
 const VIEW_FOV = 35, VIEW_ASPECT = 1.4, VIEW_WIDTH = 1680; // widoki 3D
 
@@ -10299,6 +10425,7 @@ const printChoices = () => [
         { id: 'views', name: 'Widoki 3D', file: 'widoki 3D', make: viewsDrawing }
     ] : []),
     ...(allJoinery().length ? [{ id: 'joinery', name: 'Zestawienie stolarki', file: 'zestawienie stolarki', make: joineryDrawing }] : []),
+    ...(projectData.floors.some(f => f.walls.length) ? [{ id: 'foundations', name: 'Fundamenty i nadproża', file: 'fundamenty i nadproża', make: foundationDrawing }] : []),
     ...(projectData.floors.some((f, i) => getRooms(i).length) ? [{ id: 'finishes', name: 'Karta wykończeń', file: 'karta wykończeń', make: finishesDrawing }] : []),
     ...kitchenWalls().map(g => ({ id: g.key, name: `Ściana kuchni ${g.number}: ${g.floor.name}`, file: `ściana kuchni ${g.number}`, make: () => kitchenWallDrawing(g) }))
 ];
@@ -11073,6 +11200,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
             const h = parseFloat(document.getElementById('inp-wall-height').value) || floor.defaultHeight;
             const startPt = { ...wallChainStart };
             const endPt = { x: snapped.x, z: snapped.z };
+            const assembly = chosenAssembly(thick);
             executeWithUndo('Dodaj ścianę', () => {
                 getActiveFloor().walls.push({
                     id: nextId('w'),
@@ -11080,6 +11208,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
                     end: endPt,
                     thickness: thick,
                     height: h,
+                    ...(assembly && { assembly }),
                     openings: [],
                     mep: []
                 });
@@ -11403,6 +11532,7 @@ function handleSelectionByObject(curr, additive = false) {
         const wH = document.getElementById('inp-wall-height');
         const wL = document.getElementById('inp-wall-length');
         if (wThick) wThick.value = wall.thickness;
+        document.getElementById('sel-wall-assembly').value = wallAssembly(wall) || '';
         if (wH) wH.value = wall.height;
         const curLen = dist2D(wall.start, wall.end);
         if (wL) wL.value = curLen.toFixed(2);
@@ -13445,10 +13575,32 @@ document.getElementById('btn-wall-12').addEventListener('click', () => {
 document.getElementById('inp-wall-thickness').addEventListener('change', e => {
     const val = Math.max(0.06, Math.min(0.80, parseFloat(e.target.value) || 0.24));
     e.target.value = String(val);
+    if (Math.abs(assemblyThickness(document.getElementById('sel-wall-assembly').value) - val) > 0.005) document.getElementById('sel-wall-assembly').value = '';
     if (selectedItem?.type === 'WALL') {
         executeWithUndo('Zmień grubość ściany', () => {
             const w = getActiveFloor().walls.find(x => x.id === selectedItem.id);
-            if (w) w.thickness = val;
+            if (w) {
+                w.thickness = val;
+                if (!wallAssembly(w)) delete w.assembly; // typ o innej grubości przestaje pasować
+            }
+        });
+    }
+    updateActiveToolSummary();
+});
+
+document.getElementById('sel-wall-assembly').append(...Object.entries(ASSEMBLIES).filter(([, a]) => a.kind === 'WALL' || a.kind === 'INNER')
+    .map(([id, a]) => Object.assign(document.createElement('option'), { value: id, textContent: `${a.kind === 'WALL' ? 'Zewnętrzna: ' : ''}${a.name} (${(assemblyThickness(id) * 100).toFixed(1).replace('.', ',').replace(',0', '')} cm)` })));
+document.getElementById('sel-wall-assembly').addEventListener('change', e => {
+    const id = e.target.value, thickness = Math.round(assemblyThickness(id) * 1000) / 1000;
+    if (!id) {
+        if (selectedItem?.type === 'WALL') executeWithUndo('Ściana bez typu przegrody', () => { delete getActiveFloor().walls.find(x => x.id === selectedItem.id)?.assembly; });
+        return;
+    }
+    document.getElementById('inp-wall-thickness').value = String(thickness);
+    if (selectedItem?.type === 'WALL') {
+        executeWithUndo('Typ przegrody ściany', () => {
+            const w = getActiveFloor().walls.find(x => x.id === selectedItem.id);
+            if (w) Object.assign(w, { assembly: id, thickness });
         });
     }
     updateActiveToolSummary();

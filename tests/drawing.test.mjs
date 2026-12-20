@@ -209,3 +209,16 @@ test('arkusz z tabelą: bez skali, numer arkusza, wiersze i przycięcie długiej
     const long = buildSheet({ title: 'x', tables: [{ title: 't', columns: [{ name: 'a', width: 1 }], rows: Array.from({ length: 200 }, (_, i) => [String(i)]) }] }, { scale: 100, format: 'A4' });
     assert.ok(long.svg.includes('dalszych wierszy'));
 });
+
+test('warstwy ściany na rzucie dzielą wielokąty ściany między licami', async () => {
+    const { wallLayerPolygons, wallPolygons } = await import('../StandaloneApp/wwwroot/drawing.js');
+    const wall = { start: { x: 0, z: 0 }, end: { x: 4, z: 0 }, thickness: 0.4 };
+    const miter = { startLeft: { x: 0, z: -0.2 }, endLeft: { x: 4, z: -0.2 }, startRight: { x: 0, z: 0.2 }, endRight: { x: 4, z: 0.2 } };
+    const openings = [{ dist: 2, width: 1 }];
+    const layers = wallLayerPolygons(wall, miter, openings, [0, 0.25, 1]);
+    assert.equal(layers.length, 2);
+    assert.equal(layers[0].length, wallPolygons(wall, miter, openings).length);
+    const ys = p => p.map(q => q[1]);
+    assert.deepEqual(ys(layers[0][0]).map(v => Math.round(v * 1000) / 1000), [-0.2, -0.2, -0.1, -0.1]);
+    assert.deepEqual(ys(layers[1][1]).map(v => Math.round(v * 1000) / 1000), [-0.1, -0.1, 0.2, 0.2]);
+});

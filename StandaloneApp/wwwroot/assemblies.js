@@ -14,7 +14,7 @@ export const LAYERS = {
     concrete: { name: 'Beton / żelbet', lambda: 1.7, color: '#9a9a96' },
     screed: { name: 'Wylewka cementowa', lambda: 1.0, color: '#b8b5ae' },
     eps: { name: 'Styropian EPS 040', lambda: 0.04, color: '#f4f1e6' },
-    epsGraphite: { name: 'Styropian grafitowy 031', lambda: 0.031, color: '#8d929b' },
+    epsGraphite: { name: 'Styropian grafitowy 031', lambda: 0.031, color: '#c3c8d0' },
     xps: { name: 'Polistyren XPS', lambda: 0.035, color: '#9cc3dd' },
     wool: { name: 'Wełna mineralna 035', lambda: 0.035, color: '#e8d27c' },
     pur: { name: 'Pianka PUR', lambda: 0.024, color: '#f0e2a8' },
@@ -24,12 +24,12 @@ export const LAYERS = {
 };
 
 /** Opory przejmowania ciepła [m²K/W] zależnie od kierunku strumienia (PN-EN ISO 6946). */
-const SURFACE = { WALL: [0.13, 0.04], ROOF: [0.1, 0.04], GROUND: [0.17, 0] };
+const SURFACE = { WALL: [0.13, 0.04], INNER: [0.13, 0.13], ROOF: [0.1, 0.04], GROUND: [0.17, 0] };
 
 /** Najwyższe dopuszczalne U wg warunków technicznych od 2021 r. (pomieszczenia ogrzewane do 16 °C i więcej). */
 export const RULES = { WALL: 0.2, ROOF: 0.15, GROUND: 0.3, WINDOW: 0.9, ROOF_WINDOW: 1.1, DOOR: 1.3 };
 
-/** Typy przegród: kind WALL (zewnętrzna), ROOF (dach lub strop pod nieogrzewanym), GROUND (podłoga na gruncie). Warstwy od wewnątrz. */
+/** Typy przegród: kind WALL (zewnętrzna), INNER (wewnętrzna), ROOF (dach lub strop pod nieogrzewanym), GROUND (podłoga na gruncie). Warstwy od wewnątrz. */
 export const ASSEMBLIES = {
     wallCeramicEps: { kind: 'WALL', name: 'Pustak ceramiczny 25 + styropian grafitowy 15', layers: [['gypsumPlaster', 0.015], ['ceramic', 0.25], ['epsGraphite', 0.15], ['thinRender', 0.005]] },
     wallCeramicEps20: { kind: 'WALL', name: 'Pustak ceramiczny 25 + styropian grafitowy 20', layers: [['gypsumPlaster', 0.015], ['ceramic', 0.25], ['epsGraphite', 0.2], ['thinRender', 0.005]] },
@@ -39,6 +39,13 @@ export const ASSEMBLIES = {
     roofWool30: { kind: 'ROOF', name: 'Wełna 30 cm + płyta g-k', layers: [['plasterboard', 0.0125], ['wool', 0.3]] },
     roofWool35: { kind: 'ROOF', name: 'Wełna 35 cm + płyta g-k', layers: [['plasterboard', 0.0125], ['wool', 0.35]] },
     roofPur: { kind: 'ROOF', name: 'Pianka PUR 20 cm + płyta g-k', layers: [['plasterboard', 0.0125], ['pur', 0.2]] },
+    // Ściany wewnętrzne (kind INNER): tylko grubość i warstwy na rzucie, bez strat ciepła
+    innerCeramic25: { kind: 'INNER', name: 'Wewnętrzna nośna: pustak ceramiczny 25 z tynkiem', layers: [['gypsumPlaster', 0.015], ['ceramic', 0.25], ['gypsumPlaster', 0.015]] },
+    innerSilicate18: { kind: 'INNER', name: 'Wewnętrzna nośna: silikat 18 z tynkiem', layers: [['gypsumPlaster', 0.015], ['silicate', 0.18], ['gypsumPlaster', 0.015]] },
+    innerAac24: { kind: 'INNER', name: 'Wewnętrzna nośna: beton komórkowy 24 z tynkiem', layers: [['gypsumPlaster', 0.015], ['aac', 0.24], ['gypsumPlaster', 0.015]] },
+    partitionCeramic12: { kind: 'INNER', name: 'Działowa: pustak ceramiczny 11,5 z tynkiem', layers: [['gypsumPlaster', 0.015], ['ceramic', 0.115], ['gypsumPlaster', 0.015]] },
+    partitionAac12: { kind: 'INNER', name: 'Działowa: beton komórkowy 12 z tynkiem', layers: [['gypsumPlaster', 0.015], ['aac', 0.12], ['gypsumPlaster', 0.015]] },
+    partitionDrywall: { kind: 'INNER', name: 'Działowa: płyta g-k na profilu 75 z wełną', layers: [['plasterboard', 0.0125], ['wool', 0.075], ['plasterboard', 0.0125]] },
     groundEps15: { kind: 'GROUND', name: 'Posadzka, wylewka 6, styropian 15, beton 10', layers: [['floorFinish', 0.015], ['screed', 0.06], ['eps', 0.15], ['concrete', 0.1]] },
     groundXps20: { kind: 'GROUND', name: 'Posadzka, wylewka 6, XPS 20, beton 10', layers: [['floorFinish', 0.015], ['screed', 0.06], ['xps', 0.2], ['concrete', 0.1]] }
 };

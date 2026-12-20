@@ -287,6 +287,19 @@ export function wallPolygons(wall, miter, openings = wall.openings || []) {
 }
 
 /**
+ * Warstwy ściany na rzucie: dla każdej warstwy lista wielokątów między licami, z przerwami na otwory.
+ * fractions: granice warstw od lica lewego (0) do prawego (1), np. [0, 0.04, 0.6, 1]; narożniki idą za ukosami lic.
+ */
+export function wallLayerPolygons(wall, miter, openings, fractions) {
+    const pieces = wallPolygons(wall, miter, openings), lerp = (p, q, f) => [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f];
+    return fractions.slice(1).map((f1, i) => {
+        const f0 = fractions[i];
+        // Wielokąt części: [lewe od, lewe do, prawe do, prawe od]
+        return pieces.map(([l0, l1, r1, r0]) => [lerp(l0, r0, f0), lerp(l1, r1, f0), lerp(l1, r1, f1), lerp(l0, r0, f1)]);
+    });
+}
+
+/**
  * Symbol otworu. Układ lokalny: u wzdłuż ściany, v wzdłuż jej normalnej.
  * kind: WINDOW, DOOR, BALCONY, SLIDING, GARAGE_DOOR, OPEN; swing (1/-1) to strona otwierania, hinge (1/-1) strona zawiasów.
  */
