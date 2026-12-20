@@ -51,6 +51,7 @@ import {
 } from './materials.js';
 import { claddingBoxes } from './cladding.js';
 import { baseboardRuns, insetOutline, readInterior, runsLength } from './interior.js';
+import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
 import { packFor, tileEstimate } from './tiles.js';
 import { SnapshotStore } from './project-snapshot.js';
 import { MotionScale, QUALITIES, maxRatio } from './render-quality.js';
@@ -8756,7 +8757,7 @@ const PRINT_CUTS = new Map([
     ['WALL', '#8d939c'], ['SLAB', '#a9aeb6'], ['COLUMN', '#5c636e'], ['STAIR', '#cbbfae'], ['ROOF', '#b9968a'], ['OPENING', '#41464e'], ['GLASS', '#9fd0f5'], ['FURNITURE', '#ece6dc'], ['TERRACE', '#c6c2ba']
 ].map(([kind, color]) => [CUT_COLORS[kind], color]));
 
-const printState = { sheets: new Set(), shown: null, scale: 100, format: 'A4', isPortrait: false, furniture: true, chains: true, dimensions: true, marks: true, paving: false, plot: false, layers: new Set(Object.keys(MEP_LAYERS)) };
+const printState = { sheets: new Set(), shown: null, scale: 100, format: 'A4', isPortrait: false, furniture: true, chains: true, dimensions: true, marks: true, joinery: true, paving: false, plot: false, layers: new Set(Object.keys(MEP_LAYERS)) };
 let printSections = new Map(), isPrinting = false;
 
 const rectLine = r => [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]];
@@ -8898,6 +8899,7 @@ function planDrawing(floorIdx) {
     if (isOnGround) items.unshift(...printedTerraces()); // linie wymiarowe stają dalej niż taras
     if (printState.marks) items.push(...printedSectionMarks());
     if (printState.dimensions) items.push(...storedDimensions(floor));
+    if (printState.joinery) items.push(...joineryMarks(floorIdx));
     const chains = printState.chains && floor.walls.length ? outerChains(storeyOutline(floor).edges, openings, floor.walls) : [];
     items.push(...chainItems(chains, itemBounds(items)));
     if (printState.paving && isOnGround) items.unshift(...printedPaving());
@@ -9362,6 +9364,43 @@ function viewsDrawing() {
     };
 }
 
+// ---- Zestawienia: stolarka i karta wykończeń pomieszczeń ----
+const allJoinery = () => projectData.floors.flatMap(floor => floor.walls.flatMap(wall => (wall.openings || []).map(o => ({ ...o, floor: floor.name }))));
+const projectJoinery = () => joinerySchedule(allJoinery());
+
+/** Symbole stolarki na rzucie, po stronie wnętrza domu (ściany działowe: po lewej stronie ściany). */
+function joineryMarks(floorIdx) {
+    const floor = projectData.floors[floorIdx], { marks } = projectJoinery(), outline = storeyOutline(floor);
+    return floor.walls.flatMap(wall => {
+        const d = wallDirection(wall), reach = wall.thickness / 2 + 0.32;
+        return (wall.openings || []).filter(o => marks.has(o.id)).map(o => {
+            const cx = wall.start.x + d.x * o.dist, cz = wall.start.z + d.z * o.dist;
+            const side = outline.contains(cx + d.nx * reach, cz + d.nz * reach) ? 1 : -1;
+            return { type: 'text', x: cx + d.nx * reach * side, y: cz + d.nz * reach * side, rows: [marks.get(o.id)], size: 2, bold: true, color: '#1b1f27' };
+        });
+    });
+}
+
+function joineryDrawing() {
+    const { rows } = projectJoinery(), count = rows.reduce((s, r) => s + r.count, 0);
+    return { title: `Zestawienie stolarki (${count} szt.)`, items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, tables: [
+        { title: 'Okna, drzwi i bramy (wymiary otworu w świetle muru)', columns: JOINERY_COLUMNS, rows: rows.length ? joineryTableRows(rows) : [['–', 'brak stolarki', '', '', '', '']] }
+    ] };
+}
+
+function finishesDrawing() {
+    const rows = projectData.floors.flatMap((floor, floorIdx) => getRooms(floorIdx).filter(r => !r.unlisted).map(room => {
+        const set = roomInterior(floorIdx, room);
+        const ceiling = set.drop > 0 ? `podwieszany −${Math.round(set.drop * 100)} cm${set.led ? ', wnęka LED' : ''}` : 'strop';
+        const trims = [set.base > 0 && `przypodł. ${Math.round(set.base * 100)} cm`, set.crown > 0 && `sufit. ${Math.round(set.crown * 100)} cm`].filter(Boolean).join(', ') || '–';
+        return [floor.name, room.number || '', room.name || 'pokój', formatArea(room.area), finishName(roomFinish(floorIdx, room, 'floors')), finishName(roomFinish(floorIdx, room, 'walls')), ceiling, trims];
+    }));
+    return { title: 'Karta wykończeń pomieszczeń', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, tables: [{
+        title: 'Pomieszczenia', rows,
+        columns: [{ name: 'Kondygnacja', width: 1.5 }, { name: 'Nr', width: 0.6 }, { name: 'Nazwa', width: 1.8 }, { name: 'Pow.', width: 1.1 }, { name: 'Podłoga', width: 3 }, { name: 'Ściany', width: 3 }, { name: 'Sufit', width: 1.9 }, { name: 'Listwy', width: 1.9 }]
+    }] };
+}
+
 /** Rysunki, które można wydrukować: rzut każdego piętra, instalacje tam, gdzie są, przekroje, cztery elewacje i widoki 3D. */
 const printChoices = () => [
     ...(hasSite() ? [{ id: 'site', name: 'Otoczenie domu', file: 'otoczenie', make: siteDrawing }] : []),
@@ -9371,11 +9410,13 @@ const printChoices = () => [
     ...(houseBox() ? [
         ...elevationSides(houseBox(), projectData.north ?? null).map(side => ({ id: `elevation:${side.id}`, name: side.title, file: side.file, make: () => elevationDrawing(side) })),
         { id: 'views', name: 'Widoki 3D', file: 'widoki 3D', make: viewsDrawing }
-    ] : [])
+    ] : []),
+    ...(allJoinery().length ? [{ id: 'joinery', name: 'Zestawienie stolarki', file: 'zestawienie stolarki', make: joineryDrawing }] : []),
+    ...(projectData.floors.some((f, i) => getRooms(i).length) ? [{ id: 'finishes', name: 'Karta wykończeń', file: 'karta wykończeń', make: finishesDrawing }] : [])
 ];
 
-const printSheet = (drawing, id) => buildSheet(drawing, {
-    ...printState, id, project: projectData.name || 'Nowy projekt', date: new Date().toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+const printSheet = (drawing, id, sheet = '') => buildSheet(drawing, {
+    ...printState, id, sheet, project: projectData.name || 'Nowy projekt', date: new Date().toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric' }),
     north: drawing.isPlan ? projectData.north ?? null : null
 });
 
@@ -9411,7 +9452,8 @@ function renderPrintDialog() {
 
     const drawings = choices.filter(c => sheets.has(c.id) || c.id === printState.shown).map(c => ({ ...c, drawing: c.make() }));
     const shown = drawings.find(c => c.id === printState.shown), printed = drawings.filter(c => sheets.has(c.id));
-    printElement('box-print-preview').innerHTML = printSheet(shown.drawing, 'podglad').svg;
+    const shownIndex = printed.indexOf(shown);
+    printElement('box-print-preview').innerHTML = printSheet(shown.drawing, 'podglad', printed.length > 1 && shownIndex >= 0 ? `${shownIndex + 1}/${printed.length}` : '').svg;
 
     // Arkusz z obrazami nie ma skali, więc zawsze się mieści
     const measured = printed.filter(c => !isPictureSheet(c.drawing)).map(c => ({ name: c.name, bounds: itemBounds(c.drawing.items), pad: c.drawing.pad, hasLegend: !!c.drawing.legend?.length }));
@@ -9451,7 +9493,7 @@ function openPrintDialog() {
 
 /** Arkusze trafiają do osobnego elementu, który jako jedyny jest widoczny w druku; resztę robi PrintToPdfAsync w programie. */
 function savePdf() {
-    const choices = printChoices().filter(c => printState.sheets.has(c.id)), sheets = choices.map((c, i) => printSheet(c.make(), `arkusz${i}`));
+    const choices = printChoices().filter(c => printState.sheets.has(c.id)), sheets = choices.map((c, i) => printSheet(c.make(), `arkusz${i}`, choices.length > 1 ? `${i + 1}/${choices.length}` : ''));
     if (isPrinting || !sheets.length || sheets.some(s => !s.fits)) return;
     const [{ width, height }] = sheets, name = projectData.name || 'Dom';
     const root = document.createElement('div'), style = document.createElement('style');

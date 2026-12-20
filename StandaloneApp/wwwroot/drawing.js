@@ -78,21 +78,22 @@ export function suggestSheets(drawings, { scale, format, isPortrait = false }) {
     return [sameScale, smaller].filter(Boolean);
 }
 
-export const isPictureSheet = drawing => Array.isArray(drawing.pictures) && drawing.pictures.length > 0;
+/** Arkusz bez skali: obrazy albo tabele. */
+export const isPictureSheet = drawing => (Array.isArray(drawing.pictures) && drawing.pictures.length > 0) || Array.isArray(drawing.tables);
 
 /**
  * Arkusz SVG. drawing: { items, title, pad, legend: [{ lines, color, rows }] } albo { pictures: [{ href, aspect, caption }], title }.
  * Jednostką rysunku jest milimetr, więc 5 m w skali 1:100 ma dokładnie 50 jednostek.
  */
-export function buildSheet(drawing, { scale, format, isPortrait = false, project = '', date = '', north = null, id = 'arkusz' }) {
+export function buildSheet(drawing, { scale, format, isPortrait = false, project = '', date = '', north = null, id = 'arkusz', sheet = '' }) {
     if (isPictureSheet(drawing)) {
-        const { pictures, title = '' } = drawing, { width, height, area } = sheetSize(format, isPortrait, false);
+        const { pictures, tables, title = '' } = drawing, { width, height, area } = sheetSize(format, isPortrait, false);
         const svg = [
             `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${height}mm" viewBox="0 0 ${width} ${height}" font-family="'Segoe UI', Arial, sans-serif">`,
             `<rect width="${width}" height="${height}" fill="#fff"/>`,
             `<clipPath id="${id}-pole"><rect x="${area.x}" y="${area.y}" width="${area.w}" height="${area.h}"/></clipPath>`,
-            `<g clip-path="url(#${id}-pole)">${drawPictures(pictures, area, isPortrait)}</g>`,
-            titleStrip({ width, height, title, project, scale: null, format, date, north }),
+            `<g clip-path="url(#${id}-pole)">${tables ? drawTables(tables, area) : drawPictures(pictures, area, isPortrait)}</g>`,
+            titleStrip({ width, height, title, project, scale: null, format, date, north, sheet }),
             '</svg>'
         ].join('');
         return { svg, width, height, fits: true, place: null };
@@ -108,13 +109,13 @@ export function buildSheet(drawing, { scale, format, isPortrait = false, project
         `<clipPath id="${id}-pole"><rect x="${area.x}" y="${area.y}" width="${area.w}" height="${area.h}"/></clipPath>`,
         `<g clip-path="url(#${id}-pole)" stroke-linecap="round" stroke-linejoin="round">${items.map(item => drawItem(item, place)).join('')}</g>`,
         hasLegend ? drawLegend(legend, area) : '',
-        titleStrip({ width, height, title, project, scale, format, date, north }),
+        titleStrip({ width, height, title, project, scale, format, date, north, sheet }),
         '</svg>'
     ].join('');
     return { svg, width, height, fits: fitsSheet({ bounds, pad, hasLegend }, { scale, format, isPortrait }), place };
 }
 
-function titleStrip({ width, height, title, project, scale, format, date, north }) {
+function titleStrip({ width, height, title, project, scale, format, date, north, sheet = '' }) {
     const x0 = MARGIN, x1 = width - MARGIN, y1 = height - MARGIN, y0 = y1 - STRIP;
     const line = (a, b, c, d, w = 0.18) => `<path d="M${num(a)} ${num(b)}L${num(c)} ${num(d)}" stroke="${INK}" stroke-width="${w}" fill="none"/>`;
     const label = (x, y, s, size, extra = '') => `<text x="${num(x)}" y="${num(y)}" font-size="${num(size)}" fill="${INK}"${extra}>${escapeXml(s)}</text>`;
@@ -138,7 +139,7 @@ function titleStrip({ width, height, title, project, scale, format, date, north 
         label(x0 + 3, y0 + 12.8, project, shrink(project, 3.2, right - x0 - 6)),
         label(right + 3, y0 + 6.2, scale === null ? 'bez skali' : `1:${scale}`, 4.4, ' font-weight="600"'), bar, marks,
         label(right + 88, y0 + 6.2, date, 3), label(right + 109, y0 + 6.2, format, 3),
-        label(right + 3, y0 + 13.4, NOTE, 2.7), compass
+        label(right + 3, y0 + 13.4, NOTE, 2.7), sheet ? label(right - 3, y0 + 12.8, `arkusz ${sheet}`, 3, ' text-anchor="end"') : '', compass
     ].join('');
 }
 
@@ -154,6 +155,44 @@ function drawLegend(legend, area) {
             + rows.map((row, j) => `<text x="${num(x + 12)}" y="${num(y + size * (0.35 + (j - (rows.length - 1) / 2) * 1.2))}" font-size="${num(size)}" fill="${INK}">${escapeXml(row)}</text>`).join('');
     });
     return `<text x="${num(x)}" y="${num(area.y + 7)}" font-size="3.2" font-weight="600" fill="${INK}">Legenda</text>${entries.join('')}`;
+}
+
+/**
+ * Tabele jedna pod drugą: [{ title, columns: [{ name, width }], rows: [[tekst]] }]; szerokości kolumn są względne.
+ * Wiersze maleją, żeby wszystko zmieściło się w polu; czego nie da się zmieścić, kończy dopisek.
+ */
+export function drawTables(tables, area) {
+    const gap = 5, titleH = 6, total = tables.reduce((s, t) => s + t.rows.length + 1, 0) || 1;
+    const rowH = Math.max(3.2, Math.min(6.5, (area.h - 4 - tables.length * (titleH + gap)) / total)), size = Math.min(3, rowH * 0.55);
+    let y = area.y + 4, out = '';
+    const text = (x, yy, s, extra = '') => `<text x="${num(x)}" y="${num(yy)}" font-size="${num(size)}" fill="${INK}"${extra}>${escapeXml(s)}</text>`;
+    for (const { title = '', columns, rows } of tables) {
+        if (y + titleH + rowH * 2 > area.y + area.h) break;
+        const x0 = area.x + 4, w = area.w - 8, unit = w / columns.reduce((s, c) => s + c.width, 0);
+        out += `<text x="${num(x0)}" y="${num(y + 4)}" font-size="3.6" font-weight="600" fill="${INK}">${escapeXml(title)}</text>`;
+        y += titleH;
+        const fit = Math.max(0, Math.min(rows.length, Math.floor((area.y + area.h - y) / rowH) - 1));
+        const shown = fit < rows.length ? rows.slice(0, Math.max(0, fit - 1)) : rows;
+        const lines = [];
+        [columns.map(c => c.name), ...shown].forEach((row, r) => {
+            let x = x0;
+            row.forEach((cell, i) => {
+                const cw = columns[i].width * unit, s = String(cell ?? ''), room = Math.floor((cw - 2) / (size * 0.54));
+                out += text(x + 1, y + rowH * 0.7, s.length > room ? `${s.slice(0, Math.max(1, room - 1))}…` : s, r === 0 ? ' font-weight="600"' : '');
+                x += cw;
+            });
+            y += rowH;
+            lines.push(y);
+        });
+        if (shown.length < rows.length) { out += text(x0 + 1, y + rowH * 0.7, `… i ${rows.length - shown.length} dalszych wierszy (większy format kartki)`); y += rowH; }
+        const top = lines[0] - rowH;
+        out += `<rect x="${num(x0)}" y="${num(top)}" width="${num(w)}" height="${num(lines.at(-1) - top)}" fill="none" stroke="${INK}" stroke-width="0.25"/>`;
+        out += lines.slice(0, -1).map((ly, i) => `<path d="M${num(x0)} ${num(ly)}H${num(x0 + w)}" stroke="${INK}" stroke-width="${i === 0 ? 0.25 : 0.1}"/>`).join('');
+        let x = x0;
+        out += columns.slice(0, -1).map(c => { x += c.width * unit; return `<path d="M${num(x)} ${num(top)}V${num(lines.at(-1))}" stroke="${INK}" stroke-width="0.1"/>`; }).join('');
+        y += gap;
+    }
+    return out;
 }
 
 function drawPictures(pictures, area, isPortrait) {

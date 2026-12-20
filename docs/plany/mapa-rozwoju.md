@@ -101,7 +101,8 @@ Zrobione: zapisane widoki kamery, zrzut HQ do PNG (podwójna rozdzielczość, ma
 - Panorama 360° z punktu w spacerze i nagranie przelotu po zadanej ścieżce (plik wideo przez host).
 - Kamery zapisane w projekcie (nazwane widoki).
 
-### Etap 8: Dokumentacja jak u projektanta
+### Etap 8: Dokumentacja jak u projektanta (zrobiony 2026-12-20)
+Wymiary łańcuchowe, tabliczka i wiele arkuszy w PDF były już wcześniej. Dodane: symbole i zestawienie stolarki, karta wykończeń, numeracja arkuszy (`schedules.js`, tabele w `drawing.js`, bez Gemini).
 - Wymiary zewnętrzne łańcuchowe (otwory, osie ścian, całość) generowane same na wydruku rzutu.
 - Zestawienie stolarki (symbol na rzucie, tabela wymiarów) i karta wykończeń pomieszczeń (podłoga, ściany, sufit, powierzchnie).
 - Tabliczka rysunkowa i numeracja arkuszy, wydruk kilku arkuszy do jednego PDF.

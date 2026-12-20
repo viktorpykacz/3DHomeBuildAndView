@@ -197,3 +197,15 @@ test('isPictureSheet rozpoznaje arkusz z niepustą listą obrazów', () => {
     assert.equal(isPictureSheet({ items: [] }), false);
     assert.equal(isPictureSheet({ pictures: [{}] }), true);
 });
+
+test('arkusz z tabelą: bez skali, numer arkusza, wiersze i przycięcie długiej listy', async () => {
+    const { buildSheet, isPictureSheet } = await import('../StandaloneApp/wwwroot/drawing.js');
+    const drawing = { title: 'Zestawienie', tables: [{ title: 'Stolarka', columns: [{ name: 'Symbol', width: 1 }, { name: 'Rodzaj', width: 2 }], rows: [['O1', 'okno'], ['D1', 'drzwi']] }] };
+    assert.ok(isPictureSheet(drawing));
+    const sheet = buildSheet(drawing, { scale: 100, format: 'A4', sheet: '2/3' });
+    assert.ok(sheet.fits);
+    assert.ok(sheet.svg.includes('arkusz 2/3'));
+    assert.ok(sheet.svg.includes('>drzwi<') && sheet.svg.includes('bez skali'));
+    const long = buildSheet({ title: 'x', tables: [{ title: 't', columns: [{ name: 'a', width: 1 }], rows: Array.from({ length: 200 }, (_, i) => [String(i)]) }] }, { scale: 100, format: 'A4' });
+    assert.ok(long.svg.includes('dalszych wierszy'));
+});
