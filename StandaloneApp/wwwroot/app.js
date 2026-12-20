@@ -50,6 +50,7 @@ import {
     COLORS, DEFAULT_FINISHES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials
 } from './materials.js';
 import { claddingBoxes } from './cladding.js';
+import { baseboardRuns, insetOutline, readInterior, runsLength } from './interior.js';
 import { packFor, tileEstimate } from './tiles.js';
 import { SnapshotStore } from './project-snapshot.js';
 import { MotionScale, QUALITIES, maxRatio } from './render-quality.js';
@@ -3855,6 +3856,126 @@ function addRoomFloors(floorIdx, footprint, floorGroup) {
     floorGroup.add(mesh);
 }
 
+// ---- Wnętrze: listwy i sufit podwieszany (projectData.interior dla domu, interior przy pokoju w floor.finishes.rooms) ----
+const roomInterior = (floorIdx, room) => readInterior(projectData.interior, roomEntry(floorIdx, room)?.interior);
+const interiorMaterials = new Map();
+function interiorMaterial(color, glow = false) {
+    const key = `${color}|${glow}`;
+    let material = interiorMaterials.get(key);
+    if (!material) {
+        material = glow ? new THREE.MeshBasicMaterial({ color: 0xfff1d0 }) : new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
+        if (!glow) material.color.multiply(toneLift(color));
+        material.userData.shared = true;
+        interiorMaterials.set(key, material);
+    }
+    return material;
+}
+
+/** Przejścia na poziomie podłogi (drzwi, bramy, drzwi tarasowe) jako przerwy w listwach. */
+function floorGaps(floor) {
+    return floor.walls.flatMap(wall => {
+        const d = wallDirection(wall);
+        return (wall.openings || []).filter(o => o.sill < 0.05).map(o => ({ x: wall.start.x + d.x * o.dist, z: wall.start.z + d.z * o.dist, width: o.width }));
+    });
+}
+
+/** Listwy każdego pokoju danej kondygnacji: [{ room, set, runs }]. */
+function roomMouldings(floorIdx) {
+    const floor = projectData.floors[floorIdx], gaps = floorGaps(floor);
+    return getRooms(floorIdx).filter(r => !r.unlisted).map(room => ({ room, set: roomInterior(floorIdx, room), runs: baseboardRuns(room.outline, gaps, Math.max(...floor.walls.map(w => w.thickness), 0.1) / 2 + 0.1) }));
+}
+
+function addInterior(floorIdx, floorGroup) {
+    const floor = projectData.floors[floorIdx];
+    const underSlopes = floorIdx === projectData.floors.length - 1 && (projectData.roofs || []).some(isPitched);
+    const height = floor.defaultHeight, byColor = new Map();
+    const strip = (color, glow, item) => { const key = `${color}|${glow}`; (byColor.get(key) || byColor.set(key, { color, glow, items: [] }).get(key)).items.push(item); };
+    for (const { room, set, runs } of roomMouldings(floorIdx)) {
+        for (const r of runs) {
+            if (set.base > 0) strip(set.color, false, { r, y0: 0, y1: set.base, depth: 0.015 });
+            if (set.crown > 0 && !underSlopes) {
+                const y1 = height - set.drop; // pod płytą albo pasem sufitu podwieszanego
+                strip(set.color, false, { r, y0: y1 - set.crown, y1, depth: set.crown * 0.6 });
+            }
+        }
+        // Sufit podwieszany tylko w spacerze: z góry zasłaniałby pokój
+        if (set.drop > 0 && !underSlopes && isWalkthroughFPP) addDroppedCeiling(room, set, height, floorGroup);
+    }
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    for (const { color, glow, items } of byColor.values()) {
+        const mesh = new THREE.InstancedMesh(claddingBox, interiorMaterial(color, glow), items.length);
+        items.forEach(({ r, y0, y1, depth }, i) => {
+            const dx = r.b[0] - r.a[0], dz = r.b[1] - r.a[1];
+            q.setFromAxisAngle(up, Math.atan2(-dz, dx));
+            p.set((r.a[0] + r.b[0]) / 2 + r.nx * depth / 2, (y0 + y1) / 2, (r.a[1] + r.b[1]) / 2 + r.nz * depth / 2);
+            mesh.setMatrixAt(i, m.compose(p, q, s.set(r.length, y1 - y0, depth)));
+        });
+        mesh.receiveShadow = true;
+        mesh.userData = { kind: 'MOULDING' };
+        floorGroup.add(mesh);
+    }
+}
+
+/** Płyta sufitu obniżonego o drop; z LED obniżony jest tylko pas przy ścianach, a w jego krawędzi świeci taśma. */
+function addDroppedCeiling(room, set, height, floorGroup) {
+    const shape = new THREE.Shape(room.outline.map(([x, z]) => new THREE.Vector2(x, -z)));
+    const inner = set.led ? insetOutline(room.outline, 0.4) : null;
+    if (inner) shape.holes.push(new THREE.Path(inner.map(([x, z]) => new THREE.Vector2(x, -z))));
+    const geometry = new THREE.ExtrudeGeometry(shape, { depth: 0.03, bevelEnabled: false });
+    geometry.rotateX(-Math.PI / 2); // kształt w (x, -z) leży w płaszczyźnie poziomej
+    const mesh = new THREE.Mesh(geometry, interiorMaterial(set.color));
+    mesh.position.y = height - set.drop - 0.03;
+    mesh.receiveShadow = true;
+    mesh.userData = { kind: 'CEILING' };
+    floorGroup.add(mesh);
+    if (!inner) return;
+    // Taśma LED na wewnętrznej krawędzi pasa i opaska wnęki do spodu stropu
+    const runs = baseboardRuns(inner);
+    for (const r of runs) {
+        const dx = r.b[0] - r.a[0], dz = r.b[1] - r.a[1], angle = Math.atan2(-dz, dx);
+        const add = (h, depth, y, offset, material) => {
+            const box = new THREE.Mesh(claddingBox, material);
+            box.scale.set(r.length, h, depth);
+            box.rotation.y = angle;
+            box.position.set((r.a[0] + r.b[0]) / 2 - r.nx * offset, y, (r.a[1] + r.b[1]) / 2 - r.nz * offset);
+            floorGroup.add(box);
+        };
+        add(set.drop, 0.02, height - set.drop / 2, 0.01, interiorMaterial(set.color)); // ścianka wnęki
+        add(0.012, 0.015, height - set.drop + 0.006, 0.03, interiorMaterial(set.color, true)); // taśma
+    }
+}
+
+async function editInterior() {
+    const floorIdx = projectData.activeFloorIndex, floor = projectData.floors[floorIdx], rooms = getRooms(floorIdx).filter(r => !r.unlisted);
+    const roomName = r => [r.number, r.name].filter(Boolean).join(' ') || 'pokój bez nazwy';
+    const house = readInterior(projectData.interior);
+    const values = await askValues(`Listwy i sufit (${floor.name})`, [
+        { id: 'where', label: 'Dotyczy', value: 'house', options: [['house', 'cały dom'], ...rooms.map((r, i) => [String(i), roomName(r)])] },
+        { id: 'base', label: 'Listwa przypodłogowa [cm] (0 = bez)', value: Math.round(house.base * 100), step: 1, min: 0, max: 30 },
+        { id: 'crown', label: 'Listwa sufitowa [cm] (0 = bez)', value: Math.round(house.crown * 100), step: 1, min: 0, max: 30 },
+        { id: 'drop', label: 'Obniżenie sufitu [cm] (0 = bez)', value: Math.round(house.drop * 100), step: 1, min: 0, max: 60 },
+        { id: 'led', label: 'Wnęka LED przy ścianach', value: house.led ? 'yes' : 'no', options: [['no', 'nie'], ['yes', 'tak']] },
+        { id: 'color', label: 'Kolor listew i sufitu', value: house.color, type: 'color' }
+    ]);
+    if (!values) return;
+    const set = readInterior({ base: values.base / 100, crown: values.crown / 100, drop: values.drop / 100, led: values.led === 'yes', color: String(values.color || '').trim() });
+    const room = values.where === 'house' ? null : rooms[Number(values.where)];
+    executeWithUndo(room ? `Listwy i sufit: ${roomName(room)}` : 'Listwy i sufit', () => {
+        if (room) {
+            const finishes = floor.finishes ||= {}, list = finishes.rooms ||= [];
+            let entry = roomEntry(floorIdx, room);
+            if (!entry) { const { x, z } = labelPlace(room.outline); list.push(entry = { x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 }); }
+            entry.interior = set;
+        } else {
+            projectData.interior = set;
+            // Ustawienie domu zastępuje wyjątki pokoi
+            for (const f of projectData.floors) if (f.finishes?.rooms) f.finishes.rooms = f.finishes.rooms.filter(r => (delete r.interior, r.floors || r.walls));
+        }
+    });
+    const total = projectData.floors.reduce((sum, f, i) => sum + roomMouldings(i).reduce((s, m) => s + (m.set.base > 0 ? runsLength(m.runs) : 0), 0), 0);
+    setTelemetry(`Listwy i sufit${room ? ` (${roomName(room)})` : ''}: listwy przypodłogowe w domu ${total.toFixed(1).replace('.', ',')} m${set.drop ? `, sufit obniżony o ${values.drop} cm (widoczny w spacerze)` : ''}.`);
+}
+
 /** Sufit pod połacią, gdy spód dachu ma na zewnątrz własny materiał. */
 function roofCeiling(roof, pieces) {
     if (!projectData.finishes?.trim || isPlainScene) return null;
@@ -4051,6 +4172,7 @@ function buildFloorSlabAndStats(floor, floorGroup, floorIdx) {
         slabMesh.userData = { kind: 'SLAB', floorIdx };
         floorGroup.add(slabMesh);
         if (!isPlainScene) addRoomFloors(floorIdx, footprint, floorGroup);
+        if (!isPlainScene) addInterior(floorIdx, floorGroup);
         if (base.index === floorIdx && base.height) addPlinth(base, floor, outline, thickness, floorGroup);
 
         // Sufit w trybie spaceru, z otworami stropu piętra wyżej
@@ -5078,6 +5200,7 @@ function askValues(title, fields) {
         label.htmlFor = input.id = `values-${f.id}`;
         input.className = f.options ? 'ribbon-select' : 'dark-input';
         if (f.options) f.options.forEach(([value, text]) => input.add(new Option(text, value)));
+        else if (f.type === 'color') input.type = 'color';
         else Object.assign(input, { type: 'number', step: f.step ?? 0.1, ...(f.min !== undefined && { min: f.min }), ...(f.max !== undefined && { max: f.max }) });
         input.value = f.value;
         box.append(label, input);
@@ -5090,7 +5213,7 @@ function askValues(title, fields) {
             dialog.classList.remove('show');
             dialog.removeEventListener('keydown', onKey);
             ['values-dialog-ok', 'values-dialog-cancel', 'values-dialog-close'].forEach(id => { document.getElementById(id).onclick = null; });
-            resolve(ok ? Object.fromEntries(fields.map(f => { const v = document.getElementById(`values-${f.id}`).value; return [f.id, f.options ? v : parseFloat(String(v).replace(',', '.'))]; })) : null);
+            resolve(ok ? Object.fromEntries(fields.map(f => { const v = document.getElementById(`values-${f.id}`).value; return [f.id, f.options || f.type === 'color' ? v : parseFloat(String(v).replace(',', '.'))]; })) : null);
         };
         const onKey = e => { if (e.key === 'Enter') { e.preventDefault(); done(true); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } };
         dialog.addEventListener('keydown', onKey);
@@ -5615,6 +5738,7 @@ function renderMaterialLibrary(materials) {
     window.addEventListener('mouseup', () => { editor.drag = null; });
     document.getElementById('btn-custom-materials').addEventListener('click', openMaterialDialog);
     document.getElementById('btn-facade-details').addEventListener('click', editFacadeDetails);
+    document.getElementById('btn-interior').addEventListener('click', editInterior);
     ['material-close', 'material-cancel'].forEach(id => document.getElementById(id).addEventListener('click', closeMaterialDialog));
     document.getElementById('material-save').addEventListener('click', saveCustomMaterial);
     document.getElementById('material-file').addEventListener('click', () => document.getElementById('material-file-input').click());
@@ -9292,7 +9416,7 @@ function setRoomFinish(floorIdx, room, place, finish) {
         rooms.push(entry = { x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 });
     }
     setOrDelete(entry, place, finish);
-    finishes.rooms = rooms.filter(r => r.floors || r.walls);
+    finishes.rooms = rooms.filter(r => r.floors || r.walls || r.interior);
 }
 
 /** Usuwa wykończenia pojedynczych stron ścian w danym pokoju albo na elewacji piętra; prostokąty zostają. */

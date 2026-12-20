@@ -87,7 +87,8 @@ Zrobione: narzędzie „Płytki” (klik w pokój: podłoga i ściany do wysoko�
 - Kabina (drzwi przesuwne, walk-in), brodzik, odpływ liniowy, zabudowa stelaża WC, wnęka w ścianie.
 - Gemini: `tiles.js` (rozkład płytek i liczenie docinek).
 
-### Etap 6: Ściany i sufity we wnętrzu
+### Etap 6: Ściany i sufity we wnętrzu (część 1 zrobiona 2026-12-20)
+Zrobione: listwy przypodłogowe i sufitowe z przerwami na drzwi, sufit podwieszany z wnęką LED (`interior.js`). Zostało: lamele, boazeria, tapeta, sztukateria, belki, długość listew w zestawieniu, materiał z własnego zdjęcia.
 - Listwy przypodłogowe i sufitowe same wzdłuż ścian pokoju, z przerwą na drzwi.
 - Lamele, boazeria, tapeta (wzór z rapportem), sztukateria.
 - Sufit podwieszany z obniżeniem i wnęką LED, belki stropowe dekoracyjne.
