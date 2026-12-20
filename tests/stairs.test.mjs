@@ -90,3 +90,31 @@ test('schody zewnętrzne i inne warstwy są pomijane', () => {
     assert.equal(plan(U_PLAN, 'A_tarasy i schody zewn').stairs.length, 0);
     assert.equal(plan(U_PLAN, 'A_sciany').stairs.length, 0);
 });
+
+test('schody L: dwa biegi i narożnik w prostokącie, balustrada od duszy', async () => {
+    const { stairTreads, stairLayout, stairRailPosts } = await import('../StandaloneApp/wwwroot/stairs.js');
+    for (const winders of [0, 3]) for (const turn of ['LEFT', 'RIGHT']) {
+        const s = { x0: 0, z0: 0, x1: 3, z1: 3.2, entry: 'N', shape: 'L', winders, turn, risers: 16 };
+        const treads = stairTreads(s, 2.8), layout = stairLayout(s);
+        assert.equal(treads.length, 15);
+        assert.equal(layout.first + layout.second + (winders || 1), 15);
+        for (const t of treads) for (const p of t.polygon) assert.ok(p.x > -1e-9 && p.x < 3 + 1e-9 && p.z > -1e-9 && p.z < 3.2 + 1e-9);
+        const area = treads.reduce((sum, t) => sum + Math.abs(t.polygon.reduce((a, p, i) => { const q = t.polygon[(i + 1) % t.polygon.length]; return a + p.x * q.z - q.x * p.z; }, 0) / 2), 0);
+        const b = layout.flight;
+        assert.ok(Math.abs(area - (3.2 * b + (3 - b) * b)) < 1e-6, 'stopnie pokrywają oba biegi');
+        const posts = stairRailPosts(s, 2.8);
+        assert.ok(posts.some(p => p.side === 'INNER') && !posts.some(p => p.side === 'N'), 'balustrada od duszy, nie od wejścia');
+    }
+});
+
+test('schody kręcone: stopnie w kole, słupki na obwodzie', async () => {
+    const { stairTreads, stairRailPosts, spiralLayout } = await import('../StandaloneApp/wwwroot/stairs.js');
+    const s = { x0: 0, z0: 0, x1: 1.6, z1: 1.6, entry: 'S', shape: 'SPIRAL', turn: 'LEFT', risers: 15 };
+    const treads = stairTreads(s, 2.7), { radius, step } = spiralLayout(s);
+    assert.equal(treads.length, 14);
+    assert.ok(radius === 0.8 && step * 14 >= 2 * Math.PI * 0.75);
+    for (const t of treads) for (const p of t.polygon) assert.ok(Math.hypot(p.x - 0.8, p.z - 0.8) <= 0.8 + 1e-9);
+    const posts = stairRailPosts(s, 2.7);
+    assert.equal(posts.length, 14);
+    assert.ok(posts.every(p => p.side === 'ARC' && Math.abs(Math.hypot(p.x - 0.8, p.z - 0.8) - 0.8) < 1e-6));
+});

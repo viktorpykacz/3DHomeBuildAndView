@@ -33,10 +33,26 @@ export const defaultRisers = height => Math.max(2, Math.round(height / 0.175));
 /** Liczba stopni zabiegowych, przy której oba biegi wychodzą równe. */
 export const defaultWinders = risers => risers % 2 === 0 ? 5 : 6;
 
+/** Szerokość biegu schodów L: oba biegi mieszczą się w prostokącie. */
+export const lFlightWidth = (width, depth) => Math.max(0.6, Math.min(1.0, width * 0.5, depth * 0.5));
+
+/** Promień i kąt jednego stopnia schodów kręconych; linia chodu na 60% promienia. */
+export function spiralLayout(s) {
+    const { width, depth } = stairSize(s), radius = Math.min(width, depth) / 2, treads = s.risers - 1;
+    const step = Math.max(2 * Math.PI * 0.75 / treads, 0.22 / (0.6 * radius));
+    return { radius, step, core: Math.min(0.1, radius * 0.15) };
+}
+
 /** Podział na biegi: { first, second, going } (dla schodów prostych second = 0). */
 export function stairLayout(s) {
     const { width, depth } = stairSize(s);
     const treads = s.risers - 1;
+    if (s.shape === 'SPIRAL') { const { radius, step } = spiralLayout(s); return { first: treads, second: 0, going: step * 0.6 * radius }; }
+    if (s.shape === 'L') {
+        const b = lFlightWidth(width, depth), straight = Math.max(2, treads - (s.winders || 1)), run1 = depth - b, run2 = width - b;
+        const first = Math.max(1, Math.min(straight - 1, Math.round(straight * run1 / (run1 + run2))));
+        return { first, second: straight - first, going: run1 / first, secondGoing: run2 / (straight - first), flight: b };
+    }
     if (s.shape !== 'U') return { first: treads, second: 0, going: depth / treads };
     const turnDepth = Math.min(s.turnDepth || width / 2, depth * 0.8);
     const straight = Math.max(2, treads - (s.winders || 1));
@@ -46,10 +62,81 @@ export function stairLayout(s) {
 
 /** Stopnie od dołu: [{ polygon: [{x, z}], y }], y to wysokość nad podłogą. Ostatnie podniesienie to już strop. */
 export function stairTreads(s, height) {
+    const local = localTreads(s), { width } = stairSize(s), mirror = (s.shape === 'U' || s.shape === 'L' || s.shape === 'SPIRAL') && s.turn === 'RIGHT';
+    const rise = height / (local.length + 1);
+    return local.map((polygon, i) => ({
+        polygon: polygon.map(p => toWorld(s, mirror ? width - p.u : p.u, p.v)),
+        y: rise * (i + 1)
+    }));
+}
+
+/** Słupki balustrady: na krawędziach stopni leżących na boku prostokąta (side N/S/W/E), od strony duszy schodów L (INNER) albo na obwodzie kręconych (ARC). y to wierzch stopnia. */
+export function stairRailPosts(s, height) {
+    const treads = stairTreads(s, height), eps = 1e-6, x0 = Math.min(s.x0, s.x1), x1 = Math.max(s.x0, s.x1), z0 = Math.min(s.z0, s.z1), z1 = Math.max(s.z0, s.z1);
+    const entrySide = { N: 'N', S: 'S', W: 'W', E: 'E' }[s.entry];
+    const { width, depth } = stairSize(s), layout = s.shape === 'L' ? stairLayout(s) : null, mirror = s.turn === 'RIGHT';
+    const local = (x, z) => { // odwrotność toWorld
+        let u, v;
+        if (s.entry === 'N') { u = s.x1 - x; v = z - s.z0; } else if (s.entry === 'S') { u = x - s.x0; v = s.z1 - z; }
+        else if (s.entry === 'W') { u = z - s.z0; v = x - s.x0; } else { u = s.z1 - z; v = s.x1 - x; }
+        return { u: mirror ? width - u : u, v };
+    };
+    const posts = [];
+    treads.forEach(({ polygon, y }) => {
+        if (s.shape === 'SPIRAL') {
+            const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, far = polygon.reduce((best, p) => Math.hypot(p.x - cx, p.z - cz) > Math.hypot(best.x - cx, best.z - cz) - eps ? p : best, polygon[0]);
+            const outer = polygon.filter(p => Math.abs(Math.hypot(p.x - cx, p.z - cz) - Math.hypot(far.x - cx, far.z - cz)) < 1e-3);
+            const mid = outer[Math.floor(outer.length / 2)] || far;
+            posts.push({ x: mid.x, z: mid.z, y, side: 'ARC' });
+            return;
+        }
+        polygon.forEach((p, i) => {
+            const q = polygon[(i + 1) % polygon.length], x = (p.x + q.x) / 2, z = (p.z + q.z) / 2;
+            if (Math.hypot(q.x - p.x, q.z - p.z) < 0.05) return;
+            let side = Math.abs(p.x - q.x) < eps && Math.abs(p.x - x0) < 1e-4 ? 'W' : Math.abs(p.x - q.x) < eps && Math.abs(p.x - x1) < 1e-4 ? 'E'
+                : Math.abs(p.z - q.z) < eps && Math.abs(p.z - z0) < 1e-4 ? 'N' : Math.abs(p.z - q.z) < eps && Math.abs(p.z - z1) < 1e-4 ? 'S' : null;
+            if (!side && layout) {
+                const a = local(p.x, p.z), b = local(q.x, q.z), b0 = width - layout.flight, d0 = depth - layout.flight;
+                const onInner = (Math.abs(a.u - b0) < 1e-4 && Math.abs(b.u - b0) < 1e-4 && Math.max(a.v, b.v) <= d0 + 1e-4) || (Math.abs(a.v - d0) < 1e-4 && Math.abs(b.v - d0) < 1e-4 && Math.max(a.u, b.u) <= b0 + 1e-4);
+                if (onInner) side = 'INNER';
+            }
+            if (side && side !== entrySide) posts.push({ x, z, y, side });
+        });
+    });
+    return posts;
+}
+
+/** Stopnie w układzie lokalnym (u od lewej, v w głąb), dla skrętu w lewo. */
+function localTreads(s) {
     const { width, depth } = stairSize(s);
     const { first, second, going } = stairLayout(s);
     const local = [];
     const rect = (u0, v0, u1, v1) => local.push([{ u: u0, v: v0 }, { u: u1, v: v0 }, { u: u1, v: v1 }, { u: u0, v: v1 }]);
+    if (s.shape === 'SPIRAL') {
+        // Stopnie w wachlarzu wokół słupa, od frontu w prawo i dalej w lewo dookoła (skręt w lewo)
+        const { radius, step, core } = spiralLayout(s), cu = width / 2, cv = depth / 2, at = (a, r) => ({ u: cu + r * Math.sin(a), v: cv - r * Math.cos(a) });
+        for (let i = 0; i < first; i++) {
+            const a0 = i * step, a1 = (i + 1) * step, arc = Array.from({ length: 5 }, (_, k) => a0 + (a1 - a0) * k / 4);
+            local.push([...arc.map(a => at(a, radius)), ...arc.reverse().map(a => at(a, core))]);
+        }
+        return local;
+    }
+    if (s.shape === 'L') {
+        // Pierwszy bieg wzdłuż prawego boku, narożnik w prawym tylnym rogu, drugi bieg wzdłuż tylnego boku w lewo
+        const { flight: b, secondGoing } = stairLayout(s), u0 = width - b, v0 = depth - b;
+        for (let i = 0; i < first; i++) rect(u0, i * going, width, (i + 1) * going);
+        if (!s.winders) rect(u0, v0, width, depth);
+        else {
+            const onEdge = a => { const t = Math.min(b / Math.max(1e-9, Math.abs(Math.cos(a))), b / Math.max(1e-9, Math.sin(a))); return { u: u0 + Math.cos(a) * t, v: v0 + Math.sin(a) * t }; };
+            for (let i = 0; i < s.winders; i++) {
+                const a0 = Math.PI / 2 * i / s.winders, a1 = Math.PI / 2 * (i + 1) / s.winders;
+                const corner = Math.PI / 4 > a0 + 1e-6 && Math.PI / 4 < a1 - 1e-6 ? [{ u: width, v: depth }] : [];
+                local.push([{ u: u0, v: v0 }, onEdge(a0), ...corner, onEdge(a1)]);
+            }
+        }
+        for (let i = 0; i < second; i++) rect(u0 - (i + 1) * secondGoing, v0, u0 - i * secondGoing, depth);
+        return local;
+    }
     if (s.shape !== 'U') {
         for (let i = 0; i < first; i++) rect(0, i * going, width, (i + 1) * going);
     } else {
@@ -72,11 +159,7 @@ export function stairTreads(s, height) {
         }
         for (let i = 0; i < second; i++) rect(0, start - (i + 1) * going, mid, start - i * going);
     }
-    const rise = height / (local.length + 1);
-    return local.map((polygon, i) => ({
-        polygon: polygon.map(p => toWorld(s, s.shape === 'U' && s.turn === 'RIGHT' ? width - p.u : p.u, p.v)),
-        y: rise * (i + 1)
-    }));
+    return local;
 }
 
 function contains(polygon, x, z) {

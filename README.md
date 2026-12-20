@@ -93,6 +93,7 @@
 * **Działka:** granice i linia zabudowy wczytane z rzutu PDF albo narysowane, odległości domu od każdego boku z ostrzeżeniami według § 11 warunków technicznych, procent zabudowy i zieleni, przesuwanie domu na działce.
 * **Słońce:** położenie słońca dla miejsca, daty i godziny, wschód i zachód, kompas z prawdziwą północą oraz godziny, w których słońce wpada do każdego pokoju (karta *Widok & Światło*).
 * **Jakość obrazu:** automatyczna, wysoka lub szybka, z licznikiem klatek (karta *Widok & Światło*). Automatyczna obniża rozdzielczość tylko w ruchu i tylko wtedy, gdy brakuje płynności.
+* **Schody i balustrady:** schody proste, dwubiegowe, w kształcie L (zabiegowe albo ze spocznikiem) i kręcone, pełne albo ażurowe; balustrada po bokach wolnych od ścian i wokół otworów w stropie (antresola).
 * **Szafa wnękowa:** segmenty wnętrza (drążek z półką, dwa drążki, drążek na długie ubrania, półki, szuflady) i drzwi przesuwne, z lustrem, uchylne albo bez drzwi; przycisk *Konfiguruj szafę* na pasku opcji mebla.
 * **Tekstylia i dekoracje:** zasłony, rolety i żaluzje dopasowujące się do okna, dywany, rośliny w donicach, telewizor na ścianie, obraz, lustro, lampa podłogowa.
 * **Eksport:** rzut aktywnej kondygnacji do DXF (milimetry, warstwy ściany, stolarka, meble, wymiary, opisy), cały dom do GLB albo OBJ z MTL (karta Widok & Światło).

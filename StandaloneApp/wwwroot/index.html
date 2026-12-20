@@ -2031,7 +2031,7 @@
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-stairs"/></svg>SCHODY</span>
                 <div class="opt-field">
                     <label for="sel-stair-shape">Rodzaj:</label>
-                    <select id="sel-stair-shape"><option value="WINDERS">Dwubiegowe zabiegowe</option><option value="LANDING">Dwubiegowe ze spocznikiem</option><option value="STRAIGHT">Proste</option></select>
+                    <select id="sel-stair-shape"><option value="WINDERS">Dwubiegowe zabiegowe</option><option value="LANDING">Dwubiegowe ze spocznikiem</option><option value="STRAIGHT">Proste</option><option value="L_WINDERS">L zabiegowe</option><option value="L_LANDING">L ze spocznikiem</option><option value="SPIRAL">Kręcone</option></select>
                 </div>
                 <div class="opt-field" title="Bok, od którego wchodzi się na pierwszy stopień">
                     <label for="sel-stair-entry">Wejście od:</label>
@@ -2048,6 +2048,10 @@
                 <div class="opt-field" title="Same stopnie, bez betonu pod spodem">
                     <label for="chk-stair-open" style="cursor: pointer;">Ażurowe:</label>
                     <input id="chk-stair-open" type="checkbox" style="cursor: pointer;" />
+                </div>
+                <div class="opt-field" title="Balustrada po bokach, które nie przylegają do ściany">
+                    <label for="chk-stair-rail" style="cursor: pointer;">Balustrada:</label>
+                    <input id="chk-stair-rail" type="checkbox" checked style="cursor: pointer;" />
                 </div>
                 <span id="lbl-stair-info" class="opt-text"></span>
             </div>
@@ -2406,6 +2410,9 @@
         </div>
         <div id="ctx-action-rotate" class="ctx-item">
             <span>⟲</span> <span>Obróć o 45° (R)</span>
+        </div>
+        <div id="ctx-action-void-rail" class="ctx-item">
+            <span>▥</span> <span>Balustrada wokół otworu wł./wył.</span>
         </div>
         <div id="ctx-action-props" class="ctx-item">
             <span>📐</span> <span>Właściwości / Wymiary</span>

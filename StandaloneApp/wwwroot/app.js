@@ -19,7 +19,7 @@ import {
     shapeTop, undersideAt, visibleRoofPieces, wallTopProfile, isPitched, cutChimneys, chimneyTop, eaveRuns, downpipes
 } from './roof.js';
 import {
-    defaultRisers, defaultWinders, recognizeStairs, stairFromCorners, stairLayout, stairTreads, treadHeightAt
+    defaultRisers, defaultWinders, recognizeStairs, spiralLayout, stairFromCorners, stairLayout, stairRailPosts, stairTreads, treadHeightAt
 } from './stairs.js';
 import { floorRooms, keepRenamed, labelPlace, polygonContains, recognizeRooms } from './rooms.js';
 import { clearSpan, dimensionDrawing, dimensionOffset, formatLength, insideWall, lockToAxis, measureBetween, measureText, snapToGeometry, wallCorners } from './measure.js';
@@ -2915,11 +2915,12 @@ function rebuildEntireScene() {
 
         // 5. Build Stairs
         for (const stair of (floor.stairs || [])) {
-            const stairGroup = createStair3D(stair, stairHeight(fIdx));
+            const stairGroup = createStair3D(stair, stairHeight(fIdx), null, floor);
             stairGroup.userData = { kind: 'STAIR', floorIdx: fIdx, stair };
             floorGroup.add(stairGroup);
             if (fIdx === activeIdx) selectableObjects.push(stairGroup);
         }
+        addVoidRails(floor, floorGroup);
 
         // 5b. Build Balconies
         for (const balcony of allBalconies(floor)) {
@@ -4080,7 +4081,7 @@ function stairHeight(floorIdx) {
     return above ? above.elevationY - floor.elevationY : floor.defaultHeight + STOREY_GAP;
 }
 
-function createStair3D(stair, height, material = null) {
+function createStair3D(stair, height, material = null, floor = null) {
     const group = new THREE.Group();
     const isSelected = selectedItem?.type === 'STAIR' && selectedItem.id === stair.id;
     const treads = stairTreads(stair, height);
@@ -4099,8 +4100,17 @@ function createStair3D(stair, height, material = null) {
     const wood = isSelected ? MAT.wallSelected : MAT.doorWood;
     treads.forEach(({ polygon, y }) => {
         addPrism(polygon, y, y - 0.05, wood);
-        if (!stair.open) addPrism(polygon, y - 0.05, Math.max(0, y - rise - 0.18), isSelected ? MAT.wallSelected : MAT.concreteColumn);
+        if (!stair.open && stair.shape !== 'SPIRAL') addPrism(polygon, y - 0.05, Math.max(0, y - rise - 0.18), isSelected ? MAT.wallSelected : MAT.concreteColumn);
     });
+    const metal = isSelected ? MAT.wallSelected : finishMaterial(houseFinish('frames'));
+    if (stair.shape === 'SPIRAL') {
+        const { core } = spiralLayout(stair), cx = (stair.x0 + stair.x1) / 2, cz = (stair.z0 + stair.z1) / 2;
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(core * 0.8, core * 0.8, height + 0.9, 20), material || metal);
+        post.position.set(cx, (height + 0.9) / 2, cz);
+        post.castShadow = !material;
+        group.add(post);
+    }
+    if (!material && stair.rail !== false) addStairRail(stair, height, floor, group, metal);
 
     // Linia biegu ze strzałką w górę, jak na rzucie
     const centre = poly => new THREE.Vector3(poly.reduce((s, q) => s + q.x, 0) / poly.length, height + 0.05, poly.reduce((s, q) => s + q.z, 0) / poly.length);
@@ -4116,6 +4126,55 @@ function createStair3D(stair, height, material = null) {
         group.add(line);
     }
     return group;
+}
+
+/** Balustrada antresoli: 1,1 m wzdłuż wolnych od ścian krawędzi otworów w stropie (bez rail: false), 5 cm od krawędzi. */
+function addVoidRails(floor, floorGroup) {
+    const metal = finishMaterial(houseFinish('frames')), HEIGHT = 1.1, inset = 0.05, size = 0.04;
+    const box = (w, h, d, x, y, z) => { const mesh = new THREE.Mesh(boxGeometry(w, h, d), metal); mesh.position.set(x, y, z); mesh.castShadow = true; floorGroup.add(mesh); };
+    for (const h of (floor.slabOpenings || []).filter(h => h.rail !== false)) {
+        const rect = { x0: Math.min(h.x0, h.x1), z0: Math.min(h.z0, h.z1), x1: Math.max(h.x0, h.x1), z1: Math.max(h.z0, h.z1) };
+        for (const edge of railingEdges(rect, floor.walls)) {
+            const isX = edge.side === 'N' || edge.side === 'S', line = { N: rect.z0 - inset, S: rect.z1 + inset, W: rect.x0 - inset, E: rect.x1 + inset }[edge.side];
+            const from = isX ? edge.x0 : edge.z0, to = isX ? edge.x1 : edge.z1, length = to - from, mid = (from + to) / 2;
+            const bar = (len, bh, d, along, y) => isX ? box(len, bh, d, along, y, line) : box(d, bh, len, line, y, along);
+            bar(length + size, size, size + 0.01, mid, HEIGHT - size / 2);
+            const posts = Math.max(1, Math.ceil(length / 1.2));
+            for (let i = 0; i <= posts; i++) bar(size, HEIGHT - size, size, from + length * i / posts, (HEIGHT - size) / 2);
+            const count = Math.max(1, Math.round((HEIGHT - size) / 0.11) - 1);
+            for (let i = 1; i <= count; i++) bar(length, 0.016, 0.016, mid, (HEIGHT - size) * i / (count + 1));
+        }
+    }
+}
+
+/** Balustrada schodów: słupki na stopniach przy bokach wolnych od ścian i pochylona poręcz po ich wierzchołkach. */
+function addStairRail(stair, height, floor, group, metal) {
+    const rect = { x0: Math.min(stair.x0, stair.x1), z0: Math.min(stair.z0, stair.z1), x1: Math.max(stair.x0, stair.x1), z1: Math.max(stair.z0, stair.z1) };
+    const free = floor ? railingEdges(rect, floor.walls) : [];
+    const isFree = p => p.side === 'ARC' || p.side === 'INNER' || free.some(e => e.side === p.side && (p.side === 'N' || p.side === 'S' ? p.x >= e.x0 - 1e-6 && p.x <= e.x1 + 1e-6 : p.z >= e.z0 - 1e-6 && p.z <= e.z1 + 1e-6));
+    const RAIL = 0.9, inset = 0.05, cx = (rect.x0 + rect.x1) / 2, cz = (rect.z0 + rect.z1) / 2;
+    const runs = [];
+    for (const p of stairRailPosts(stair, height)) {
+        if (!isFree(p)) { runs.push(null); continue; }
+        // Słupek 5 cm do środka stopnia
+        const inward = p.side === 'ARC' ? { x: cx - p.x, z: cz - p.z } : p.side === 'INNER' ? { x: 0, z: 0 } : { N: { x: 0, z: 1 }, S: { x: 0, z: -1 }, W: { x: 1, z: 0 }, E: { x: -1, z: 0 } }[p.side];
+        const len = Math.hypot(inward.x, inward.z) || 1, at = { x: p.x + inward.x / len * inset, z: p.z + inward.z / len * inset, y: p.y, side: p.side };
+        const last = runs.at(-1);
+        if (last && last.at(-1).side === p.side) last.push(at); else runs.push([at]);
+    }
+    const bar = (a, b, radius) => {
+        const from = new THREE.Vector3(a.x, a.y, a.z), to = new THREE.Vector3(b.x, b.y, b.z), length = from.distanceTo(to);
+        if (length < 0.01) return;
+        const mesh = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 10), metal);
+        mesh.position.copy(from).add(to).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), to.clone().sub(from).normalize());
+        mesh.castShadow = true;
+        group.add(mesh);
+    };
+    for (const run of runs.filter(r => r && r.length)) {
+        run.forEach(p => bar(p, { ...p, y: p.y + RAIL }, 0.012));
+        for (let i = 0; i + 1 < run.length; i++) bar({ ...run[i], y: run[i].y + RAIL }, { ...run[i + 1], y: run[i + 1].y + RAIL }, 0.025);
+    }
 }
 
 /** Cokół od spodu płyty podłogi do terenu, także pod słupami stojącymi poza domem. */
@@ -10949,6 +11008,9 @@ function handleRightClickContextMenu(clientX, clientY) {
     const rotItem = document.getElementById('ctx-action-rotate');
     if (rotItem) rotItem.style.display = selectedItem.type === 'FURNITURE' ? 'flex' : 'none';
 
+    const voidRail = document.getElementById('ctx-action-void-rail');
+    if (voidRail) voidRail.style.display = selectedItem.type === 'SLAB_OPENING' ? 'flex' : 'none';
+
     const moveItem = document.getElementById('ctx-action-move');
     if (moveItem) moveItem.style.display = ['SLAB_OPENING', 'ROOF', 'STAIR', 'BALCONY'].includes(selectedItem.type) || selectedPaving()?.kind === 'STRIP' ? 'none' : 'flex';
 
@@ -12176,9 +12238,12 @@ document.getElementById('btn-toggle-roof')?.addEventListener('click', () => {
 const selectedStair = () => selectedItem?.type === 'STAIR' ? (getActiveFloor().stairs || []).find(s => s.id === selectedItem.id) : null;
 
 // Kształt w pasku opcji: WINDERS i LANDING to dwa warianty biegu 'U'
-const stairShapeProps = (option, risers) => option === 'STRAIGHT'
-    ? { shape: 'STRAIGHT', winders: 0 }
+const stairShapeProps = (option, risers) => option === 'STRAIGHT' || option === 'SPIRAL'
+    ? { shape: option, winders: 0 }
+    : option.startsWith('L_') ? { shape: 'L', winders: option === 'L_WINDERS' ? 3 : 0 }
     : { shape: 'U', winders: option === 'WINDERS' ? defaultWinders(risers) : 0 };
+const stairShapeOption = stair => stair.shape === 'STRAIGHT' || stair.shape === 'SPIRAL' ? stair.shape
+    : stair.shape === 'L' ? (stair.winders ? 'L_WINDERS' : 'L_LANDING') : stair.winders ? 'WINDERS' : 'LANDING';
 
 const readRisers = () => Math.max(3, Math.min(40, Math.round(parseFloat(document.getElementById('inp-stair-risers').value) || 18)));
 
@@ -12190,7 +12255,8 @@ function readNewStair(a, b) {
     const stair = {
         ...stairFromCorners(a, b, props.shape), ...props, risers,
         turn: document.getElementById('sel-stair-turn').value,
-        open: document.getElementById('chk-stair-open').checked
+        open: document.getElementById('chk-stair-open').checked,
+        rail: document.getElementById('chk-stair-rail').checked
     };
     return entry === 'AUTO' ? stair : { ...stair, entry };
 }
@@ -12204,7 +12270,8 @@ function describeStair(stair) {
 }
 
 function loadStairOptions(stair) {
-    document.getElementById('sel-stair-shape').value = stair.shape === 'STRAIGHT' ? 'STRAIGHT' : stair.winders ? 'WINDERS' : 'LANDING';
+    document.getElementById('sel-stair-shape').value = stairShapeOption(stair);
+    document.getElementById('chk-stair-rail').checked = stair.rail !== false;
     document.getElementById('sel-stair-entry').value = stair.entry;
     document.getElementById('sel-stair-turn').value = stair.turn;
     document.getElementById('inp-stair-risers').value = stair.risers;
@@ -12250,6 +12317,9 @@ document.getElementById('inp-stair-risers')?.addEventListener('change', e => {
 });
 document.getElementById('chk-stair-open')?.addEventListener('change', e => {
     editSelectedStair('Zmień wykończenie schodów', s => { s.open = e.target.checked; });
+});
+document.getElementById('chk-stair-rail')?.addEventListener('change', e => {
+    editSelectedStair('Balustrada schodów', s => { s.rail = e.target.checked; });
 });
 
 function selectTool(toolName) {
@@ -13844,6 +13914,12 @@ function initContextMenuAndModals() {
         requestDeleteSelectedItemWithConfirm();
     });
 
+    document.getElementById('ctx-action-void-rail')?.addEventListener('click', () => {
+        hideContextMenu();
+        if (selectedItem?.type !== 'SLAB_OPENING') return;
+        const id = selectedItem.id;
+        executeWithUndo('Balustrada wokół otworu', () => { const h = getActiveFloor().slabOpenings?.find(x => x.id === id); if (h) h.rail = h.rail === false; });
+    });
     document.getElementById('ctx-action-rotate')?.addEventListener('click', () => {
         if (selectedItem?.type === 'FURNITURE') {
             executeWithUndo('Obrót mebla o 45°', () => {
