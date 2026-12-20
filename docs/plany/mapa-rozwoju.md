@@ -54,7 +54,8 @@ Dziś elewacja to kolory i wzory na płaskiej ścianie (domyślny materiał, pol
 - Zestawienie m² każdego materiału elewacji z odjętymi otworami; okładziny widoczne na wydruku elewacji i w przekroju.
 - Gemini: `cladding.js` (podział pola na lamele, panele i fugi, z testami).
 
-### Etap 3: Przegrody warstwowe i fundamenty
+### Etap 3: Przegrody warstwowe i fundamenty (część 1 zrobiona 2026-12-20)
+Zrobione: typy przegród z warstwami dla całego domu, U z porównaniem do WT 2021, orientacyjne straty ciepła pokoi w Statystykach (`assemblies.js`, bez Gemini). Zostało: typ na pojedynczej ścianie i grubość ściany z typu, kreskowanie warstw w 1:50, fundamenty i nadproża.
 - Typy ścian, stropów i dachu jako warstwy (materiał, grubość, przewodność); ściana ma typ zamiast samej grubości, starsze projekty dostają typ jednowarstwowy.
 - Przekrój i rzut w skali 1:50 kreskują warstwy.
 - Współczynnik U przegród i orientacyjne straty ciepła pokoi i domu (bez projektu instalacji).

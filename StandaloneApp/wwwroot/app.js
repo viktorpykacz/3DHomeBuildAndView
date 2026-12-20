@@ -52,6 +52,7 @@ import {
 import { claddingBoxes } from './cladding.js';
 import { baseboardRuns, insetOutline, readInterior, runsLength } from './interior.js';
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
+import { ASSEMBLIES, GROUND_FACTOR, LAYERS, RULES as U_RULES, assemblyThickness, readEnvelope, roomHeatLoss, roomTemperature, uValue } from './assemblies.js';
 import { packFor, tileEstimate } from './tiles.js';
 import { SnapshotStore } from './project-snapshot.js';
 import { MotionScale, QUALITIES, maxRatio } from './render-quality.js';
@@ -4322,6 +4323,87 @@ function getBuildingStats() {
     return stats;
 }
 
+// ---- Przegrody i orientacyjne straty ciepła (projectData.envelope; nic z wyników nie jest zapisane) ----
+const envelope = () => readEnvelope(projectData.envelope);
+
+/** Straty ciepła pomieszczeń: ściany zewnętrzne dzielone na pokoje próbkami wzdłuż osi, dach nad najwyższą kondygnacją, grunt pod najniższą. */
+function getHeatLoss() {
+    const env = envelope(), u = { wall: uValue(env.wall), roof: uValue(env.roof), ground: uValue(env.ground) };
+    const top = projectData.floors.length - 1, roofs = projectData.roofs || [];
+    const roofWindows = roofs.flatMap(roof => (roof.windows || []).map(w => { const r = roofWindowRect(roof, w); return { x: (r.x0 + r.x1) / 2, z: (r.z0 + r.z1) / 2, area: w.width * w.height }; }));
+    const result = projectData.floors.flatMap((floor, floorIdx) => {
+        const rooms = getRooms(floorIdx).filter(r => !r.unlisted);
+        if (!rooms.length) return [];
+        const parts = new Map(rooms.map(r => [r, { wall: 0, window: 0, door: 0, roofWindow: 0 }]));
+        const roomAt = (x, z) => rooms.find(r => polygonContains(r.outline, x, z));
+        const miters = solveWallMiters(floor.walls), outer = new Set(outerWalls(floor.walls).map(w => w.id));
+        for (const wall of floor.walls.filter(w => outer.has(w.id) && miters.has(w.id))) {
+            const shape = computeWallShape(wall, miters.get(wall.id), floor, currentRoofFaces), d = wallDirection(wall), reach = wall.thickness / 2 + 0.1;
+            const gross = shape.length * shape.top.reduce((s, q) => s + (q.t1 - q.t0) * (q.front[0] + q.front[1] + q.back[0] + q.back[1]) / 4, 0);
+            const inside = u => { for (const s of [1, -1]) { const r = roomAt(wall.start.x + d.x * u + d.nx * reach * s, wall.start.z + d.z * u + d.nz * reach * s); if (r) return r; } return null; };
+            const n = Math.max(2, Math.ceil(shape.length / 0.25));
+            for (let k = 0; k < n; k++) { const r = inside((k + 0.5) / n * shape.length); if (r) parts.get(r).wall += gross / n; }
+            for (const op of wall.openings || []) {
+                const polygon = shape.openings.get(op.id), r = polygon && inside(op.dist);
+                if (!r) continue;
+                const area = shapeArea(polygon), p = parts.get(r);
+                p.wall -= area;
+                p[op.type === 'WINDOW' ? 'window' : 'door'] += area;
+            }
+        }
+        return rooms.map(room => {
+            const p = parts.get(room), list = [{ area: p.wall, u: u.wall }, { area: p.window, u: env.windowU }, { area: p.door, u: env.doorU }];
+            if (floorIdx === top) {
+                const windows = roofWindows.filter(w => polygonContains(room.outline, w.x, w.z)).reduce((s, w) => s + w.area, 0);
+                list.push({ area: room.area - windows, u: u.roof }, { area: windows, u: U_RULES.ROOF_WINDOW });
+            }
+            if (floorIdx === 0) list.push({ area: room.area, u: u.ground, factor: GROUND_FACTOR });
+            const inside = roomTemperature(room.name);
+            return { floor: floor.name, room, inside, ...roomHeatLoss({ parts: list, volume: room.area * floor.defaultHeight, inside, outside: env.outside }) };
+        });
+    });
+    const area = result.reduce((s, r) => s + r.room.area, 0), total = result.reduce((s, r) => s + r.total, 0);
+    return { env, u, rooms: result, area, total };
+}
+
+async function editEnvelope() {
+    const env = envelope(), pick = kind => Object.entries(ASSEMBLIES).filter(([, a]) => a.kind === kind).map(([id, a]) => [id, `${a.name} (U ${uValue(id).toFixed(2).replace('.', ',')})`]);
+    const values = await askValues('Przegrody domu', [
+        { id: 'wall', label: 'Ściany zewnętrzne', value: env.wall, options: pick('WALL') },
+        { id: 'roof', label: 'Dach / strop nad poddaszem', value: env.roof, options: pick('ROOF') },
+        { id: 'ground', label: 'Podłoga na gruncie', value: env.ground, options: pick('GROUND') },
+        { id: 'windowU', label: 'Okna: U [W/m²K]', value: env.windowU, step: 0.1, min: 0.4, max: 6 },
+        { id: 'doorU', label: 'Drzwi zewnętrzne: U [W/m²K]', value: env.doorU, step: 0.1, min: 0.4, max: 6 },
+        { id: 'outside', label: 'Temperatura zewnętrzna [°C] (strefa I −16 … V −24)', value: env.outside, step: 1, min: -30, max: 0 }
+    ]);
+    if (!values) return;
+    executeWithUndo('Przegrody domu', () => { projectData.envelope = readEnvelope(values); });
+    if (document.getElementById('cad-stats-dialog').classList.contains('show')) renderStatsDialog();
+}
+
+function envelopeSection(el, table) {
+    const loss = getHeatLoss(), { env, u } = loss, fmt = (v, d = 2) => v.toFixed(d).replace('.', ',');
+    const layers = id => ASSEMBLIES[id].layers.map(([l, d]) => `${LAYERS[l].name[0].toLowerCase()}${LAYERS[l].name.slice(1)} ${fmt(d * 100, d * 100 % 1 ? 1 : 0)}`).join(', ');
+    const check = (value, limit) => `${fmt(value)} ${value <= limit + 1e-9 ? '✓' : `✗ (wymagane ≤ ${fmt(limit)})`}`;
+    const button = el('button', 'Zmień przegrody…', 'cad-btn');
+    button.addEventListener('click', editEnvelope);
+    return [
+        el('h3', 'Przegrody i straty ciepła'),
+        table(['Przegroda', 'Typ', 'Grubość', 'U [W/m²K]'], [
+            ['Ściany zewnętrzne', ASSEMBLIES[env.wall].name, `${fmt(assemblyThickness(env.wall) * 100, 1)} cm`, check(u.wall, U_RULES.WALL)],
+            ['Dach', ASSEMBLIES[env.roof].name, `${fmt(assemblyThickness(env.roof) * 100, 1)} cm`, check(u.roof, U_RULES.ROOF)],
+            ['Podłoga na gruncie', ASSEMBLIES[env.ground].name, `${fmt(assemblyThickness(env.ground) * 100, 1)} cm`, check(u.ground, U_RULES.GROUND)],
+            ['Okna', '', '', check(env.windowU, U_RULES.WINDOW)], ['Drzwi zewnętrzne', '', '', check(env.doorU, U_RULES.DOOR)]
+        ]),
+        el('p', `Warstwy od wewnątrz [cm]. Ściany: ${layers(env.wall)}. Dach: ${layers(env.roof)}. Podłoga: ${layers(env.ground)}.`),
+        table(['Kondygnacja', 'Pomieszczenie', 'Temp.', 'Przenikanie', 'Wentylacja', 'Razem', 'W/m²'], loss.rooms.map(r => [
+            r.floor, r.room.name || r.room.number || 'pokój', `${r.inside} °C`, `${Math.round(r.transmission)} W`, `${Math.round(r.ventilation)} W`, `${Math.round(r.total)} W`, r.room.area > 0 ? String(Math.round(r.total / r.room.area)) : '–'
+        ])),
+        el('p', `Dom: ${fmt(loss.total / 1000, 1)} kW przy ${env.outside} °C na zewnątrz, ${loss.area > 0 ? Math.round(loss.total / loss.area) : 0} W/m². Orientacyjnie: bez mostków cieplnych, przepływu między pokojami i rekuperacji, wentylacja 0,5 wymiany na godzinę, grunt uproszczony. Nie zastępuje obliczeń projektanta instalacji.`),
+        button
+    ];
+}
+
 function renderStatsDialog() {
     const stats = getBuildingStats(), el = (tag, text, className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
     const table = (head, rows) => {
@@ -4378,7 +4460,8 @@ function renderStatsDialog() {
         el('h3', 'Pomieszczenia'), ...rooms,
         el('h3', 'Materiały'), Object.assign(table(MATERIAL_COLUMNS, materialCells(getMaterialReport(), PLACE_NAMES)), { className: 'materials-table' }),
         el('p', 'Powierzchnie bez otworów, a dach razem z oknami. Ściany przy schodach należą do pokoju, z którego się na nie wchodzi. Glify okien i wierzchy ścian nie są liczone. Nawierzchnie zachodzące na siebie liczą się raz, bez miejsca pod domem.'),
-        el('h3', 'Instalacje'), ...mepSections
+        el('h3', 'Instalacje'), ...mepSections,
+        ...envelopeSection(el, table)
     );
     return stats;
 }
