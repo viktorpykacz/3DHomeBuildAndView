@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { toDxf } from '../StandaloneApp/wwwroot/dxf.js';
+import { meshesToGlb, meshesToObj } from '../StandaloneApp/wwwroot/model-export.js';
+
+const count = (s, word) => s.split('\r\n').filter((l, i, a) => l === word && a[i - 1] === '0').length;
+
+test('DXF: linie, ściany i tekst w milimetrach z y w górę', () => {
+    const dxf = toDxf([
+        { type: 'walls', groups: [{ fill: '#000', polygons: [[[0, 0], [5, 0], [5, 0.24], [0, 0.24]]] }] },
+        { type: 'lines', lines: [[[1, 1], [2, 1], [2, 2]]], layer: 'STOLARKA' },
+        { type: 'text', x: 2.5, y: 2, rows: ['Salon', '20 m²'], size: 2.4 }
+    ], { scale: 100 });
+    assert.equal(count(dxf, 'LINE'), 4 + 2);
+    assert.equal(count(dxf, 'TEXT'), 2);
+    assert.ok(dxf.includes('\r\nSCIANY\r\n') && dxf.includes('\r\nSTOLARKA\r\n') && dxf.includes('\r\nOPISY\r\n'));
+    assert.ok(dxf.includes('\r\n11\r\n5000\r\n21\r\n0\r\n')); // koniec ściany: 5 m → 5000 mm
+    assert.ok(dxf.includes('\r\n20\r\n-1000\r\n')); // y = 1 m w dół arkusza → -1000 mm
+    assert.ok(dxf.includes('\r\n40\r\n240\r\n')); // 2,4 mm na kartce w 1:100
+    assert.ok(dxf.trim().endsWith('EOF'));
+});
+
+test('DXF: wymiar jako linie i napis z długością', () => {
+    const dxf = toDxf([{ type: 'dimension', a: [0, 0], b: [4.5, 0], offsetMm: -8 }]);
+    assert.ok(count(dxf, 'LINE') >= 3);
+    assert.ok(dxf.includes('\r\n1\r\n4,50\r\n'));
+    assert.ok(dxf.includes('\r\nWYMIARY\r\n'));
+});
+
+const triangle = { name: 'trójkąt', positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [1, 0.5, 0] };
+
+test('GLB: nagłówek, długość i JSON z siatką i materiałem', () => {
+    const glb = meshesToGlb([triangle, { ...triangle, name: 'drugi' }]), dv = new DataView(glb);
+    assert.equal(dv.getUint32(0, true), 0x46546C67);
+    assert.equal(dv.getUint32(8, true), glb.byteLength);
+    const jsonLength = dv.getUint32(12, true), json = JSON.parse(new TextDecoder().decode(new Uint8Array(glb, 20, jsonLength)));
+    assert.equal(json.meshes.length, 2);
+    assert.equal(json.materials.length, 1); // ten sam kolor
+    assert.deepEqual(json.accessors[0].max, [1, 1, 0]);
+    assert.equal(glb.byteLength % 4, 0);
+    const bin = 20 + jsonLength;
+    assert.equal(dv.getUint32(bin + 4, true), 0x004E4942);
+    assert.equal(new DataView(glb, bin + 8).getFloat32(12, true), 1); // drugi wierzchołek x = 1
+});
+
+test('OBJ: wierzchołki, normalne, ściany z przesunięciem numerów i MTL', () => {
+    const { obj, mtl } = meshesToObj([triangle, { ...triangle, color: [0, 0, 1] }], 'dom.mtl');
+    assert.ok(obj.includes('mtllib dom.mtl'));
+    assert.ok(obj.includes('f 1//1 2//2 3//3'));
+    assert.ok(obj.includes('f 4//4 5//5 6//6'));
+    assert.equal((mtl.match(/newmtl/g) || []).length, 2);
+});

@@ -109,7 +109,8 @@ Wymiary łańcuchowe, tabliczka i wiele arkuszy w PDF były już wcześniej. Dod
 - Tabliczka rysunkowa i numeracja arkuszy, wydruk kilku arkuszy do jednego PDF.
 - Gemini: `schedules.js` (zestawienia z danych).
 
-### Etap 9: Wymiana plików
+### Etap 9: Wymiana plików (część 1 zrobiona 2026-12-20)
+Zrobione: eksport rzutu do DXF (`dxf.js`), modelu do GLB i OBJ (`model-export.js`, własny zapis bez eksportera Three.js), PNG był już w etapie 7. Zostało: import DXF jako podkład i źródło rozpoznawania.
 - Eksport rzutu do DXF (warstwy: ściany, otwory, wymiary, meble), eksport modelu do GLB i OBJ, zapis widoku do PNG.
 - Import DXF jako podkład i źródło rozpoznawania (ta sama ścieżka co PDF).
 - Gemini: `dxf.js` (zapis i odczyt DXF w czystym JS, z testami).

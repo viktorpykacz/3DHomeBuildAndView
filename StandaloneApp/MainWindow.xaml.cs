@@ -290,6 +290,9 @@ namespace HomeBuilderStandalone
                     case "SAVE_IMAGE":
                         HandleSaveImage(root);
                         break;
+                    case "SAVE_FILE":
+                        HandleSaveFile(root);
+                        break;
                     case "PROJECT_STATE":
                         _hasUnsavedChanges = root.TryGetProperty("hasUnsavedChanges", out JsonElement state) && state.GetBoolean();
                         break;
@@ -425,6 +428,59 @@ namespace HomeBuilderStandalone
             {
                 AppLogger.Error("HOST", "Nie udało się zapisać statystyk CSV", ex);
                 SendToWebView(new { type = "CSV_EXPORTED", error = "Nie udało się zapisać pliku. Jeśli jest otwarty w Excelu, zamknij go i spróbuj ponownie." });
+            }
+        }
+
+        private static readonly Dictionary<string, string> ExportFilters = new()
+        {
+            ["dxf"] = "Rysunek DXF (*.dxf)|*.dxf",
+            ["glb"] = "Model glTF binarny (*.glb)|*.glb",
+            ["obj"] = "Model OBJ (*.obj)|*.obj"
+        };
+
+        /// <summary>Zapisuje plik eksportu (tekst albo base64) i pliki towarzyszące o tej samej nazwie (np. .mtl obok .obj).</summary>
+        private void HandleSaveFile(JsonElement root)
+        {
+            string ext = root.TryGetProperty("ext", out JsonElement e) ? (e.GetString() ?? "") : "";
+            string name = root.TryGetProperty("name", out JsonElement n) ? (n.GetString() ?? "") : "";
+            name = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).Trim();
+            if (!ExportFilters.TryGetValue(ext, out string? filter))
+            {
+                SendToWebView(new { type = "FILE_SAVED", error = "Nieznany rodzaj pliku." });
+                return;
+            }
+            var dialog = new SaveFileDialog { Title = "Eksportuj", Filter = filter, FileName = $"{(name.Length > 0 ? name : "Dom")}.{ext}", DefaultExt = "." + ext };
+            if (dialog.ShowDialog(this) != true)
+            {
+                SendToWebView(new { type = "FILE_SAVED", cancelled = true });
+                return;
+            }
+            try
+            {
+                if (root.TryGetProperty("base64", out JsonElement b) && b.GetString() is string data) File.WriteAllBytes(dialog.FileName, Convert.FromBase64String(data));
+                else
+                {
+                    string text = root.TryGetProperty("text", out JsonElement t) ? (t.GetString() ?? "") : "";
+                    // OBJ wskazuje plik materiałów, który leży obok pod nazwą wybraną w oknie
+                    if (ext == "obj") text = System.Text.RegularExpressions.Regex.Replace(text, @"^mtllib .*$", "mtllib " + Path.GetFileNameWithoutExtension(dialog.FileName) + ".mtl", System.Text.RegularExpressions.RegexOptions.Multiline);
+                    File.WriteAllText(dialog.FileName, text, new System.Text.UTF8Encoding(false));
+                }
+                if (root.TryGetProperty("extra", out JsonElement extra) && extra.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (JsonElement x in extra.EnumerateArray())
+                    {
+                        string xe = x.TryGetProperty("ext", out JsonElement xv) ? (xv.GetString() ?? "") : "";
+                        if (xe != "mtl") continue; // tylko znane pliki towarzyszące
+                        File.WriteAllText(Path.ChangeExtension(dialog.FileName, xe), x.TryGetProperty("text", out JsonElement xt) ? (xt.GetString() ?? "") : "", new System.Text.UTF8Encoding(false));
+                    }
+                }
+                AppLogger.Info("HOST", $"Wyeksportowano: {dialog.FileName}");
+                SendToWebView(new { type = "FILE_SAVED", filePath = dialog.FileName });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+            {
+                AppLogger.Error("HOST", "Nie udało się zapisać eksportu", ex);
+                SendToWebView(new { type = "FILE_SAVED", error = "Nie udało się zapisać pliku." });
             }
         }
 

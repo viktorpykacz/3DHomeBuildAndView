@@ -52,6 +52,8 @@ import {
 import { claddingBoxes } from './cladding.js';
 import { baseboardRuns, insetOutline, readInterior, runsLength } from './interior.js';
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
+import { toDxf } from './dxf.js';
+import { meshesToGlb, meshesToObj } from './model-export.js';
 import { ASSEMBLIES, GROUND_FACTOR, LAYERS, RULES as U_RULES, assemblyThickness, readEnvelope, roomHeatLoss, roomTemperature, uValue } from './assemblies.js';
 import { packFor, tileEstimate } from './tiles.js';
 import { SnapshotStore } from './project-snapshot.js';
@@ -8925,7 +8927,7 @@ function printedFloor(floorIdx, isBackground) {
     const isCovered = s => stairs.some(o => s.x0 < o.x1 && s.x1 > o.x0 && s.z0 < o.z1 && s.z1 > o.z0);
     stairs.forEach(s => items.push(...printedStair(s, stairHeight(floorIdx), thin)));
     (below?.stairs || []).filter(s => !isCovered(s)).forEach(s => items.push(...printedStair(s, stairHeight(floorIdx - 1), thin)));
-    if (printState.furniture) items.push(...printedFurniture(floor, isBackground ? '#c5cad1' : '#6b727c'));
+    if (printState.furniture) items.push(...printedFurniture(floor, isBackground ? '#c5cad1' : '#6b727c').map(i => ({ ...i, layer: 'MEBLE' })));
 
     for (const wall of floor.walls) {
         const miter = miters.get(wall.id), { openings: shapes } = computeWallShape(wall, miter, floor), cut = (wall.openings || []).filter(o => shapes.has(o.id));
@@ -8940,7 +8942,7 @@ function printedFloor(floorIdx, isBackground) {
     items.push({
         type: 'walls', width: isBackground ? 0.15 : 0.3, color: ink,
         groups: [{ fill: isBackground ? '#dfe2e6' : PRINT_PARTITION, polygons: partitions }, { fill: isBackground ? '#c5cad1' : PRINT_WALL, polygons: [...bearing, ...round] }]
-    }, ...openings.flatMap(o => openingItems(o, ink)));
+    }, ...openings.flatMap(o => openingItems(o, ink)).map(i => ({ ...i, layer: 'STOLARKA' })));
 
     // Okna w połaci i lukarny nad tym piętrem, kreską przerywaną, bo leżą nad płaszczyzną rzutu
     const top = projectData.floors[floorIdx + 1]?.elevationY ?? Infinity, isHere = y => y > floor.elevationY && y < top, roofs = roofsWithKnees();
@@ -9257,7 +9259,66 @@ function initSavedViews() {
         renderSavedViews();
     });
     document.getElementById('btn-hq-shot').addEventListener('click', highQualityShot);
+    document.getElementById('btn-export-dxf').addEventListener('click', exportDxf);
+    document.getElementById('btn-export-glb').addEventListener('click', () => exportModel('glb'));
+    document.getElementById('btn-export-obj').addEventListener('click', () => exportModel('obj'));
     renderSavedViews();
+}
+
+// ---- Eksport: rzut DXF, model GLB i OBJ ----
+function exportDxf() {
+    const floorIdx = projectData.activeFloorIndex, floor = projectData.floors[floorIdx];
+    const text = toDxf(planDrawing(floorIdx).items, { scale: printState.scale });
+    postToHost({ type: 'SAVE_FILE', ext: 'dxf', name: `${projectData.name || 'Dom'} ${floor.name}`, text });
+}
+
+const toBase64 = buffer => {
+    const bytes = new Uint8Array(buffer);
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+};
+
+/** Widoczne siatki domu w układzie świata, z kolorem materiału; siatki z kilkoma materiałami dzielone na grupy. */
+function collectModelMeshes() {
+    const out = [], normalMatrix = new THREE.Matrix3(), m = new THREE.Matrix4(), v = new THREE.Vector3();
+    const isShown = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
+    buildingGroup.traverse(obj => {
+        if (!obj.isMesh || !isShown(obj) || !obj.layers.test(perspCamera.layers) || !obj.geometry?.attributes?.position) return;
+        const geometry = obj.geometry, pos = geometry.attributes.position, nor = geometry.attributes.normal, index = geometry.index;
+        const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+        const groups = Array.isArray(obj.material) && geometry.groups.length ? geometry.groups : [{ start: 0, count: index ? index.count : pos.count, materialIndex: 0 }];
+        const instances = obj.isInstancedMesh ? obj.count : 1;
+        for (let k = 0; k < instances; k++) {
+            if (obj.isInstancedMesh) { obj.getMatrixAt(k, m); m.premultiply(obj.matrixWorld); } else m.copy(obj.matrixWorld);
+            normalMatrix.getNormalMatrix(m);
+            for (const g of groups) {
+                const material = materials[g.materialIndex ?? 0];
+                if (!material || material.visible === false || material.opacity === 0) continue;
+                const count = Math.min(g.count, (index ? index.count : pos.count) - g.start);
+                if (count < 3) continue;
+                const positions = new Float32Array(count * 3), normals = nor ? new Float32Array(count * 3) : null;
+                for (let i = 0; i < count; i++) {
+                    const src = index ? index.getX(g.start + i) : g.start + i;
+                    v.fromBufferAttribute(pos, src).applyMatrix4(m).toArray(positions, i * 3);
+                    if (normals) v.fromBufferAttribute(nor, src).applyMatrix3(normalMatrix).normalize().toArray(normals, i * 3);
+                }
+                const color = material.color ? [material.color.r, material.color.g, material.color.b].map(c => Math.max(0, Math.min(1, c))) : [0.7, 0.7, 0.7];
+                out.push({ name: obj.userData?.kind || obj.name || 'element', positions, normals, color, opacity: material.transparent ? material.opacity : 1 });
+            }
+        }
+    });
+    return out;
+}
+
+function exportModel(ext) {
+    setTelemetry('Przygotowuję model…');
+    const meshes = withWholeHouse(() => collectModelMeshes(), false, true), name = projectData.name || 'Dom';
+    if (ext === 'glb') postToHost({ type: 'SAVE_FILE', ext, name, base64: toBase64(meshesToGlb(meshes)) });
+    else {
+        const { obj, mtl } = meshesToObj(meshes, `${name.replace(/[\\/:*?"<>|]/g, '_')}.mtl`);
+        postToHost({ type: 'SAVE_FILE', ext, name, text: obj, extra: [{ ext: 'mtl', text: mtl }] });
+    }
 }
 
 /** Obraz w podwójnej rozdzielczości z dokładniejszą mapą cieni, zmniejszony do zadanego rozmiaru (wygładzone krawędzie). */
@@ -9459,7 +9520,7 @@ function joineryMarks(floorIdx) {
         return (wall.openings || []).filter(o => marks.has(o.id)).map(o => {
             const cx = wall.start.x + d.x * o.dist, cz = wall.start.z + d.z * o.dist;
             const side = outline.contains(cx + d.nx * reach, cz + d.nz * reach) ? 1 : -1;
-            return { type: 'text', x: cx + d.nx * reach * side, y: cz + d.nz * reach * side, rows: [marks.get(o.id)], size: 2, bold: true, color: '#1b1f27' };
+            return { type: 'text', x: cx + d.nx * reach * side, y: cz + d.nz * reach * side, rows: [marks.get(o.id)], size: 2, bold: true, color: '#1b1f27', layer: 'STOLARKA' };
         });
     });
 }
@@ -13453,6 +13514,8 @@ if (window.chrome && window.chrome.webview) {
             markClean(pendingSave?.revision);
             setTelemetry(msg.warning || `Zapisano projekt BIM do pliku: ${msg.filePath}`, !!msg.warning);
             pendingSave?.finish(true);
+        } else if (msg.type === 'FILE_SAVED') {
+            if (!msg.cancelled) setTelemetry(msg.error || `Wyeksportowano: ${msg.filePath}`, !!msg.error);
         } else if (msg.type === 'IMAGE_SAVED') {
             if (!msg.cancelled) setTelemetry(msg.error || `Zapisano zrzut: ${msg.filePath}`, !!msg.error);
         } else if (msg.type === 'CSV_EXPORTED') {
