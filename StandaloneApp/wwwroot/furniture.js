@@ -21,6 +21,7 @@ export const FURNITURE = {
     kitchen_fridge: item('KITCHEN', 'Słupek z lodówką', 0.60, 2.10, 0.60),
     kitchen_hood: item('KITCHEN', 'Okap', 0.60, 0.50, 0.50, { mountY: 1.55 }),
     kitchen_filler: item('KITCHEN', 'Blenda', 0.05, 0.86, 0.58),
+    kitchen_upstand: item('KITCHEN', 'Listwa przyblatowa', 1.20, 0.04, 0.015, { mountY: 0.90 }),
     kitchen_island: item('KITCHEN', 'Wyspa kuchenna', 2.40, 0.90, 0.90, free),
     kitchen_tall: item('KITCHEN', 'Szafka wysoka', 0.60, 2.20, 0.60),
     kitchen_wall: item('KITCHEN', 'Szafki wiszące', 1.20, 0.70, 0.35, { mountY: 1.45 }),
@@ -119,6 +120,7 @@ const MODELS = {
         return [box('inox', 0, 0, d / 2, w, body, d), box('inox', 0, body, chimney / 2, w * 0.45, h - body, chimney)];
     },
     kitchen_filler: (w, h, d) => [box('front', 0, 0, d / 2, w, h, d)],
+    kitchen_upstand: (w, h, d) => [box('wood', 0, 0, d / 2, w, h, d)],
     kitchen_island: (w, h, d) => [ // blat wystaje z tyłu, nad miejscami siedzącymi
         ...cabinet(w - 0.04, h - 0.04, d * 0.7, { plinth: 0.1 }).map(p => ({ ...p, z: p.z + d * 0.3 - 0.01 })), box('wood', 0, h - 0.04, d / 2, w, 0.04, d)
     ],

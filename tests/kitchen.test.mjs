@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MODULES, planKitchen, planKitchenL, kitchenList } from '../StandaloneApp/wwwroot/kitchen.js';
+import { MODULES, planKitchen, planKitchenL, planKitchenU, planIsland, kitchenList } from '../StandaloneApp/wwwroot/kitchen.js';
 
 const near = (a, b, tol = 1e-3, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg ? `${msg}: ` : ''}${a} != ${b}`);
 const inModules = w => MODULES.some(m => Math.abs(m - w) < 1e-6);
@@ -500,3 +500,59 @@ test('kitchenList: łączenie pozycji, kolejność grup, sortowanie po width i o
     }
 });
 
+
+/** Dolny rząd ramienia od `from` do `to` bez dziur i nakładania, moduły z MODULES (urządzenia i narożniki osobno). */
+function checkLower(run, from, to) {
+    const lower = [...run.base, ...run.fillers.filter(f => f.row === 'BASE'), ...run.tall].sort((x, y) => x.u0 - y.u0);
+    assertAscendingAndDisjoint(lower, from, to);
+    for (const b of run.base) if (b.kind === 'CABINET' || b.kind === 'DRAWERS') assert.ok(inModules(b.width), `moduł spoza MODULES: ${b.width}`);
+    for (const f of run.fillers) assert.ok(f.width > 0 && f.width <= 0.15 + 1e-6, `blenda > 0,15 m: ${f.width}`);
+}
+
+test('planKitchenU: trzy ramiona bez dziur, narożniki na końcach A i B, płyta na B, lodówka na A albo C', () => {
+    for (const fridge of ['NONE', 'A', 'C']) {
+        for (let dmA = 26; dmA <= 40; dmA += 3) {
+            for (let mmB = 2700; mmB <= 4200; mmB += 137) {
+                for (let dmC = 15; dmC <= 35; dmC += 4) {
+                    const lA = dmA / 10, lB = mmB / 1000, lC = dmC / 10;
+                    const res = planKitchenU(lA, lB, lC, { fridge });
+                    if (res.error) { assert.ok(res.error.startsWith('Za krótka')); continue; }
+                    checkLower(res.a, 0, lA);
+                    checkLower(res.b, 0.6, lB);
+                    checkLower(res.c, 0.6, lC);
+                    assert.equal(res.a.base.at(-1).kind, 'CORNER');
+                    assert.equal(res.b.base.at(-1).kind, 'CORNER');
+                    near(res.b.base.at(-1).u0 + 0.9, lB, 1e-6, 'szafka narożna B przy drugim narożniku');
+                    assert.ok(res.b.base.some(m => m.kind === 'HOB'));
+                    assert.ok(res.a.base.some(m => m.kind === 'SINK'));
+                    assert.equal(res.a.tall.length, fridge === 'A' ? 1 : 0);
+                    assert.equal(res.c.tall.length, fridge === 'C' ? 1 : 0);
+                    if (fridge === 'C') near(res.c.tall[0].u0 + 0.6, lC, 1e-6);
+                    for (const f of res.b.fillers.filter(x => x.row === 'BASE')) near(f.u0, 0.6, 1e-6, 'blenda B przy strefie narożnej');
+                }
+            }
+        }
+    }
+    assert.match(planKitchenU(3, 2, 2).error, /ściana B/);
+    assert.match(planKitchenU(3, 3.2, 0.7).error, /ściana C/);
+    const list = kitchenList(planKitchenU(3, 3.2, 2.4));
+    assert.equal(list.filter(r => r.kind === 'WORKTOP').length, 3);
+    assert.equal(list.find(r => r.kind === 'CORNER').count, 2);
+});
+
+test('planIsland: szafki na całej długości, płyta w środku i za krótka wyspa', () => {
+    for (let mm = 600; mm <= 3000; mm += 37) {
+        const res = planIsland(mm / 1000);
+        if (mm < 300) continue;
+        assert.equal(res.error, undefined);
+        checkLower(res, 0, mm / 1000);
+        assert.deepEqual(res.wall, []);
+    }
+    const hob = planIsland(2.0, { hob: true });
+    const h = hob.base.find(m => m.kind === 'HOB');
+    assert.ok(h && h.u0 >= 0.3 - 1e-6 && 2.0 - (h.u0 + h.width) >= 0.3 - 1e-6);
+    checkLower(hob, 0, 2.0);
+    assert.match(planIsland(1.0, { hob: true }).error, /Za krótka wyspa/);
+    const list = kitchenList({ ...planKitchen(3.0), island: planIsland(1.8) });
+    assert.equal(list.filter(r => r.kind === 'WORKTOP').length, 2);
+});

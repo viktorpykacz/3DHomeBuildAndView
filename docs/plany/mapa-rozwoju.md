@@ -62,8 +62,8 @@ Zrobione: typy przegród z warstwami dla całego domu, U z porównaniem do WT 20
 - Ławy i ściany fundamentowe pod ścianami nośnymi, nadproża nad otworami (rysunek i ilości).
 - Gemini: `assemblies.js` (U, grubości, straty ciepła).
 
-### Etap 4: Kreator kuchni (prawie cały zrobiony 2026-12-18)
-Zrobione: narzędzie „Kuchnia” (dwa kliknięcia na licu ściany, wybór zlewu, zmywarki, płyty, okapu, szafek wiszących i lodówki), układ z `kitchen.js` (Gemini, moduły 80/60/50/45/40/30 i blendy do 15 cm), blat na całą strefę, szafki wiszące omijają okna i drzwi. Potem: kuchnia w kształcie L (drugie kliknięcie na sąsiedniej ścianie, szafka narożna 90 cm, `planKitchenL` od Gemini), fartuch z płytek jako pole ściany, kolor frontów (przy wstawianiu i przyciskiem „Fronty”), zestawienie elementów po wstawieniu (`kitchenList`). Zostało: listwa przyblatowa, kuchnia w kształcie U i wyspa, wydruk ściany kuchni z wymiarami szafek.
+### Etap 4: Kreator kuchni ✅ (2026-12-20)
+Zrobione: narzędzie „Kuchnia” (dwa kliknięcia na licu ściany, wybór zlewu, zmywarki, płyty, okapu, szafek wiszących i lodówki), układ z `kitchen.js` (Gemini, moduły 80/60/50/45/40/30 i blendy do 15 cm), blat na całą strefę, szafki wiszące omijają okna i drzwi. Potem: kuchnia w kształcie L (drugie kliknięcie na sąsiedniej ścianie, szafka narożna 90 cm, `planKitchenL` od Gemini), fartuch z płytek jako pole ściany, kolor frontów (przy wstawianiu i przyciskiem „Fronty”), zestawienie elementów po wstawieniu (`kitchenList`). Dokończone 2026-12-20: listwa przyblatowa, kuchnia w kształcie U (`planKitchenU`, trzecia ściana znajdowana sama), wyspa z hokerami albo z płytą (`planIsland`), arkusz „Ściana kuchni” w skali 1:25 z łańcuchami wymiarów szafek i wysokościami. Etap 4 zamknięty.
 - Ciąg szafek rysowany wzdłuż ściany: dobór szerokości do długości (60/40/30 + blenda), narożniki, słupki pod AGD.
 - Blat, cokół, listwa i panel ścienny (fartuch) powstają same; szafki wiszące nad dolnymi, okap.
 - Fronty, uchwyty i kolory dla całej kuchni naraz.

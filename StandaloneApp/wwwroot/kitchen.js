@@ -1,4 +1,4 @@
-// Układ zabudowy kuchennej (jednorzędowej i w kształcie L): dobór modułów szafek, urządzeń, blend, blatu,
+// Układ zabudowy kuchennej (jednorzędowej, w kształcie L i U, wyspy): dobór modułów szafek, urządzeń, blend, blatu,
 // rzędu wiszącego oraz zestawienie elementów do tabeli.
 // Czyste funkcje bez DOM i Three.js (testy: tests/kitchen.test.mjs).
 
@@ -276,12 +276,88 @@ export function planKitchenL(lengthA, lengthB, options = {}) {
 }
 
 /**
- * Zestawienie elementów zabudowy (z `planKitchen` albo `planKitchenL`) do tabeli:
+ * Planuje zabudowę w kształcie U na trzech ścianach: ramię A od wolnego końca (u = 0) do narożnika (u = lengthA),
+ * ramię B od narożnika z A (u = 0) do narożnika z C (u = lengthB), ramię C od narożnika (u = 0) do wolnego końca.
+ * A: zlew i zmywarka, szafka narożna na końcu. B: strefa narożna 0,60 m, płyta, szafka narożna 0,90 m w drugim narożniku.
+ * C: strefa narożna 0,60 m, szafki, blenda i słupek z lodówką (opcjonalnie) na wolnym końcu.
+ * `fridge`: 'NONE' | 'A' (początek A) | 'C' (koniec C). Zwraca { a, b, c, error? }.
+ */
+export function planKitchenU(lengthA, lengthB, lengthC, options = {}) {
+    const opts = options || {};
+    const fridge = opts.fridge ?? 'NONE';
+    const hasHob = opts.hob ?? true;
+    const hasWallCabinets = opts.wallCabinets ?? true;
+    const hasHood = opts.hood ?? true;
+    const fail = error => ({ a: emptyRun(), b: emptyRun(), c: emptyRun(), error });
+
+    // Ramię A to ramię A kuchni L (bez lodówki na drugim ramieniu); B i C liczymy osobno.
+    const l = planKitchenL(lengthA, 10, { ...opts, hob: false, fridge: fridge === 'A' ? 'A' : 'NONE', gapsB: [] });
+    if (l.error) return fail(l.error);
+
+    const totalBMm = Number.isFinite(lengthB) ? Math.round(lengthB * 1000) : -1;
+    const minSlotsBMm = hasHob ? [BETWEEN_WET_HOB_MM, AFTER_HOB_MM] : [MIN_CABINET_MM];
+    const fixedBMm = CORNER_ZONE_B_MM + (hasHob ? HOB_MM : 0) + CORNER_MM;
+    const minBMm = fixedBMm + minSlotsBMm.reduce((s, m) => s + m, 0);
+    if (totalBMm < minBMm) return fail(`Za krótka ściana B: potrzeba co najmniej ${formatMin(minBMm)} m.`);
+    const packedB = allocateSlots(totalBMm - fixedBMm, minSlotsBMm, MAX_FILLER_MM);
+    if (!packedB) return fail(`Za krótka ściana B: potrzeba co najmniej ${formatMin(minBMm)} m.`);
+    const itemsB = hasHob
+        ? [...toCabinets(packedB.slotMods[0]), { kind: 'HOB', widthMm: HOB_MM }, ...toCabinets(packedB.slotMods[1]), { kind: 'CORNER', widthMm: CORNER_MM }]
+        : [...toCabinets(packedB.slotMods[0]), { kind: 'CORNER', widthMm: CORNER_MM }];
+    promoteDrawersNearHob(itemsB);
+    // Blenda przy strefie narożnej, żeby szuflady minęły uchwyty szafki narożnej z A.
+    const zoneB = placeZoneItems(itemsB, CORNER_ZONE_B_MM, packedB.remMm, 0);
+    const baseB = zoneB.baseMm.map(toMetric);
+    const runB = buildWallAndFillers(baseB, zoneB.baseFillersMm.map(toMetric), { hasWallCabinets, hasHood, gaps: opts.gapsB });
+    const b = { base: baseB, tall: [], ...runB, worktop: { u0: toM(CORNER_ZONE_B_MM), u1: toM(zoneB.zoneEndMm) } };
+
+    const tallCMm = fridge === 'C' ? FRIDGE_MM : 0;
+    const totalCMm = Number.isFinite(lengthC) ? Math.round(lengthC * 1000) : -1;
+    const minCMm = CORNER_ZONE_B_MM + tallCMm + MIN_CABINET_MM;
+    if (totalCMm < minCMm) return fail(`Za krótka ściana C: potrzeba co najmniej ${formatMin(minCMm)} m.`);
+    const packedC = allocateSlots(totalCMm - CORNER_ZONE_B_MM - tallCMm, [MIN_CABINET_MM], MAX_FILLER_MM);
+    if (!packedC) return fail(`Za krótka ściana C: potrzeba co najmniej ${formatMin(minCMm)} m.`);
+    const zoneC = placeZoneItems(toCabinets(packedC.slotMods[0]), CORNER_ZONE_B_MM, 0, packedC.remMm);
+    const baseC = zoneC.baseMm.map(toMetric);
+    const runC = buildWallAndFillers(baseC, zoneC.baseFillersMm.map(toMetric), { hasWallCabinets, hasHood, gaps: opts.gapsC });
+    const c = {
+        base: baseC, tall: tallCMm ? [{ kind: 'FRIDGE', u0: toM(zoneC.zoneEndMm), width: toM(FRIDGE_MM) }] : [],
+        ...runC, worktop: { u0: toM(CORNER_ZONE_B_MM), u1: toM(zoneC.zoneEndMm) }
+    };
+    return { a: l.a, b, c };
+}
+
+/**
+ * Wyspa: rząd szafek dolnych (opcjonalnie z płytą w środku) pod blatem głębszym o miejsca siedzące.
+ * Zwraca { base, tall: [], wall: [], fillers, worktop, error? } jak `planKitchen`.
+ */
+export function planIsland(length, options = {}) {
+    const hasHob = options?.hob ?? false;
+    const totalMm = Number.isFinite(length) ? Math.round(length * 1000) : -1;
+    const minSlotsMm = hasHob ? [AFTER_HOB_MM, AFTER_HOB_MM] : [MIN_CABINET_MM];
+    const minMm = (hasHob ? HOB_MM : 0) + minSlotsMm.reduce((s, m) => s + m, 0);
+    if (totalMm < minMm) return { ...emptyRun(), error: `Za krótka wyspa: potrzeba co najmniej ${formatMin(minMm)} m.` };
+    const packed = allocateSlots(totalMm - (hasHob ? HOB_MM : 0), minSlotsMm, MAX_FILLER_MM * 2);
+    if (!packed) return { ...emptyRun(), error: `Za krótka wyspa: potrzeba co najmniej ${formatMin(minMm)} m.` };
+    const items = hasHob
+        ? [...toCabinets(packed.slotMods[0]), { kind: 'HOB', widthMm: HOB_MM }, ...toCabinets(packed.slotMods[1])]
+        : toCabinets(packed.slotMods[0]);
+    promoteDrawersNearHob(items);
+    const first = Math.floor(packed.remMm / 2);
+    const zone = placeZoneItems(items, 0, first, packed.remMm - first);
+    return {
+        base: zone.baseMm.map(toMetric), tall: [], wall: [],
+        fillers: zone.baseFillersMm.map(f => ({ row: 'BASE', ...toMetric(f) })), worktop: { u0: 0, u1: toM(totalMm) }
+    };
+}
+
+/**
+ * Zestawienie elementów zabudowy (z `planKitchen`, `planKitchenL` albo `planKitchenU`, z wyspą w `island`) do tabeli:
  * `[{ group, kind, width, count }]` w ustalonej kolejności grup i malejąco po `width`.
  */
 export function kitchenList(plan) {
     if (!plan) return [];
-    const runs = plan.a && plan.b ? [plan.a, plan.b] : [plan];
+    const runs = [...(plan.a && plan.b ? [plan.a, plan.b, plan.c] : [plan]), plan.island].filter(Boolean);
     const byGroup = new Map(GROUP_ORDER.map(g => [g, []]));
     const merged = new Map();
 

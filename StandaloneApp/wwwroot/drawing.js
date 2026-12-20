@@ -124,7 +124,7 @@ function titleStrip({ width, height, title, project, scale, format, date, north,
     // Podziałka ma okrągłą długość i około 5 cm na papierze
     let bar = '', marks = '';
     if (scale !== null) {
-        const meters = scale <= 50 ? 2 : scale <= 100 ? 5 : 10, unit = meters / 5 * 1000 / scale, barY = y0 + 5.2;
+        const meters = scale <= 25 ? 1 : scale <= 50 ? 2 : scale <= 100 ? 5 : 10, unit = meters / 5 * 1000 / scale, barY = y0 + 5.2;
         bar = Array.from({ length: 5 }, (_, i) =>
             `<rect x="${num(barX + i * unit)}" y="${num(barY)}" width="${num(unit)}" height="1.2" fill="${i % 2 ? '#fff' : INK}" stroke="${INK}" stroke-width="0.12"/>`).join('');
         marks = [0, meters / 2, meters].map(m => label(barX + m * 1000 / scale, barY - 0.9, comma(m, Number.isInteger(m) ? 0 : 1) + (m === meters ? ' m' : ''), 2.1, ' text-anchor="middle"')).join('');
