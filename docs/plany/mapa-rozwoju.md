@@ -94,7 +94,8 @@ Zrobione: listwy przypodłogowe i sufitowe z przerwami na drzwi, sufit podwiesza
 - Sufit podwieszany z obniżeniem i wnęką LED, belki stropowe dekoracyjne.
 - Materiał z własnego zdjęcia (tekstura w zadanym rozmiarze, zapisana w projekcie jak podkład).
 
-### Etap 7: Światło i wizualizacja
+### Etap 7: Światło i wizualizacja (część 1 zrobiona 2026-12-20)
+Zrobione: zapisane widoki kamery, zrzut HQ do PNG (podwójna rozdzielczość, mapa cieni 4096). Zostało: katalog opraw i sceny światła, wiele klatek z przesuniętą próbką (miękkie cienie, okluzja), panorama 360°, nagranie przelotu.
 - Katalog opraw (wiszące, plafony, oczka, taśmy LED, kinkiety) z barwą i jasnością; sceny światła na pokój.
 - Zrzut w wysokiej jakości: zatrzymana kamera, kilkadziesiąt klatek z przesuniętą próbką (wygładzanie, miękkie cienie, okluzja), zapis PNG.
 - Panorama 360° z punktu w spacerze i nagranie przelotu po zadanej ścieżce (plik wideo przez host).

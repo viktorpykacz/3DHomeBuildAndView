@@ -287,6 +287,9 @@ namespace HomeBuilderStandalone
                     case "EXPORT_CSV":
                         HandleExportCsv(root);
                         break;
+                    case "SAVE_IMAGE":
+                        HandleSaveImage(root);
+                        break;
                     case "PROJECT_STATE":
                         _hasUnsavedChanges = root.TryGetProperty("hasUnsavedChanges", out JsonElement state) && state.GetBoolean();
                         break;
@@ -422,6 +425,43 @@ namespace HomeBuilderStandalone
             {
                 AppLogger.Error("HOST", "Nie udało się zapisać statystyk CSV", ex);
                 SendToWebView(new { type = "CSV_EXPORTED", error = "Nie udało się zapisać pliku. Jeśli jest otwarty w Excelu, zamknij go i spróbuj ponownie." });
+            }
+        }
+
+        /// <summary>Zapisuje obraz PNG przysłany jako data URL (zrzut w wysokiej jakości).</summary>
+        private void HandleSaveImage(JsonElement root)
+        {
+            string dataUrl = root.TryGetProperty("dataUrl", out JsonElement d) ? (d.GetString() ?? "") : "";
+            string name = root.TryGetProperty("name", out JsonElement n) ? (n.GetString() ?? "") : "";
+            name = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).Trim();
+            int comma = dataUrl.IndexOf(',');
+            if (!dataUrl.StartsWith("data:image/png;base64,") || comma < 0)
+            {
+                SendToWebView(new { type = "IMAGE_SAVED", error = "Nieprawidłowy obraz." });
+                return;
+            }
+            var dialog = new SaveFileDialog
+            {
+                Title = "Zapisz zrzut (PNG)",
+                Filter = "Obraz PNG (*.png)|*.png",
+                FileName = $"{(name.Length > 0 ? name : "Dom")}.png",
+                DefaultExt = ".png"
+            };
+            if (dialog.ShowDialog(this) != true)
+            {
+                SendToWebView(new { type = "IMAGE_SAVED", cancelled = true });
+                return;
+            }
+            try
+            {
+                File.WriteAllBytes(dialog.FileName, Convert.FromBase64String(dataUrl[(comma + 1)..]));
+                AppLogger.Info("HOST", $"Zapisano zrzut: {dialog.FileName}");
+                SendToWebView(new { type = "IMAGE_SAVED", filePath = dialog.FileName });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+            {
+                AppLogger.Error("HOST", "Nie udało się zapisać zrzutu", ex);
+                SendToWebView(new { type = "IMAGE_SAVED", error = "Nie udało się zapisać pliku." });
             }
         }
 

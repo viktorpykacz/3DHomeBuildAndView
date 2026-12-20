@@ -1357,6 +1357,7 @@
         <symbol id="i-flip-vertical-2" viewBox="0 0 24 24"><path d="m17 3-5 5-5-5h10" /> <path d="m17 21-5-5-5 5h10" /> <path d="M4 12H2" /> <path d="M10 12H8" /> <path d="M16 12h-2" /> <path d="M22 12h-2" /></symbol>
         <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
         <symbol id="i-align-start-vertical" viewBox="0 0 24 24"><rect width="9" height="6" x="6" y="14" rx="2" /> <rect width="16" height="6" x="6" y="4" rx="2" /> <path d="M2 2v20" /></symbol>
+        <symbol id="i-x-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></symbol>
         <symbol id="i-x-moulding" viewBox="0 0 24 24"><path d="M3 4h18M3 7h18M6 7v3M18 7v3M3 20h18M3 17h18" /><path d="M9 12h6" /></symbol>
         <symbol id="i-x-window-trim" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="14" /><rect x="8" y="7" width="8" height="8" /><path d="M3 20h18" /></symbol>
         <symbol id="i-x-chimney" viewBox="0 0 24 24"><path d="M3 21h18" /><path d="M14 21V4h4v17" /><path d="M13 4h6" /><path d="M4 21l7-8 3 2" /></symbol>
@@ -1742,6 +1743,25 @@
                         <button id="btn-wall-elevation-2d-env" class="ribbon-tool-btn lg" title="Widok 2D rozwinięcia ściany (Klawisz V)"><svg class="ico" aria-hidden="true"><use href="#i-x-elevation"/></svg><span class="ribbon-label">Ściana 2D (V)</span></button>
                     </div>
                     <div class="ribbon-panel-footer">KAMERY PROJEKTOWE</div>
+                </div>
+
+                <div class="ribbon-divider"></div>
+
+                <!-- Panel: Zapisane widoki i zrzut -->
+                <div class="ribbon-panel">
+                    <div class="ribbon-panel-content">
+                        <div class="ribbon-inputs-column">
+                            <div class="ribbon-input-row">
+                                <select id="sel-saved-view" style="width: 150px;" aria-label="Zapisane widoki" title="Przejdź do zapisanego widoku kamery"></select>
+                            </div>
+                            <div class="ribbon-btn-row">
+                                <button id="btn-save-view" class="ribbon-tool-btn sm" title="Zapisz bieżący widok 3D albo miejsce w spacerze pod nazwą"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg><span class="ribbon-label">Zapisz widok</span></button>
+                                <button id="btn-delete-view" class="ribbon-tool-btn sm" title="Usuń wybrany zapisany widok"><svg class="ico" aria-hidden="true"><use href="#i-trash-2"/></svg><span class="ribbon-label">Usuń</span></button>
+                            </div>
+                        </div>
+                        <button id="btn-hq-shot" class="ribbon-tool-btn lg" title="Zrzut w wysokiej jakości: obraz liczony w podwójnej rozdzielczości z dokładniejszymi cieniami, zapis do PNG"><svg class="ico" aria-hidden="true"><use href="#i-x-camera"/></svg><span class="ribbon-label">Zrzut HQ</span></button>
+                    </div>
+                    <div class="ribbon-panel-footer">WIDOKI I ZRZUTY</div>
                 </div>
 
                 <div class="ribbon-divider"></div>

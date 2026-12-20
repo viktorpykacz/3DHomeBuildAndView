@@ -2796,6 +2796,7 @@ function rebuildEntireScene() {
     currentKnees = collectKneeWindows();
     currentRoofFaces = roofFaces(expandRoofs(roofsWithoutMoving()));
     syncFloorUI();
+    renderSavedViews();
     // Pasek opcji pokazuje stan z projektu także po cofnięciu
     const roof = selectedRoof(), stair = selectedStair();
     if (roof) loadRoofOptions(roof); else syncRoofUI();
@@ -5200,7 +5201,7 @@ function askValues(title, fields) {
         label.htmlFor = input.id = `values-${f.id}`;
         input.className = f.options ? 'ribbon-select' : 'dark-input';
         if (f.options) f.options.forEach(([value, text]) => input.add(new Option(text, value)));
-        else if (f.type === 'color') input.type = 'color';
+        else if (f.type === 'color' || f.type === 'text') input.type = f.type;
         else Object.assign(input, { type: 'number', step: f.step ?? 0.1, ...(f.min !== undefined && { min: f.min }), ...(f.max !== undefined && { max: f.max }) });
         input.value = f.value;
         box.append(label, input);
@@ -5213,7 +5214,7 @@ function askValues(title, fields) {
             dialog.classList.remove('show');
             dialog.removeEventListener('keydown', onKey);
             ['values-dialog-ok', 'values-dialog-cancel', 'values-dialog-close'].forEach(id => { document.getElementById(id).onclick = null; });
-            resolve(ok ? Object.fromEntries(fields.map(f => { const v = document.getElementById(`values-${f.id}`).value; return [f.id, f.options || f.type === 'color' ? v : parseFloat(String(v).replace(',', '.'))]; })) : null);
+            resolve(ok ? Object.fromEntries(fields.map(f => { const v = document.getElementById(`values-${f.id}`).value; return [f.id, f.options || f.type ? v : parseFloat(String(v).replace(',', '.'))]; })) : null);
         };
         const onKey = e => { if (e.key === 'Enter') { e.preventDefault(); done(true); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(false); } };
         dialog.addEventListener('keydown', onKey);
@@ -5739,6 +5740,7 @@ function renderMaterialLibrary(materials) {
     document.getElementById('btn-custom-materials').addEventListener('click', openMaterialDialog);
     document.getElementById('btn-facade-details').addEventListener('click', editFacadeDetails);
     document.getElementById('btn-interior').addEventListener('click', editInterior);
+    initSavedViews();
     ['material-close', 'material-cancel'].forEach(id => document.getElementById(id).addEventListener('click', closeMaterialDialog));
     document.getElementById('material-save').addEventListener('click', saveCustomMaterial);
     document.getElementById('material-file').addEventListener('click', () => document.getElementById('material-file-input').click());
@@ -9109,6 +9111,108 @@ function renderToImage(camera, width, height, type = 'image/png', quality = unde
         applyRenderSize();
         wakeRenderer();
     }
+}
+
+// ---- Zapisane widoki (projectData.views) i zrzut w wysokiej jakości ----
+const round3 = v => Math.round(v * 1000) / 1000;
+
+function currentView() {
+    if (isWalkthroughFPP) return { mode: 'WALK', floor: projectData.activeFloorIndex, x: round3(fppState.pos.x), z: round3(fppState.pos.z), yaw: round3(fppState.yaw), pitch: round3(fppState.pitch) };
+    if (is2DOrthoMode || isWallElevation2DMode) return null;
+    return { mode: 'ORBIT', target: camOrbit.target.toArray().map(round3), distance: round3(camOrbit.distance), yaw: round3(camOrbit.yaw), pitch: round3(camOrbit.pitch) };
+}
+
+function showView(view) {
+    if (view.mode === 'WALK') {
+        const floorIdx = Math.min(projectData.floors.length - 1, Math.max(0, view.floor || 0));
+        if (projectData.activeFloorIndex !== floorIdx) { projectData.activeFloorIndex = floorIdx; rebuildEntireScene(); }
+        if (!isWalkthroughFPP) toggleWalkthroughFPP();
+        fppState.pos.set(view.x, projectData.floors[floorIdx].elevationY, view.z);
+        fppState.yaw = view.yaw;
+        fppState.pitch = view.pitch;
+    } else {
+        if (isWalkthroughFPP) toggleWalkthroughFPP();
+        is2DOrthoMode = false;
+        isWallElevation2DMode = false;
+        camOrbit.target.fromArray(view.target);
+        Object.assign(camOrbit, { distance: view.distance, yaw: view.yaw, pitch: view.pitch });
+        updateCameraTransform();
+    }
+    wakeRenderer();
+}
+
+function renderSavedViews() {
+    const select = document.getElementById('sel-saved-view'), views = projectData.views || [];
+    select.replaceChildren(new Option(views.length ? 'Zapisane widoki…' : 'Brak zapisanych widoków', ''), ...views.map(v => new Option(`${v.name}${v.mode === 'WALK' ? ' (spacer)' : ''}`, v.id)));
+    document.getElementById('btn-delete-view').disabled = !views.length;
+}
+
+async function saveView() {
+    const view = currentView();
+    if (!view) { setTelemetry('Widok zapisuje się w 3D albo w spacerze, nie w rzucie ani przekroju.', true); return; }
+    const values = await askValues('Zapisz widok', [{ id: 'name', label: 'Nazwa widoku', value: `Widok ${(projectData.views || []).length + 1}`, type: 'text' }]);
+    const name = values?.name;
+    if (!name?.trim()) return;
+    executeWithUndo(`Zapisz widok: ${name.trim()}`, () => { projectData.views = [...(projectData.views || []), { id: `view_${Date.now().toString(36)}`, name: name.trim().slice(0, 60), ...view }]; });
+    renderSavedViews();
+    setTelemetry(`Zapisano widok „${name.trim()}”.`);
+}
+
+function initSavedViews() {
+    const select = document.getElementById('sel-saved-view');
+    select.addEventListener('change', () => {
+        const view = (projectData.views || []).find(v => v.id === select.value);
+        if (view) { showView(view); setTelemetry(`Widok: ${view.name}`); }
+    });
+    document.getElementById('btn-save-view').addEventListener('click', saveView);
+    document.getElementById('btn-delete-view').addEventListener('click', () => {
+        const view = (projectData.views || []).find(v => v.id === select.value);
+        if (!view) { setTelemetry('Wybierz z listy widok do usunięcia.', true); return; }
+        executeWithUndo(`Usuń widok: ${view.name}`, () => { projectData.views = projectData.views.filter(v => v !== view); });
+        renderSavedViews();
+    });
+    document.getElementById('btn-hq-shot').addEventListener('click', highQualityShot);
+    renderSavedViews();
+}
+
+/** Obraz w podwójnej rozdzielczości z dokładniejszą mapą cieni, zmniejszony do zadanego rozmiaru (wygładzone krawędzie). */
+async function highQualityShot() {
+    if (is2DOrthoMode || isWallElevation2DMode) { setTelemetry('Zrzut HQ robi się w widoku 3D albo w spacerze.', true); return; }
+    const screen = [window.innerWidth, window.innerHeight].map(v => Math.round(v * (window.devicePixelRatio || 1)));
+    const values = await askValues('Zrzut w wysokiej jakości', [
+        { id: 'size', label: 'Rozmiar', value: '1920', options: [['1920', '1920 × 1080 (Full HD)'], ['2560', '2560 × 1440'], ['3840', '3840 × 2160 (4K)'], ['screen', `jak ekran (${screen[0]} × ${screen[1]})`]] }
+    ]);
+    if (!values) return;
+    const [width, height] = values.size === 'screen' ? screen : [Number(values.size), Math.round(Number(values.size) * 9 / 16)];
+    const limit = Math.min(renderer.capabilities.maxTextureSize, 8192), scale = Math.max(1, Math.min(2, limit / width, limit / height));
+    setTelemetry('Liczę zrzut w wysokiej jakości…');
+    await new Promise(r => setTimeout(r, 30));
+    const camera = activeCamera, aspect = camera.aspect, shadow = sunLight.shadow, oldSize = shadow.mapSize.x;
+    const setShadow = size => { shadow.mapSize.set(size, size); shadow.map?.dispose(); shadow.map = null; invalidateShadows(); };
+    let big;
+    try {
+        setShadow(Math.min(8192, renderer.capabilities.maxTextureSize, 4096));
+        camera.aspect = width / height;
+        camera.updateProjectionMatrix();
+        renderer.setPixelRatio(1);
+        renderer.setSize(Math.round(width * scale), Math.round(height * scale), false);
+        limitLamps();
+        renderer.render(scene, camera);
+        big = document.createElement('canvas');
+        big.width = width; big.height = height;
+        const ctx = big.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(canvas, 0, 0, width, height); // czytane zaraz po render, jak w renderToImage
+    } finally {
+        camera.aspect = aspect;
+        camera.updateProjectionMatrix();
+        setShadow(oldSize);
+        renderSize = '';
+        applyRenderSize();
+        wakeRenderer();
+    }
+    postToHost({ type: 'SAVE_IMAGE', name: `${projectData.name || 'Dom'}_widok`, dataUrl: big.toDataURL('image/png') });
 }
 
 /** Krawędzie i obraz kolorów czterech elewacji. Dom jest liczony raz dla wszystkich, bo każda przebudowa sceny trwa. */
@@ -13224,6 +13328,8 @@ if (window.chrome && window.chrome.webview) {
             markClean(pendingSave?.revision);
             setTelemetry(msg.warning || `Zapisano projekt BIM do pliku: ${msg.filePath}`, !!msg.warning);
             pendingSave?.finish(true);
+        } else if (msg.type === 'IMAGE_SAVED') {
+            if (!msg.cancelled) setTelemetry(msg.error || `Zapisano zrzut: ${msg.filePath}`, !!msg.error);
         } else if (msg.type === 'CSV_EXPORTED') {
             setTelemetry(msg.error || `Zapisano statystyki: ${msg.filePath}`, !!msg.error);
             const status = document.getElementById('lbl-stats-status');

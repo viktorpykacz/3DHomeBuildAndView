@@ -92,6 +92,7 @@
 * **Działka:** granice i linia zabudowy wczytane z rzutu PDF albo narysowane, odległości domu od każdego boku z ostrzeżeniami według § 11 warunków technicznych, procent zabudowy i zieleni, przesuwanie domu na działce.
 * **Słońce:** położenie słońca dla miejsca, daty i godziny, wschód i zachód, kompas z prawdziwą północą oraz godziny, w których słońce wpada do każdego pokoju (karta *Widok & Światło*).
 * **Jakość obrazu:** automatyczna, wysoka lub szybka, z licznikiem klatek (karta *Widok & Światło*). Automatyczna obniża rozdzielczość tylko w ruchu i tylko wtedy, gdy brakuje płynności.
+* **Widoki i zrzuty:** zapisane widoki kamery (3D i miejsca w spacerze) w projekcie, zrzut w wysokiej jakości do PNG (Full HD, 2560×1440, 4K) z wygładzonymi krawędziami i dokładniejszymi cieniami.
 * **Listwy i sufit:** listwy przypodłogowe i sufitowe wzdłuż ścian pokoju z przerwami na drzwi, sufit podwieszany z obniżeniem i wnęką LED, dla całego domu albo jednego pokoju (karta Wnętrza).
 * **Elewacja:** okładziny z bryłą (lamele elewacyjne, blacha na rąbek, płyty z fugami, pionowo lub poziomo) nakładane narzędziem „Maluj” albo jako materiał elewacji, z wyciętymi otworami i m² w zestawieniu; „Detale elewacji”: parapety zewnętrzne, opaski okienne, rolety w kasetach.
 * **Dachy:** dwuspadowy, kopertowy, naczółkowy, płaski i wielospadowy liczony jednym kliknięciem z obrysu ścian (L, T, U: kalenice i kosze same); komin z czapą (sam wycina otwór w dachu, czapa 60 cm nad najwyższym punktem), rynny i rury spustowe dorysowane wzdłuż okapów.
