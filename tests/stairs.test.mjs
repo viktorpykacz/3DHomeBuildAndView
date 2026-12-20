@@ -118,3 +118,18 @@ test('schody kręcone: stopnie w kole, słupki na obwodzie', async () => {
     assert.equal(posts.length, 14);
     assert.ok(posts.every(p => p.side === 'ARC' && Math.abs(Math.hypot(p.x - 0.8, p.z - 0.8) - 0.8) < 1e-6));
 });
+
+test('wyjście ze schodów na piętrze: bok i zakres ostatniego stopnia', async () => {
+    const { stairExit } = await import('../StandaloneApp/wwwroot/stairs.js');
+    // Proste, wejście od południa (z1), w górę ku północy
+    const straight = stairExit({ x0: 0, z0: 0, x1: 1, z1: 4, entry: 'S', shape: 'STRAIGHT', risers: 16 }, 2.8);
+    assert.equal(straight.side, 'N');
+    near(straight.from, 0); near(straight.to, 1);
+    // Dwubiegowe: wyjście z powrotem od strony wejścia, na połowie szerokości
+    const u = stairExit({ x0: 0, z0: 0, x1: 2, z1: 3, entry: 'S', shape: 'U', winders: 0, turn: 'LEFT', risers: 16 }, 2.8);
+    assert.equal(u.side, 'S');
+    near(u.to - u.from, 1);
+    // L: drugi bieg wzdłuż tylnego boku, wyjście w bok
+    const l = stairExit({ x0: 0, z0: 0, x1: 3, z1: 3, entry: 'S', shape: 'L', winders: 3, turn: 'LEFT', risers: 16 }, 2.8);
+    assert.equal(l.side, 'W');
+});

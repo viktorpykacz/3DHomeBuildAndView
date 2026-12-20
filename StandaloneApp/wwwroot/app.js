@@ -19,7 +19,7 @@ import {
     shapeTop, undersideAt, visibleRoofPieces, wallTopProfile, isPitched, cutChimneys, chimneyTop, eaveRuns, downpipes
 } from './roof.js';
 import {
-    defaultRisers, defaultWinders, recognizeStairs, spiralLayout, stairFromCorners, stairLayout, stairRailPosts, stairTreads, treadHeightAt
+    defaultRisers, defaultWinders, recognizeStairs, spiralLayout, stairFromCorners, stairLayout, stairExit, stairRailPosts, stairTreads, treadHeightAt
 } from './stairs.js';
 import { floorRooms, keepRenamed, labelPlace, polygonContains, recognizeRooms } from './rooms.js';
 import { clearSpan, dimensionDrawing, dimensionOffset, formatLength, insideWall, lockToAxis, measureBetween, measureText, snapToGeometry, wallCorners } from './measure.js';
@@ -2924,7 +2924,7 @@ function rebuildEntireScene() {
             floorGroup.add(stairGroup);
             if (fIdx === activeIdx) selectableObjects.push(stairGroup);
         }
-        addVoidRails(floor, floorGroup);
+        addVoidRails(fIdx, floorGroup);
 
         // 5b. Build Balconies
         for (const balcony of allBalconies(floor)) {
@@ -4132,32 +4132,79 @@ function createStair3D(stair, height, material = null, floor = null) {
     return group;
 }
 
-/** Balustrada antresoli: 1,1 m wzdłuż wolnych od ścian krawędzi otworów w stropie (bez rail: false), 5 cm od krawędzi. */
-function addVoidRails(floor, floorGroup) {
-    const metal = finishMaterial(houseFinish('frames')), HEIGHT = 1.1, inset = 0.05, size = 0.04;
-    const box = (w, h, d, x, y, z) => { const mesh = new THREE.Mesh(boxGeometry(w, h, d), metal); mesh.position.set(x, y, z); mesh.castShadow = true; floorGroup.add(mesh); };
-    for (const h of (floor.slabOpenings || []).filter(h => h.rail !== false)) {
-        const rect = { x0: Math.min(h.x0, h.x1), z0: Math.min(h.z0, h.z1), x1: Math.max(h.x0, h.x1), z1: Math.max(h.z0, h.z1) };
+/**
+ * Odcinki balustrad wokół otworów w stropie piętra floorIdx: antresole (slabOpenings bez rail: false) oraz otwory
+ * schodów z piętra niżej (bez rail: false), z przerwą na wyjście ze schodów. [{ isX, line, from, to }], 5 cm od krawędzi.
+ */
+function voidRailEdges(floorIdx) {
+    const floor = projectData.floors[floorIdx], inset = 0.05, out = [];
+    const rectOf = h => ({ x0: Math.min(h.x0, h.x1), z0: Math.min(h.z0, h.z1), x1: Math.max(h.x0, h.x1), z1: Math.max(h.z0, h.z1) });
+    const holes = [
+        ...(floor.slabOpenings || []).filter(h => h.rail !== false).map(h => ({ rect: rectOf(h), gap: null })),
+        ...(floorIdx > 0 ? projectData.floors[floorIdx - 1].stairs || [] : []).filter(s => s.rail !== false).map(s => ({ rect: rectOf(s), gap: stairExit(s, stairHeight(floorIdx - 1)) }))
+    ];
+    for (const { rect, gap } of holes) {
         for (const edge of railingEdges(rect, floor.walls)) {
             const isX = edge.side === 'N' || edge.side === 'S', line = { N: rect.z0 - inset, S: rect.z1 + inset, W: rect.x0 - inset, E: rect.x1 + inset }[edge.side];
-            const from = isX ? edge.x0 : edge.z0, to = isX ? edge.x1 : edge.z1, length = to - from, mid = (from + to) / 2;
-            const bar = (len, bh, d, along, y) => isX ? box(len, bh, d, along, y, line) : box(d, bh, len, line, y, along);
-            bar(length + size, size, size + 0.01, mid, HEIGHT - size / 2);
-            const posts = Math.max(1, Math.ceil(length / 1.2));
-            for (let i = 0; i <= posts; i++) bar(size, HEIGHT - size, size, from + length * i / posts, (HEIGHT - size) / 2);
-            const count = Math.max(1, Math.round((HEIGHT - size) / 0.11) - 1);
-            for (let i = 1; i <= count; i++) bar(length, 0.016, 0.016, mid, (HEIGHT - size) * i / (count + 1));
+            let parts = [[isX ? edge.x0 : edge.z0, isX ? edge.x1 : edge.z1]];
+            if (gap?.side === edge.side) parts = parts.flatMap(([a, b]) => [[a, Math.min(b, gap.from)], [Math.max(a, gap.to), b]]);
+            parts.filter(([a, b]) => b - a > 0.1).forEach(([from, to]) => out.push({ isX, line, from, to }));
         }
+    }
+    return out;
+}
+
+/** Balustrada 1,1 m wokół otworów w stropie i nad schodami z piętra niżej; przy schodach kręconych także płyta dookoła okrągłego otworu. */
+function addVoidRails(floorIdx, floorGroup) {
+    const metal = finishMaterial(houseFinish('frames')), HEIGHT = 1.1, size = 0.04;
+    const box = (w, h, d, x, y, z) => { const mesh = new THREE.Mesh(boxGeometry(w, h, d), metal); mesh.position.set(x, y, z); mesh.castShadow = true; floorGroup.add(mesh); };
+    for (const { isX, line, from, to } of voidRailEdges(floorIdx)) {
+        const length = to - from, mid = (from + to) / 2;
+        const bar = (len, bh, d, along, y) => isX ? box(len, bh, d, along, y, line) : box(d, bh, len, line, y, along);
+        bar(length + size, size, size + 0.01, mid, HEIGHT - size / 2);
+        const posts = Math.max(1, Math.ceil(length / 1.2));
+        for (let i = 0; i <= posts; i++) bar(size, HEIGHT - size, size, from + length * i / posts, (HEIGHT - size) / 2);
+        const count = Math.max(1, Math.round((HEIGHT - size) / 0.11) - 1);
+        for (let i = 1; i <= count; i++) bar(length, 0.016, 0.016, mid, (HEIGHT - size) * i / (count + 1));
+    }
+    // Otwór nad schodami kręconymi jest prostokątem w siatce stropu: narożniki poza kołem wypełnia płyta
+    const thickness = slabThickness(projectData.floors, floorIdx), top = finishMaterial(houseFinish('floors'));
+    for (const s of (floorIdx > 0 ? projectData.floors[floorIdx - 1].stairs || [] : []).filter(s => s.shape === 'SPIRAL')) {
+        const x0 = Math.min(s.x0, s.x1), x1 = Math.max(s.x0, s.x1), z0 = Math.min(s.z0, s.z1), z1 = Math.max(s.z0, s.z1), r = Math.min(x1 - x0, z1 - z0) / 2;
+        const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, shapes = [];
+        // Cztery narożniki: od środka jednego boku przez róg do środka drugiego i łukiem z powrotem (w układzie kształtu y = -z)
+        [[x1, z0], [x0, z0], [x0, z1], [x1, z1]].forEach(([x, z], k) => {
+            const a0 = k * Math.PI / 2, a1 = a0 + Math.PI / 2, shape = new THREE.Shape();
+            shape.moveTo(cx + Math.cos(a0) * (x1 - x0) / 2, -cz + Math.sin(a0) * (z1 - z0) / 2);
+            shape.lineTo(x, -z);
+            shape.lineTo(cx + Math.cos(a1) * (x1 - x0) / 2, -cz + Math.sin(a1) * (z1 - z0) / 2);
+            shape.absarc(cx, -cz, r, a1, a0, true);
+            shapes.push(shape);
+        });
+        const geom = new THREE.ExtrudeGeometry(shapes, { depth: thickness, bevelEnabled: false, curveSegments: 16 });
+        geom.rotateX(-Math.PI / 2);
+        geom.translate(0, -thickness, 0);
+        const mesh = new THREE.Mesh(geom, [top, MAT.concreteColumn]);
+        mesh.receiveShadow = mesh.castShadow = true;
+        floorGroup.add(mesh);
     }
 }
 
-/** Balustrada schodów: słupki na stopniach przy bokach wolnych od ścian i pochylona poręcz po ich wierzchołkach. */
-function addStairRail(stair, height, floor, group, metal) {
+/** Czy punkt leży na płycie dookoła okrągłego otworu nad schodami kręconymi z piętra niżej. */
+function onSpiralSlab(floorIdx, x, z) {
+    return (floorIdx > 0 ? projectData.floors[floorIdx - 1].stairs || [] : []).some(s => {
+        if (s.shape !== 'SPIRAL') return false;
+        const x0 = Math.min(s.x0, s.x1), x1 = Math.max(s.x0, s.x1), z0 = Math.min(s.z0, s.z1), z1 = Math.max(s.z0, s.z1);
+        return x > x0 && x < x1 && z > z0 && z < z1 && Math.hypot(x - (x0 + x1) / 2, z - (z0 + z1) / 2) > Math.min(x1 - x0, z1 - z0) / 2 + 0.02;
+    });
+}
+
+/** Ciągi słupków balustrady schodów (y względem podłogi piętra): boki wolne od ścian, dusza schodów L, obwód kręconych. */
+function stairRailRuns(stair, height, floor) {
     const rect = { x0: Math.min(stair.x0, stair.x1), z0: Math.min(stair.z0, stair.z1), x1: Math.max(stair.x0, stair.x1), z1: Math.max(stair.z0, stair.z1) };
     const free = floor ? railingEdges(rect, floor.walls) : [];
     const isFree = p => p.side === 'ARC' || p.side === 'INNER' || free.some(e => e.side === p.side && (p.side === 'N' || p.side === 'S' ? p.x >= e.x0 - 1e-6 && p.x <= e.x1 + 1e-6 : p.z >= e.z0 - 1e-6 && p.z <= e.z1 + 1e-6));
-    const RAIL = 0.9, inset = 0.05, cx = (rect.x0 + rect.x1) / 2, cz = (rect.z0 + rect.z1) / 2;
-    const runs = [];
+    const inset = 0.05, cx = (rect.x0 + rect.x1) / 2, cz = (rect.z0 + rect.z1) / 2, runs = [];
     for (const p of stairRailPosts(stair, height)) {
         if (!isFree(p)) { runs.push(null); continue; }
         // Słupek 5 cm do środka stopnia
@@ -4166,6 +4213,12 @@ function addStairRail(stair, height, floor, group, metal) {
         const last = runs.at(-1);
         if (last && last.at(-1).side === p.side) last.push(at); else runs.push([at]);
     }
+    return runs.filter(r => r && r.length);
+}
+const STAIR_RAIL = 0.9;
+
+/** Balustrada schodów: słupki na stopniach i pochylona poręcz po ich wierzchołkach. */
+function addStairRail(stair, height, floor, group, metal) {
     const bar = (a, b, radius) => {
         const from = new THREE.Vector3(a.x, a.y, a.z), to = new THREE.Vector3(b.x, b.y, b.z), length = from.distanceTo(to);
         if (length < 0.01) return;
@@ -4175,10 +4228,25 @@ function addStairRail(stair, height, floor, group, metal) {
         mesh.castShadow = true;
         group.add(mesh);
     };
-    for (const run of runs.filter(r => r && r.length)) {
-        run.forEach(p => bar(p, { ...p, y: p.y + RAIL }, 0.012));
-        for (let i = 0; i + 1 < run.length; i++) bar({ ...run[i], y: run[i].y + RAIL }, { ...run[i + 1], y: run[i + 1].y + RAIL }, 0.025);
+    for (const run of stairRailRuns(stair, height, floor)) {
+        run.forEach(p => bar(p, { ...p, y: p.y + STAIR_RAIL }, 0.012));
+        for (let i = 0; i + 1 < run.length; i++) bar({ ...run[i], y: run[i].y + STAIR_RAIL }, { ...run[i + 1], y: run[i + 1].y + STAIR_RAIL }, 0.025);
     }
+}
+
+/** Balustrady schodów i antresoli jako przeszkody w spacerze. */
+function railSolids() {
+    const segment = (a, b, y0, y1) => {
+        const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz);
+        return length < 0.01 ? boxSolid(a.x, a.z, 0.06, 0.06, y0, y1) : boxSolid((a.x + b.x) / 2, (a.z + b.z) / 2, length + 0.06, 0.06, y0, y1, Math.atan2(-dz, dx));
+    };
+    return projectData.floors.flatMap((floor, i) => [
+        ...(floor.stairs || []).filter(s => s.rail !== false).flatMap(s => stairRailRuns(s, stairHeight(i), floor).flatMap(run => run.slice(1).map((p, k) => {
+            const q = run[k];
+            return segment(q, p, floor.elevationY + Math.min(q.y, p.y), floor.elevationY + Math.max(q.y, p.y) + STAIR_RAIL);
+        }))),
+        ...voidRailEdges(i).map(e => segment(e.isX ? { x: e.from, z: e.line } : { x: e.line, z: e.from }, e.isX ? { x: e.to, z: e.line } : { x: e.line, z: e.to }, floor.elevationY, floor.elevationY + 1.1))
+    ]);
 }
 
 /** Cokół od spodu płyty podłogi do terenu, także pod słupami stojącymi poza domem. */
@@ -11921,7 +11989,7 @@ function isUnderHouse(x, z) {
 function groundHeightAt(x, z, y) {
     const levels = isUnderHouse(x, z) ? [] : [gardenBase(x, z)]; // pod tarasem nie ma gruntu, po którym dałoby się przejść
     projectData.floors.forEach((floor, i) => {
-        if (getFootprint(floor.id, floor.walls, slabHoles(i)).contains(x, z)) levels.push(floor.elevationY);
+        if (getFootprint(floor.id, floor.walls, slabHoles(i)).contains(x, z) || onSpiralSlab(i, x, z)) levels.push(floor.elevationY);
         if (allBalconies(floor).some(b => isOnBalcony(b, floor, x, z))) levels.push(floor.elevationY);
         for (const stair of (floor.stairs || [])) {
             const tread = treadHeightAt(stairTreads(stair, stairHeight(i)), x, z);
@@ -11933,7 +12001,7 @@ function groundHeightAt(x, z, y) {
 
 /** Przeszkody całego budynku: ściany, słupy i zamknięte otwory. Meble nie zatrzymują. */
 function getWalkSolids() {
-    walkSolids ??= [...outdoorSolids(), ...fenceSolids(), ...gardenSolids(), ...projectData.floors.flatMap(floor => [
+    walkSolids ??= [...outdoorSolids(), ...fenceSolids(), ...gardenSolids(), ...railSolids(), ...projectData.floors.flatMap(floor => [
         ...wallSolids(floor.walls, floor.elevationY, op => openPassages.get(op.id)?.() || null),
         ...(floor.columns || []).map(c => boxSolid(c.pos.x, c.pos.z, c.width || 0.3, c.depth || c.width || 0.3, floor.elevationY, floor.elevationY + (c.height || 2.75), THREE.MathUtils.degToRad(c.rotY || 0)))
     ])];

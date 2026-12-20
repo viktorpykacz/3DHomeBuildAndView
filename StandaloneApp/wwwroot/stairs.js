@@ -288,3 +288,17 @@ export function recognizeStairs({ layers = [], scale, cx, cy }) {
     }
     return { stairs, partial: partial && !stairs.length };
 }
+
+/**
+ * Wyjście ze schodów na piętrze: bok prostokąta otworu (N/S/W/E), przez który schodzi się z ostatniego stopnia,
+ * i zakres wzdłuż tego boku zajęty przez ostatni stopień ({ side, from, to } w x albo z). Tam balustrada otworu ma przerwę.
+ */
+export function stairExit(s, height) {
+    const treads = stairTreads(s, height);
+    if (treads.length < 2) return null;
+    const centre = poly => ({ x: poly.reduce((a, p) => a + p.x, 0) / poly.length, z: poly.reduce((a, p) => a + p.z, 0) / poly.length });
+    const last = treads.at(-1).polygon, a = centre(treads.at(-2).polygon), b = centre(last), dx = b.x - a.x, dz = b.z - a.z;
+    const side = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 'E' : 'W') : (dz > 0 ? 'S' : 'N');
+    const along = side === 'N' || side === 'S' ? last.map(p => p.x) : last.map(p => p.z);
+    return { side, from: Math.min(...along), to: Math.max(...along) };
+}
