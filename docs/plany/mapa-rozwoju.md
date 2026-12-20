@@ -44,8 +44,8 @@ Zrobione: dach kopertowy i naczółkowy, komin z czapą, rynny i rury spustowe (
 - Przekrój, elewacje, statystyki dachu i ściany pod skosem korzystają z nowych połaci.
 - Gemini: `roof-skeleton.js` (połacie z obrysu, czysta geometria z testami).
 
-### Etap 2a: Elewacja (część 1 zrobiona 2026-12-20)
-Zrobione: lamele, blacha na rąbek i płyty elewacyjne jako bryła (`cladding.js`, napisany bez Gemini), m² w zestawieniu, parapety zewnętrzne, opaski i rolety w kasetach („Detale elewacji”). Zostało: daszek nad wejściem, gzymsy i boniowanie, zestawy kolorów, okładziny na wydruku elewacji jako linie.
+### Etap 2a: Elewacja ✅ (2026-12-20)
+Zrobione: lamele, blacha na rąbek i płyty elewacyjne jako bryła (`cladding.js`, napisany bez Gemini), m² w zestawieniu, parapety zewnętrzne, opaski i rolety w kasetach („Detale elewacji”). Dokończone 2026-12-20: daszek nad drzwiami wejściowymi i gzyms między kondygnacjami („Detale elewacji”), tynk boniowany (okładzina z bryłą), osiem zestawów kolorów („Zestawy kolorów”, jedno cofnięcie), okładziny, gzymsy i detale jako linie na wydruku elewacji. Etap 2a zamknięty.
 Dziś elewacja to kolory i wzory na płaskiej ścianie (domyślny materiał, pola narzędzia „Maluj”, cokół).
 - Okładziny z bryłą: lamele (rozstaw, głębokość, kolor, pionowo lub poziomo), blacha na rąbek i płyty elewacyjne z fugami, nakładane na prostokąt ściany jak dzisiejsze pola.
 - Detale przy otworach: opaski okienne, parapety zewnętrzne w kolorze, rolety zewnętrzne w kasetach, daszek nad wejściem.

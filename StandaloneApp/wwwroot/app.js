@@ -47,9 +47,9 @@ import {
 } from './drawing.js';
 import { cornerViews, elevationSides } from './elevation.js';
 import {
-    COLORS, DEFAULT_FINISHES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials
+    COLORS, DEFAULT_FINISHES, FACADE_SCHEMES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials
 } from './materials.js';
-import { claddingBoxes } from './cladding.js';
+import { bandBoxes, claddingBoxes } from './cladding.js';
 import { baseboardRuns, insetOutline, readInterior, runsLength } from './interior.js';
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
 import { toDxf } from './dxf.js';
@@ -2866,7 +2866,7 @@ function rebuildEntireScene() {
             const isSelected = selectedItem && selectedItem.type === 'WALL' && selectedItem.id === wall.id;
             const paint = wallPaint(fIdx, wall);
             const wallMesh = paintedWall(wall, miter, shape, paint);
-            if (!isPlainScene) addCladding(floorGroup, wall, miter, shape, paint);
+            if (!isPlainScene || reliefInPlain) addCladding(floorGroup, wall, miter, shape, paint, beltOf(fIdx, wall));
             if (isSelected) wallMesh.material = MAT.wallSelected;
             wallMesh.castShadow = true;
             wallMesh.receiveShadow = true;
@@ -2884,7 +2884,7 @@ function rebuildEntireScene() {
                 const opShape = shape.openings.get(op.id);
                 if (!opShape) continue;
                 const opGroup = createOpening3DAssembly(wall, op, miter, opShape);
-                if (!isPlainScene && opShape.length === 4) addFacadeDetails(opGroup, wall, op, [1, -1].find(s => paint.spans[s].find(sp => op.dist <= sp.u1)?.place?.kind === 'FACADE'));
+                if ((!isPlainScene || reliefInPlain) && opShape.length === 4) addFacadeDetails(opGroup, wall, op, [1, -1].find(s => paint.spans[s].find(sp => op.dist <= sp.u1)?.place?.kind === 'FACADE'), fIdx === currentPlinth().index);
                 Object.assign(opGroup.userData, { kind: 'OPENING', floorIdx: fIdx, wall, opening: op });
                 floorGroup.add(opGroup);
                 if (fIdx === activeIdx) selectableObjects.push(opGroup);
@@ -3527,12 +3527,19 @@ function toneLift(color) {
 }
 
 // ---- Detale elewacji: parapety zewnętrzne, opaski i rolety (projectData.facadeDetails, dla całego domu) ----
-const FACADE_DEFAULTS = { sills: true, trims: 0, blinds: false };
+const FACADE_DEFAULTS = { sills: true, trims: 0, blinds: false, canopy: 0, belt: 0 };
+const CANOPY_GAP = 0.25; // m od nadproża drzwi do spodu daszka
+
+/** Wysokość gzymsu między kondygnacjami u dołu ściany (0 = bez): tylko nad kondygnacją stojącą na terenie lub wyżej. */
+function beltOf(floorIdx, wall) {
+    const h = facadeDetails().belt;
+    return h > 0 && wall.height >= 1.8 && floorIdx > currentPlinth().index ? h : 0;
+}
 const facadeDetails = () => ({ ...FACADE_DEFAULTS, ...(projectData.facadeDetails || {}) });
 
-/** Dokłada detale od strony elewacji do bryły okna (układ okna: z wzdłuż normalnej ściany, strona 1 to +z). */
-function addFacadeDetails(group, wall, op, out) {
-    if (!out || op.type !== 'WINDOW' || op.balconyDoor || currentKnees.has(op.id) || isTerraceDoor(wall, op)) return;
+/** Dokłada detale od strony elewacji do bryły okna albo drzwi wejściowych (isEntrance: kondygnacja na terenie; układ: z wzdłuż normalnej ściany, strona 1 to +z). */
+function addFacadeDetails(group, wall, op, out, isEntrance = false) {
+    if (!out) return;
     const det = facadeDetails(), mat = finishMaterial(houseFinish('trim')), face = wall.thickness / 2;
     const box = (w, h, d, x, y, z) => {
         const m = new THREE.Mesh(boxGeometry(w, h, d), mat);
@@ -3541,6 +3548,13 @@ function addFacadeDetails(group, wall, op, out) {
         m.receiveShadow = true;
         group.add(m);
     };
+    if (op.type === 'DOOR' && isEntrance && det.canopy > 0) { // daszek nad wejściem: płyta szersza od drzwi o 30 cm z każdej strony
+        const d = det.canopy;
+        box(op.width + 0.6, 0.1, d, 0, op.height + CANOPY_GAP + 0.05, face + d / 2);
+        for (const s of [-1, 1]) box(0.03, 0.03, d * 0.9, s * (op.width / 2 + 0.2), op.height + CANOPY_GAP - 0.015, face + d * 0.45); // wsporniki
+        return;
+    }
+    if (op.type !== 'WINDOW' || op.balconyDoor || currentKnees.has(op.id) || isTerraceDoor(wall, op)) return;
     if (det.sills && op.sill > 0.05) box(op.width + 0.08, 0.025, 0.1, 0, -0.035, face + 0.025); // wystaje 7,5 cm przed lico
     const t = Math.min(0.2, Math.max(0, det.trims || 0));
     if (t > 0) {
@@ -3559,13 +3573,36 @@ async function editFacadeDetails() {
     const values = await askValues('Detale elewacji (cały dom)', [
         { id: 'sills', label: 'Parapety zewnętrzne', value: det.sills ? 'yes' : 'no', options: [['yes', 'tak'], ['no', 'nie']] },
         { id: 'trims', label: 'Opaski wokół okien [cm] (0 = bez)', value: Math.round((det.trims || 0) * 100), step: 1, min: 0, max: 20 },
-        { id: 'blinds', label: 'Rolety zewnętrzne w kasetach', value: det.blinds ? 'yes' : 'no', options: [['no', 'nie'], ['yes', 'tak']] }
+        { id: 'blinds', label: 'Rolety zewnętrzne w kasetach', value: det.blinds ? 'yes' : 'no', options: [['no', 'nie'], ['yes', 'tak']] },
+        { id: 'canopy', label: 'Daszek nad drzwiami wejściowymi: wysięg [cm] (0 = bez)', value: Math.round((det.canopy || 0) * 100), step: 10, min: 0, max: 200 },
+        { id: 'belt', label: 'Gzyms między kondygnacjami: wysokość [cm] (0 = bez)', value: Math.round((det.belt || 0) * 100), step: 5, min: 0, max: 60 }
     ]);
     if (!values) return;
+    const cm = (v, max) => Math.max(0, Math.min(max, v || 0)) / 100;
     executeWithUndo('Detale elewacji', () => {
-        projectData.facadeDetails = { sills: values.sills === 'yes', trims: Math.max(0, Math.min(20, values.trims || 0)) / 100, blinds: values.blinds === 'yes' };
+        projectData.facadeDetails = { sills: values.sills === 'yes', trims: cm(values.trims, 20), blinds: values.blinds === 'yes', canopy: cm(values.canopy, 200), belt: cm(values.belt, 60) };
     });
-    setTelemetry(`Detale elewacji: parapety ${values.sills === 'yes' ? 'tak' : 'nie'}, opaski ${values.trims ? `${values.trims} cm` : 'brak'}, rolety ${values.blinds === 'yes' ? 'tak' : 'nie'}. Kolor: obróbki w oknie Materiały.`);
+    setTelemetry(`Detale elewacji: parapety ${values.sills === 'yes' ? 'tak' : 'nie'}, opaski ${values.trims ? `${values.trims} cm` : 'brak'}, rolety ${values.blinds === 'yes' ? 'tak' : 'nie'}, daszek ${values.canopy ? `${values.canopy} cm` : 'brak'}, gzyms ${values.belt ? `${values.belt} cm` : 'brak'}. Kolor: obróbki w oknie Materiały.`);
+}
+
+/** Gotowy zestaw wykończeń zewnętrznych dla całego domu; wyjątki pięter, dachów i otworów zostają albo znikają. */
+async function applyFacadeScheme() {
+    const values = await askValues('Zestaw kolorów elewacji', [
+        { id: 'scheme', label: 'Zestaw (elewacja, cokół, dach, obróbki, okna, drzwi, bramy)', value: FACADE_SCHEMES[0].id, options: FACADE_SCHEMES.map(s => [s.id, s.name]) },
+        { id: 'own', label: 'Wykończenia ustawione osobno (piętra, dachy, okna i drzwi)', value: 'drop', options: [['drop', 'zastąp zestawem'], ['keep', 'zostaw']] }
+    ]);
+    const scheme = values && FACADE_SCHEMES.find(s => s.id === values.scheme);
+    if (!scheme) return;
+    executeWithUndo(`Zestaw kolorów: ${scheme.name}`, () => {
+        for (const [place, finish] of Object.entries(scheme.finishes)) setHouseFinish(place, readFinish(finish, place));
+        if (values.own !== 'drop') return;
+        for (const floor of projectData.floors) {
+            if (floor.finishes) delete floor.finishes.facade;
+            for (const op of floor.walls.flatMap(w => w.openings || [])) delete op.finish;
+        }
+        for (const roof of projectData.roofs || []) delete roof.finish;
+    });
+    setTelemetry(`Zestaw kolorów „${scheme.name}”. Cofnij (Ctrl+Z) wraca do poprzedniego; porównać zestawy można na wariantach projektu.`);
 }
 
 /** Materiał elementów okładziny (lamele, rąbki, płyty) w kolorze wykończenia. */
@@ -3587,7 +3624,7 @@ const claddingBox = new THREE.BoxGeometry(1, 1, 1);
 claddingBox.userData.shared = true;
 
 /** Okładziny z bryłą na obu licach ściany: pola i odcinki z materiałem z `relief`, bez otworów. Nic z tego nie jest zapisane. */
-function addCladding(group, wall, miter, shape, paint) {
+function addCladding(group, wall, miter, shape, paint, belt = 0) {
     const { length } = shape;
     if (length < 0.1 || !paint) return;
     const d = wallDirection(wall), axis = [wall.start, wall.end], lines = { 1: [miter.startLeft, miter.endLeft], [-1]: [miter.startRight, miter.endRight] };
@@ -3614,6 +3651,14 @@ function addCladding(group, wall, miter, shape, paint) {
             const boxes = claddingBoxes({ kind: spec.relief, ...area, size: area.finish.size, vertical: !area.finish.turn, top: topAt });
             const key = finishKey(area.finish), list = byFinish.get(key) || { finish: area.finish, items: [] };
             boxes.forEach(b => list.items.push({ ...b, side }));
+            byFinish.set(key, list);
+        }
+        if (belt > 0) { // gzyms na wysokości stropu, na licu od strony elewacji
+            const trim = houseFinish('trim'), key = `gzyms|${finishKey(trim)}`, list = byFinish.get(key) || { finish: trim, items: [] };
+            for (const span of paint.spans[side].filter(s => s.place?.kind === 'FACADE')) {
+                bandBoxes({ u0: span.u0 <= 1e-3 ? from : span.u0, u1: span.u1 >= length - 1e-3 ? to : span.u1, y0: -belt / 2, y1: belt / 2, depth: 0.05, holes: openingRects })
+                    .forEach(b => list.items.push({ ...b, side }));
+            }
             byFinish.set(key, list);
         }
     }
@@ -3744,6 +3789,7 @@ const wallDirection = wall => {
 };
 
 let isPlainScene = false; // rysunek przekroju nie potrzebuje podziału ścian na materiały
+let reliefInPlain = false; // krawędzie elewacji: okładziny z bryłą, gzymsy i detale także na scenie bez materiałów
 
 /** Wykończenie obu stron ściany: { elevation, spans: { 1: [...], -1: [...] }, fields }, gdzie odcinek ma { u0, u1, place, finish, own }. */
 function wallPaint(floorIdx, wall) {
@@ -6192,6 +6238,7 @@ function renderMaterialLibrary(materials) {
     window.addEventListener('mouseup', () => { editor.drag = null; });
     document.getElementById('btn-custom-materials').addEventListener('click', openMaterialDialog);
     document.getElementById('btn-facade-details').addEventListener('click', editFacadeDetails);
+    document.getElementById('btn-facade-scheme').addEventListener('click', applyFacadeScheme);
     document.getElementById('btn-interior').addEventListener('click', editInterior);
     initSavedViews();
     initVariants();
@@ -9542,7 +9589,7 @@ function printedNotes(items) {
 // Elewacja to przekrój, którego płaszczyzna stoi przed domem: krawędzie liczy depthMap jak w przekroju,
 // a kolory wykończeń rysuje karta graficzna kamerą ortogonalną z płaskimi materiałami.
 
-const ELEVATION_KINDS = new Set(Object.keys(CUT_COLORS).filter(kind => kind !== 'FURNITURE')); // dom bez mebli, ogrodu i instalacji
+const ELEVATION_KINDS = new Set([...Object.keys(CUT_COLORS).filter(kind => kind !== 'FURNITURE'), 'CLADDING']); // dom bez mebli, ogrodu i instalacji
 const ELEVATION_PX = 120; // pikseli na metr w obrazie kolorów
 const VIEW_FOV = 35, VIEW_ASPECT = 1.4, VIEW_WIDTH = 1680; // widoki 3D
 
@@ -9981,16 +10028,26 @@ async function highQualityShot() {
 /** Krawędzie i obraz kolorów czterech elewacji. Dom jest liczony raz dla wszystkich, bo każda przebudowa sceny trwa. */
 function measureElevations(sides) {
     if (printSections.has('elevations')) return printSections.get('elevations');
-    const meshes = [];
-    withWholeHouse(() => eachHouseMesh(mesh => {
-        const { attributes: { position }, index } = mesh.geometry, world = new Float32Array(position.count * 3), v = new THREE.Vector3();
-        for (let i = 0; i < position.count; i++) v.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).toArray(world, i * 3);
+    const meshes = [], v = new THREE.Vector3(), place = new THREE.Matrix4();
+    const collect = (geometry, matrix, lines) => {
+        const { attributes: { position }, index } = geometry, world = new Float32Array(position.count * 3);
+        for (let i = 0; i < position.count; i++) v.fromBufferAttribute(position, i).applyMatrix4(matrix).toArray(world, i * 3);
         const order = index ? Array.from({ length: index.count }, (_, i) => index.getX(i)) : null;
-        const lines = new THREE.EdgesGeometry(mesh.geometry, 20), ends = lines.attributes.position, edges = new Float32Array(ends.count * 3);
-        for (let i = 0; i < ends.count; i++) v.fromBufferAttribute(ends, i).applyMatrix4(mesh.matrixWorld).toArray(edges, i * 3);
-        lines.dispose();
+        const ends = lines.attributes.position, edges = new Float32Array(ends.count * 3);
+        for (let i = 0; i < ends.count; i++) v.fromBufferAttribute(ends, i).applyMatrix4(matrix).toArray(edges, i * 3);
         meshes.push({ world, order, count: index ? index.count : position.count, edges });
-    }), true, true);
+    };
+    reliefInPlain = true; // okładziny, gzymsy i detale dają kreski na elewacji
+    try {
+        withWholeHouse(() => eachHouseMesh(mesh => {
+            const lines = new THREE.EdgesGeometry(mesh.geometry, 20);
+            if (mesh.isInstancedMesh) for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, place); collect(mesh.geometry, place.premultiply(mesh.matrixWorld), lines); }
+            else collect(mesh.geometry, mesh.matrixWorld, lines);
+            lines.dispose();
+        }), true, true);
+    } finally {
+        reliefInPlain = false;
+    }
 
     const measured = new Map();
     for (const side of sides) {
@@ -10068,7 +10125,7 @@ function elevationGround(frame) {
 }
 
 function elevationDrawing(side) {
-    const measured = measureElevations(elevationSides(houseBox(), projectData.north ?? null)).get(side.id), items = [], ink = '#1b1f27';
+    const measured = measureElevations(elevationSides(houseBox(), projectData.north ?? null, 1 + facadeDetails().canopy)).get(side.id), items = [], ink = '#1b1f27';
     if (!measured) return { title: side.title, items, pad: { left: 5, right: 5, top: 5, bottom: 5 } };
     const { frame, box, lines, image } = measured, groundAt = elevationGround(frame);
     items.push({ type: 'image', x: box.u0, y: -box.y1, width: box.u1 - box.u0, height: box.y1 - box.y0, href: image, opacity: 0.55 });
@@ -10238,7 +10295,7 @@ const printChoices = () => [
     ...projectData.floors.map((f, i) => ({ id: `mep:${f.id}`, name: `Instalacje: ${f.name}`, file: `${f.name} instalacje`, hasPoints: floorPoints(f).length + (f.floorHeating || []).length > 0, make: () => mepDrawing(i) })).filter(c => c.hasPoints),
     ...allSections().map(s => ({ id: `section:${s.id}`, name: `Przekrój ${s.name}–${s.name}`, file: `przekrój ${s.name}`, make: () => sectionDrawing(s) })),
     ...(houseBox() ? [
-        ...elevationSides(houseBox(), projectData.north ?? null).map(side => ({ id: `elevation:${side.id}`, name: side.title, file: side.file, make: () => elevationDrawing(side) })),
+        ...elevationSides(houseBox(), projectData.north ?? null, 1 + facadeDetails().canopy).map(side => ({ id: `elevation:${side.id}`, name: side.title, file: side.file, make: () => elevationDrawing(side) })),
         { id: 'views', name: 'Widoki 3D', file: 'widoki 3D', make: viewsDrawing }
     ] : []),
     ...(allJoinery().length ? [{ id: 'joinery', name: 'Zestawienie stolarki', file: 'zestawienie stolarki', make: joineryDrawing }] : []),

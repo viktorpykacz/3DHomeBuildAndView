@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { claddingBoxes, claddingArea, sizeOf, RELIEF } from '../StandaloneApp/wwwroot/cladding.js';
+import { bandBoxes, claddingBoxes, claddingArea, sizeOf, RELIEF } from '../StandaloneApp/wwwroot/cladding.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
 
@@ -65,4 +65,20 @@ test('pole okładziny bez otworu', () => {
 test('nieznany rodzaj i pusty prostokąt', () => {
     assert.deepEqual(claddingBoxes({ kind: 'X', u0: 0, u1: 1, y0: 0, y1: 1 }), []);
     assert.deepEqual(claddingBoxes({ kind: 'SLATS', u0: 0, u1: 0, y0: 0, y1: 1 }), []);
+});
+
+test('boniowanie: poziome pasy na całą szerokość z bruzdą, przerwa na okno', () => {
+    const boxes = claddingBoxes({ kind: 'RUSTIC', u0: 0, u1: 4, y0: 0, y1: 0.9, size: '30' });
+    assert.equal(boxes.length, 3);
+    assert.ok(boxes.every(b => b.u0 === 0 && b.u1 === 4 && b.depth === RELIEF.RUSTIC.depth));
+    assert.ok(Math.abs(boxes[1].y0 - (0.3 + RELIEF.RUSTIC.joint / 2)) < 1e-9);
+    const cut = claddingBoxes({ kind: 'RUSTIC', u0: 0, u1: 4, y0: 0, y1: 0.9, size: '30', holes: [{ u0: 1, u1: 2, y0: 0.4, y1: 2 }] });
+    assert.ok(cut.every(b => b.u1 <= 1 + 1e-9 || b.u0 >= 2 - 1e-9 || b.y1 <= 0.4 + 1e-9));
+});
+
+test('gzyms: pas z przerwą na drzwi balkonowe', () => {
+    const boxes = bandBoxes({ u0: 0, u1: 6, y0: -0.1, y1: 0.1, depth: 0.05, holes: [{ u0: 2, u1: 3, y0: 0, y1: 2.1 }] });
+    const area = boxes.reduce((s, b) => s + (b.u1 - b.u0) * (b.y1 - b.y0), 0);
+    assert.ok(Math.abs(area - (6 * 0.2 - 1 * 0.1)) < 1e-9);
+    assert.deepEqual(bandBoxes({ u0: 0, u1: 0.005, y0: 0, y1: 1, depth: 0.05 }), []);
 });

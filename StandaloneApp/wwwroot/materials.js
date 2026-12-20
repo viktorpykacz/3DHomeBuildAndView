@@ -15,6 +15,7 @@ export const MATERIALS = {
     slats: { name: 'Lamele elewacyjne', group: 'Okładziny z bryłą', where: ['facade', 'walls'], color: '#9a6638', roughness: 0.7, relief: 'SLATS', backing: '#2a2622', sizes: ['4', '6', '8', '12'], size: '6' },
     seam: { name: 'Blacha na rąbek', group: 'Okładziny z bryłą', where: ['facade', 'walls'], color: '#3d4044', roughness: 0.45, metalness: 0.3, relief: 'SEAM', sizes: ['33', '50', '60'], size: '50' },
     panels: { name: 'Płyty elewacyjne', group: 'Okładziny z bryłą', where: ['facade', 'walls'], color: '#cfc8bd', roughness: 0.6, relief: 'PANELS', backing: '#4a4a4a', sizes: ['60x120', '120x240', '100x300'], size: '60x120' },
+    rustic: { name: 'Tynk boniowany', group: 'Okładziny z bryłą', where: ['facade', 'walls'], color: '#e8e2d4', roughness: 0.85, relief: 'RUSTIC', backing: '#a3998a', sizes: ['20', '30', '40'], size: '30' },
     carpet: { name: 'Wykładzina', group: 'Gładkie', where: ['floors'], color: '#8d8f94', roughness: 1 },
     rooftile: { name: 'Dachówka', group: 'Dach i blacha', where: ['roof'], color: '#3d434b', roughness: 0.7, metalness: 0.1, pattern: 'rooftile', sizes: ['30x34', '25x40'], size: '30x34' },
     metal: { name: 'Blacha na rąbek', group: 'Dach i blacha', where: ['roof', 'facade', 'trim'], color: '#3a3f46', roughness: 0.55, metalness: 0.2, pattern: 'seam', sizes: ['52', '33'], size: '52' },
@@ -46,6 +47,18 @@ export const DEFAULT_FINISHES = {
     paving: { id: 'paver', color: '#8f9498', size: '20x10' },
     kerb: { id: 'concrete', color: '#a3a6a8', size: 'bez podziału' }
 };
+
+/** Gotowe zestawy wykończeń zewnętrznych: elewacja, cokół, dach, obróbki, okna, drzwi i bramy. */
+export const FACADE_SCHEMES = [
+    { id: 'classic', name: 'Biały klasyczny', finishes: { facade: { id: 'plaster', color: '#f3f2ee' }, plinth: { id: 'plaster', color: '#5c6065' }, roof: { id: 'rooftile', color: '#3d434b', size: '30x34' }, trim: { id: 'plaster', color: '#e9ecef' }, frames: { id: 'lacquer', color: '#26292e' }, doors: { id: 'veneer', color: '#9c6b3b' }, gates: { id: 'lacquer', color: '#343a40' } } },
+    { id: 'graphite', name: 'Nowoczesny grafit', finishes: { facade: { id: 'plaster', color: '#e9ecef' }, plinth: { id: 'concrete', color: '#a3a6a8', size: 'bez podziału' }, roof: { id: 'metal', color: '#26292e', size: '52' }, trim: { id: 'metal', color: '#26292e', size: '52' }, frames: { id: 'lacquer', color: '#26292e' }, doors: { id: 'lacquer', color: '#26292e' }, gates: { id: 'lacquer', color: '#26292e' } } },
+    { id: 'nordic', name: 'Skandynawski', finishes: { facade: { id: 'boards', color: '#e8e2d4', size: '14', turn: true }, plinth: { id: 'plaster', color: '#8f9498' }, roof: { id: 'metal', color: '#34383d', size: '52' }, trim: { id: 'plaster', color: '#f3f2ee' }, frames: { id: 'lacquer', color: '#f3f2ee' }, doors: { id: 'veneer', color: '#d0a876' }, gates: { id: 'lacquer', color: '#f3f2ee' } } },
+    { id: 'barn', name: 'Nowoczesna stodoła', finishes: { facade: { id: 'boards', color: '#1b1c1e', size: '14' }, plinth: { id: 'concrete', color: '#8f9498', size: 'bez podziału' }, roof: { id: 'metal', color: '#1b1c1e', size: '52' }, trim: { id: 'metal', color: '#1b1c1e', size: '52' }, frames: { id: 'lacquer', color: '#1b1c1e' }, doors: { id: 'veneer', color: '#b98b56' }, gates: { id: 'lacquer', color: '#1b1c1e' } } },
+    { id: 'wood', name: 'Ciepłe drewno', finishes: { facade: { id: 'slats', color: '#b9793f', size: '6' }, plinth: { id: 'plaster', color: '#5c6065' }, roof: { id: 'rooftile', color: '#34383d', size: '30x34' }, trim: { id: 'plaster', color: '#e8e2d4' }, frames: { id: 'veneer', color: '#9c6b3b' }, doors: { id: 'veneer', color: '#6d4a30' }, gates: { id: 'veneer', color: '#9c6b3b' } } },
+    { id: 'brick', name: 'Ceglany', finishes: { facade: { id: 'brick', color: '#a4553a', size: '25x6.5' }, plinth: { id: 'plaster', color: '#5c6065' }, roof: { id: 'rooftile', color: '#6d4a30', size: '30x34' }, trim: { id: 'plaster', color: '#e8e2d4' }, frames: { id: 'lacquer', color: '#f3f2ee' }, doors: { id: 'veneer', color: '#6d4a30' }, gates: { id: 'lacquer', color: '#f3f2ee' } } },
+    { id: 'concrete', name: 'Beton i drewno', finishes: { facade: { id: 'concrete', color: '#a3a6a8', size: '120x60' }, plinth: { id: 'concrete', color: '#8f9498', size: 'bez podziału' }, roof: { id: 'metal', color: '#34383d', size: '52' }, trim: { id: 'metal', color: '#34383d', size: '52' }, frames: { id: 'lacquer', color: '#34383d' }, doors: { id: 'veneer', color: '#b98b56' }, gates: { id: 'lacquer', color: '#34383d' } } },
+    { id: 'manor', name: 'Dworek', finishes: { facade: { id: 'plaster', color: '#e8e2d4' }, plinth: { id: 'plaster', color: '#a3998a' }, roof: { id: 'rooftile', color: '#a4553a', size: '30x34' }, trim: { id: 'plaster', color: '#f3f2ee' }, frames: { id: 'lacquer', color: '#f3f2ee' }, doors: { id: 'veneer', color: '#6d4a30' }, gates: { id: 'veneer', color: '#6d4a30' } } }
+];
 
 export const PLACE_NAMES = {
     facade: 'Elewacja', plinth: 'Cokół', walls: 'Ściany w środku', floors: 'Podłogi', roof: 'Dach', trim: 'Krawędzie i spód dachu', frames: 'Ramy okien i drzwi', doors: 'Skrzydła drzwi', gates: 'Bramy garażowe',
@@ -125,7 +138,7 @@ export function finishName(f) {
     const spec = MATERIALS[f.id], size = f.size === spec.sizes?.[0] && f.id === 'concrete' ? '' : f.size;
     if (spec.custom) return `${spec.name}${spec.code ? ` (${spec.code})` : ''}`;
     const parts = [`${spec.name}${size ? ` ${size.replace('x', '×').replace('.', ',')} cm` : ''}`, colorName(f.color)];
-    if (spec.relief && spec.relief !== 'PANELS') parts.push(f.turn ? 'poziomo' : 'pionowo');
+    if (spec.relief && spec.relief !== 'PANELS' && spec.relief !== 'RUSTIC') parts.push(f.turn ? 'poziomo' : 'pionowo');
     if (spec.layouts) {
         if (spec.layouts.includes(f.layout) && f.layout !== 'GRID') parts.push(LAYOUT_NAMES[f.layout].toLowerCase());
         const joint = clampJoint(f.joint);

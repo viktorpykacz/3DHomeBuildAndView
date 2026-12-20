@@ -262,3 +262,16 @@ test('nazwa koloru pochodzi z palety tylko przy niemal tym samym odcieniu', () =
     assert.equal(colorName('#ff00aa'), '#ff00aa');
     assert.equal(finishName({ id: 'brick', color: '#a4553a', size: '25x6.5' }), 'Cegła 25×6,5 cm, ceglany');
 });
+
+test('zestawy kolorów elewacji: każde wykończenie pasuje do swojego miejsca', async () => {
+    const { FACADE_SCHEMES, readFinish } = await import('../StandaloneApp/wwwroot/materials.js');
+    assert.ok(FACADE_SCHEMES.length >= 6);
+    assert.equal(new Set(FACADE_SCHEMES.map(s => s.id)).size, FACADE_SCHEMES.length);
+    for (const scheme of FACADE_SCHEMES) {
+        for (const place of ['facade', 'plinth', 'roof', 'trim', 'frames', 'doors', 'gates']) {
+            const read = readFinish(scheme.finishes[place], place);
+            assert.ok(read, `${scheme.name}: ${place}`);
+            assert.equal(read.color, scheme.finishes[place].color);
+        }
+    }
+});
