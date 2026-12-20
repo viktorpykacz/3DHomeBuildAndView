@@ -122,7 +122,7 @@ Zrobione: grupa „Tekstylia i dekoracje” (zasłony, roleta, żaluzja dopasowa
 - Schody w kształcie L, kręcone i ażurowe, balustrady schodów i antresoli.
 
 ### Etap 11: Kontrola projektu (część 1 zrobiona 2026-12-20)
-Zrobione: przycisk „Kontrola” obok statystyk: doświetlenie 1:8, wysokość pomieszczeń, szerokość drzwi, meble w polu otwierania drzwi; czerwone okręgi na rzucie i „Pokaż”. Zostało: ciąg roboczy kuchni, szerokość przejść, kolizje z oknami. `checks.js` napisany przez Claude (limit Gemini).
+Zrobione: przycisk „Kontrola” obok statystyk: doświetlenie 1:8, wysokość pomieszczeń, szerokość drzwi, meble w polu otwierania drzwi; czerwone okręgi na rzucie i „Pokaż”. Dokończone 2026-12-20: trójkąt roboczy kuchni, miejsce przed frontami (60 cm), meble zasłaniające okna. Etap 11 zamknięty. `checks.js` napisany przez Claude (limit Gemini).
 - Raport: doświetlenie pokoi (okna do podłogi co najmniej 1:8), wysokość pomieszczeń, szerokość drzwi i przejść, ciąg roboczy kuchni, kolizje mebli z otwieraniem drzwi i okien.
 - Znaczniki problemów na planie z przejściem do miejsca.
 - Gemini: `checks.js` (reguły na danych, progi tylko w jednej stałej).

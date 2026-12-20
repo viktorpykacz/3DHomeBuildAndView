@@ -39,3 +39,29 @@ test('mebel w polu otwierania drzwi', () => {
     const issues = checkSwings(swing, [{ key: 'szafa', name: 'Szafa', rect: { cx: 0.6, cz: 0.6, w: 0.6, d: 0.6 } }, { key: 'stol', name: 'Stół', rect: { cx: 3, cz: 3, w: 1, d: 1 } }]);
     assert.deepEqual(issues.map(i => i.key), ['szafa']);
 });
+
+test('miejsce przed frontem szafy', async () => {
+    const { checkFronts } = await import('../StandaloneApp/wwwroot/checks.js');
+    const wardrobe = { key: 'w', name: 'Szafa', rect: { cx: 0, cz: 0.3, w: 1.5, d: 0.6, angle: 0 } }; // front na z = 0.6
+    const bed = z => ({ key: 'b', rect: { cx: 0, cz: z, w: 1.6, d: 2, angle: 0 } });
+    assert.equal(checkFronts([wardrobe], [wardrobe, bed(0.6 + 0.4 + 1)]).length, 1, '40 cm');
+    assert.equal(checkFronts([wardrobe], [wardrobe, bed(0.6 + 0.7 + 1)]).length, 0, '70 cm');
+    assert.equal(checkFronts([wardrobe], [wardrobe]).length, 0, 'nic przed');
+    // Obrócona o 90°: front w stronę +x
+    const turned = { key: 't', name: 'Komoda', rect: { cx: 0.25, cz: 0, w: 1, d: 0.5, angle: Math.PI / 2 } };
+    assert.equal(checkFronts([turned], [{ key: 'x', rect: { cx: 0.5 + 0.3 + 0.5, cz: 0, w: 1, d: 2 } }]).length, 1);
+});
+
+test('mebel przy oknie i trójkąt roboczy kuchni', async () => {
+    const { checkWindows, checkKitchens } = await import('../StandaloneApp/wwwroot/checks.js');
+    const win = { key: 'o', a: { x: -0.6, z: 0 }, b: { x: 0.6, z: 0 }, sill: 0.9, top: 2.4, reach: 0.12 + 0.3 };
+    const piece = (h, z = 0.12 + 0.3) => ({ key: 'm', name: 'Regał', rect: { cx: 0, cz: z, w: 0.9, d: 0.35 }, y0: 0, y1: h });
+    assert.equal(checkWindows([win], [piece(2)]).length, 1);
+    assert.equal(checkWindows([win], [piece(0.85)]).length, 0, 'niższy niż parapet');
+    assert.equal(checkWindows([win], [piece(2, 1.5)]).length, 0, 'daleko od okna');
+    const ok = { key: 'k', name: 'Kuchnia', sink: { x: 0, z: 0 }, hob: { x: 1.8, z: 0 }, fridge: { x: 0.9, z: 2 } };
+    assert.equal(checkKitchens([ok]).length, 0);
+    const far = checkKitchens([{ ...ok, fridge: { x: 5, z: 0 } }]);
+    assert.equal(far.length, 1);
+    assert.ok(far[0].message.includes('lodówka–zlew 5,00 m'));
+});

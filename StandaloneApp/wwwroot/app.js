@@ -53,7 +53,7 @@ import { claddingBoxes } from './cladding.js';
 import { baseboardRuns, insetOutline, readInterior, runsLength } from './interior.js';
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
 import { toDxf } from './dxf.js';
-import { CHECK_RULES, checkDoors, checkRooms, checkSwings } from './checks.js';
+import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkRooms, checkSwings, checkWindows } from './checks.js';
 import { JOURNAL_KINDS, formatDate, isValidDate, journalSummary, photoSize, sortedEntries } from './journal.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
@@ -4643,11 +4643,55 @@ function getProjectChecks() {
             return [{ key: `furn:${f.id}`, name: cat?.name || 'Mebel', rect: { cx, cz, w: size.x, d: size.z, angle: a } }];
         });
         for (const issue of checkSwings(swings, furniture)) located.push({ ...issue, place: places.get(issue.key) });
+
+        // Wszystkie meble (także wiszące) z wysokością, do okien, frontów i kuchni
+        const pieces = (floor.furnitures || []).filter(f => !isGardenAsset(f.assetId)).flatMap(f => {
+            const cat = CATALOG_ITEMS[f.assetId], size = f.customSize || cat?.size;
+            if (!size) return [];
+            const a = f.rotY || 0, cx = f.pos.x + Math.sin(a) * size.z / 2, cz = f.pos.z + Math.cos(a) * size.z / 2, y0 = f.pos.y || 0;
+            places.set(`furn:${f.id}`, { floorIdx, x: cx, z: cz });
+            const group = cat?.group || (/^(cabinet|appliance)_/.test(f.assetId) ? 'KITCHEN' : null);
+            return [{ key: `furn:${f.id}`, assetId: f.assetId, group, cat, name: cat?.name || 'Mebel', rect: { cx, cz, w: size.x, d: size.z, angle: a }, y0, y1: y0 + size.y }];
+        });
+        const SOFT = /^(rug|rug_round|curtains|roller_blind|venetian_blind|picture|mirror|tv_wall|linear_drain|shower_tray|plant_pot|floor_lamp)$/;
+        const wallRects = floor.walls.filter(w => dist2D(w.start, w.end) > 0.05).map(w => {
+            const dx = w.end.x - w.start.x, dz = w.end.z - w.start.z;
+            return { key: `wall:${w.id}`, rect: { cx: (w.start.x + w.end.x) / 2, cz: (w.start.z + w.end.z) / 2, w: Math.hypot(dx, dz) + w.thickness, d: w.thickness, angle: Math.atan2(-dz, dx) } };
+        });
+        const standing = pieces.filter(p => !SOFT.test(p.assetId) && p.y0 < 0.5 && p.y1 - p.y0 >= 0.3);
+        const NO_FRONT = /^(kitchen_(hood|wall|sink|hob|countertop|filler)|bar_stool|cabinet_wall_60|wc_frame|wall_niche|shower_walkin)$/;
+        const fronts = standing.filter(p => ['STORAGE', 'KITCHEN', 'BATH'].includes(p.group) && !NO_FRONT.test(p.assetId));
+        for (const issue of checkFronts(fronts, [...standing, ...wallRects])) located.push({ ...issue, place: places.get(issue.key) });
+
+        const windows = floor.walls.flatMap(w => {
+            const d = wallDirection(w);
+            return (w.openings || []).filter(o => o.type === 'WINDOW').map(o => ({
+                key: `win:${o.id}`, sill: o.sill || 0, top: (o.sill || 0) + (o.height || 1.5), reach: w.thickness / 2 + 0.25,
+                a: { x: w.start.x + d.x * (o.dist - o.width / 2), z: w.start.z + d.z * (o.dist - o.width / 2) },
+                b: { x: w.start.x + d.x * (o.dist + o.width / 2), z: w.start.z + d.z * (o.dist + o.width / 2) }
+            }));
+        });
+        const blocking = pieces.filter(p => !SOFT.test(p.assetId) && !p.cat?.fitWindow && !/^kitchen_(sink|hob|countertop)$/.test(p.assetId)); // zlew i płyta leżą w blacie
+        const seen = new Set();
+        for (const issue of checkWindows(windows, blocking)) if (!seen.has(issue.key)) { seen.add(issue.key); located.push({ ...issue, place: places.get(issue.key) }); }
+
+        // Trójkąt roboczy: zlew, płyta i lodówka w jednym pomieszczeniu, punkty przed ich frontami
+        const frontPoint = p => ({ x: p.rect.cx + Math.sin(p.rect.angle) * (p.rect.d / 2 + 0.3), z: p.rect.cz + Math.cos(p.rect.angle) * (p.rect.d / 2 + 0.3) });
+        const ROLE = { sink: /^(kitchen_sink|cabinet_sink_80)$/, hob: /^kitchen_hob$/, fridge: /^(kitchen_fridge|appliance_fridge_60)$/ };
+        const kitchens = rooms.flatMap((room, r) => {
+            const inside = pieces.filter(p => polygonContains(room.outline, p.rect.cx, p.rect.cz)), pick = re => inside.find(p => re.test(p.assetId));
+            const sink = pick(ROLE.sink), hob = pick(ROLE.hob), fridge = pick(ROLE.fridge);
+            if (!sink || !hob || !fridge) return [];
+            const key = `kitchen:${floorIdx}:${r}`, place = labelPlace(room.outline) || { x: sink.rect.cx, z: sink.rect.cz };
+            places.set(key, { floorIdx, x: place.x, z: place.z, outline: room.outline });
+            return [{ key, name: room.name, sink: frontPoint(sink), hob: frontPoint(hob), fridge: frontPoint(fridge) }];
+        });
+        for (const issue of checkKitchens(kitchens)) located.push({ ...issue, place: places.get(issue.key) });
     });
     return located;
 }
 
-const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi' };
+const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', WINDOW: 'Meble przy oknach', KITCHEN: 'Trójkąt roboczy kuchni' };
 
 function renderChecksDialog() {
     const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -4667,7 +4711,7 @@ function renderChecksDialog() {
             parts.push(row);
         }
     }
-    parts.push(el('p', `Progi: okna co najmniej 1:${CHECK_RULES.daylight} powierzchni podłogi pokoi, wysokość ${String(CHECK_RULES.height).replace('.', ',')} m (bez kondygnacji pod skosami), drzwi do pokoi ${Math.round(CHECK_RULES.door * 100)} cm, do łazienki ${Math.round(CHECK_RULES.wetDoor * 100)} cm, wejściowe ${Math.round(CHECK_RULES.entrance * 100)} cm (szerokość otworu). Kontrola pomocnicza, nie zastępuje sprawdzenia projektu.`));
+    parts.push(el('p', `Progi: okna co najmniej 1:${CHECK_RULES.daylight} powierzchni podłogi pokoi, wysokość ${String(CHECK_RULES.height).replace('.', ',')} m (bez kondygnacji pod skosami), drzwi do pokoi ${Math.round(CHECK_RULES.door * 100)} cm, do łazienki ${Math.round(CHECK_RULES.wetDoor * 100)} cm, wejściowe ${Math.round(CHECK_RULES.entrance * 100)} cm (szerokość otworu), przed frontami szaf, szafek i urządzeń łazienki ${Math.round(CHECK_RULES.front * 100)} cm, trójkąt roboczy kuchni (zlew, płyta, lodówka) o bokach ${String(CHECK_RULES.legMin).replace('.', ',')}–${String(CHECK_RULES.legMax).replace('.', ',')} m. Kontrola pomocnicza, nie zastępuje sprawdzenia projektu.`));
     box.replaceChildren(...parts);
     rebuildEntireScene();
 }
