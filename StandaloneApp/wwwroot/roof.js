@@ -803,3 +803,46 @@ export function maximalRects(rects) {
     }
     return out;
 }
+
+/**
+ * Podbitki okapów: [{ polygon: [{ x, z }] (krawędź okapu p, q, potem lico ściany), y }] – poziomy spód okapu
+ * od krawędzi połaci do lica ściany na głębokość okapu, na wysokości spodu połaci przy krawędzi. Narożniki (także wewnętrzne) na skos.
+ */
+export function soffits(pieces) {
+    const inside = (poly, x, z) => {
+        let c = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            const a = poly[i], b = poly[j];
+            if ((a.z > z) !== (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) c = !c;
+        }
+        return c;
+    };
+    const lines = eaveRuns(pieces).flatMap(run => {
+        const dx = run.q.x - run.p.x, dz = run.q.z - run.p.z, len = Math.hypot(dx, dz);
+        if (len < 0.05) return [];
+        const u = { x: dx / len, z: dz / len }, m = { x: (run.p.x + run.q.x) / 2, z: (run.p.z + run.q.z) / 2 };
+        for (const s of [1, -1]) {
+            const n = { x: -u.z * s, z: u.x * s }, x = m.x + n.x * 0.02, z = m.z + n.z * 0.02;
+            const piece = pieces.find(p => isPitched(p.roof) && inside(p.polygon, x, z) && Math.abs(heightOn(p, m.x, m.z) - run.y) < 0.02);
+            if (piece) return piece.roof.overhang > 0.02 ? [{ run, u, n, d: piece.roof.overhang, y: run.y - piece.vt }] : [];
+        }
+        return [];
+    });
+    const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) < 0.01;
+    const meet = (a, u, b, v) => {
+        const det = u.x * v.z - u.z * v.x;
+        if (Math.abs(det) < 1e-9) return null;
+        const t = ((b.x - a.x) * v.z - (b.z - a.z) * v.x) / det;
+        return { x: a.x + u.x * t, z: a.z + u.z * t };
+    };
+    return lines.map(l => {
+        const innerAt = end => {
+            const base = { x: end.x + l.n.x * l.d, z: end.z + l.n.z * l.d };
+            const other = lines.find(o => o !== l && Math.abs(o.y - l.y) < 0.02 && (near(o.run.p, end) || near(o.run.q, end)));
+            if (!other) return base;
+            const hit = meet(base, l.u, { x: other.run.p.x + other.n.x * other.d, z: other.run.p.z + other.n.z * other.d }, other.u);
+            return hit && Math.hypot(hit.x - base.x, hit.z - base.z) < 2 * l.d + 0.01 ? hit : base;
+        };
+        return { polygon: [l.run.p, l.run.q, innerAt(l.run.q), innerAt(l.run.p)], y: l.y };
+    });
+}

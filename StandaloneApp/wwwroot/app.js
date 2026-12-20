@@ -16,7 +16,7 @@ import {
 import {
     DORMER_WALL, autoRidge, clipOpeningToRoof, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, expandRoofs, facePoint, heightOn, insetShape,
     kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, polygonArea, roofWindowFromPlan, pointOnRoof, ridgeHeight, roofFaces, roofLines, roofWindowDist, roofWindowFits, roofWindowRect, roofWindowSill,
-    shapeTop, undersideAt, visibleRoofPieces, wallTopProfile, isPitched, cutChimneys, chimneyTop, eaveRuns, downpipes
+    shapeTop, undersideAt, visibleRoofPieces, wallTopProfile, isPitched, cutChimneys, chimneyTop, eaveRuns, downpipes, soffits
 } from './roof.js';
 import {
     defaultRisers, defaultWinders, recognizeStairs, spiralLayout, stairFromCorners, stairLayout, stairExit, stairRailPosts, stairTreads, treadHeightAt
@@ -3591,7 +3591,7 @@ function addCladding(group, wall, miter, shape, paint) {
     const { length } = shape;
     if (length < 0.1 || !paint) return;
     const d = wallDirection(wall), axis = [wall.start, wall.end], lines = { 1: [miter.startLeft, miter.endLeft], [-1]: [miter.startRight, miter.endRight] };
-    const openingRects = [...shape.openings.values()].map(o => ({ u0: Math.min(...o.map(p => p.u)), u1: Math.max(...o.map(p => p.u)), y0: Math.min(...o.map(p => p.y)), y1: Math.max(...o.map(p => p.y)) }));
+    const openingRects = [...shape.openings.values()].filter(Boolean).map(o => ({ u0: Math.min(...o.map(p => p.u)), u1: Math.max(...o.map(p => p.u)), y0: Math.min(...o.map(p => p.y)), y1: Math.max(...o.map(p => p.y)) }));
     // Górna krawędź lica (strona 1 to front profilu), liniowo w każdym odcinku
     const topOf = side => u => {
         const t = Math.max(0, Math.min(1, u / length)), part = shape.top.find(q => t >= q.t0 - 1e-9 && t <= q.t1 + 1e-9) || shape.top.at(-1);
@@ -5029,6 +5029,7 @@ function buildRoofs() {
     }
 
     addGutters(pieces.filter(p => !p.roof.parent), roofSolidGroup);
+    addSoffits(pieces.filter(p => !p.roof.parent), roofSolidGroup);
     const points = roofLines(pieces).flatMap(([p, q]) => [p, q]).map(p => new THREE.Vector3(p.x, 20, p.z));
     const lines = new THREE.LineSegments(
         new THREE.BufferGeometry().setFromPoints(points),
@@ -5177,6 +5178,22 @@ function addGutters(pieces, parent) {
         group.add(tube);
     }
     group.traverse(o => { o.castShadow = true; });
+    group.userData = { kind: 'GUTTER' };
+    parent.add(group);
+}
+
+/** Podbitki: poziomy spód okapu od krawędzi połaci do lica ściany, w wykończeniu krawędzi i spodu dachu. */
+function addSoffits(pieces, parent) {
+    const material = finishMaterial(houseFinish('trim')), group = new THREE.Group();
+    for (const s of soffits(pieces)) {
+        const shape = new THREE.Shape(s.polygon.map(v => new THREE.Vector2(v.x, v.z)));
+        const geom = new THREE.ShapeGeometry(shape).rotateX(Math.PI / 2); // (x, z) kształtu → (x, 0, z), lico w dół
+        const mesh = new THREE.Mesh(geom, material);
+        mesh.position.y = s.y - 0.005;
+        mesh.receiveShadow = true;
+        group.add(mesh);
+    }
+    if (!group.children.length) return;
     group.userData = { kind: 'GUTTER' };
     parent.add(group);
 }
@@ -5533,7 +5550,7 @@ function selectionPivot(items) {
 
 function transformSelection(action, items, move) {
     let changed = 0;
-    executeWithUndo(`${action} (${items.length})`, () => { changed = moveItems(getActiveFloor(), pavingAreas(), items, move); });
+    executeWithUndo(`${action} (${items.length})`, () => { changed = moveItems(getActiveFloor(), pavingAreas(), items, move, projectData.chimneys); });
     rebuildEntireScene();
     updateActiveToolSummary();
     setTelemetry(changed ? `${action}: zmieniono ${countOf(changed)}.` : `${action}: nic się nie zmieniło.`, !changed);
@@ -5640,7 +5657,7 @@ async function alignSelection() {
         const floor = getActiveFloor();
         for (const item of items) {
             const s = shifts.get(itemKey(item));
-            if (s && (Math.abs(s.dx) > 1e-4 || Math.abs(s.dz) > 1e-4)) changed += moveItems(floor, pavingAreas(), [item], s);
+            if (s && (Math.abs(s.dx) > 1e-4 || Math.abs(s.dz) > 1e-4)) changed += moveItems(floor, pavingAreas(), [item], s, projectData.chimneys);
         }
     });
     rebuildEntireScene();
@@ -6304,7 +6321,7 @@ function commitGroupMove(clientX, clientY) {
     let moved = 0;
     if (Math.abs(delta.x) > 0.001 || Math.abs(delta.z) > 0.001 || quarter) {
         executeWithUndo(`Przesuń grupę (${items.length})`, () => {
-            moved = moveItems(getActiveFloor(), pavingAreas(), items, { dx: delta.x, dz: delta.z, quarter, c: pivot });
+            moved = moveItems(getActiveFloor(), pavingAreas(), items, { dx: delta.x, dz: delta.z, quarter, c: pivot }, projectData.chimneys);
         });
     }
     document.getElementById('floating-dim-badge').style.display = 'none';
@@ -10399,7 +10416,7 @@ function fieldPoint(face, clientX, clientY) {
     const line = side === 1 ? [face.miter.startLeft, face.miter.endLeft] : [face.miter.startRight, face.miter.endRight];
     const ends = line.map(q => (q.x - wall.start.x) * d.x + (q.z - wall.start.z) * d.z), top = Math.max(...shape.top.flatMap(t => [...t.front, ...t.back]));
     const u = (p.x - wall.start.x) * d.x + (p.z - wall.start.z) * d.z, y = p.y - base;
-    const openings = [...shape.openings.values()], fields = face.paint.fields[side], spans = face.paint.spans[side].flatMap(s => [s.u0, s.u1]).filter(Number.isFinite);
+    const openings = [...shape.openings.values()].filter(Boolean), fields = face.paint.fields[side], spans = face.paint.spans[side].flatMap(s => [s.u0, s.u1]).filter(Number.isFinite);
     const snap = (v, marks) => { const [near] = marks.sort((a, b) => Math.abs(a - v) - Math.abs(b - v)); return Math.abs(near - v) < FIELD_SNAP ? near : Math.round(v * 100) / 100; };
     return {
         u: Math.max(Math.min(...ends), Math.min(Math.max(...ends), snap(u, [...ends, ...spans, ...openings.flatMap(o => o.map(q => q.u)), ...fields.flatMap(f => [f.u0, f.u1])]))),
@@ -11277,7 +11294,7 @@ function handleSelectionByObject(curr, additive = false) {
     } else if (kind === 'CHIMNEY') {
         const { chimney } = curr.userData;
         selectedItem = { type: 'CHIMNEY', id: chimney.id };
-        setTelemetry(`Zaznaczono komin ${chimney.width.toFixed(2)} × ${chimney.depth.toFixed(2)} m, czapa na ${formatElevation(chimneyTopOf(chimney))} (Delete: usuń)`);
+        setTelemetry(`Zaznaczono komin ${chimney.width.toFixed(2)} × ${chimney.depth.toFixed(2)} m, czapa na ${formatElevation(chimneyTopOf(chimney))} (M: przesuń, Delete: usuń)`);
     } else if (kind === 'ROOF') {
         const { roof } = curr.userData;
         selectedItem = { type: 'ROOF', id: roof.id };
@@ -11388,7 +11405,7 @@ function hideContextMenu() {
 
 function startMovingSelectedItem() {
     if (!selectedItem) return;
-    if (selectionList().length > 1 || selectedItem.type === 'NOTE') { startMovingGroup(); return; }
+    if (selectionList().length > 1 || selectedItem.type === 'NOTE' || selectedItem.type === 'CHIMNEY') { startMovingGroup(); return; }
     const item = selectedItem;
     const floor = getActiveFloor();
     hideContextMenu();

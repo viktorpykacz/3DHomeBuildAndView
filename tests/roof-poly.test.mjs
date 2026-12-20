@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { maximalRects, ridgeHeight, roofFaces, visibleRoofPieces, undersideAt, roofLines, eaveRuns, polygonArea } from '../StandaloneApp/wwwroot/roof.js';
+import { maximalRects, ridgeHeight, roofFaces, visibleRoofPieces, undersideAt, roofLines, eaveRuns, polygonArea, soffits } from '../StandaloneApp/wwwroot/roof.js';
 
 const L = [{ x0: 0, z0: 0, x1: 10, z1: 4 }, { x0: 0, z0: 4, x1: 4, z1: 10 }];
 const poly = (rects, extra = {}) => ({ id: 'p', type: 'POLY', rects, x0: 0, z0: 0, x1: 10, z1: 10, ridge: 'X', pitch: 45, eave: 3, overhang: 0, thickness: 0.3, ...extra });
@@ -49,4 +49,10 @@ test('dach POLY z okapem: okap niżej o okap × spadek', () => {
     const faces = roofFaces([poly(L, { overhang: 0.5 })]);
     near(undersideAt(faces, 5, -0.4).top, 3 - 0.4);
     near(undersideAt(faces, 7, 2).top, 5);
+});
+
+test('dach POLY na L: podbitka ma pole obrysu po odsunięciu minus obrys', () => {
+    const s = soffits(visibleRoofPieces([poly(L, { overhang: 0.5 })]));
+    const total = s.reduce((sum, x) => sum + polygonArea(x.polygon), 0);
+    assert.ok(Math.abs(total - (20 + 4 * 0.25)) < 1e-6, `${total}`); // obwód 40 × 0,5 + (5 wypukłych − 1 wklęsły) × 0,25
 });

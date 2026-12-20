@@ -103,7 +103,7 @@ export function rectSelect(shapes, rect, mode) {
 
 const DIRECTIONS = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
 const round3 = v => Math.round(v * 1000) / 1000 + 0; // + 0 zamienia -0 na 0
-const RECT_TYPES = new Set(['SLAB_OPENING', 'HEATING_FIELD', 'BALCONY', 'STAIR']);
+const RECT_TYPES = new Set(['SLAB_OPENING', 'HEATING_FIELD', 'BALCONY', 'STAIR', 'CHIMNEY']);
 
 /**
  * Przekształcenie płaszczyzny planu: odbicie względem osi przez c (mirror 'X' zmienia znak x, 'Z' znak z),
@@ -146,7 +146,7 @@ const normalAngle = r => { const t = r % (Math.PI * 2), u = t < 0 ? t + Math.PI 
  * Odbita ściana zmienia kierunek, żeby drzwi i wykończenia stron trafiły na odbitą stronę.
  * Zwraca liczbę przekształconych elementów.
  */
-export function moveItems(floor, areas, items, move) {
+export function moveItems(floor, areas, items, move, chimneys = []) {
     const t = itemsTransform(move);
     const wallIds = new Set(items.filter(i => i.type === 'WALL').map(i => i.id));
     const ids = type => new Set(items.filter(i => i.type === type).map(i => i.id));
@@ -186,6 +186,11 @@ export function moveItems(floor, areas, items, move) {
         });
     }
     each(floor.notes, 'NOTE', n => { const p = t.point(n); n.x = p.x; n.z = p.z; });
+    // Kominy należą do budynku: x, z to środek, przy obrocie o 90° szerokość i głębokość się zamieniają
+    each(chimneys, 'CHIMNEY', ch => {
+        const p = t.point(ch); ch.x = p.x; ch.z = p.z;
+        if (t.quarter % 2) [ch.width, ch.depth] = [ch.depth, ch.width];
+    });
     each(floor.dimensions, 'DIMENSION', d => {
         d.a = t.point(d.a); d.b = t.point(d.b);
         if (t.mirrored && typeof d.offset === 'number') d.offset = -d.offset;

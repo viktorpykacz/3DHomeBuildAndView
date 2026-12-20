@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    autoRidge, chimneyTop, clipOpeningToRoof, cutChimneys, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, downpipes, eaveRuns, expandRoofs, heightOn, insetShape, isPitched, kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, roofWindowFromPlan,
+    autoRidge, chimneyTop, clipOpeningToRoof, cutChimneys, cutRoofWindows, dormerCheeks, dormerFits, soffits, dormerRoof, downpipes, eaveRuns, expandRoofs, heightOn, insetShape, isPitched, kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, roofWindowFromPlan,
     pointOnRoof, polygonArea, ridgeHeight, roofBreaks, roofFaces, roofLines, roofWindowDist, roofWindowFits,
     roofWindowRect, roofWindowSill, shapeTop, undersideAt, visibleRoofPieces, wallTopProfile
 } from '../StandaloneApp/wwwroot/roof.js';
@@ -474,3 +474,17 @@ test('rynny i rury spustowe: dwuspadowy ma 2 odcinki, kopertowy 4 w obwód, pła
     ]);
     assert.equal(closePipes.length, 1);
 });
+
+test('podbitki: dwuspadowy 2 prostokąty, kopertowy 4 trapezy z ukośnymi narożnikami, bez okapu nic', () => {
+    const area = poly => Math.abs(poly.reduce((s, v, i) => { const w = poly[(i + 1) % poly.length]; return s + v.x * w.z - w.x * v.z; }, 0)) / 2;
+    assert.deepEqual(soffits(visibleRoofPieces([MAIN])), []);
+    const g = soffits(visibleRoofPieces([gable('g', 0, 0, 20, 8, 'X', { overhang: 0.5 })]));
+    assert.equal(g.length, 2);
+    g.forEach(s => { near(area(s.polygon), 21 * 0.5); assert.ok(s.y < 5 - 0.5, 'spód niżej niż okap'); });
+    const h = soffits(visibleRoofPieces([hip('h', 0, 0, 10, 8, 'X', { overhang: 0.5 })]));
+    assert.equal(h.length, 4);
+    near(h.reduce((s, x) => s + area(x.polygon), 0), 11 * 9 - 10 * 8);
+    // Lico ściany: wewnętrzne wierzchołki leżą na obrysie 10 × 8
+    h.flatMap(s => s.polygon.slice(2)).forEach(v => assert.ok(near0(v.x, 0) || near0(v.x, 10) || near0(v.z, 0) || near0(v.z, 8)));
+});
+const near0 = (a, b) => Math.abs(a - b) < 1e-6;

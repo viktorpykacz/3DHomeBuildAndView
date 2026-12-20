@@ -197,3 +197,11 @@ test('alignShifts: wyrównanie i równe odstępy', () => {
     assert.deepEqual([spread.get('a').dx, spread.get('b').dx, spread.get('c').dx], [0, 1, 0]);
     assert.deepEqual(alignShifts(boxes.slice(0, 1), 'LEFT').get('a'), { dx: 0, dz: 0 });
 });
+
+test('moveItems: komin przesuwa się i obraca o 90° z zamianą wymiarów', () => {
+    const chimneys = [{ id: 'k', x: 2, z: 1, width: 0.5, depth: 0.8 }, { id: 'inny', x: 0, z: 0, width: 0.5, depth: 0.5 }];
+    const n = moveItems({ walls: [] }, [], [{ type: 'CHIMNEY', id: 'k' }], { dx: 1, dz: 0, quarter: 1, c: { x: 2, z: 1 } }, chimneys);
+    assert.equal(n, 1);
+    assert.deepEqual(chimneys[0], { id: 'k', x: 3, z: 1, width: 0.8, depth: 0.5 });
+    assert.deepEqual(chimneys[1], { id: 'inny', x: 0, z: 0, width: 0.5, depth: 0.5 });
+});
