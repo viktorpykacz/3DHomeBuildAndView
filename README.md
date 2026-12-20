@@ -92,6 +92,7 @@
 * **Działka:** granice i linia zabudowy wczytane z rzutu PDF albo narysowane, odległości domu od każdego boku z ostrzeżeniami według § 11 warunków technicznych, procent zabudowy i zieleni, przesuwanie domu na działce.
 * **Słońce:** położenie słońca dla miejsca, daty i godziny, wschód i zachód, kompas z prawdziwą północą oraz godziny, w których słońce wpada do każdego pokoju (karta *Widok & Światło*).
 * **Jakość obrazu:** automatyczna, wysoka lub szybka, z licznikiem klatek (karta *Widok & Światło*). Automatyczna obniża rozdzielczość tylko w ruchu i tylko wtedy, gdy brakuje płynności.
+* **Tekstylia i dekoracje:** zasłony, rolety i żaluzje dopasowujące się do okna, dywany, rośliny w donicach, telewizor na ścianie, obraz, lustro, lampa podłogowa.
 * **Eksport:** rzut aktywnej kondygnacji do DXF (milimetry, warstwy ściany, stolarka, meble, wymiary, opisy), cały dom do GLB albo OBJ z MTL (karta Widok & Światło).
 * **Przegrody i straty ciepła:** typy ścian, dachu i podłogi na gruncie z warstwami, współczynnik U porównany z warunkami technicznymi 2021, orientacyjne straty ciepła pokoi i domu (okno Statystyki).
 * **Zestawienia na wydruku:** symbole stolarki na rzucie (O1, D1, B1) z tabelą wymiarów i liczby sztuk, karta wykończeń pomieszczeń, numeracja arkuszy w jednym PDF.

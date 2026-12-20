@@ -62,3 +62,16 @@ test('nowe wyposażenie łazienki: właściwości katalogowe, materiały i detal
     assert.equal(niche.filter(p => p.mat === 'white').length, 4);
     assert.equal(niche.filter(p => p.mat === 'dark').length, 1);
 });
+
+test('zasłony, rolety i żaluzje dopasowane do okna', async () => {
+    const { fitToWindow, FURNITURE } = await import('../StandaloneApp/wwwroot/furniture.js');
+    const window = { width: 1.2, height: 1.5, sill: 0.9 };
+    const curtain = fitToWindow('CURTAIN', window, 2.7);
+    assert.ok(Math.abs(curtain.width - 1.8) < 1e-9 && Math.abs(curtain.height - 2.68) < 1e-9 && curtain.mountY === 0); // do sufitu bez 2 cm
+    const low = fitToWindow('CURTAIN', { width: 1, height: 1, sill: 0.9 }, 2.7);
+    assert.ok(Math.abs(low.height - 2.2) < 1e-9);
+    const roller = fitToWindow('ROLLER', window, 2.7);
+    assert.ok(Math.abs(roller.width - 1.28) < 1e-9 && Math.abs(roller.mountY - 0.87) < 1e-9 && Math.abs(roller.height - 1.65) < 1e-9);
+    assert.ok(Math.abs(fitToWindow('VENETIAN', window, 2.7).width - 1.22) < 1e-9);
+    for (const id of ['curtains', 'roller_blind', 'venetian_blind']) assert.ok(FURNITURE[id].fitWindow && FURNITURE[id].snapWall, id);
+});

@@ -9,7 +9,7 @@ const item = (group, name, x, y, z, extra = {}) => ({
 });
 const free = { snapWall: false };
 
-export const FURNITURE_GROUPS = { KITCHEN: 'Kuchnia', LIVING: 'Salon i jadalnia', BEDROOM: 'Sypialnia i gabinet', STORAGE: 'Przechowywanie', BATH: 'Łazienka i pralnia' };
+export const FURNITURE_GROUPS = { KITCHEN: 'Kuchnia', LIVING: 'Salon i jadalnia', BEDROOM: 'Sypialnia i gabinet', STORAGE: 'Przechowywanie', BATH: 'Łazienka i pralnia', DECOR: 'Tekstylia i dekoracje' };
 
 /** assetId → opis w formacie katalogu aplikacji. */
 export const FURNITURE = {
@@ -57,8 +57,31 @@ export const FURNITURE = {
     linear_drain: item('BATH', 'Odpływ liniowy', 0.80, 0.01, 0.06),
     wc_frame: item('BATH', 'Zabudowa stelaża WC', 0.60, 1.20, 0.20),
     wall_niche: item('BATH', 'Wnęka w ścianie (półka)', 0.60, 0.40, 0.12, { mountY: 1.10 }),
-    washer: item('BATH', 'Pralka', 0.60, 0.85, 0.60)
+    washer: item('BATH', 'Pralka', 0.60, 0.85, 0.60),
+
+    // fitWindow: wskazane okno na ścianie nadaje szerokość, wysokość i poziom (fitToWindow)
+    curtains: item('DECOR', 'Zasłony', 2.00, 2.50, 0.14, { fitWindow: 'CURTAIN' }),
+    roller_blind: item('DECOR', 'Roleta', 1.20, 1.50, 0.07, { mountY: 0.85, fitWindow: 'ROLLER' }),
+    venetian_blind: item('DECOR', 'Żaluzja', 1.20, 1.50, 0.05, { mountY: 0.85, fitWindow: 'VENETIAN' }),
+    rug: item('DECOR', 'Dywan', 2.00, 0.012, 1.40, free),
+    rug_round: item('DECOR', 'Dywan okrągły', 1.60, 0.012, 1.60, free),
+    plant_pot: item('DECOR', 'Roślina w donicy', 0.50, 1.40, 0.50, free),
+    tv_wall: item('DECOR', 'Telewizor na ścianie', 1.45, 0.84, 0.05, { mountY: 1.00 }),
+    picture: item('DECOR', 'Obraz', 0.90, 0.60, 0.03, { mountY: 1.30 }),
+    mirror: item('DECOR', 'Lustro', 0.60, 1.20, 0.03, { mountY: 0.80 }),
+    floor_lamp: item('DECOR', 'Lampa podłogowa', 0.40, 1.60, 0.40, free)
 };
+
+/**
+ * Wymiar i poziom (nad podłogą) zasłon, rolety albo żaluzji dla okna { width, height, sill }.
+ * Zasłony od podłogi do 30 cm nad oknem, po 30 cm z boków; roleta i żaluzja na licu, z kasetą nad oknem.
+ */
+export function fitToWindow(kind, opening, wallHeight = 2.7) {
+    const top = opening.sill + opening.height;
+    if (kind === 'CURTAIN') return { width: opening.width + 0.6, height: Math.max(0.5, Math.min(wallHeight - 0.02, top + 0.3)), mountY: 0 };
+    const width = opening.width + (kind === 'ROLLER' ? 0.08 : 0.02);
+    return { width, height: Math.max(0.3, Math.min(wallHeight - opening.sill + 0.03, opening.height + (kind === 'ROLLER' ? 0.15 : 0.08))), mountY: Math.max(0, opening.sill - 0.03) };
+}
 
 /** Prostopadłościan: środek w x i z, spód na wysokości y. */
 const box = (mat, x, y, z, w, h, d) => ({ shape: 'box', mat, x, y, z, w, h, d });
@@ -132,6 +155,33 @@ const MODELS = {
             box('dark', 0, base, (d - 0.04) / 2, glass, open, d - 0.04), box('glow', 0, base + 0.04, d - 0.035, glass * 0.6, open * 0.3, 0.01)
         ];
     },
+
+    curtains: (w, h, d) => {
+        const panel = Math.min(w * 0.3, 0.7), folds = Math.max(2, Math.round(panel / 0.12)), fold = panel / folds;
+        return [
+            tube('metal', 0, h - 0.02, d - 0.012, w / 2, 0.02, 0.012), // karnisz (spłaszczony walec wzdłuż szerokości)
+            ...[-1, 1].flatMap(s => Array.from({ length: folds }, (_, i) =>
+                box('linen', s * (w / 2 - panel + fold * (i + 0.5)), 0.01, d * (i % 2 ? 0.2 : 0.55), fold * 1.05, h - 0.06, 0.02)))
+        ];
+    },
+    roller_blind: (w, h, d) => [box('white', 0, h - 0.1, d / 2, w, 0.1, d), box('linen', 0, 0, d * 0.6, w - 0.04, h - 0.1, 0.006), box('metal', 0, 0, d * 0.6, w - 0.04, 0.025, 0.015)],
+    venetian_blind: (w, h, d) => [
+        box('white', 0, h - 0.04, d / 2, w, 0.04, d),
+        ...steps(0, h - 0.04, 0.05).map(({ at }) => box('inox', 0, at, d / 2, w - 0.01, 0.004, d * 0.8))
+    ],
+    rug: (w, h, d) => [box('fabric', 0, 0, d / 2, w, h, d), box('linen', 0, h, d / 2, w - 0.16, 0.001, d - 0.16)],
+    rug_round: (w, h, d) => [tube('fabric', 0, 0, d / 2, w / 2, h, d / 2), tube('linen', 0, h, d / 2, w / 2 - 0.08, 0.001, d / 2 - 0.08)],
+    plant_pot: (w, h, d) => {
+        const pot = Math.min(0.45, h * 0.3);
+        return [
+            tube('ceramic', 0, 0, d / 2, w * 0.35, pot, d * 0.35), tube('bark', 0, pot, d / 2, 0.02, h * 0.35),
+            tube('leaf', 0, pot + h * 0.25, d / 2, w / 2, (h - pot) * 0.55, d / 2), tube('leaf', w * 0.12, h - (h - pot) * 0.4, d * 0.45, w * 0.32, (h - pot) * 0.4, d * 0.3)
+        ];
+    },
+    tv_wall: (w, h, d) => [box('dark', 0, 0, d / 2, w, h, d), box('glass', 0, h * 0.03, d + 0.001, w - 0.02, h * 0.94, 0.002)],
+    picture: (w, h, d) => [box('dark', 0, 0, d / 2, w, h, d), box('fabric', 0, 0.04, d + 0.001, w - 0.08, h - 0.08, 0.002)],
+    mirror: (w, h, d) => [box('metal', 0, 0, d / 2, w, h, d), box('inox', 0, 0.015, d + 0.001, w - 0.03, h - 0.03, 0.002)],
+    floor_lamp: (w, h, d) => [tube('metal', 0, 0, d / 2, w * 0.35, 0.03), tube('metal', 0, 0.03, d / 2, 0.012, h - 0.33), tube('linen', 0, h - 0.32, d / 2, w / 2, 0.32, d / 2)],
 
     bed_single: (w, h, d) => bed(w, h, d, 1),
     bed_double: (w, h, d) => bed(w, h, d, 2),

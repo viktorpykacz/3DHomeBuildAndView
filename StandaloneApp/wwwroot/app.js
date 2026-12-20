@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
-import { FURNITURE, FURNITURE_GROUPS, furnitureParts } from './furniture.js';
+import { FURNITURE, FURNITURE_GROUPS, fitToWindow, furnitureParts } from './furniture.js';
 import { kitchenList, planKitchen, planKitchenL } from './kitchen.js';
 import { averageColor, findPhotoRect, parseProductText, textureSize } from './material-import.js';
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
@@ -6637,7 +6637,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         if (!snap) return;
         const cat = CATALOG_ITEMS[activeCatalogId] || CATALOG_ITEMS.cabinet_base_60;
         const holder = new THREE.Group();
-        const model = createCatalogModel(activeCatalogId, PLANTS[activeCatalogId] ? plantSize(activeCatalogId, gardenAge()) : cat.size, MAT.previewValid);
+        const model = createCatalogModel(activeCatalogId, PLANTS[activeCatalogId] ? plantSize(activeCatalogId, gardenAge()) : snap.size || cat.size, MAT.previewValid);
         if (model) {
             holder.add(model);
         } else {
@@ -6649,7 +6649,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         holder.rotation.y = snap.rotY;
         previewGroup.add(holder);
 
-        setTelemetry(`Mebel: ${cat.name} | ${snap.edgeSnapped ? '[PRZYCIĄGNIĘTO BOK-DO-BOKU (Edge-to-Edge)]' : snap.wallId ? '[PRZYCIĄGNIĘTO TYŁEM DO ŚCIANY]' : '[WOLNOSTOJĄCY | R = Obróć]'}`);
+        setTelemetry(`Mebel: ${cat.name} | ${snap.fitted ? `[DOPASOWANO DO OKNA ${Math.round(snap.size.x * 100)}×${Math.round(snap.size.y * 100)} cm]` : snap.edgeSnapped ? '[PRZYCIĄGNIĘTO BOK-DO-BOKU (Edge-to-Edge)]' : snap.wallId ? '[PRZYCIĄGNIĘTO TYŁEM DO ŚCIANY]' : '[WOLNOSTOJĄCY | R = Obróć]'}`);
         return;
     }
 
@@ -6705,6 +6705,16 @@ function computeCabinetSnapping(clientX, clientY, customFurn = null) {
         const faceSign = ((hit.point.x - wall.start.x) * miter.normal.x + (hit.point.z - wall.start.z) * miter.normal.z) >= 0 ? 1 : -1;
         const faceNormal = { x: miter.normal.x * faceSign, z: miter.normal.z * faceSign };
         const rotY = Math.atan2(faceNormal.x, faceNormal.z);
+        // Zasłony, rolety i żaluzje dopasowują się do okna, nad którym jest kursor
+        if (cat.fitWindow) {
+            const along = (hit.point.x - wall.start.x) * miter.dir.x + (hit.point.z - wall.start.z) * miter.dir.z;
+            const op = (wall.openings || []).filter(o => o.type === 'WINDOW').find(o => Math.abs(along - o.dist) <= o.width / 2 + 0.3);
+            if (op) {
+                const fit = fitToWindow(cat.fitWindow, op, wall.height || floor.defaultHeight), face = wall.thickness / 2;
+                const pos = new THREE.Vector3(wall.start.x + miter.dir.x * op.dist + faceNormal.x * face, floor.elevationY + fit.mountY, wall.start.z + miter.dir.z * op.dist + faceNormal.z * face);
+                return { pos, rotY, wallId: wall.id, edgeSnapped: false, size: { x: round3(fit.width), y: round3(fit.height), z: (customFurn?.customSize || cat.size).z }, fitted: true };
+            }
+        }
         const tangent = { x: -faceNormal.z, z: faceNormal.x };
 
         let candidatePos = new THREE.Vector3(hit.point.x, mountY, hit.point.z);
@@ -10560,7 +10570,8 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
                 pos: { x: snap.pos.x, y: snap.pos.y - getActiveFloor().elevationY, z: snap.pos.z },
                 rotY: snap.rotY,
                 wallId: snap.wallId,
-                hazard: cat.hazard
+                hazard: cat.hazard,
+                ...(snap.size && { customSize: snap.size })
             });
             if (supply) (getActiveFloor().mepPoints ||= []).push(supply);
         });
@@ -11021,6 +11032,7 @@ function commitMovingObject(clientX, clientY) {
                 f.pos = { ...newPos };
                 f.rotY = newRotY;
                 f.wallId = newWallId;
+                if (snap.size) f.customSize = snap.size;
             }
         });
         setTelemetry(`Przesunięto mebel na nową pozycję.`);

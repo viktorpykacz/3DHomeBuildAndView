@@ -115,7 +115,8 @@ Zrobione: eksport rzutu do DXF (`dxf.js`), modelu do GLB i OBJ (`model-export.js
 - Import DXF jako podkład i źródło rozpoznawania (ta sama ścieżka co PDF).
 - Gemini: `dxf.js` (zapis i odczyt DXF w czystym JS, z testami).
 
-### Etap 10: Wnętrza: katalog i schody
+### Etap 10: Wnętrza: katalog i schody (część 1 zrobiona 2026-12-20)
+Zrobione: grupa „Tekstylia i dekoracje” (zasłony, roleta, żaluzja dopasowane do okna, dywany, roślina w donicy, telewizor, obraz, lustro, lampa podłogowa); telewizor z szafką i kominek były wcześniej. Zostało: szafa wnękowa z konfiguratorem, schody L, kręcone i ażurowe, balustrady.
 - Zasłony, rolety, żaluzje dopasowane do okna; dywany, dekoracje, rośliny w donicach, telewizor, kominek.
 - Szafa wnękowa z konfiguratorem (półki, drążki, szuflady, drzwi przesuwne).
 - Schody w kształcie L, kręcone i ażurowe, balustrady schodów i antresoli.
