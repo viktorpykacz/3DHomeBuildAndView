@@ -54,6 +54,7 @@ import { baseboardRuns, insetOutline, readInterior, runsLength } from './interio
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
 import { toDxf } from './dxf.js';
 import { CHECK_RULES, checkDoors, checkRooms, checkSwings } from './checks.js';
+import { JOURNAL_KINDS, formatDate, isValidDate, journalSummary, photoSize, sortedEntries } from './journal.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
 import { ASSEMBLIES, GROUND_FACTOR, LAYERS, RULES as U_RULES, assemblyThickness, readEnvelope, roomHeatLoss, roomTemperature, uValue } from './assemblies.js';
@@ -2914,6 +2915,7 @@ function rebuildEntireScene() {
         buildFloorSlabAndStats(floor, floorGroup, fIdx);
         if (fIdx === activeIdx && !isWalkthroughFPP) addRoomLabels(fIdx, floorGroup);
         if (fIdx === activeIdx && !isWalkthroughFPP) addNotes(fIdx, floorGroup);
+        if (fIdx === activeIdx && !isWalkthroughFPP) addJournalMarks(fIdx, floorGroup);
 
         // 5. Build Stairs
         for (const stair of (floor.stairs || [])) {
@@ -6004,6 +6006,7 @@ function renderMaterialLibrary(materials) {
     document.getElementById('btn-interior').addEventListener('click', editInterior);
     initSavedViews();
     initVariants();
+    initJournal();
     ['material-close', 'material-cancel'].forEach(id => document.getElementById(id).addEventListener('click', closeMaterialDialog));
     document.getElementById('material-save').addEventListener('click', saveCustomMaterial);
     document.getElementById('material-file').addEventListener('click', () => document.getElementById('material-file-input').click());
@@ -9413,6 +9416,163 @@ function showView(view) {
         updateCameraTransform();
     }
     wakeRenderer();
+}
+
+// ---- Dziennik budowy (journal.js): wpisy z datą i zdjęciami przypięte do pomieszczeń ----
+let journalMarksOn = false;  // znaczniki wpisów na rzucie, ustawienie widoku
+let photoEntryId = null;     // wpis czekający na zdjęcie z okna wyboru pliku
+const journalFilter = { kind: '', floorId: '' };
+
+const todayText = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+/** Miejsca do przypięcia: każde pomieszczenie każdego piętra oraz piętro jako całość. */
+function journalPlaces() {
+    return projectData.floors.flatMap((floor, i) => {
+        const rooms = getRooms(i).filter(r => !r.unlisted), all = rooms.flatMap(r => r.outline);
+        const centre = all.length ? { x: all.reduce((s, p) => s + p[0], 0) / all.length, z: all.reduce((s, p) => s + p[1], 0) / all.length } : { x: 0, z: 0 };
+        return [
+            { key: `${floor.id}|`, label: `${floor.name}: całe piętro`, floorId: floor.id, room: '', ...centre },
+            ...rooms.map(r => { const p = labelPlace(r.outline) || { x: r.outline[0][0], z: r.outline[0][1] }; return { key: `${floor.id}|${r.name}`, label: `${floor.name}: ${r.name}`, floorId: floor.id, room: r.name, x: p.x, z: p.z }; })
+        ];
+    });
+}
+
+async function editJournalEntry(entry = null) {
+    const places = journalPlaces(), activeFloor = getActiveFloor();
+    const values = await askValues(entry ? 'Wpis w dzienniku budowy' : 'Nowy wpis w dzienniku budowy', [
+        { id: 'date', label: 'Data (RRRR-MM-DD)', value: entry?.date || todayText(), type: 'text' },
+        { id: 'kind', label: 'Rodzaj', value: entry?.kind || 'PROGRESS', options: Object.entries(JOURNAL_KINDS) },
+        { id: 'place', label: 'Miejsce', value: entry ? `${entry.floorId}|${entry.room || ''}` : `${activeFloor.id}|`, options: places.map(p => [p.key, p.label]) },
+        { id: 'text', label: 'Opis', value: entry?.text || '', type: 'text' }
+    ]);
+    if (!values) return;
+    if (!isValidDate(values.date.trim())) { setTelemetry('Data wpisu w postaci RRRR-MM-DD, np. 2026-12-20.', true); return; }
+    const place = places.find(p => p.key === values.place) || places[0];
+    const fields = { date: values.date.trim(), kind: values.kind, text: values.text.trim().slice(0, 500), floorId: place.floorId, room: place.room, x: round3(place.x), z: round3(place.z) };
+    executeWithUndo(entry ? 'Zmień wpis w dzienniku' : 'Nowy wpis w dzienniku', () => {
+        if (entry) Object.assign(projectData.journal.find(e => e.id === entry.id), fields);
+        else projectData.journal = [...(projectData.journal || []), { id: nextId('log'), ...fields, photos: [] }];
+    });
+    renderJournal();
+}
+
+function addJournalPhoto(id) {
+    photoEntryId = id;
+    postToHost({ type: 'OPEN_BLUEPRINT_IMAGE', purpose: 'PHOTO' });
+}
+
+/** Zdjęcie z hosta: zmniejszone do MAX_PHOTO i zapisane jako JPEG w wybranym wpisie. */
+function onJournalPhoto(dataUrl) {
+    const id = photoEntryId;
+    photoEntryId = null;
+    if (!id || !dataUrl) return;
+    const img = new Image();
+    img.onload = () => {
+        const size = photoSize(img.naturalWidth, img.naturalHeight), canvas = document.createElement('canvas');
+        Object.assign(canvas, size);
+        canvas.getContext('2d').drawImage(img, 0, 0, size.width, size.height);
+        const photo = { dataUrl: canvas.toDataURL('image/jpeg', 0.85) };
+        executeWithUndo('Zdjęcie w dzienniku', () => { const e = projectData.journal?.find(x => x.id === id); if (e) e.photos = [...(e.photos || []), photo]; });
+        renderJournal();
+    };
+    img.onerror = () => setTelemetry('Nie udało się odczytać zdjęcia.', true);
+    img.src = dataUrl;
+}
+
+function showJournalPhoto(dataUrl) {
+    const view = document.getElementById('journal-photo-view');
+    view.querySelector('img').src = dataUrl;
+    view.classList.add('show');
+}
+
+function renderJournal() {
+    const box = document.getElementById('box-journal');
+    if (!box) return;
+    const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
+    const journal = projectData.journal || [], floorName = id => projectData.floors.find(f => f.id === id)?.name || 'usunięte piętro';
+    const kindSel = document.getElementById('sel-journal-kind'), floorSel = document.getElementById('sel-journal-floor');
+    kindSel.replaceChildren(new Option('Wszystkie rodzaje', ''), ...Object.entries(JOURNAL_KINDS).map(([k, v]) => new Option(v, k)));
+    floorSel.replaceChildren(new Option('Wszystkie piętra', ''), ...projectData.floors.map(f => new Option(f.name, f.id)));
+    kindSel.value = journalFilter.kind; floorSel.value = journalFilter.floorId;
+    const entries = sortedEntries(journal, { kind: journalFilter.kind || null, floorId: journalFilter.floorId || null }), summary = journalSummary(journal);
+    const parts = [el('p', journal.length ? `Wpisów: ${journal.length}${summary.openDefects ? `, otwarte usterki: ${summary.openDefects} (do wpisu „Odbiór” w tym samym miejscu)` : ''}.` : 'Dziennik jest pusty. „Nowy wpis” dodaje wpis z datą, a „Zdjęcie” zdjęcie z dysku.')];
+    for (const entry of entries) {
+        const card = el('div', '', 'journal-entry'), head = el('div', '', 'journal-head');
+        head.append(el('strong', formatDate(entry.date)), el('span', JOURNAL_KINDS[entry.kind] || entry.kind, `journal-kind kind-${entry.kind}`), el('span', `${floorName(entry.floorId)}${entry.room ? `: ${entry.room}` : ''}`));
+        const actions = el('div', '', 'journal-actions');
+        [['Pokaż', () => showJournalPlace(entry)], ['Zdjęcie', () => addJournalPhoto(entry.id)], ['Edytuj', () => editJournalEntry(entry)], ['Usuń', () => {
+            executeWithUndo('Usuń wpis z dziennika', () => { projectData.journal = projectData.journal.filter(e => e.id !== entry.id); });
+            renderJournal();
+            setTelemetry('Usunięto wpis (Ctrl+Z przywraca).');
+        }]].forEach(([text, action]) => { const b = el('button', text, 'cad-btn'); b.addEventListener('click', action); actions.append(b); });
+        head.append(actions);
+        card.append(head);
+        if (entry.text) card.append(el('p', entry.text));
+        if (entry.photos?.length) {
+            const strip = el('div', '', 'journal-photos');
+            entry.photos.forEach((photo, i) => {
+                const img = el('img');
+                img.src = photo.dataUrl;
+                img.alt = `Zdjęcie ${i + 1}`;
+                img.title = 'Kliknij, aby powiększyć';
+                img.addEventListener('click', () => showJournalPhoto(photo.dataUrl));
+                strip.append(img);
+            });
+            card.append(strip);
+        }
+        parts.push(card);
+    }
+    box.replaceChildren(...parts);
+}
+
+function showJournalPlace(entry) {
+    const floorIdx = projectData.floors.findIndex(f => f.id === entry.floorId);
+    if (floorIdx < 0) { setTelemetry('Piętro tego wpisu zostało usunięte.', true); return; }
+    const room = entry.room && getRooms(floorIdx).find(r => r.name === entry.room);
+    journalMarksOn = true;
+    document.getElementById('cad-journal-dialog').classList.remove('show');
+    showCheckPlace({ floorIdx, x: entry.x, z: entry.z, outline: room?.outline });
+}
+
+/** Znaczniki wpisów aktywnego piętra na rzucie: data najnowszego wpisu w miejscu i liczba wpisów. */
+function addJournalMarks(floorIdx, floorGroup) {
+    if (!journalMarksOn) return;
+    const floorId = projectData.floors[floorIdx].id, groups = new Map();
+    for (const e of sortedEntries(projectData.journal || [], { floorId })) {
+        const key = `${e.x}|${e.z}`;
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(e);
+    }
+    const placed = []; // znaczniki blisko siebie układane jeden pod drugim
+    for (const list of groups.values()) {
+        const first = list[0], label = roomLabelMaterial([`${JOURNAL_KINDS[first.kind] || ''} ${formatDate(first.date)}${list.length > 1 ? ` (+${list.length - 1})` : ''}`], false, first.kind === 'DEFECT' ? '#e03131' : '#0c8599');
+        const sprite = new THREE.Sprite(label.material), scale = 0.2 / 44;
+        const w = label.width * scale, h = label.height * scale;
+        let z = first.z - 0.45;
+        while (placed.some(q => Math.abs(q.x - first.x) < (q.w + w) / 2 && Math.abs(q.z - z) < (q.h + h) / 2)) z += h * 1.15;
+        placed.push({ x: first.x, z, w, h });
+        sprite.scale.set(w, h, 1);
+        sprite.position.set(first.x, 0.14, z);
+        sprite.renderOrder = 7;
+        planOnlyLines.push(sprite);
+        floorGroup.add(sprite);
+    }
+}
+
+function initJournal() {
+    document.getElementById('btn-journal').addEventListener('click', () => {
+        closeAllDropdownMenus();
+        journalMarksOn = true;
+        renderJournal();
+        rebuildEntireScene();
+        document.getElementById('cad-journal-dialog').classList.add('show');
+    });
+    document.getElementById('btn-journal-add').addEventListener('click', () => editJournalEntry());
+    document.getElementById('btn-journal-hide').addEventListener('click', () => { journalMarksOn = false; rebuildEntireScene(); setTelemetry('Ukryto znaczniki dziennika na rzucie.'); });
+    document.getElementById('sel-journal-kind').addEventListener('change', e => { journalFilter.kind = e.target.value; renderJournal(); });
+    document.getElementById('sel-journal-floor').addEventListener('change', e => { journalFilter.floorId = e.target.value; renderJournal(); });
+    ['btn-close-journal-dialog', 'btn-done-journal-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('cad-journal-dialog').classList.remove('show')));
+    document.getElementById('journal-photo-view').addEventListener('click', e => e.currentTarget.classList.remove('show'));
 }
 
 // ---- Warianty projektu (variants.js): kopie budynku w jednym pliku, przełączanie z cofaniem ----
@@ -13837,6 +13997,8 @@ if (window.chrome && window.chrome.webview) {
             onMaterialsListed(msg.materials || []);
         } else if (msg.type === 'OCR_RESULT') {
             onOcrResult(msg);
+        } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED' && msg.purpose === 'PHOTO') {
+            onJournalPhoto(msg.dataUrl);
         } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED' && msg.purpose === 'MAP') {
             loadSiteMap(msg.dataUrl, msg.fileName);
         } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED') {

@@ -1211,6 +1211,20 @@
         #list-sun { max-height: 58vh; overflow-y: auto; }
         #box-checks { max-height: 60vh; overflow-y: auto; }
         #box-variants { max-height: 62vh; overflow: auto; }
+        .journal-toolbar { display: flex; gap: 8px; align-items: center; margin: 0 6px 8px; }
+        #box-journal { max-height: 58vh; overflow-y: auto; }
+        #box-journal > p { margin: 4px 6px 8px; font-size: 12px; color: #adb5bd; }
+        .journal-entry { margin: 0 6px 8px; padding: 8px 10px; border: 1px solid #2b3240; border-radius: 6px; font-size: 12px; color: #ced4da; }
+        .journal-entry p { margin: 6px 0 0; white-space: pre-wrap; }
+        .journal-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+        .journal-kind { padding: 1px 7px; border-radius: 9px; background: #1c7ed6; color: #fff; font-size: 11px; }
+        .journal-kind.kind-DEFECT { background: #e03131; } .journal-kind.kind-ACCEPTANCE { background: #2f9e44; } .journal-kind.kind-NOTE { background: #495057; } .journal-kind.kind-DELIVERY { background: #e8590c; }
+        .journal-actions { margin-left: auto; display: flex; gap: 4px; }
+        .journal-photos { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+        .journal-photos img { height: 72px; border-radius: 4px; cursor: zoom-in; border: 1px solid #343a40; }
+        #journal-photo-view { position: fixed; inset: 0; z-index: 10050; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; cursor: zoom-out; }
+        #journal-photo-view.show { display: flex; }
+        #journal-photo-view img { max-width: 94vw; max-height: 92vh; }
         #box-variants table { border-collapse: collapse; width: 100%; font-size: 12px; color: #ced4da; }
         #box-variants th, #box-variants td { padding: 4px 8px; border-bottom: 1px solid #2b3240; text-align: right; }
         #box-variants th:first-child, #box-variants td:first-child { text-align: left; }
@@ -1734,6 +1748,7 @@
                         <button id="btn-backups" class="ribbon-tool-btn lg" title="Poprzednie wersje zapisanych projektów (10 ostatnich dla każdego)"><svg class="ico" aria-hidden="true"><use href="#i-history"/></svg><span class="ribbon-label">Kopie</span></button>
                         <button id="btn-stats" class="ribbon-tool-btn lg" title="Powierzchnie, ściany, okna i drzwi: cały dom, piętra i pomieszczenia"><svg class="ico" aria-hidden="true"><use href="#i-chart-column"/></svg><span class="ribbon-label">Statystyki</span></button>
                         <button id="btn-checks" class="ribbon-tool-btn lg" title="Kontrola projektu: doświetlenie pokoi, wysokość, szerokość drzwi, meble w polu otwierania drzwi"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span class="ribbon-label">Kontrola</span></button>
+                        <button id="btn-journal" class="ribbon-tool-btn lg" title="Dziennik budowy: wpisy z datą i zdjęciami przypięte do pomieszczeń"><svg class="ico" aria-hidden="true"><use href="#i-x-camera"/></svg><span class="ribbon-label">Dziennik</span></button>
                         <div class="ribbon-info-box">
                             <div class="ribbon-info-title">Statystyki piętra</div>
                             <div id="lbl-floor-stats">Parter | Ściany: 7 | Meble: 8 | Pow. obrysu: 28.2 m²</div>
@@ -2629,6 +2644,27 @@
     </div>
 
     <!-- Statystyki -->
+    <div id="cad-journal-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="journal-dialog-title">
+        <div class="cad-modal-box" style="width: min(900px, 94vw); max-width: none;">
+            <div class="cad-modal-header">
+                <div id="journal-dialog-title" class="cad-modal-title">Dziennik budowy</div>
+                <button id="btn-close-journal-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+            </div>
+            <div class="cad-modal-body">
+                <div class="journal-toolbar">
+                    <button id="btn-journal-add" class="cad-btn walkthrough-btn">Nowy wpis</button>
+                    <select id="sel-journal-kind" class="ribbon-select" aria-label="Rodzaj wpisów"></select>
+                    <select id="sel-journal-floor" class="ribbon-select" aria-label="Piętro"></select>
+                </div>
+                <div id="box-journal"></div>
+            </div>
+            <div class="cad-modal-footer">
+                <button id="btn-journal-hide" class="cad-btn">Ukryj znaczniki</button>
+                <button id="btn-done-journal-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+            </div>
+        </div>
+    </div>
+    <div id="journal-photo-view" title="Kliknij, aby zamknąć"><img alt="Zdjęcie z dziennika budowy" /></div>
     <div id="cad-variants-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="variants-dialog-title">
         <div class="cad-modal-box" style="width: min(860px, 94vw); max-width: none;">
             <div class="cad-modal-header">

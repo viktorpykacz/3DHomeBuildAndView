@@ -128,7 +128,7 @@ Zrobione: przycisk „Kontrola” obok statystyk: doświetlenie 1:8, wysokość 
 - Gemini: `checks.js` (reguły na danych, progi tylko w jednej stałej).
 
 ### Etap 12: Warianty i dziennik budowy (część 1 zrobiona 2026-12-20)
-Zrobione: warianty w jednym pliku (`variants.js`), przełączanie z cofaniem, porównanie statystyk. Zostało: dziennik budowy.
+Zrobione: warianty w jednym pliku (`variants.js`), przełączanie z cofaniem, porównanie statystyk. Część 2 (2026-12-20): dziennik budowy (`journal.js`), zdjęcia z dysku, znaczniki na rzucie.
 - Warianty w jednym pliku (np. „kuchnia otwarta / zamknięta”), przełączanie i porównanie statystyk.
 - Dziennik budowy: wpisy z datą i zdjęciami przypięte do miejsc w modelu.
 

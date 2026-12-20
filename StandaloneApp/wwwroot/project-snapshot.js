@@ -30,6 +30,7 @@ export class SnapshotStore {
         };
         const packed = { ...project, floors: project.floors.map(floor => floor.blueprint?.dataUrl ? { ...floor, blueprint: ref(floor.blueprint) } : floor) };
         if (project.outdoor?.map?.dataUrl) packed.outdoor = { ...project.outdoor, map: ref(project.outdoor.map) };
+        if (project.journal?.length) packed.journal = project.journal.map(entry => entry.photos?.length ? { ...entry, photos: entry.photos.map(ref) } : entry);
         return JSON.stringify(packed);
     }
 
@@ -46,6 +47,6 @@ export class SnapshotStore {
     }
 }
 
-/** Miejsca z odwołaniem do obrazu: podkłady pięter i mapa działki. */
-const holders = project => [...project.floors.map(floor => floor.blueprint), project.outdoor?.map]
+/** Miejsca z odwołaniem do obrazu: podkłady pięter, mapa działki i zdjęcia dziennika budowy. */
+const holders = project => [...project.floors.map(floor => floor.blueprint), project.outdoor?.map, ...(project.journal || []).flatMap(entry => entry.photos || [])]
     .filter(holder => typeof holder?.dataUrl === 'string' && holder.dataUrl.startsWith(REF));

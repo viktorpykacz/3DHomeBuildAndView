@@ -588,10 +588,11 @@ namespace HomeBuilderStandalone
 
         private async void HandleOpenBlueprintImage(string? purpose)
         {
-            bool isMap = purpose == "MAP"; // zrzut mapy pod działkę: tylko obrazy, bez rozpoznawania rzutu
+            // Zrzut mapy pod działkę albo zdjęcie do dziennika budowy: tylko obrazy, bez rozpoznawania rzutu
+            bool isMap = purpose == "MAP" || purpose == "PHOTO";
             var dialog = isMap ? new OpenFileDialog
             {
-                Title = "Wybierz zrzut mapy z działką",
+                Title = purpose == "PHOTO" ? "Wybierz zdjęcie do dziennika budowy" : "Wybierz zrzut mapy z działką",
                 Filter = "Obrazy (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg"
             } : new OpenFileDialog
             {

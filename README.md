@@ -34,6 +34,7 @@
 * **Balkony i tarasy:** płyta wskazywana dwoma narożnikami, balustrada z prętów lub szklana tylko tam, gdzie nie ma ściany. Okna od podłogi przy balkonie stają się drzwiami balkonowymi, przez które można wyjść w trybie spaceru.
 * **Okna pod skosem:** przyjmują kształt trapezu lub trójkąta; opcja „Do dachu” prowadzi przeszklenie aż pod kalenicę.
 * **Pomieszczenia:** nazwy, numery i powierzchnie odczytane z rzutu PDF, a w domu rysowanym ręcznie wyliczone ze ścian. Widać je na planie, a listę z możliwością zmiany nazw otwiera przycisk *Pomieszczenia* na karcie *Wnętrza & Meble*.
+* **Dziennik budowy:** wpisy z datą, rodzajem (postęp, usterka, odbiór, dostawa, notatka), opisem i zdjęciami, przypięte do pomieszczenia; filtr, otwarte usterki, znaczniki na rzucie i przejście do miejsca.
 * **Warianty:** kilka wersji domu w jednym pliku (np. kuchnia otwarta / zamknięta), przełączanie z listy i porównanie powierzchni, dachu, okien i drzwi (karta *Wstaw / Podkład*).
 * **Kontrola projektu:** doświetlenie pokoi (okna co najmniej 1:8 podłogi), wysokość pomieszczeń, szerokość drzwi i meble stojące w polu otwierania drzwi; znaczniki na rzucie i przejście do miejsca (przycisk *Kontrola* obok statystyk).
 * **Statystyki:** powierzchnie, ściany nośne i działowe, dach, okna i drzwi dla całego domu, piętra i pokoju (karta *Wstaw / Podkład*). Kliknięcie pokoju pokazuje go na planie, a wynik można zapisać do pliku CSV dla Excela.
