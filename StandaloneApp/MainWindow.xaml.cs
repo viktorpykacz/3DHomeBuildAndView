@@ -596,8 +596,8 @@ namespace HomeBuilderStandalone
                 Filter = "Obrazy (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg"
             } : new OpenFileDialog
             {
-                Title = "Wybierz Rzut Architektoniczny (PDF / PNG / JPG / BMP)",
-                Filter = "Wszystkie Rzuty i Pliki (*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.*)|*.pdf;*.png;*.jpg;*.jpeg;*.bmp;*.*|Pliki PDF CAD (*.pdf)|*.pdf|Obrazy (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp|Wszystkie pliki (*.*)|*.*"
+                Title = "Wybierz Rzut Architektoniczny (PDF / DXF / PNG / JPG / BMP)",
+                Filter = "Wszystkie Rzuty i Pliki (*.pdf;*.dxf;*.png;*.jpg;*.jpeg;*.bmp;*.*)|*.pdf;*.dxf;*.png;*.jpg;*.jpeg;*.bmp;*.*|Pliki PDF CAD (*.pdf)|*.pdf|Rysunki DXF (*.dxf)|*.dxf|Obrazy (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp|Wszystkie pliki (*.*)|*.*"
             };
 
             if (dialog.ShowDialog(this) == true)
@@ -612,10 +612,10 @@ namespace HomeBuilderStandalone
                 {
                     type = "BLUEPRINT_PARSE_STARTED",
                     fileName,
-                    isPdf = (ext == ".pdf")
+                    isPdf = (ext == ".pdf" || ext == ".dxf")
                 });
 
-                if (ext == ".pdf" && !isMap)
+                if ((ext == ".pdf" || ext == ".dxf") && !isMap)
                 {
                     await ProcessPdfBytesAsync(bytes, fileName);
                     return;
@@ -678,7 +678,7 @@ namespace HomeBuilderStandalone
 
                 var (parsed, payloadBytes) = await Task.Run(() =>
                 {
-                    var result = PdfCadParser.ParsePdf(bytes, fileName, (percent, phase, detail) =>
+                    Action<int, string, string> progress = (percent, phase, detail) =>
                     {
                         long nowTick = Environment.TickCount64;
                         if (percent < 100 && phase == lastPhase && (nowTick - lastProgressTick) < 60)
@@ -695,7 +695,10 @@ namespace HomeBuilderStandalone
                             phase,
                             detail
                         });
-                    });
+                    };
+                    var result = fileName.EndsWith(".dxf", StringComparison.OrdinalIgnoreCase)
+                        ? DxfParser.Parse(bytes, fileName, progress)
+                        : PdfCadParser.ParsePdf(bytes, fileName, progress);
 
                     if (!result.Success)
                     {

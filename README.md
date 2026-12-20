@@ -98,6 +98,7 @@
 * **Schody i balustrady:** schody proste, dwubiegowe, w kształcie L (zabiegowe albo ze spocznikiem) i kręcone, pełne albo ażurowe; balustrada po bokach wolnych od ścian i wokół otworów w stropie (antresola).
 * **Szafa wnękowa:** segmenty wnętrza (drążek z półką, dwa drążki, drążek na długie ubrania, półki, szuflady) i drzwi przesuwne, z lustrem, uchylne albo bez drzwi; przycisk *Konfiguruj szafę* na pasku opcji mebla.
 * **Tekstylia i dekoracje:** zasłony, rolety i żaluzje dopasowujące się do okna, dywany, rośliny w donicach, telewizor na ścianie, obraz, lustro, lampa podłogowa.
+* **Import DXF:** rysunek DXF (tekstowy) wczytuje się jak PDF: przez okno Auto-BIM z wyborem warstw ścian, okien i drzwi, jako podkład i źródło rozpoznawania.
 * **Eksport:** rzut aktywnej kondygnacji do DXF (milimetry, warstwy ściany, stolarka, meble, wymiary, opisy), cały dom do GLB albo OBJ z MTL (karta Widok & Światło).
 * **Przegrody i straty ciepła:** typy ścian, dachu i podłogi na gruncie z warstwami, współczynnik U porównany z warunkami technicznymi 2021, orientacyjne straty ciepła pokoi i domu (okno Statystyki).
 * **Zestawienia na wydruku:** symbole stolarki na rzucie (O1, D1, B1) z tabelą wymiarów i liczby sztuk, karta wykończeń pomieszczeń, numeracja arkuszy w jednym PDF.

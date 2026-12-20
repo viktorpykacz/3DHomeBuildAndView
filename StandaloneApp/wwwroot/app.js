@@ -14005,7 +14005,7 @@ document.getElementById('btn-open-logs')?.addEventListener('click', () => {
 document.getElementById('inp-blueprint-file-fallback')?.addEventListener('change', e => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const isPdf = file.name.toLowerCase().endsWith('.pdf');
+    const isPdf = /\.(pdf|dxf)$/i.test(file.name);
     if (isPdf) {
         isBlueprintParsingActive = true;
         showCadProgressModal(file.name, true);

@@ -239,67 +239,9 @@ namespace HomeBuilderStandalone
                     return result;
                 }
 
-                // 5. Overall geometry bounds & sanitize empty-segment layer bounds
-                double bMinX = double.MaxValue, bMaxX = double.MinValue;
-                double bMinY = double.MaxValue, bMaxY = double.MinValue;
-                int totalSegments = 0;
-                foreach (var l in result.Layers)
-                {
-                    if (l.SegmentCount > 0 && double.IsFinite(l.MinX) && double.IsFinite(l.MaxX) && double.IsFinite(l.MinY) && double.IsFinite(l.MaxY))
-                    {
-                        bMinX = Math.Min(bMinX, l.MinX);
-                        bMaxX = Math.Max(bMaxX, l.MaxX);
-                        bMinY = Math.Min(bMinY, l.MinY);
-                        bMaxY = Math.Max(bMaxY, l.MaxY);
-                        totalSegments += l.SegmentCount;
-                    }
-                    else
-                    {
-                        l.MinX = 0;
-                        l.MaxX = 0;
-                        l.MinY = 0;
-                        l.MaxY = 0;
-                    }
-                }
-                result.BoundsMinX = bMinX < double.MaxValue ? bMinX : 0;
-                result.BoundsMaxX = bMaxX > double.MinValue ? bMaxX : 1000;
-                result.BoundsMinY = bMinY < double.MaxValue ? bMinY : 0;
-                result.BoundsMaxY = bMaxY > double.MinValue ? bMaxY : 1000;
+                FinishResult(result, fullContent, onProgress);
+                int totalSegments = result.Layers.Sum(l => l.SegmentCount);
 
-                // 6. Universal Layer Classification (Zero Hardcoding)
-                onProgress?.Invoke(65, "Klasyfikacja warstw architektonicznych", "Statystyczna i semantyczna identyfikacja warstw ścian, stolarki i słupów...");
-                ClassifyLayersUniversally(result);
-
-                // Compute Building Bounds from Recommended Wall Layer
-                var recWallLayer = result.Layers.FirstOrDefault(l => l.Tag == result.RecommendedWallLayer);
-                if (recWallLayer != null && recWallLayer.Segments.Count > 0)
-                {
-                    result.BuildingMinX = recWallLayer.MinX;
-                    result.BuildingMaxX = recWallLayer.MaxX;
-                    result.BuildingMinY = recWallLayer.MinY;
-                    result.BuildingMaxY = recWallLayer.MaxY;
-                }
-                else
-                {
-                    result.BuildingMinX = result.BoundsMinX;
-                    result.BuildingMaxX = result.BoundsMaxX;
-                    result.BuildingMinY = result.BoundsMinY;
-                    result.BuildingMaxY = result.BoundsMaxY;
-                }
-                result.BuildingCenterX = (result.BuildingMinX + result.BuildingMaxX) * 0.5;
-                result.BuildingCenterY = (result.BuildingMinY + result.BuildingMaxY) * 0.5;
-                result.SheetCenterX = (result.BoundsMinX + result.BoundsMaxX) * 0.5;
-                result.SheetCenterY = (result.BoundsMinY + result.BoundsMaxY) * 0.5;
-
-                // 7. Calculate Metric Scale Factor (Units to Meters)
-                onProgress?.Invoke(75, "Kalkulacja skali metrycznej", "Wykrywanie skali rysunku oraz granic budynku...");
-                DetermineScaleFactor(result, fullContent);
-
-                // 8. Generate Blueprint SVG
-                onProgress?.Invoke(85, "Generowanie podglądu SVG", "Tworzenie wektorowego podkładu rzutu...");
-                result.BlueprintSvg = GenerateSvg(result);
-
-                onProgress?.Invoke(100, "Zakończono analizę rzutu", "Przekazywanie modelu do widoku Auto-BIM...");
                 result.Success = true;
                 sw.Stop();
                 AppLogger.Info("PDF", $"Zakończono analizę '{fileName}' w {sw.ElapsedMilliseconds} ms | Warstw: {result.Layers.Count}, Segmentów: {totalSegments}, SVG: {result.BlueprintSvg.Length / 1024.0:F1} KB, Skala: {result.DetectedScale}.");
@@ -313,6 +255,71 @@ namespace HomeBuilderStandalone
                 result.ErrorMessage = $"Błąd przetwarzania wektorowego PDF: {ex.Message}";
                 return result;
             }
+        }
+
+        /// <summary>Granice, klasyfikacja warstw, skala i podkład SVG: wspólne dla PDF i DXF.</summary>
+        internal static void FinishResult(CadPdfResult result, string fullContent, Action<int, string, string>? onProgress)
+        {
+            // 5. Overall geometry bounds & sanitize empty-segment layer bounds
+            double bMinX = double.MaxValue, bMaxX = double.MinValue;
+            double bMinY = double.MaxValue, bMaxY = double.MinValue;
+            foreach (var l in result.Layers)
+            {
+                if (l.SegmentCount > 0 && double.IsFinite(l.MinX) && double.IsFinite(l.MaxX) && double.IsFinite(l.MinY) && double.IsFinite(l.MaxY))
+                {
+                    bMinX = Math.Min(bMinX, l.MinX);
+                    bMaxX = Math.Max(bMaxX, l.MaxX);
+                    bMinY = Math.Min(bMinY, l.MinY);
+                    bMaxY = Math.Max(bMaxY, l.MaxY);
+                }
+                else
+                {
+                    l.MinX = 0;
+                    l.MaxX = 0;
+                    l.MinY = 0;
+                    l.MaxY = 0;
+                }
+            }
+            result.BoundsMinX = bMinX < double.MaxValue ? bMinX : 0;
+            result.BoundsMaxX = bMaxX > double.MinValue ? bMaxX : 1000;
+            result.BoundsMinY = bMinY < double.MaxValue ? bMinY : 0;
+            result.BoundsMaxY = bMaxY > double.MinValue ? bMaxY : 1000;
+
+            // 6. Universal Layer Classification (Zero Hardcoding)
+            onProgress?.Invoke(65, "Klasyfikacja warstw architektonicznych", "Statystyczna i semantyczna identyfikacja warstw ścian, stolarki i słupów...");
+            ClassifyLayersUniversally(result);
+
+            // Compute Building Bounds from Recommended Wall Layer
+            var recWallLayer = result.Layers.FirstOrDefault(l => l.Tag == result.RecommendedWallLayer);
+            if (recWallLayer != null && recWallLayer.Segments.Count > 0)
+            {
+                result.BuildingMinX = recWallLayer.MinX;
+                result.BuildingMaxX = recWallLayer.MaxX;
+                result.BuildingMinY = recWallLayer.MinY;
+                result.BuildingMaxY = recWallLayer.MaxY;
+            }
+            else
+            {
+                result.BuildingMinX = result.BoundsMinX;
+                result.BuildingMaxX = result.BoundsMaxX;
+                result.BuildingMinY = result.BoundsMinY;
+                result.BuildingMaxY = result.BoundsMaxY;
+            }
+            result.BuildingCenterX = (result.BuildingMinX + result.BuildingMaxX) * 0.5;
+            result.BuildingCenterY = (result.BuildingMinY + result.BuildingMaxY) * 0.5;
+            result.SheetCenterX = (result.BoundsMinX + result.BoundsMaxX) * 0.5;
+            result.SheetCenterY = (result.BoundsMinY + result.BoundsMaxY) * 0.5;
+
+            // 7. Calculate Metric Scale Factor (Units to Meters)
+            onProgress?.Invoke(75, "Kalkulacja skali metrycznej", "Wykrywanie skali rysunku oraz granic budynku...");
+            DetermineScaleFactor(result, fullContent);
+
+            // 8. Generate Blueprint SVG
+            onProgress?.Invoke(85, "Generowanie podglądu SVG", "Tworzenie wektorowego podkładu rzutu...");
+            result.BlueprintSvg = GenerateSvg(result);
+
+            onProgress?.Invoke(100, "Zakończono analizę rzutu", "Przekazywanie modelu do widoku Auto-BIM...");
+            result.Success = true;
         }
 
         private static void ClassifyLayersUniversally(CadPdfResult result)
