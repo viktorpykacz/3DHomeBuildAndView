@@ -75,3 +75,18 @@ test('zasłony, rolety i żaluzje dopasowane do okna', async () => {
     assert.ok(Math.abs(fitToWindow('VENETIAN', window, 2.7).width - 1.22) < 1e-9);
     for (const id of ['curtains', 'roller_blind', 'venetian_blind']) assert.ok(FURNITURE[id].fitWindow && FURNITURE[id].snapWall, id);
 });
+
+test('szafa wnękowa: segmenty, drzwi i domyślne ustawienia', async () => {
+    const { readWardrobe, wardrobeSectionCount, furnitureParts: parts } = await import('../StandaloneApp/wwwroot/furniture.js');
+    assert.equal(wardrobeSectionCount(2.0), 3);
+    assert.deepEqual(readWardrobe(null, 1.6), { inside: ['RAIL', 'SHELVES'], doors: 'SLIDING' });
+    assert.deepEqual(readWardrobe({ inside: ['DRAWERS', 'X', 'LONG'], doors: 'BAD' }, 3), { inside: ['DRAWERS', 'LONG'], doors: 'SLIDING' });
+    const size = { x: 2, y: 2.6, z: 0.65 };
+    const open = parts('wardrobe_built', size, { inside: ['DRAWERS', 'SHELVES'], doors: 'NONE' });
+    const sliding = parts('wardrobe_built', size, { inside: ['DRAWERS', 'SHELVES'], doors: 'SLIDING' });
+    assert.equal(open.filter(p => p.mat === 'front').length, 4, 'cztery szuflady');
+    assert.equal(sliding.filter(p => p.mat === 'front').length, 4 + 2, 'szuflady i dwa skrzydła');
+    assert.ok(parts('wardrobe_built', size, { doors: 'MIRROR' }).some(p => p.mat === 'inox' && p.h > 2), 'lustro');
+    const hinged = parts('wardrobe_built', size, { inside: ['RAIL', 'RAIL', 'SHELVES'], doors: 'HINGED' }).filter(p => p.mat === 'front' && p.h > 2);
+    assert.equal(hinged.length, 3);
+});

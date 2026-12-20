@@ -42,6 +42,7 @@ export const FURNITURE = {
     office_chair: item('BEDROOM', 'Fotel obrotowy', 0.55, 1.00, 0.55, free),
 
     wardrobe: item('STORAGE', 'Szafa', 1.50, 2.30, 0.60),
+    wardrobe_built: item('STORAGE', 'Szafa wnękowa (konfigurowana)', 2.00, 2.60, 0.65, { configurable: true }),
     shelf_unit: item('STORAGE', 'Regał', 0.90, 2.00, 0.35),
     dresser: item('STORAGE', 'Komoda', 1.20, 0.85, 0.45),
     block: item('STORAGE', 'Prosta bryła', 0.60, 0.85, 0.60),
@@ -195,6 +196,7 @@ const MODELS = {
     ],
 
     wardrobe: (w, h, d) => cabinet(w, h, d, { plinth: 0.06, module: 0.6 }),
+    wardrobe_built: (w, h, d, options) => builtWardrobe(w, h, d, options),
     shelf_unit: (w, h, d) => {
         const gaps = Math.max(2, Math.round(h / 0.38));
         return [
@@ -314,6 +316,63 @@ function sofa(w, h, d, sides) {
 }
 
 /** Bryły modelu o podanym wymiarze albo null, gdy mebel nie ma tu swojego opisu. */
-export function furnitureParts(assetId, { x: w, y: h, z: d }) {
-    return MODELS[assetId] ? MODELS[assetId](w, h, d).filter(p => Math.min(p.w, p.h, p.d) > 0.0005) : null;
+export function furnitureParts(assetId, { x: w, y: h, z: d }, options = null) {
+    return MODELS[assetId] ? MODELS[assetId](w, h, d, options).filter(p => Math.min(p.w, p.h, p.d) > 0.0005) : null;
 }
+
+// ---- Szafa wnękowa: segmenty wnętrza i drzwi, zapisane w meblu jako wardrobe: { inside: [...], doors } ----
+export const WARDROBE_INSIDE = { RAIL: 'Drążek z półką', DOUBLE: 'Dwa drążki', SHELVES: 'Półki', DRAWERS: 'Szuflady i półki', LONG: 'Drążek na długie ubrania' };
+export const WARDROBE_DOORS = { SLIDING: 'Przesuwne', MIRROR: 'Przesuwne z lustrem', HINGED: 'Uchylne', NONE: 'Bez drzwi (widać wnętrze)' };
+
+/** Liczba segmentów dla szerokości: około 0,5–1 m każdy. */
+export const wardrobeSectionCount = width => Math.max(1, Math.round(width / 0.8));
+
+/** Odczyt konfiguracji z mebla: brakujące albo nieznane wartości zastępuje domyślnymi, liczbę segmentów dopasowuje do szerokości, gdy jej nie podano. */
+export function readWardrobe(config, width) {
+    const auto = ['RAIL', 'SHELVES', 'DRAWERS', 'DOUBLE', 'LONG'];
+    const given = Array.isArray(config?.inside) ? config.inside.filter(k => WARDROBE_INSIDE[k]) : [];
+    const count = given.length || wardrobeSectionCount(width);
+    return { inside: Array.from({ length: count }, (_, i) => given[i] || auto[i % auto.length]), doors: WARDROBE_DOORS[config?.doors] ? config.doors : 'SLIDING' };
+}
+
+/** Wnętrze jednego segmentu między x0 a x1 (bez boków), od y0 do y1, głębokość d. */
+function wardrobeSection(kind, x0, x1, y0, y1, d) {
+    const w = x1 - x0, cx = (x0 + x1) / 2, t = 0.018, shelf = y => box('white', cx, y, d / 2, w, t, d - 0.04);
+    const rail = y => tube('inox', cx, y, d / 2, w / 2, 0.025, 0.0125);
+    const hanging = (yTop, len) => box('fabric', cx, yTop - len, d / 2, w * 0.8, len, d * 0.55); // ubrania na drążku
+    const parts = [];
+    if (kind === 'RAIL') { const top = y1 - 0.35; parts.push(shelf(top), rail(top - 0.07), hanging(top - 0.1, 1.0)); }
+    if (kind === 'LONG') { const top = y1 - 0.35; parts.push(shelf(top), rail(top - 0.07), hanging(top - 0.1, Math.min(1.5, top - y0 - 0.15))); }
+    if (kind === 'DOUBLE') {
+        const top = y1 - 0.35, mid = y0 + (top - y0) / 2;
+        parts.push(shelf(top), rail(top - 0.07), hanging(top - 0.1, Math.min(0.9, top - mid - 0.15)), shelf(mid), rail(mid - 0.07), hanging(mid - 0.1, Math.min(0.9, mid - y0 - 0.15)));
+    }
+    if (kind === 'SHELVES') for (let y = y0 + 0.36; y < y1 - 0.15; y += 0.36) parts.push(shelf(y));
+    if (kind === 'DRAWERS') {
+        const drawer = 0.2;
+        for (let i = 0; i < 4; i++) parts.push(box('front', cx, y0 + i * drawer + 0.004, d - 0.08, w - 0.01, drawer - 0.008, 0.018));
+        for (let y = y0 + 4 * drawer + 0.36; y < y1 - 0.15; y += 0.36) parts.push(shelf(y));
+        parts.push(shelf(y0 + 4 * drawer));
+    }
+    return parts;
+}
+
+function builtWardrobe(w, h, d, options) {
+    const { inside, doors } = readWardrobe(options, w), t = 0.018, plinth = 0.08, inner = doors === 'NONE' ? d : d - 0.09;
+    const parts = [box('dark', 0, 0, inner / 2, w - 0.02, plinth, inner - 0.04), box('white', 0, h - t, inner / 2, w, t, inner), box('white', 0, plinth, inner / 2, w, t, inner), box('white', 0, plinth, 0.004, w, h - plinth, 0.008)];
+    const n = inside.length, span = (w - t) / n;
+    for (let i = 0; i <= n; i++) parts.push(box('white', -w / 2 + t / 2 + i * span, plinth, inner / 2, t, h - plinth - t, inner));
+    inside.forEach((kind, i) => parts.push(...wardrobeSection(kind, -w / 2 + t + i * span, -w / 2 + (i + 1) * span, plinth + t, h - t, inner)));
+    if (doors === 'SLIDING' || doors === 'MIRROR') {
+        const leaves = Math.max(2, Math.round(w / 1.0)), leaf = w / leaves + 0.03;
+        parts.push(box('metal', 0, h - 0.06, inner + 0.045, w, 0.06, 0.09)); // szyna górna
+        for (let i = 0; i < leaves; i++) {
+            const x = -w / 2 + leaf / 2 + i * (w - leaf) / Math.max(1, leaves - 1), z = inner + (i % 2 ? 0.025 : 0.06);
+            parts.push(box(doors === 'MIRROR' && i % 2 ? 'inox' : 'front', x, 0.01, z, leaf, h - 0.07, 0.02));
+        }
+    } else if (doors === 'HINGED') {
+        inside.forEach((_, i) => { const x0 = -w / 2 + i * span, mid = x0 + span / 2 + t / 2; parts.push(box('front', mid, plinth + 0.003, inner + 0.01, span - 0.006, h - plinth - 0.006, 0.02)); });
+    }
+    return parts;
+}
+

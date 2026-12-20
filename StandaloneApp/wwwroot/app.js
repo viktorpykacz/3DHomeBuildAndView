@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
-import { FURNITURE, FURNITURE_GROUPS, fitToWindow, furnitureParts } from './furniture.js';
+import { FURNITURE, FURNITURE_GROUPS, WARDROBE_DOORS, WARDROBE_INSIDE, fitToWindow, furnitureParts, readWardrobe } from './furniture.js';
 import { kitchenList, planKitchen, planKitchenL } from './kitchen.js';
 import { averageColor, findPhotoRect, parseProductText, textureSize } from './material-import.js';
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
@@ -3264,8 +3264,8 @@ const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1), UNIT_TUBE = new THREE.CylinderG
 [UNIT_BOX, UNIT_TUBE, ...Object.values(FURNITURE_MATERIALS)].forEach(resource => { resource.userData.shared = true; });
 
 /** Model z katalogu furniture.js albo null. material zastępuje wszystkie materiały (podgląd wstawiania). */
-function createCatalogModel(assetId, size, material = null, front = null) {
-    const parts = furnitureParts(assetId, size) || gardenParts(assetId, size) || plantParts(assetId, size);
+function createCatalogModel(assetId, size, material = null, front = null, options = null) {
+    const parts = furnitureParts(assetId, size, options) || gardenParts(assetId, size) || plantParts(assetId, size);
     if (!parts) return null;
     const group = new THREE.Group();
     for (const p of parts) {
@@ -3322,7 +3322,7 @@ function heightUnderRoof(furn, size, elevation) {
 
 function createFurniture3DInstance(furn, elevation = null) {
     const size = isGardenAsset(furn.assetId) ? gardenSize(furn) : furn.customSize || CATALOG_ITEMS[furn.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 };
-    const model = createCatalogModel(furn.assetId, elevation === null || isGardenAsset(furn.assetId) ? size : { ...size, y: heightUnderRoof(furn, size, elevation) }, null, furn.front);
+    const model = createCatalogModel(furn.assetId, elevation === null || isGardenAsset(furn.assetId) ? size : { ...size, y: heightUnderRoof(furn, size, elevation) }, null, furn.front, furn.wardrobe);
     if (model) return model;
 
     const group = new THREE.Group();
@@ -5685,6 +5685,28 @@ function frontMaterial(color) {
         frontMaterials.set(color, material);
     }
     return frontMaterials.get(color);
+}
+
+/** Konfigurator szafy wnękowej: drzwi i rodzaj każdego segmentu; zmiana liczby segmentów otwiera okno ponownie. */
+async function configureWardrobe() {
+    const floor = getActiveFloor(), furn = selectedItem?.type === 'FURNITURE' && floor.furnitures.find(f => f.id === selectedItem.id);
+    if (!furn || !CATALOG_ITEMS[furn.assetId]?.configurable) { setTelemetry('Zaznacz szafę wnękową.', true); return; }
+    const width = (furn.customSize || CATALOG_ITEMS[furn.assetId].size).x;
+    let config = readWardrobe(furn.wardrobe, width);
+    for (;;) {
+        const n = config.inside.length, segment = Math.round(width / n * 100);
+        const values = await askValues(`Szafa wnękowa ${Math.round(width * 100)} cm: ${n} × ${segment} cm`, [
+            { id: 'doors', label: 'Drzwi', value: config.doors, options: Object.entries(WARDROBE_DOORS) },
+            { id: 'count', label: 'Liczba segmentów', value: String(n), options: [1, 2, 3, 4, 5, 6].map(k => [String(k), `${k} (po ${Math.round(width / k * 100)} cm)`]) },
+            ...config.inside.map((kind, i) => ({ id: `s${i}`, label: `Segment ${i + 1} od lewej`, value: kind, options: Object.entries(WARDROBE_INSIDE) }))
+        ]);
+        if (!values) return;
+        const inside = config.inside.map((_, i) => values[`s${i}`]), count = Number(values.count);
+        config = { doors: values.doors, inside: Array.from({ length: count }, (_, i) => inside[i] || inside[i % inside.length]) };
+        if (count === n) break;
+    }
+    executeWithUndo('Szafa wnękowa', () => { const f = getActiveFloor().furnitures.find(x => x.id === furn.id); if (f) f.wardrobe = config; });
+    setTelemetry(`Szafa: ${config.inside.map(k => WARDROBE_INSIDE[k].toLowerCase()).join(' | ')}; drzwi: ${WARDROBE_DOORS[config.doors].toLowerCase()}.`);
 }
 
 async function changeKitchenFronts() {
@@ -10792,6 +10814,7 @@ function handleSelectionByObject(curr, additive = false) {
         if (zEl) zEl.value = size.z.toFixed(2);
         if (yEl) yEl.value = size.y.toFixed(2);
         if (rotEl) rotEl.value = String(Math.round(((furn.rotY || 0) * 180 / Math.PI) % 360));
+        document.getElementById('btn-furn-configure').style.display = cat.configurable ? '' : 'none';
         setTelemetry(`Zaznaczono mebel: ${cat.name} [${furn.id}] | Wymiary: ${(size.x * 100).toFixed(0)}×${(size.z * 100).toFixed(0)}×${(size.y * 100).toFixed(0)} cm (Wymiary możesz edytować w pasku opcji lub Delete)`);
     } else if (kind === 'MEP' || kind === 'CEILING_LIGHT') {
         selectedItem = { type: kind, id: mep.id };
@@ -13804,6 +13827,7 @@ function initContextMenuAndModals() {
     });
 
     document.getElementById('btn-kitchen-front')?.addEventListener('click', changeKitchenFronts);
+    document.getElementById('btn-furn-configure').addEventListener('click', configureWardrobe);
     document.getElementById('btn-mirror-x')?.addEventListener('click', () => mirrorSelection('X'));
     document.getElementById('btn-mirror-z')?.addEventListener('click', () => mirrorSelection('Z'));
     document.getElementById('btn-rotate-angle')?.addEventListener('click', rotateSelectionByAngle);
