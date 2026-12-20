@@ -54,6 +54,7 @@ import { baseboardRuns, insetOutline, readInterior, runsLength } from './interio
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
 import { toDxf } from './dxf.js';
 import { CHECK_RULES, checkDoors, checkRooms, checkSwings } from './checks.js';
+import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
 import { ASSEMBLIES, GROUND_FACTOR, LAYERS, RULES as U_RULES, assemblyThickness, readEnvelope, roomHeatLoss, roomTemperature, uValue } from './assemblies.js';
 import { packFor, tileEstimate } from './tiles.js';
@@ -2803,6 +2804,7 @@ function rebuildEntireScene() {
     currentRoofFaces = roofFaces(expandRoofs(roofsWithoutMoving()));
     syncFloorUI();
     renderSavedViews();
+    renderVariants();
     // Pasek opcji pokazuje stan z projektu także po cofnięciu
     const roof = selectedRoof(), stair = selectedStair();
     if (roof) loadRoofOptions(roof); else syncRoofUI();
@@ -6001,6 +6003,7 @@ function renderMaterialLibrary(materials) {
     document.getElementById('btn-facade-details').addEventListener('click', editFacadeDetails);
     document.getElementById('btn-interior').addEventListener('click', editInterior);
     initSavedViews();
+    initVariants();
     ['material-close', 'material-cancel'].forEach(id => document.getElementById(id).addEventListener('click', closeMaterialDialog));
     document.getElementById('material-save').addEventListener('click', saveCustomMaterial);
     document.getElementById('material-file').addEventListener('click', () => document.getElementById('material-file-input').click());
@@ -9410,6 +9413,87 @@ function showView(view) {
         updateCameraTransform();
     }
     wakeRenderer();
+}
+
+// ---- Warianty projektu (variants.js): kopie budynku w jednym pliku, przełączanie z cofaniem ----
+function renderVariants() {
+    const select = document.getElementById('sel-variant'), list = variantList(projectData), active = activeVariantId(projectData);
+    select.replaceChildren(...list.map(v => new Option(v.name, v.id)));
+    select.value = active;
+    document.getElementById('btn-delete-variant').disabled = list.length < 2;
+}
+
+async function addProjectVariant() {
+    const values = await askValues('Nowy wariant (kopia bieżącego)', [{ id: 'name', label: 'Nazwa wariantu', value: `Wariant ${variantList(projectData).length + 1}`, type: 'text' }]);
+    const name = values?.name?.trim().slice(0, 60);
+    if (!name) return;
+    executeWithUndo(`Nowy wariant: ${name}`, () => { projectData = addVariant(projectData, name); });
+    setTelemetry(`Utworzono wariant „${name}” jako kopię. Zmiany od teraz dotyczą tylko jego.`);
+}
+
+function changeVariant(id) {
+    const target = variantList(projectData).find(v => v.id === id);
+    if (!target || id === activeVariantId(projectData)) return;
+    setSelection([]);
+    executeWithUndo(`Wariant: ${target.name}`, () => { projectData = switchVariant(projectData, id); });
+    setTelemetry(`Bieżący wariant: ${target.name}.`);
+}
+
+async function renameProjectVariant() {
+    const id = activeVariantId(projectData), current = variantList(projectData).find(v => v.id === id);
+    const values = await askValues('Nazwa wariantu', [{ id: 'name', label: 'Nazwa', value: current.name, type: 'text' }]);
+    const name = values?.name?.trim().slice(0, 60);
+    if (!name || name === current.name) return;
+    executeWithUndo('Zmień nazwę wariantu', () => { projectData = renameVariant(projectData, id, name); });
+}
+
+async function deleteProjectVariant() {
+    const others = variantList(projectData).filter(v => v.id !== activeVariantId(projectData));
+    if (!others.length) return;
+    const values = await askValues('Usuń wariant (bieżącego nie można)', [{ id: 'id', label: 'Wariant', value: others[0].id, options: others.map(v => [v.id, v.name]) }]);
+    if (!values) return;
+    const name = others.find(v => v.id === values.id).name;
+    executeWithUndo(`Usuń wariant: ${name}`, () => { projectData = removeVariant(projectData, values.id); });
+    setTelemetry(`Usunięto wariant „${name}” (Ctrl+Z przywraca).`);
+}
+
+/** Statystyki każdego wariantu: scena jest na chwilę przebudowywana dla każdego, potem wraca bieżący. */
+function compareVariants() {
+    const original = projectData, columns = [];
+    try {
+        for (const v of variantProjects(original)) {
+            projectData = v.project;
+            rebuildEntireScene();
+            columns.push({ name: v.name + (v.active ? ' (bieżący)' : ''), rows: houseRows(getBuildingStats().house) });
+        }
+    } finally {
+        projectData = original;
+        rebuildEntireScene();
+    }
+    const labels = [...new Set(columns.flatMap(c => c.rows.map(r => r[0])))];
+    const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
+    const table = el('table'), head = el('tr');
+    head.append(el('th', ''), ...columns.map(c => el('th', c.name)));
+    table.append(head);
+    for (const label of labels) {
+        const cells = columns.map(c => { const r = c.rows.find(x => x[0] === label); return r ? `${r[1]} ${r[2]}` : '–'; });
+        const row = el('tr'), differs = new Set(cells).size > 1;
+        row.append(el('td', label), ...cells.map(text => el('td', text, differs ? 'diff' : '')));
+        table.append(row);
+    }
+    const note = el('p', columns.length < 2 ? 'Projekt ma jeden wariant. Utwórz drugi przyciskiem „Nowy”.' : 'Na żółto wiersze, którymi warianty się różnią.');
+    note.style.cssText = 'font-size:12px;color:#adb5bd;margin:8px 6px;';
+    document.getElementById('box-variants').replaceChildren(table, note);
+    document.getElementById('cad-variants-dialog').classList.add('show');
+}
+
+function initVariants() {
+    document.getElementById('sel-variant').addEventListener('change', e => changeVariant(e.target.value));
+    document.getElementById('btn-add-variant').addEventListener('click', addProjectVariant);
+    document.getElementById('btn-rename-variant').addEventListener('click', renameProjectVariant);
+    document.getElementById('btn-delete-variant').addEventListener('click', deleteProjectVariant);
+    document.getElementById('btn-compare-variants').addEventListener('click', compareVariants);
+    ['btn-close-variants-dialog', 'btn-done-variants-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('cad-variants-dialog').classList.remove('show')));
 }
 
 function renderSavedViews() {
