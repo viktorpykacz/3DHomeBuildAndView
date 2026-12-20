@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { floorFootprint, outerWalls, alignToFloor, snapToWallFaces, slabThickness, createFloor, nextFloorElevation, sortFloors, guessFloorFromFileName, balconyDirection, railingEdges
+import { floorFootprint, outerWalls, outerOutlines, alignToFloor, snapToWallFaces, slabThickness, createFloor, nextFloorElevation, sortFloors, guessFloorFromFileName, balconyDirection, railingEdges
 } from '../StandaloneApp/wwwroot/floors.js';
 
 const wall = (x1, z1, x2, z2, thickness = 0.4) => ({ id: `${x1},${z1},${x2},${z2}`, start: { x: x1, z: z1 }, end: { x: x2, z: z2 }, thickness, height: 2.75, openings: [] });
@@ -136,4 +136,35 @@ test('otwór wychodzący na balkon', () => {
     assert.equal(balconyDirection(wall, { dist: 2.58 }, { x: 1, z: 0 }, [BALCONY]), 1);
     assert.equal(balconyDirection(wall, { dist: 2.58 }, { x: -1, z: 0 }, [BALCONY]), -1);
     assert.equal(balconyDirection(wall, { dist: 2.58 }, { x: 1, z: 0 }, []), 0);
+});
+
+const ring = (pts, thickness = 0.3) => pts.map((p, i) => {
+    const q = pts[(i + 1) % pts.length];
+    return { id: `w${i}`, start: { x: p[0], z: p[1] }, end: { x: q[0], z: q[1] }, thickness, height: 2.7, openings: [] };
+});
+
+test('outerOutlines: prostokąt po zewnętrznych licach', () => {
+    const [outline] = outerOutlines(ring([[0, 0], [10, 0], [10, 6], [0, 6]]));
+    assert.equal(outline.length, 4);
+    const xs = outline.map(p => p.x), zs = outline.map(p => p.z);
+    assert.deepEqual([Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)], [-0.15, 10.15, -0.15, 6.15]);
+});
+
+test('outerOutlines: ściana pod kątem, ściana działowa i ściany w jednej linii', () => {
+    const walls = ring([[0, 0], [5, 0], [10, 0], [10, 3], [7, 6], [0, 6]]);
+    walls.push({ id: 'p', start: { x: 5, z: 0 }, end: { x: 5, z: 6 }, thickness: 0.12, height: 2.7, openings: [] });
+    const [outline, other] = outerOutlines(walls);
+    assert.equal(other, undefined);
+    assert.equal(outline.length, 5, JSON.stringify(outline));
+    // narożnik przy skośnej ścianie leży na odsuniętej o 0,15 m prostej x + z = 13
+    const onSkew = outline.filter(q => q.x > 6.5 && q.z > 2.5);
+    assert.equal(onSkew.length, 2);
+    for (const p of onSkew) assert.ok(Math.abs((p.x + p.z - 13) / Math.SQRT2 - 0.15) < 1e-3, JSON.stringify(p));
+});
+
+test('outerOutlines: dwa budynki, ściany niezamknięte', () => {
+    const two = [...ring([[0, 0], [6, 0], [6, 6], [0, 6]]), ...ring([[10, 0], [16, 0], [16, 4], [13, 7], [10, 4]]).map(w => ({ ...w, id: `b${w.id}` }))];
+    const outlines = outerOutlines(two);
+    assert.deepEqual(outlines.map(o => o.length).sort(), [4, 5]);
+    assert.deepEqual(outerOutlines(ring([[0, 0], [10, 0], [10, 6], [0, 6]]).slice(0, 3)), []);
 });

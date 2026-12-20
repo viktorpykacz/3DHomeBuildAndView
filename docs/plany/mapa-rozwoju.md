@@ -36,8 +36,8 @@ Naturalny ciąg dalszy zaznaczania wielu. Zrobione: lustro względem osi pionowe
 - Notatki tekstowe i strzałki na planie (zapisywane z piętrem, drukowane).
 - Gemini: `transform.js` (lustro, szyk, wyrównanie na danych, jak `moveItems`).
 
-### Etap 2: Dachy dowolnego kształtu (część 1 zrobiona 2026-12-18)
-Zrobione: dach kopertowy i naczółkowy, komin z czapą, rynny i rury spustowe (geometria od Gemini, `dach-a`). Zrobiony też dach wielospadowy z obrysu ścian (typ `POLY`: najwyższy z dachów kopertowych na największych prostokątach obrysu, co dla boków prostopadłych równa się szkieletowi prostemu; napisany bez Gemini, zlecenie `dach-b` zbędne). Dokończone 2026-12-20: podbitka okapu (`soffits`), przesuwanie i obracanie komina. Zostało: obrysy o ścianach skośnych.
+### Etap 2: Dachy dowolnego kształtu ✅ (2026-12-20)
+Zrobione: dach kopertowy i naczółkowy, komin z czapą, rynny i rury spustowe (geometria od Gemini, `dach-a`). Zrobiony też dach wielospadowy z obrysu ścian (typ `POLY`: najwyższy z dachów kopertowych na największych prostokątach obrysu, co dla boków prostopadłych równa się szkieletowi prostemu; napisany bez Gemini, zlecenie `dach-b` zbędne). Dokończone 2026-12-20: podbitka okapu (`soffits`), przesuwanie i obracanie komina. Dokończone 2026-12-20: dach z obrysu o ścianach pod kątem (`skeleton.js`: szkielet prosty dowolnego wielokąta, `outerOutlines`: obrys z lic ścian zewnętrznych, osobno dla każdego budynku na kondygnacji). Etap 2 zamknięty.
 - Dach kopertowy i naczółkowy, potem dach wielospadowy z obrysu ścian (szkielet prosty: każda ściana zewnętrzna dostaje połać o wpisanym kącie, krawędzie z ich przecięć).
 - Komin z czapą (przechodzi przez dach, wycina otwór).
 - Rynny i rury spustowe wzdłuż okapów, podbitka.

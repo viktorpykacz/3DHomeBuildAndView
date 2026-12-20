@@ -6,6 +6,8 @@ export const STOREY_GAP = 0.30;        // m, strop z warstwami między wysokośc
 const ANGLED_GRID = 0.1;               // m, dokładność obrysu przy ścianach pod kątem
 const OUTER_MIN_THICKNESS = 0.2;       // m, cieńsze ściany nie biorą udziału w wyrównywaniu
 
+import { normalizeOutline, signedArea } from './skeleton.js';
+
 const isHorizontal = w => Math.abs(w.start.z - w.end.z) < 1e-3;
 const isVertical = w => Math.abs(w.start.x - w.end.x) < 1e-3;
 const round3 = v => Math.round(v * 1000) / 1000;
@@ -201,6 +203,61 @@ export function outerWalls(walls) {
             return footprint.contains(x - dz * off, z + dx * off) !== footprint.contains(x + dz * off, z - dx * off);
         });
     });
+}
+
+/**
+ * Obrysy po zewnętrznych licach ścian: jeden wielokąt [{ x, z }] na każdy budynek (narożniki na przecięciu lic),
+ * także ze ścianami pod kątem. Pusta lista, gdy ściany zewnętrzne nie tworzą pętli połączonych końcami.
+ */
+export function outerOutlines(walls) {
+    const footprint = floorFootprint(walls);
+    if (!footprint.closed) return [];
+    const outer = walls.filter(w => { // dalej od lica niż outerWalls, bo obrys przy ścianach pod kątem jest schodkowy
+        const dx = w.end.x - w.start.x, dz = w.end.z - w.start.z, len = Math.hypot(dx, dz), off = (w.thickness / 2 + 0.3) / (len || 1);
+        return len > 0.01 && [0.25, 0.5, 0.75].some(t => {
+            const x = w.start.x + dx * t, z = w.start.z + dz * t;
+            return footprint.contains(x - dz * off, z + dx * off) !== footprint.contains(x + dz * off, z - dx * off);
+        });
+    });
+    if (outer.length < 3) return [];
+    const nodes = [], node = p => {
+        let k = nodes.findIndex(q => Math.hypot(q.x - p.x, q.z - p.z) < 0.05);
+        if (k < 0) { k = nodes.length; nodes.push({ x: p.x, z: p.z, walls: [] }); }
+        return k;
+    };
+    const ends = new Map(outer.map(w => { const a = node(w.start), b = node(w.end); nodes[a].walls.push(w); nodes[b].walls.push(w); return [w, [a, b]]; }));
+    if (nodes.some(n => n.walls.length !== 2)) return [];
+    const left = new Set(outer), outlines = [];
+    while (left.size) {
+        const first = left.values().next().value, order = [];
+        let wall = first, at = ends.get(first)[1];
+        do {
+            order.push(wall);
+            left.delete(wall);
+            wall = nodes[at].walls.find(w => w !== wall);
+            const [a, b] = ends.get(wall);
+            at = a === at ? b : a;
+        } while (wall !== first && order.length <= outer.length);
+        // Lico zewnętrzne każdej ściany: prosta n·p = d, gdzie n wskazuje na zewnątrz
+        const faces = order.map(w => {
+            const dx = w.end.x - w.start.x, dz = w.end.z - w.start.z, len = Math.hypot(dx, dz);
+            let n = { x: -dz / len, z: dx / len };
+            const mx = (w.start.x + w.end.x) / 2, mz = (w.start.z + w.end.z) / 2, off = w.thickness / 2 + 0.15;
+            if (footprint.contains(mx + n.x * off, mz + n.z * off)) n = { x: -n.x, z: -n.z };
+            return { n, d: n.x * mx + n.z * mz + w.thickness / 2 };
+        });
+        const corners = [];
+        faces.forEach((f, i) => {
+            const g = faces[(i + 1) % faces.length], det = f.n.x * g.n.z - f.n.z * g.n.x;
+            if (Math.abs(det) < 1e-6) return; // ściany w jednej linii
+            corners.push({ x: round3((f.d * g.n.z - g.d * f.n.z) / det), z: round3((f.n.x * g.d - g.n.x * f.d) / det) });
+        });
+        const outline = normalizeOutline(corners);
+        if (outline.length < 3) return [];
+        outlines.push(outline);
+    }
+    const total = outlines.reduce((sum, o) => sum + signedArea(o), 0);
+    return Math.abs(total - footprint.area) > 0.05 * footprint.area + 0.5 ? [] : outlines;
 }
 
 /** Przesunięcie, po którym grube ściany rzutu pokrywają się ze ścianami innego piętra. */

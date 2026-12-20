@@ -56,3 +56,35 @@ test('dach POLY na L: podbitka ma pole obrysu po odsunięciu minus obrys', () =>
     const total = s.reduce((sum, x) => sum + polygonArea(x.polygon), 0);
     assert.ok(Math.abs(total - (20 + 4 * 0.25)) < 1e-6, `${total}`); // obwód 40 × 0,5 + (5 wypukłych − 1 wklęsły) × 0,25
 });
+
+// Obrys ze ścianą pod kątem: prostokąt 10 × 6 ze ściętym narożnikiem.
+const SKEW = [{ x: 0, z: 0 }, { x: 10, z: 0 }, { x: 10, z: 3 }, { x: 7, z: 6 }, { x: 0, z: 6 }];
+const skewRoof = extra => poly([], { outline: SKEW, x1: 10, z1: 6, ...extra });
+
+test('dach POLY z obrysu skośnego: wysokość, kalenica i pole', () => {
+    const roof = skewRoof(), faces = roofFaces([roof]);
+    near(ridgeHeight(roof), 6);
+    near(undersideAt(faces, 4, 3).top, 6);        // kalenica w połowie szerokości
+    near(undersideAt(faces, 2, 0.5).top, 3.5);    // przy okapie
+    near(undersideAt(faces, 7, 4).top, 3 + 2 / Math.SQRT2); // najbliżej ściana pod kątem x + z = 13
+    const pieces = visibleRoofPieces([roof]);
+    near(pieces.reduce((s, p) => s + polygonArea(p.polygon), 0), 60 - 4.5);
+    assert.ok(faces.every(f => f.polygon.length >= 3 && typeof f.a === 'number'));
+});
+
+test('dach POLY z obrysu skośnego: okap, rynny i linie', () => {
+    const roof = skewRoof({ overhang: 0.5 });
+    const faces = roofFaces([roof]);
+    near(undersideAt(faces, 5, -0.4).top, 3 - 0.4);
+    const runs = eaveRuns(visibleRoofPieces([roof]));
+    const perimeter = 10 + 3 + 3 * Math.SQRT2 + 7 + 6;
+    assert.ok(runs.reduce((s, r) => s + r.length, 0) > perimeter, 'rynny dookoła okapu');
+    const lines = roofLines(visibleRoofPieces([roof]));
+    assert.ok(lines.length >= 5, 'narożniki i kalenica');
+});
+
+test('dach POLY: obrys z punktów o bokach prostopadłych równa się dachowi z prostokątów', () => {
+    const outline = [{ x: 0, z: 0 }, { x: 10, z: 0 }, { x: 10, z: 4 }, { x: 4, z: 4 }, { x: 4, z: 10 }, { x: 0, z: 10 }];
+    const a = roofFaces([poly(L)]), b = roofFaces([poly([], { outline })]);
+    for (const [x, z] of [[7, 2], [3, 3], [2, 9.5], [1, 1], [9, 3.5], [2, 6]]) near(undersideAt(a, x, z).top, undersideAt(b, x, z).top);
+});

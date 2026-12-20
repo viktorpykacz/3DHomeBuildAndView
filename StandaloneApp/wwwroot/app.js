@@ -11,7 +11,7 @@ import { groundParts, lightHeight } from './mep.js';
 import { FENCE_TYPES, GATE_TYPES, fenceLayout, fenceParts, gateLeaves, fenceSymbol, fenceReport } from './fence.js';
 import {
     STOREY_GAP, alignToFloor, balconyDirection, createFloor, floorFootprint, guessFloorFromFileName,
-    nextFloorElevation, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
+    nextFloorElevation, outerOutlines, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
 } from './floors.js';
 import {
     DORMER_WALL, autoRidge, clipOpeningToRoof, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, expandRoofs, facePoint, heightOn, insetShape,
@@ -11118,10 +11118,17 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         let roof;
         if (isPoly) {
             // Dach nad obrysem aktywnej kondygnacji: prostokąty jej stropu bez otworów
-            const rects = floorFootprint(floor.walls).rects.map(r => ({ x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1 }));
-            if (!rects.length) { setTelemetry('Dach z obrysu: ta kondygnacja nie ma zamkniętych ścian.', true); return; }
-            const box = { x: Math.min(...rects.map(r => r.x0)), z: Math.min(...rects.map(r => r.z0)) }, far = { x: Math.max(...rects.map(r => r.x1)), z: Math.max(...rects.map(r => r.z1)) };
-            roof = { id: nextId('roof'), ...readRoofOptions(box, far), type: 'POLY', ridge: 'X', rects };
+            // Przy ścianach pod kątem strop jest schodkowy, więc dach dostaje obrys z lic ścian zewnętrznych.
+            const isAngled = floor.walls.some(w => Math.abs(w.start.x - w.end.x) > 1e-3 && Math.abs(w.start.z - w.end.z) > 1e-3);
+            const loops = isAngled ? outerOutlines(floor.walls) : [];
+            const inside = poly => poly.reduce((hit, p, i) => { const q = poly[(i + 1) % poly.length]; return (p.z > corner.z) !== (q.z > corner.z) && corner.x < p.x + (q.x - p.x) * (corner.z - p.z) / (q.z - p.z) ? !hit : hit; }, false);
+            const outline = loops.length === 1 ? loops[0] : loops.find(inside) || null;
+            if (isAngled && !loops.length) { setTelemetry('Dach z obrysu: ściany zewnętrzne muszą tworzyć zamknięte pętle połączone końcami.', true); return; }
+            if (isAngled && !outline) { setTelemetry('Dach z obrysu: kliknij wewnątrz budynku, nad którym ma stanąć dach.', true); return; }
+            const rects = outline ? [] : floorFootprint(floor.walls).rects.map(r => ({ x0: r.x0, z0: r.z0, x1: r.x1, z1: r.z1 }));
+            if (!outline && !rects.length) { setTelemetry('Dach z obrysu: ta kondygnacja nie ma zamkniętych ścian.', true); return; }
+            const xs = outline ? outline.map(p => p.x) : rects.flatMap(r => [r.x0, r.x1]), zs = outline ? outline.map(p => p.z) : rects.flatMap(r => [r.z0, r.z1]);
+            roof = { id: nextId('roof'), ...readRoofOptions({ x: Math.min(...xs), z: Math.min(...zs) }, { x: Math.max(...xs), z: Math.max(...zs) }), type: 'POLY', ridge: 'X', rects, ...(outline && { outline }) };
         } else {
             roof = { id: nextId('roof'), ...readRoofOptions(roofStart, corner) };
         }

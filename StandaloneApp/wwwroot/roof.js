@@ -9,6 +9,8 @@
 // Lukarna: { id, side, along, width, setback, type: 'FLAT' | 'GABLE', top, pitch } (top = jej wierzch albo okap)
 // Obrys to zewnętrzne lica ścian, eave to wysokość wierzchu dachu nad obrysem, pitch w stopniach.
 
+import { convexParts, edgeLine, normalizeOutline, offsetOutline, skeletonFaces } from './skeleton.js';
+
 const EPS = 1e-6;
 const JOIN_DISTANCE = 0.6;    // m, szczyt bliżej innego dachu jest do niego dociągany
 const EDGE_TOLERANCE = 0.03;  // m, punkt na samej krawędzi dachu liczy się jako przykryty
@@ -21,6 +23,7 @@ export const verticalThickness = roof => roof.thickness * Math.hypot(1, slope(ro
 
 /** Wysokość kalenicy, a dla dachu płaskiego jego wierzchu. */
 export function ridgeHeight(roof) {
+    if (roof.type === 'POLY' && roof.outline?.length >= 3) return Math.max(roof.eave, ...outlineFaces(roof).flatMap(f => f.polygon.map(p => heightOn(f, p.x, p.z))));
     if (roof.type === 'POLY') return roof.eave + Math.max(0, ...polyParts(roof).map(r => Math.min(r.x1 - r.x0, r.z1 - r.z0) / 2)) * slope(roof);
     const width = roof.ridge === 'X' ? roof.z1 - roof.z0 : roof.x1 - roof.x0;
     return roof.eave + width / 2 * slope(roof);
@@ -75,6 +78,7 @@ export function roofFaces(roofs) {
         const o = roof.overhang;
         const vt = verticalThickness(roof);
         const rect = (x0, z0, x1, z1) => [{ x: x0, z: z0 }, { x: x1, z: z0 }, { x: x1, z: z1 }, { x: x0, z: z1 }];
+        if (roof.type === 'POLY' && roof.outline?.length >= 3) return outlineFaces(roof).map(face => ({ ...face, roof, vt }));
         if (roof.type === 'POLY') {
             return polyParts(roof).flatMap((rect, part) => roofFaces([{ ...roof, ...rect, type: 'HIP', ridge: rect.x1 - rect.x0 >= rect.z1 - rect.z0 ? 'X' : 'Z' }])
                 .map(face => ({ ...face, roof, part, side: `${face.side}${part}` })));
@@ -766,6 +770,25 @@ export function downpipes(runs) {
 // rects to obrys kondygnacji złożony z prostokątów (boki prostopadłe). Przy jednakowym kącie połaci wysokość dachu
 // to odległość w metryce maksimum od krawędzi obrysu (szkielet prosty wielokąta o bokach prostopadłych pokrywa się
 // z osią środkową w tej metryce), czyli najwyższy z dachów kopertowych postawionych na największych prostokątach obrysu.
+
+// Dach POLY może zamiast rects mieć outline: [{ x, z }] – obrys o dowolnych bokach (ściany pod kątem). Połacie to wtedy
+// szkielet prosty obrysu odsuniętego o okap (skeleton.js), każda połać pocięta na wielokąty wypukłe o jednej płaszczyźnie.
+
+const outlineCache = new Map();
+function outlineFaces(roof) {
+    const key = JSON.stringify([roof.outline, roof.overhang, roof.pitch, roof.eave]);
+    if (!outlineCache.has(key)) {
+        if (outlineCache.size > 50) outlineCache.clear();
+        const outline = normalizeOutline(roof.outline), t = slope(roof);
+        const faces = outline.length < 3 ? [] : skeletonFaces(offsetOutline(outline, roof.overhang || 0)).flatMap(({ edge, polygon }) => {
+            const { n, d } = edgeLine(outline, edge); // wysokość eave na licu ściany, niżej na okapie
+            const plane = { a: n.x * t, b: n.z * t, c: roof.eave - d * t };
+            return convexParts(polygon).map(part => ({ side: `E${edge}`, part: 0, edge, polygon: cleanPolygon(part), ...plane }));
+        }).filter(f => isReal(f.polygon));
+        outlineCache.set(key, faces);
+    }
+    return outlineCache.get(key);
+}
 
 const partsCache = new Map(); // klucz to obrys, bo dach bywa zmieniany w miejscu
 const polyParts = roof => {
