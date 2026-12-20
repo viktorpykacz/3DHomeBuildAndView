@@ -1,8 +1,11 @@
-// Wnętrze pokoju: listwy przypodłogowe i sufitowe wzdłuż obrysu z przerwami na drzwi, obrys sufitu podwieszanego.
+// Wnętrze pokoju: listwy przypodłogowe i sufitowe wzdłuż obrysu z przerwami na drzwi, obrys sufitu podwieszanego,
+// boazeria (pełna albo z ramkami sztukaterii) i belki sufitowe.
 // Czyste funkcje bez DOM i Three.js (testy: tests/interior.test.mjs). Obrys pokoju to [[x, z], ...] po licach ścian, w metrach.
 
 /** Domyślne ustawienia wnętrza: wysokości listew i obniżenie sufitu w metrach (0 = brak). */
-export const INTERIOR_DEFAULTS = { base: 0.08, crown: 0, drop: 0, led: false, color: '#f2f2f2' };
+export const INTERIOR_DEFAULTS = { base: 0.08, crown: 0, drop: 0, led: false, color: '#f2f2f2', wainscot: 0, panel: 'BOARD', panelColor: '#d9cdb8', beams: 0, beamColor: '#8a5a35' };
+export const PANEL_STYLES = { BOARD: 'pełna, z listwą', FRAMES: 'ramki sztukaterii z listwą' };
+const HEX = /^#[0-9a-f]{6}$/i;
 
 /** Ustawienia pokoju: domyślne, nadpisane ustawieniami domu, potem pokoju; wartości przycięte do rozsądnych granic. */
 export function readInterior(...layers) {
@@ -11,7 +14,11 @@ export function readInterior(...layers) {
     const clamp = (v, max) => Math.max(0, Math.min(max, Number(v) || 0));
     return {
         base: clamp(out.base, 0.3), crown: clamp(out.crown, 0.3), drop: clamp(out.drop, 0.6), led: !!out.led && clamp(out.drop, 0.6) > 0,
-        color: /^#[0-9a-f]{6}$/i.test(out.color) ? out.color.toLowerCase() : INTERIOR_DEFAULTS.color
+        color: HEX.test(out.color) ? out.color.toLowerCase() : INTERIOR_DEFAULTS.color,
+        wainscot: clamp(out.wainscot, 1.8), panel: PANEL_STYLES[out.panel] ? out.panel : 'BOARD',
+        panelColor: HEX.test(out.panelColor) ? out.panelColor.toLowerCase() : INTERIOR_DEFAULTS.panelColor,
+        beams: out.beams > 0 ? Math.max(0.4, Math.min(3, Number(out.beams))) : 0,
+        beamColor: HEX.test(out.beamColor) ? out.beamColor.toLowerCase() : INTERIOR_DEFAULTS.beamColor
     };
 }
 
@@ -69,4 +76,80 @@ export function insetOutline(outline, d) {
     const area = signedArea(out);
     if (Math.sign(area) !== orient || Math.abs(area) < 0.05) return null;
     return out;
+}
+
+const subRun = (r, s, e) => ({ a: [r.a[0] + (r.b[0] - r.a[0]) * s / r.length, r.a[1] + (r.b[1] - r.a[1]) * s / r.length], b: [r.a[0] + (r.b[0] - r.a[0]) * e / r.length, r.a[1] + (r.b[1] - r.a[1]) * e / r.length], nx: r.nx, nz: r.nz, length: e - s });
+
+/**
+ * Boazeria wzdłuż odcinków listew: [{ r, y0, y1, depth }] jak listwy (r to odcinek, n do wnętrza).
+ * windows: okna { x, z, width, sill }, pod którymi boazeria kończy się na parapecie; reach jak w baseboardRuns.
+ * BOARD: pełna płyta i listwa na górze; FRAMES: listwa na górze i prostokątne ramki co około 0,7 m nad listwą przypodłogową.
+ */
+export function wainscotItems(runs, { height, style = 'BOARD', base = 0, windows = [], reach = 0.4 }) {
+    if (!(height > 0)) return [];
+    const items = [];
+    for (const r of runs) {
+        const ux = (r.b[0] - r.a[0]) / r.length, uz = (r.b[1] - r.a[1]) / r.length;
+        // Odcinki wzdłuż boku z wysokością: pod oknem do parapetu
+        let parts = [[0, r.length, height]];
+        for (const w of windows) {
+            const rx = w.x - r.a[0], rz = w.z - r.a[1];
+            if (Math.abs(rx * r.nx + rz * r.nz) > reach || w.sill >= height) continue;
+            const t = rx * ux + rz * uz, g0 = t - w.width / 2, g1 = t + w.width / 2;
+            parts = parts.flatMap(([s, e, h]) => g1 <= s || g0 >= e ? [[s, e, h]] : [
+                ...(g0 > s ? [[s, g0, h]] : []), [Math.max(s, g0), Math.min(e, g1), Math.min(h, w.sill)], ...(g1 < e ? [[g1, e, h]] : [])]);
+        }
+        for (const [s, e, h] of parts) {
+            if (e - s < 0.03 || h < 0.03) continue;
+            const run = subRun(r, s, e), rail = Math.min(0.04, h / 3);
+            items.push({ r: run, y0: h - rail, y1: h, depth: 0.025 }); // listwa na górze
+            if (style === 'BOARD') { items.push({ r: run, y0: 0, y1: h - rail, depth: 0.012 }); continue; }
+            const y0 = base + 0.08, y1 = h - rail - 0.08;
+            if (y1 - y0 < 0.15) continue;
+            const count = Math.max(1, Math.round((e - s) / 0.7)), step = (e - s) / count, m = 0.02;
+            for (let i = 0; i < count; i++) {
+                const f0 = s + i * step + 0.08, f1 = s + (i + 1) * step - 0.08;
+                if (f1 - f0 < 0.15) continue;
+                const frame = subRun(r, f0, f1);
+                items.push({ r: frame, y0: y1 - m, y1, depth: 0.015 }, { r: frame, y0, y1: y0 + m, depth: 0.015 },
+                    { r: subRun(r, f0, f0 + m), y0, y1, depth: 0.015 }, { r: subRun(r, f1 - m, f1), y0, y1, depth: 0.015 });
+            }
+        }
+    }
+    return items;
+}
+
+/** Przecięcia prostej p + t·u z obrysem: odcinki [t0, t1] wewnątrz. */
+function chordsAcross(outline, p, u) {
+    const ts = [];
+    outline.forEach((a, i) => {
+        const b = outline[(i + 1) % outline.length], ex = b[0] - a[0], ez = b[1] - a[1], den = u[0] * ez - u[1] * ex;
+        if (Math.abs(den) < 1e-12) return;
+        const t = ((a[0] - p[0]) * ez - (a[1] - p[1]) * ex) / den, k = ((a[0] - p[0]) * u[1] - (a[1] - p[1]) * u[0]) / den;
+        if (k >= 0 && k < 1) ts.push(t);
+    });
+    ts.sort((x, y) => x - y);
+    const out = [];
+    for (let i = 0; i + 1 < ts.length; i += 2) if (ts[i + 1] - ts[i] > 0.05) out.push([ts[i], ts[i + 1]]);
+    return out;
+}
+
+/**
+ * Belki dekoracyjne pod sufitem: biegną w poprzek dłuższego boku prostokąta otaczającego pokój, co spacing, równo od środka.
+ * Zwraca [{ a: [x, z], b: [x, z], length }] przycięte do obrysu.
+ */
+export function ceilingBeams(outline, spacing) {
+    if (!outline || outline.length < 3 || !(spacing > 0)) return [];
+    const xs = outline.map(p => p[0]), zs = outline.map(p => p[1]);
+    const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+    const alongX = x1 - x0 >= z1 - z0; // belki ułożone wzdłuż dłuższego boku, każda biegnie w poprzek
+    const [lo, hi] = alongX ? [x0, x1] : [z0, z1], count = Math.floor((hi - lo) / spacing - 1e-9);
+    const first = (lo + hi) / 2 - (count - 1) * spacing / 2, beams = [];
+    for (let i = 0; i < count; i++) {
+        const c = first + i * spacing, p = alongX ? [c, 0] : [0, c], u = alongX ? [0, 1] : [1, 0];
+        for (const [t0, t1] of chordsAcross(outline, p, u)) {
+            beams.push({ a: [p[0] + u[0] * t0, p[1] + u[1] * t0], b: [p[0] + u[0] * t1, p[1] + u[1] * t1], length: t1 - t0 });
+        }
+    }
+    return beams;
 }

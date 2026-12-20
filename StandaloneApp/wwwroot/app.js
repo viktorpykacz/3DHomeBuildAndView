@@ -47,10 +47,10 @@ import {
 } from './drawing.js';
 import { cornerViews, elevationSides } from './elevation.js';
 import {
-    COLORS, DEFAULT_FINISHES, FACADE_SCHEMES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials
+    COLORS, DEFAULT_FINISHES, FACADE_SCHEMES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, REPORT_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials
 } from './materials.js';
 import { bandBoxes, claddingBoxes } from './cladding.js';
-import { baseboardRuns, insetOutline, readInterior, runsLength } from './interior.js';
+import { PANEL_STYLES, baseboardRuns, ceilingBeams, insetOutline, readInterior, runsLength, wainscotItems } from './interior.js';
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
 import { toDxf } from './dxf.js';
 import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkRooms, checkSwings, checkWindows } from './checks.js';
@@ -3938,6 +3938,17 @@ function floorGaps(floor) {
     });
 }
 
+/** Okna kondygnacji jako { x, z, width, sill } na osi ściany (boazeria kończy się pod nimi na parapecie). */
+function floorWindows(floor) {
+    return floor.walls.flatMap(wall => {
+        const d = wallDirection(wall);
+        return (wall.openings || []).filter(o => o.sill >= 0.05).map(o => ({ x: wall.start.x + d.x * o.dist, z: wall.start.z + d.z * o.dist, width: o.width, sill: o.sill }));
+    });
+}
+
+/** Boazeria pokoju jako elementy listew. */
+const roomWainscot = (floor, { set, runs }) => wainscotItems(runs, { height: set.wainscot, style: set.panel, base: set.base, windows: floorWindows(floor), reach: Math.max(...floor.walls.map(w => w.thickness), 0.1) / 2 + 0.1 });
+
 /** Listwy każdego pokoju danej kondygnacji: [{ room, set, runs }]. */
 function roomMouldings(floorIdx) {
     const floor = projectData.floors[floorIdx], gaps = floorGaps(floor);
@@ -3949,7 +3960,18 @@ function addInterior(floorIdx, floorGroup) {
     const underSlopes = floorIdx === projectData.floors.length - 1 && (projectData.roofs || []).some(isPitched);
     const height = floor.defaultHeight, byColor = new Map();
     const strip = (color, glow, item) => { const key = `${color}|${glow}`; (byColor.get(key) || byColor.set(key, { color, glow, items: [] }).get(key)).items.push(item); };
-    for (const { room, set, runs } of roomMouldings(floorIdx)) {
+    for (const mouldings of roomMouldings(floorIdx)) {
+        const { room, set, runs } = mouldings;
+        if (set.wainscot > 0) roomWainscot(floor, mouldings).forEach(item => strip(set.panelColor, false, item));
+        if (set.beams > 0 && !underSlopes && isWalkthroughFPP) { // z góry zasłaniałyby pokój, jak sufit podwieszany
+            const below = height - set.drop;
+            for (const b of ceilingBeams(room.outline, set.beams)) {
+                const dx = b.b[0] - b.a[0], dz = b.b[1] - b.a[1], ux = dx / b.length, uz = dz / b.length;
+                // Belka 12 × 16 cm: odcinek przesunięty o pół szerokości, bo strip stawia element przed linią
+                const r = { a: [b.a[0] + uz * 0.06, b.a[1] - ux * 0.06], b: [b.b[0] + uz * 0.06, b.b[1] - ux * 0.06], nx: -uz, nz: ux, length: b.length };
+                strip(set.beamColor, false, { r, y0: below - 0.16, y1: below, depth: 0.12 });
+            }
+        }
         for (const r of runs) {
             if (set.base > 0) strip(set.color, false, { r, y0: 0, y1: set.base, depth: 0.015 });
             if (set.crown > 0 && !underSlopes) {
@@ -4014,10 +4036,18 @@ async function editInterior() {
         { id: 'crown', label: 'Listwa sufitowa [cm] (0 = bez)', value: Math.round(house.crown * 100), step: 1, min: 0, max: 30 },
         { id: 'drop', label: 'Obniżenie sufitu [cm] (0 = bez)', value: Math.round(house.drop * 100), step: 1, min: 0, max: 60 },
         { id: 'led', label: 'Wnęka LED przy ścianach', value: house.led ? 'yes' : 'no', options: [['no', 'nie'], ['yes', 'tak']] },
-        { id: 'color', label: 'Kolor listew i sufitu', value: house.color, type: 'color' }
+        { id: 'color', label: 'Kolor listew i sufitu', value: house.color, type: 'color' },
+        { id: 'wainscot', label: 'Boazeria: wysokość [cm] (0 = bez)', value: Math.round(house.wainscot * 100), step: 5, min: 0, max: 180 },
+        { id: 'panel', label: 'Boazeria: rodzaj', value: house.panel, options: Object.entries(PANEL_STYLES) },
+        { id: 'panelColor', label: 'Kolor boazerii', value: house.panelColor, type: 'color' },
+        { id: 'beams', label: 'Belki sufitowe: rozstaw [cm] (0 = bez)', value: Math.round(house.beams * 100), step: 10, min: 0, max: 300 },
+        { id: 'beamColor', label: 'Kolor belek', value: house.beamColor, type: 'color' }
     ]);
     if (!values) return;
-    const set = readInterior({ base: values.base / 100, crown: values.crown / 100, drop: values.drop / 100, led: values.led === 'yes', color: String(values.color || '').trim() });
+    const set = readInterior({
+        base: values.base / 100, crown: values.crown / 100, drop: values.drop / 100, led: values.led === 'yes', color: String(values.color || '').trim(),
+        wainscot: values.wainscot / 100, panel: values.panel, panelColor: String(values.panelColor || '').trim(), beams: values.beams / 100, beamColor: String(values.beamColor || '').trim()
+    });
     const room = values.where === 'house' ? null : rooms[Number(values.where)];
     executeWithUndo(room ? `Listwy i sufit: ${roomName(room)}` : 'Listwy i sufit', () => {
         if (room) {
@@ -4074,6 +4104,18 @@ function getMaterialReport() {
             if (floorIdx !== base.index || !base.height) add('facade', facadeFinish(floorIdx - 1), outline.edges.reduce((s, e) => s + Math.hypot(e.x1 - e.x0, e.z1 - e.z0), 0) * slabThickness(projectData.floors, floorIdx));
         }
         for (const room of getRooms(floorIdx).filter(r => !r.unlisted)) add('floors', roomFinish(floorIdx, room, 'floors'), room.area);
+        const underSlopes = floorIdx === projectData.floors.length - 1 && (projectData.roofs || []).some(isPitched);
+        for (const m of roomMouldings(floorIdx)) {
+            const length = runsLength(m.runs), cm = v => Math.round(v * 100);
+            if (m.set.base > 0) entries.push({ place: 'mouldings', label: `Przypodłogowa ${cm(m.set.base)} cm`, amount: length, unit: 'm' });
+            if (m.set.crown > 0 && !underSlopes) entries.push({ place: 'mouldings', label: `Sufitowa ${cm(m.set.crown)} cm`, amount: length, unit: 'm' });
+            if (m.set.wainscot > 0) {
+                const panels = roomWainscot(floor, m).filter(i => i.depth === 0.012); // pełne płyty; przy ramkach liczy się pas ściany pod listwą
+                const area = m.set.panel === 'BOARD' ? panels.reduce((s, i) => s + i.r.length * (i.y1 - i.y0), 0) : length * m.set.wainscot;
+                entries.push({ place: 'wainscot', label: `${m.set.panel === 'BOARD' ? 'Pełna' : 'Z ramkami'}, do ${cm(m.set.wainscot)} cm`, amount: area, unit: 'm²' });
+            }
+            if (m.set.beams > 0 && !underSlopes) entries.push({ place: 'beams', label: `12 × 16 cm co ${cm(m.set.beams)} cm`, amount: ceilingBeams(m.room.outline, m.set.beams).reduce((s, b) => s + b.length, 0), unit: 'm' });
+        }
     });
     for (const { area, size, kerbLength } of getPavingLayout()) {
         add('paving', pavingFinish(area), size);
@@ -4770,7 +4812,7 @@ function renderStatsDialog() {
         el('h3', 'Cały dom'), house,
         el('h3', 'Kondygnacje'), table(['', ...stats.floors.map(f => f.name)], floorRows(stats.floors)),
         el('h3', 'Pomieszczenia'), ...rooms,
-        el('h3', 'Materiały'), Object.assign(table(MATERIAL_COLUMNS, materialCells(getMaterialReport(), PLACE_NAMES)), { className: 'materials-table' }),
+        el('h3', 'Materiały'), Object.assign(table(MATERIAL_COLUMNS, materialCells(getMaterialReport(), REPORT_NAMES)), { className: 'materials-table' }),
         el('p', 'Powierzchnie bez otworów, a dach razem z oknami. Ściany przy schodach należą do pokoju, z którego się na nie wchodzi. Glify okien i wierzchy ścian nie są liczone. Nawierzchnie zachodzące na siebie liczą się raz, bez miejsca pod domem.'),
         el('h3', 'Instalacje'), ...mepSections,
         ...envelopeSection(el, table),

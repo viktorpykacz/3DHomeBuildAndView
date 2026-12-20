@@ -2,7 +2,7 @@
 // Czyste funkcje bez DOM i Three.js (testy: tests/stats.test.mjs). Długości w metrach, pola w m².
 
 import { MEP_ITEM_COLUMNS, formatAmount, mepItemCells } from './mep.js';
-import { PLACE_NAMES } from './materials.js';
+import { REPORT_NAMES } from './materials.js';
 import { polygonArea as roofPolygonArea, expandRoofs, ridgeHeight, roofFaces, undersideAt, visibleRoofPieces } from './roof.js';
 import { enclosedAreas, polygonContains } from './rooms.js';
 import { floorFootprint } from './floors.js';
@@ -219,7 +219,7 @@ export function statsToCsv(stats, projectName, mep = null, materials = []) {
         })), '',
         ...(materials.length ? [
             line(MATERIAL_COLUMNS),
-            ...materials.flatMap(m => materialCells([m], PLACE_NAMES).map(([, ...rest]) => line([PLACE_NAMES[m.place], ...rest]))), ''
+            ...materials.flatMap(m => materialCells([m], REPORT_NAMES).map(([, ...rest]) => line([REPORT_NAMES[m.place], ...rest]))), ''
         ] : []),
         ...(mep?.counts.length ? [
             line(['Instalacje', 'Jednostka', ...stats.floors.map(f => safe(f.name)), 'Razem']),

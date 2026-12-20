@@ -16,6 +16,9 @@ export const MATERIALS = {
     seam: { name: 'Blacha na rąbek', group: 'Okładziny z bryłą', where: ['facade', 'walls'], color: '#3d4044', roughness: 0.45, metalness: 0.3, relief: 'SEAM', sizes: ['33', '50', '60'], size: '50' },
     panels: { name: 'Płyty elewacyjne', group: 'Okładziny z bryłą', where: ['facade', 'walls'], color: '#cfc8bd', roughness: 0.6, relief: 'PANELS', backing: '#4a4a4a', sizes: ['60x120', '120x240', '100x300'], size: '60x120' },
     rustic: { name: 'Tynk boniowany', group: 'Okładziny z bryłą', where: ['facade', 'walls'], color: '#e8e2d4', roughness: 0.85, relief: 'RUSTIC', backing: '#a3998a', sizes: ['20', '30', '40'], size: '30' },
+    // Tapety: rozmiar to rapport (powtórzenie wzoru) w cm; wzór z przesunięciem o pół rapportu na sąsiednim brycie 53 cm
+    stripes: { name: 'Tapeta w pasy', group: 'Tapety', where: ['walls'], color: '#c9d3cf', roughness: 0.85, pattern: 'stripes', sizes: ['5', '10', '20', '32'], size: '10' },
+    motif: { name: 'Tapeta ze wzorem', group: 'Tapety', where: ['walls'], color: '#d8cdb8', roughness: 0.85, pattern: 'motif', sizes: ['26', '32', '53', '64'], size: '53' },
     carpet: { name: 'Wykładzina', group: 'Gładkie', where: ['floors'], color: '#8d8f94', roughness: 1 },
     rooftile: { name: 'Dachówka', group: 'Dach i blacha', where: ['roof'], color: '#3d434b', roughness: 0.7, metalness: 0.1, pattern: 'rooftile', sizes: ['30x34', '25x40'], size: '30x34' },
     metal: { name: 'Blacha na rąbek', group: 'Dach i blacha', where: ['roof', 'facade', 'trim'], color: '#3a3f46', roughness: 0.55, metalness: 0.2, pattern: 'seam', sizes: ['52', '33'], size: '52' },
@@ -64,6 +67,9 @@ export const PLACE_NAMES = {
     facade: 'Elewacja', plinth: 'Cokół', walls: 'Ściany w środku', floors: 'Podłogi', roof: 'Dach', trim: 'Krawędzie i spód dachu', frames: 'Ramy okien i drzwi', doors: 'Skrzydła drzwi', gates: 'Bramy garażowe',
     fronts: 'Fronty mebli', paving: 'Nawierzchnie', kerb: 'Krawężniki', fence: 'Ogrodzenie', fencePosts: 'Słupki ogrodzenia', fenceGates: 'Bramy wjazdowe', fenceWickets: 'Furtki'
 };
+
+/** Nazwy grup zestawienia materiałów: miejsca wykończeń i elementy wnętrza bez własnego wykończenia (z etykietą zamiast materiału). */
+export const REPORT_NAMES = { ...PLACE_NAMES, mouldings: 'Listwy', wainscot: 'Boazeria', beams: 'Belki sufitowe' };
 
 export const COLORS = [
     ['Biały', '#f3f2ee'], ['Chłodna biel', '#e9ecef'], ['Złamana biel', '#e8e2d4'], ['Jasnoszary', '#cfd2d4'], ['Betonowy', '#a3a6a8'], ['Szary', '#8f9498'], ['Ciemnoszary', '#5c6065'], ['Grafitowy', '#3d434b'], ['Antracyt', '#34383d'], ['Ciemny grafit', '#26292e'], ['Czarny', '#1b1c1e'],
@@ -241,6 +247,27 @@ export function patternTile(finish) {
         joint = 0.22;
         const gap = Math.min(0.02, w * 0.16);
         for (let c = 0; c < 8; c++) cells.push({ x: c * w + gap / 2, y: 0, w: w - gap, h: height, shade: 1 - 0.22 * noise(c + 2, 7), part: 'wood' });
+    } else if (pattern === 'stripes') {
+        // Pas ciemniejszy, jasny i cienka linia w każdym rapporcie; nadruk (part 'print') leży na tle w kolorze tapety
+        width = w;
+        height = 1;
+        joint = 1;
+        cells.push({ x: 0, y: 0, w, h: 1, shade: 1 }, { x: 0, y: 0, w: w * 0.45, h: 1, shade: 0.84, part: 'print' }, { x: w * 0.62, y: 0, w: Math.max(0.003, w * 0.05), h: 1, shade: 0.72, part: 'print' });
+    } else if (pattern === 'motif') {
+        // Romb ze schodków w środku bryty i ćwiartki na rogach: drugi bryt jest przesunięty o pół rapportu
+        width = 0.53;
+        height = w;
+        joint = 1;
+        cells.push({ x: 0, y: 0, w: width, h: height, shade: 1 });
+        const motif = (cx, cy) => {
+            const r = Math.min(width, height) * 0.22, steps = 5;
+            for (let k = 0; k < steps; k++) {
+                const half = r * (1 - k / steps), dy = r * k / steps, hh = r / steps;
+                for (const sy of [1, -1]) add(((cx - half) % width + width) % width, ((cy + sy * dy - (sy < 0 ? hh : 0)) % height + height) % height, 2 * half, hh, 0.8, 'print');
+            }
+        };
+        motif(width / 2, height / 2);
+        motif(0, 0);
     } else if (pattern === 'rooftile') {
         rows(4, 4, 0.004, r => r % 2 / 2, 0.16);
         for (let r = 0; r < 4; r++) {
@@ -369,15 +396,15 @@ export function carryFinishes(oldWalls, newWalls) {
 }
 
 // ---- Zestawienie ----
-/** Sumy w wierszach [{ place, name, amount, unit }] z listy [{ place, finish, amount, unit }], w kolejności PLACE_NAMES. */
+/** Sumy w wierszach [{ place, name, amount, unit }] z listy [{ place, finish | label, amount, unit }], w kolejności REPORT_NAMES. */
 export function materialReport(entries) {
     const rows = new Map();
-    for (const { place, finish, amount, unit } of entries) {
-        const key = `${place}|${finishKey(finish)}`, row = rows.get(key) || { place, name: finishName(finish), amount: 0, unit };
+    for (const { place, finish, label, amount, unit } of entries) {
+        const key = `${place}|${label ?? finishKey(finish)}`, row = rows.get(key) || { place, name: label ?? finishName(finish), amount: 0, unit };
         row.amount += amount;
         rows.set(key, row);
     }
-    const order = Object.keys(PLACE_NAMES);
+    const order = Object.keys(REPORT_NAMES);
     return order.flatMap(place => {
         const own = [...rows.values()].filter(r => r.place === place && r.amount > 1e-6).sort((a, b) => b.amount - a.amount);
         return own.length ? [{ place, rows: own, total: own.reduce((s, r) => s + r.amount, 0), unit: own[0].unit }] : [];
