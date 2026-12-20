@@ -57,6 +57,8 @@ import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkRooms, checkS
 import { JOURNAL_KINDS, formatDate, isValidDate, journalSummary, photoSize, sortedEntries } from './journal.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
+import { FIXTURES, KELVINS, applyScene, fixtureParts, kelvinColor, lampPower, readLamp } from './luminaires.js';
+import { CUBE_FACES, equirect } from './panorama.js';
 import { BEARING, FROST_ZONES, foundationLayout, lintelSchedule, readFoundation } from './foundations.js';
 import { ASSEMBLIES, GROUND_FACTOR, LAYERS, RULES as U_RULES, assemblyThickness, readEnvelope, roomHeatLoss, roomTemperature, uValue } from './assemblies.js';
 import { packFor, tileEstimate } from './tiles.js';
@@ -7661,17 +7663,13 @@ function createMepFixture(mep, floorIdx, isSelected = false) {
     if (type.isLamp) {
         const bulbMat = MAT.mepEmissiveOn.clone();
         bulbMat.userData = {}; // własny materiał lampy, zwalniany razem z nią
-        if (mount === 'CEILING') {
-            add(boxGeometry(w, h, d), MAT.mepWhite, 0, 0, d / 2);
-            add(boxGeometry(w - 0.06, h - 0.06, 0.01), bulbMat, 0, 0, d + 0.002);
-        } else {
-            add(boxGeometry(w * 0.7, h * 0.5, 0.02), MAT.mepWhite, 0, 0, 0.01);
-            add(boxGeometry(w, h, d - 0.02), bulbMat, 0, 0, 0.02 + (d - 0.02) / 2);
-        }
-        const light = new THREE.PointLight(0xffe8b5, 0, mount === 'CEILING' ? 22 : 9, 1);
-        light.position.z = d + 0.11;
+        const lamp = readLamp(mep), { parts, lightZ } = fixtureParts(lamp.fixture, { w, h, d }), tint = kelvinColor(lamp.kelvin);
+        const partMat = { body: MAT.mepWhite, cord: MAT.frameAnthracite, glow: bulbMat };
+        for (const p of parts) add(p.shape === 'tube' ? mepCylinder(p.w / 2, p.d) : boxGeometry(p.w, p.h, p.d), partMat[p.mat], p.x, p.y, p.z);
+        const light = new THREE.PointLight(tint, 0, mount === 'CEILING' ? 22 : 9, 1);
+        light.position.z = lightZ;
         group.add(light); // poza bryłą: światło nie znika, gdy plan ukrywa bryły
-        const ref = { light, bulbMat, power: mount === 'CEILING' ? 7.5 : 2.5, floorIdx, id: mep.id, on: true };
+        const ref = { light, bulbMat, power: lampPower(lamp.lumen), tint, floorIdx, id: mep.id, on: true };
         setLamp(ref, !lampsOff.has(mep.id));
         lampRefs.set(mep.id, ref);
         return group;
@@ -7740,9 +7738,76 @@ function setLamp(ref, on) {
     ref.on = on;
     ref.light.intensity = on ? ref.power : 0;
     ref.bulbMat.color.setHex(on ? 0xffffff : 0x212529);
-    ref.bulbMat.emissive.setHex(on ? 0xffea75 : 0x000000);
+    ref.bulbMat.emissive.setHex(on ? ref.tint ?? 0xffea75 : 0x000000);
     ref.bulbMat.emissiveIntensity = on ? 4 : 0;
     if (on) lampsOff.delete(ref.id); else lampsOff.add(ref.id);
+}
+
+/** Oprawa, barwa i jasność zaznaczonej lampy, albo wszystkich takich lamp na kondygnacji. */
+async function editLamp() {
+    if (!isMepItem(selectedItem)) return;
+    const floor = getActiveFloor(), { mep } = currentPoint(selectedItem.id), lamp = readLamp(mep), mount = mep.mount === 'WALL' ? 'WALL' : 'CEILING';
+    const values = await askValues(`Oprawa: ${typeOf(mep.category).name}`, [
+        { id: 'fixture', label: 'Rodzaj oprawy', value: lamp.fixture, options: Object.entries(FIXTURES).filter(([, f]) => f.mount === mount).map(([id, f]) => [id, f.name]) },
+        { id: 'kelvin', label: 'Barwa światła', value: String(lamp.kelvin), options: Object.entries(KELVINS) },
+        { id: 'lumen', label: 'Jasność [lm] (0 = typowa dla oprawy)', value: mep.lumen ? lamp.lumen : 0, step: 50, min: 0, max: 5000 },
+        { id: 'scope', label: 'Dotyczy', value: 'one', options: [['one', 'tej lampy'], ['all', `wszystkich lamp „${typeOf(mep.category).name}” na kondygnacji`]] }
+    ]);
+    if (!values) return;
+    executeWithUndo('Oprawa lampy', () => {
+        const targets = values.scope === 'all' ? pointLists(floor).flat().filter(m => m.category === mep.category) : [storedPoint(floor, mep.id)];
+        for (const t of targets.filter(Boolean)) {
+            t.fixture = values.fixture;
+            t.kelvin = Number(values.kelvin);
+            if (values.lumen > 0) t.lumen = values.lumen; else delete t.lumen;
+        }
+    });
+    const set = readLamp({ ...mep, mount, fixture: values.fixture, kelvin: values.kelvin, lumen: values.lumen || undefined });
+    setTelemetry(`Oprawa: ${FIXTURES[set.fixture].name}, ${KELVINS[set.kelvin]}, ${set.lumen} lm. Światło widać w spacerze i o zmroku.`);
+}
+
+// ---- Sceny światła: zapalone lampy domu albo pokoju (projectData.lightScenes: { id, name, scope?, on }) ----
+const allLamps = () => projectData.floors.flatMap((floor, floorIdx) => floorPoints(floor).filter(p => typeOf(p.mep.category).isLamp).map(p => ({ floorIdx, mep: p.mep })));
+
+function setLampsById(changes) {
+    for (const { id, on } of changes) {
+        const ref = lampRefs.get(id);
+        if (ref) setLamp(ref, on); else if (on) lampsOff.delete(id); else lampsOff.add(id);
+    }
+    isRoomLightingOn = lampRefs.size ? [...lampRefs.values()].some(l => l.on) : isRoomLightingOn;
+    switchTilts.forEach(update => update());
+    wakeRenderer();
+}
+
+async function lightScenes() {
+    const scenes = projectData.lightScenes || [], floorIdx = projectData.activeFloorIndex, rooms = getRooms(floorIdx).filter(r => !r.unlisted);
+    const roomName = r => [r.number, r.name].filter(Boolean).join(' ') || 'pokój bez nazwy';
+    const values = await askValues('Sceny światła', [
+        { id: 'action', label: 'Co zrobić', value: scenes.length ? `apply:${scenes[0].id}` : 'save', options: [
+            ...scenes.map(sc => [`apply:${sc.id}`, `Włącz scenę „${sc.name}”`]), ['all-on', 'Zapal wszystkie lampy'], ['all-off', 'Zgaś wszystkie lampy'],
+            ['save', 'Zapisz obecne światła jako nową scenę'], ...scenes.map(sc => [`delete:${sc.id}`, `Usuń scenę „${sc.name}”`])
+        ] },
+        { id: 'name', label: 'Nazwa nowej sceny', value: `Scena ${scenes.length + 1}` },
+        { id: 'scope', label: 'Zakres nowej sceny', value: 'house', options: [['house', 'cały dom'], ...rooms.map((r, i) => [String(i), `${projectData.floors[floorIdx].name}: ${roomName(r)}`])] }
+    ]);
+    if (!values) return;
+    const lamps = allLamps(), ids = lamps.map(l => l.mep.id), [action, id] = values.action.split(':');
+    if (action === 'all-on' || action === 'all-off') { setLampsById(ids.map(x => ({ id: x, on: action === 'all-on' }))); setTelemetry(`Lampy: ${action === 'all-on' ? 'wszystkie zapalone' : 'wszystkie zgaszone'} (${ids.length}).`); return; }
+    if (action === 'apply') {
+        const scene = scenes.find(sc => sc.id === id), changes = applyScene(scene, ids);
+        setLampsById(changes);
+        setTelemetry(`Scena „${scene.name}”: zapalone ${changes.filter(c => c.on).length} z ${changes.length} lamp. Światło widać w spacerze i o zmroku.`);
+        return;
+    }
+    if (action === 'delete') { executeWithUndo('Usuń scenę światła', () => { projectData.lightScenes = scenes.filter(sc => sc.id !== id); }); return; }
+    const room = values.scope === 'house' ? null : rooms[Number(values.scope)];
+    const scope = room ? lamps.filter(l => l.floorIdx === floorIdx && polygonContains(room.outline, l.mep.worldPos.x, l.mep.worldPos.z)).map(l => l.mep.id) : null;
+    if (scope && !scope.length) { setTelemetry('W tym pokoju nie ma lamp.', true); return; }
+    const name = String(values.name || '').trim() || `Scena ${scenes.length + 1}`;
+    executeWithUndo('Zapisz scenę światła', () => {
+        (projectData.lightScenes ||= []).push({ id: nextId('sc'), name, ...(scope && { scope }), on: (scope || ids).filter(x => !lampsOff.has(x)) });
+    });
+    setTelemetry(`Zapisano scenę „${name}”${room ? ` dla pokoju ${roomName(room)}` : ''}: zapalone lampy zapamiętane, reszta zgaszona.`);
 }
 
 const MAX_LAMPS = 8;
@@ -8185,6 +8250,7 @@ function syncMepOptions() {
     show('fld-mep-elevation', isPoint && mountSelect.value === 'WALL');
     show('fld-mep-width', isPoint && !!type.resizable);
     show('fld-mep-height', isPoint && !!type.resizable);
+    show('btn-mep-lamp', isEditing && !!type.isLamp && mountSelect.value !== 'GROUND');
     document.getElementById('lbl-mep-height').textContent = mountSelect.value === 'WALL' ? 'Wysokość elementu:' : 'Głębokość:';
     document.getElementById('lbl-mep-elevation').textContent = type.fromBottom ? 'Dół nad podłogą:' : 'Nad podłogą:';
     document.getElementById('opt-mep-type-label').textContent = isLinking ? 'Włącznik i lampa' : isField ? typeOf('FLOOR_HEATING').name : type.name;
@@ -10091,6 +10157,9 @@ function initSavedViews() {
         renderSavedViews();
     });
     document.getElementById('btn-hq-shot').addEventListener('click', highQualityShot);
+    document.getElementById('btn-panorama').addEventListener('click', panoramaShot);
+    document.getElementById('btn-light-scenes').addEventListener('click', lightScenes);
+    document.getElementById('btn-mep-lamp').addEventListener('click', editLamp);
     document.getElementById('btn-export-dxf').addEventListener('click', exportDxf);
     document.getElementById('btn-export-glb').addEventListener('click', () => exportModel('glb'));
     document.getElementById('btn-export-obj').addEventListener('click', () => exportModel('obj'));
@@ -10158,6 +10227,7 @@ async function highQualityShot() {
     if (is2DOrthoMode || isWallElevation2DMode) { setTelemetry('Zrzut HQ robi się w widoku 3D albo w spacerze.', true); return; }
     const screen = [window.innerWidth, window.innerHeight].map(v => Math.round(v * (window.devicePixelRatio || 1)));
     const values = await askValues('Zrzut w wysokiej jakości', [
+        { id: 'frames', label: 'Jakość', value: '16', options: [['1', 'jedna klatka (szybko)'], ['16', '16 klatek: gładkie krawędzie i miękkie cienie'], ['32', '32 klatki (wolniej)']] },
         { id: 'size', label: 'Rozmiar', value: '1920', options: [['1920', '1920 × 1080 (Full HD)'], ['2560', '2560 × 1440'], ['3840', '3840 × 2160 (4K)'], ['screen', `jak ekran (${screen[0]} × ${screen[1]})`]] }
     ]);
     if (!values) return;
@@ -10165,24 +10235,48 @@ async function highQualityShot() {
     const limit = Math.min(renderer.capabilities.maxTextureSize, 8192), scale = Math.max(1, Math.min(2, limit / width, limit / height));
     setTelemetry('Liczę zrzut w wysokiej jakości…');
     await new Promise(r => setTimeout(r, 30));
-    const camera = activeCamera, aspect = camera.aspect, shadow = sunLight.shadow, oldSize = shadow.mapSize.x;
+    const camera = activeCamera, aspect = camera.aspect, shadow = sunLight.shadow, oldSize = shadow.mapSize.x, frames = Number(values.frames) || 1;
     const setShadow = size => { shadow.mapSize.set(size, size); shadow.map?.dispose(); shadow.map = null; invalidateShadows(); };
+    const sunAt = sunLight.position.clone(), reach = sunAt.distanceTo(sunLight.target.position) * 0.012; // tarcza słońca ~0,7° daje półcień
+    const fullW = Math.round(width * scale), fullH = Math.round(height * scale);
     let big;
     try {
         setShadow(Math.min(8192, renderer.capabilities.maxTextureSize, 4096));
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
         renderer.setPixelRatio(1);
-        renderer.setSize(Math.round(width * scale), Math.round(height * scale), false);
+        renderer.setSize(fullW, fullH, false);
         limitLamps();
-        renderer.render(scene, camera);
         big = document.createElement('canvas');
         big.width = width; big.height = height;
-        const ctx = big.getContext('2d');
+        const ctx = big.getContext('2d', { willReadFrequently: frames > 1 });
         ctx.imageSmoothingEnabled = true;
         ctx.imageSmoothingQuality = 'high';
-        ctx.drawImage(canvas, 0, 0, width, height); // czytane zaraz po render, jak w renderToImage
+        const sum = frames > 1 ? new Float32Array(width * height * 4) : null;
+        for (let i = 0; i < frames; i++) {
+            if (frames > 1) {
+                // Przesunięcie kamery o ułamek piksela (sekwencja Haltona) i słońca w obrębie jego tarczy
+                const halton = (n, b) => { let f = 1, r = 0; for (; n > 0; n = Math.floor(n / b)) { f /= b; r += f * (n % b); } return r; };
+                camera.setViewOffset(fullW, fullH, halton(i + 1, 2) - 0.5, halton(i + 1, 3) - 0.5, fullW, fullH);
+                const angle = i * 2.399963, radius = reach * Math.sqrt((i + 0.5) / frames);
+                sunLight.position.set(sunAt.x + Math.cos(angle) * radius, sunAt.y, sunAt.z + Math.sin(angle) * radius);
+                invalidateShadows();
+            }
+            renderer.render(scene, camera);
+            ctx.drawImage(canvas, 0, 0, width, height); // czytane zaraz po render, jak w renderToImage
+            if (!sum) break;
+            const data = ctx.getImageData(0, 0, width, height).data;
+            for (let k = 0; k < data.length; k++) sum[k] += data[k];
+            if (i % 4 === 3) { setTelemetry(`Liczę zrzut w wysokiej jakości… klatka ${i + 1} z ${frames}`); await new Promise(r => setTimeout(r, 0)); }
+        }
+        if (sum) {
+            const image = ctx.createImageData(width, height);
+            for (let k = 0; k < sum.length; k++) image.data[k] = sum[k] / frames;
+            ctx.putImageData(image, 0, 0);
+        }
     } finally {
+        camera.clearViewOffset();
+        sunLight.position.copy(sunAt);
         camera.aspect = aspect;
         camera.updateProjectionMatrix();
         setShadow(oldSize);
@@ -10191,6 +10285,48 @@ async function highQualityShot() {
         wakeRenderer();
     }
     postToHost({ type: 'SAVE_IMAGE', name: `${projectData.name || 'Dom'}_widok`, dataUrl: big.toDataURL('image/png') });
+}
+
+/** Panorama 360° z miejsca kamery (najlepiej ze spaceru): sześć widoków sześcianu złożonych w obraz 2:1 do przeglądarek panoram. */
+async function panoramaShot() {
+    if (is2DOrthoMode || isWallElevation2DMode) { setTelemetry('Panoramę robi się w spacerze albo w widoku 3D.', true); return; }
+    const values = await askValues('Panorama 360°', [
+        { id: 'width', label: 'Szerokość obrazu', value: '4096', options: [['4096', '4096 × 2048'], ['6144', '6144 × 3072'], ['8192', '8192 × 4096 (wolno)']] }
+    ]);
+    if (!values) return;
+    const width = Number(values.width), size = Math.min(renderer.capabilities.maxTextureSize, Math.round(width / 3));
+    setTelemetry('Liczę panoramę 360°…');
+    await new Promise(r => setTimeout(r, 30));
+    const from = new THREE.Vector3(), direction = new THREE.Vector3();
+    activeCamera.getWorldPosition(from);
+    activeCamera.getWorldDirection(direction);
+    const yaw = Math.atan2(-direction.x, -direction.z), cube = new THREE.PerspectiveCamera(90, 1, 0.05, activeCamera.far), faces = [];
+    const face = document.createElement('canvas');
+    face.width = face.height = size;
+    const ctx = face.getContext('2d', { willReadFrequently: true });
+    try {
+        renderer.setPixelRatio(1);
+        renderer.setSize(size, size, false);
+        limitLamps();
+        for (const { f, up } of CUBE_FACES) {
+            cube.position.copy(from);
+            cube.up.set(...up);
+            cube.lookAt(from.x + f[0], from.y + f[1], from.z + f[2]);
+            cube.updateMatrixWorld();
+            renderer.render(scene, cube);
+            ctx.drawImage(canvas, 0, 0);
+            faces.push(ctx.getImageData(0, 0, size, size).data);
+        }
+    } finally {
+        renderSize = '';
+        applyRenderSize();
+        wakeRenderer();
+    }
+    const out = document.createElement('canvas');
+    out.width = width; out.height = width / 2;
+    out.getContext('2d').putImageData(new ImageData(equirect(faces, size, width, yaw), width, width / 2), 0, 0);
+    postToHost({ type: 'SAVE_IMAGE', name: `${projectData.name || 'Dom'}_panorama_360`, dataUrl: out.toDataURL('image/png') }); // host zapisuje tylko PNG
+    setTelemetry('Panorama 360° gotowa: obraz 2:1 otworzysz w każdej przeglądarce panoram (np. w aplikacji zdjęć albo na stronie z widokiem 360°).');
 }
 
 /** Krawędzie i obraz kolorów czterech elewacji. Dom jest liczony raz dla wszystkich, bo każda przebudowa sceny trwa. */
