@@ -377,16 +377,18 @@ export function carryFinishes(oldWalls, newWalls) {
             return faces.filter(f => (f.normal.x * f.side * normal.x + f.normal.z * f.side * normal.z) * side > 0.99).map(f => ({ f, ...onFace(f, p) }))
                 .filter(x => x.gap < 0.15 && x.u > -0.05 && x.u < x.f.length + 0.05).sort((a, b) => a.gap - b.gap)[0];
         };
+        // Początek rytmu okładziny (origin) zostaje w tym samym miejscu domu
+        const carryOrigin = ({ origin, side }, f) => origin && { origin: { ...origin, u: onFace(f, point(side, origin.u)).u, reversed: !!origin.reversed !== (f.dir.x * dir.x + f.dir.z * dir.z < 0) } };
         for (const item of wall.finishes || []) {
             const found = find(item.side, item.at);
-            if (found) (found.f.wall.finishes ||= []).push({ ...item, side: found.f.side, at: found.u });
+            if (found) (found.f.wall.finishes ||= []).push({ ...item, side: found.f.side, at: found.u, ...carryOrigin(item, found.f) });
             else lost++;
         }
         for (const field of wall.fields || []) {
             const found = find(field.side, (field.u0 + field.u1) / 2);
             if (!found) { lost++; continue; }
             const ends = [field.u0, field.u1].map(u => onFace(found.f, point(field.side, u)).u).sort((a, b) => a - b);
-            (found.f.wall.fields ||= []).push({ ...field, side: found.f.side, u0: ends[0], u1: ends[1], ...(field.start && { start: { ...field.start, u: onFace(found.f, point(field.side, field.start.u)).u } }) });
+            (found.f.wall.fields ||= []).push({ ...field, side: found.f.side, u0: ends[0], u1: ends[1], ...carryOrigin(field, found.f), ...(field.start && { start: { ...field.start, u: onFace(found.f, point(field.side, field.start.u)).u } }) });
         }
         for (const op of wall.openings || []) {
             const x = wall.start.x + dir.x * op.dist, z = wall.start.z + dir.z * op.dist;

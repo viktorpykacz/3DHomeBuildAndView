@@ -82,3 +82,23 @@ test('gzyms: pas z przerwą na drzwi balkonowe', () => {
     assert.ok(Math.abs(area - (6 * 0.2 - 1 * 0.1)) < 1e-9);
     assert.deepEqual(bandBoxes({ u0: 0, u1: 0.005, y0: 0, y1: 1, depth: 0.05 }), []);
 });
+
+test('wspólny początek wzoru: dwa sąsiednie pola dają ten sam rytm co jedno', () => {
+    const cuts = (list, axis) => [...new Set(list.flatMap(b => [b[axis + '0'], b[axis + '1']]).map(v => Math.round(v * 1000)))].sort((a, b) => a - b);
+    const origin = { u: 0, y: 0 };
+    for (const [kind, size, vertical] of [['SLATS', '6', true], ['SLATS', '6', false], ['SEAM', '50', true], ['SEAM', '50', false], ['PANELS', '60x120', true], ['RUSTIC', '30', true]]) {
+        const one = claddingBoxes({ kind, size, vertical, u0: 0, u1: 5, y0: 0, y1: 5, origin });
+        const two = [[0, 2.13], [2.13, 5]].flatMap(([u0, u1]) => [[0, 3.24], [3.24, 5]].flatMap(([y0, y1]) => claddingBoxes({ kind, size, vertical, u0, u1, y0, y1, origin })));
+        for (const [axis, cut] of [['u', 2130], ['y', 3240]]) {
+            const extra = cuts(two, axis).filter(v => !cuts(one, axis).some(o => Math.abs(o - v) <= 1));
+            assert.deepEqual(extra.filter(v => Math.abs(v - cut) > 13), [], `${kind} ${axis}`);
+        }
+    }
+});
+
+test('ściana biegnąca w przeciwną stronę ma lamele w tych samych miejscach', () => {
+    const a = claddingBoxes({ kind: 'SLATS', size: '6', u0: 1, u1: 4, y0: 0, y1: 2, origin: { u: 0.03, y: 0 } });
+    const b = claddingBoxes({ kind: 'SLATS', size: '6', u0: 6, u1: 9, y0: 0, y1: 2, origin: { u: 9.97, y: 0, reversed: true } }); // u' = 10 - u
+    const key = list => list.map(r => [r.u0, r.u1].map(v => v.toFixed(4)).join()).sort();
+    assert.deepEqual(key(b.map(r => ({ u0: 10 - r.u1, u1: 10 - r.u0 }))), key(a));
+});

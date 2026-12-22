@@ -29,38 +29,48 @@ export const sizeOf = size => String(size || '').split('x').map(v => parseFloat(
 /**
  * Elementy okładziny na prostokącie lica: [{ u0, u1, y0, y1, depth }].
  * kind: 'SLATS' | 'SEAM' | 'PANELS' | 'RUSTIC' (pasy na całą szerokość pola, size to wysokość pasa); size z katalogu materiału; vertical: lamele i rąbki pionowo (płyty: dłuższy bok pionowo).
+ * origin: { u, y, reversed } początek wzoru poza polem, żeby rytm przechodził między piętrami i ścianami (reversed: ściana biegnie w przeciwną stronę niż wzór).
  * holes: prostokąty otworów i innych pól do pominięcia; top(u): opcjonalna górna krawędź lica (np. pod skosem).
  */
-export function claddingBoxes({ kind, u0, u1, y0, y1, size, vertical = true, holes = [], top = null }) {
+export function claddingBoxes({ kind, u0, u1, y0, y1, size, vertical = true, holes = [], top = null, origin = null }) {
     const spec = RELIEF[kind];
     if (!spec || u1 - u0 < 0.01 || y1 - y0 < 0.01) return [];
     const [a, b] = sizeOf(size);
     const raw = [];
     // Pas wzdłuż osi: s0..s1 to zakres w kierunku powtarzania, element o szerokości w i odstępie step
-    const strips = (from, to, w, step, make) => {
-        for (let s = from; s < to - EPS; s += step) {
-            const e = Math.min(s + w, to);
-            if (e - s > 0.004) raw.push(make(s, e));
+    const strips = (from, to, w, step, make, first = from) => {
+        for (let s = first; s < to - EPS; s += step) {
+            const b = Math.max(s, from), e = Math.min(s + w, to);
+            if (e - b > 0.004) raw.push(make(b, e));
         }
+    };
+    // Ostatnia wielokrotność kroku od początku wzoru, która nie leży za początkiem pola
+    const firstOf = (from, at, step) => at + Math.floor((from - at + EPS) / step) * step;
+    const firstU = (step, shift = 0) => origin ? firstOf(u0, origin.u + (origin.reversed ? -shift : 0), step) : u0;
+    const firstY = step => origin ? firstOf(y0, origin.y, step) : y0;
+    // Krawędź elementu z połową fugi; element przecięty brzegiem pola (dalszy ciąg jest na sąsiedniej ścianie) nie ma tam fugi
+    const edge = (v, joint, limit) => {
+        const cut = joint > 0 ? v < limit - EPS : v > limit + EPS;
+        return cut ? limit + (origin ? 0 : joint / 2) : v + joint / 2;
     };
     if (kind === 'SLATS') {
         const w = a || 0.06, step = w + spec.gap;
-        if (vertical) strips(u0, u1, w, step, (s, e) => ({ u0: s, u1: e, y0, y1, depth: spec.depth }));
-        else strips(y0, y1, w, step, (s, e) => ({ u0, u1, y0: s, y1: e, depth: spec.depth }));
+        if (vertical) strips(u0, u1, w, step, (s, e) => ({ u0: s, u1: e, y0, y1, depth: spec.depth }), firstU(step, w));
+        else strips(y0, y1, w, step, (s, e) => ({ u0, u1, y0: s, y1: e, depth: spec.depth }), firstY(step));
     } else if (kind === 'SEAM') {
         const step = a || 0.5, r = spec.rib;
         // Żebro na samej krawędzi pola należy do sąsiedniego arkusza
-        if (vertical) strips(u0 + step - r / 2, u1 - r, r, step, (s, e) => ({ u0: s, u1: e, y0, y1, depth: spec.depth }));
-        else strips(y0 + step - r / 2, y1 - r, r, step, (s, e) => ({ u0, u1, y0: s, y1: e, depth: spec.depth }));
+        if (vertical) strips(firstU(step) + step - r / 2, u1 - r, r, step, (s, e) => ({ u0: s, u1: e, y0, y1, depth: spec.depth }));
+        else strips(firstY(step) + step - r / 2, y1 - r, r, step, (s, e) => ({ u0, u1, y0: s, y1: e, depth: spec.depth }));
     } else if (kind === 'RUSTIC') {
         const h = a || 0.3, j = spec.joint;
-        for (let y = y0; y < y1 - EPS; y += h) raw.push({ u0, u1, y0: y + j / 2, y1: Math.min(y + h, y1) - j / 2, depth: spec.depth });
+        for (let y = firstY(h); y < y1 - EPS; y += h) raw.push({ u0, u1, y0: edge(y, j, y0), y1: edge(y + h, -j, y1), depth: spec.depth });
     } else {
         const [pw, ph] = vertical ? [Math.min(a || 0.6, b || 1.2), Math.max(a || 0.6, b || 1.2)] : [Math.max(a || 1.2, b || 0.6), Math.min(a || 1.2, b || 0.6)];
         const j = spec.joint;
-        for (let u = u0; u < u1 - EPS; u += pw) {
-            for (let y = y0; y < y1 - EPS; y += ph) {
-                const e = { u0: u + j / 2, u1: Math.min(u + pw, u1) - j / 2, y0: y + j / 2, y1: Math.min(y + ph, y1) - j / 2, depth: spec.depth };
+        for (let u = firstU(pw); u < u1 - EPS; u += pw) {
+            for (let y = firstY(ph); y < y1 - EPS; y += ph) {
+                const e = { u0: edge(u, j, u0), u1: edge(u + pw, -j, u1), y0: edge(y, j, y0), y1: edge(y + ph, -j, y1), depth: spec.depth };
                 if (e.u1 - e.u0 > 0.01 && e.y1 - e.y0 > 0.01) raw.push(e);
             }
         }

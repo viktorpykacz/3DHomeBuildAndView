@@ -52,6 +52,7 @@ import {
 } from './materials.js';
 import { bandBoxes, claddingBoxes } from './cladding.js';
 import { PANEL_STYLES, baseboardRuns, ceilingBeams, insetOutline, readInterior, runsLength, wainscotItems } from './interior.js';
+import { planeFaces, splitAcross } from './wall-plane.js';
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
 import { toDxf } from './dxf.js';
 import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkPassages, checkRooms, checkSashes, checkSwings, checkWindows } from './checks.js';
@@ -366,6 +367,7 @@ function disposeRetired() {
 // do karty graficznej trwa pół sekundy, a zmiana dotyczy zwykle jednej ściany lub mebla
 const geometryCache = new Map(); // klucz -> { geometry, generation }
 let sceneGeneration = 0;
+const planeCache = new Map(); // lica jednej ściany przez wszystkie piętra (wallPlane), do następnej przebudowy
 const bandCache = new Map(); // pasy stropu na elewacji (slabBands), do następnej przebudowy
 let isRebuilding = false; // poza przebudową powstają tylko podglądy, inne przy każdym ruchu myszy
 
@@ -2800,6 +2802,7 @@ function rebuildEntireScene() {
     retireChildren(buildingGroup);
     sceneGeneration++;
     bandCache.clear();
+    planeCache.clear();
     isRebuilding = true;
     invalidateShadows();
     wallPickMeshes = [];
@@ -3782,8 +3785,8 @@ function addCladding(group, wall, miter, shape, paint, belt = 0, bandsOf = () =>
         // Lico w narożniku wychodzi poza oś ściany: okładzina sięga do jego końców
         const [from, to] = lines[side].map(q => (q.x - wall.start.x) * d.x + (q.z - wall.start.z) * d.z).sort((a, b) => a - b);
         const areas = [
-            ...paint.spans[side].filter(s => s.place && s.place.kind !== 'INNER').map(s => ({ u0: s.u0 <= 1e-3 ? from : s.u0, u1: s.u1 >= length - 1e-3 ? to : s.u1, y0: 0, y1: 50, finish: s.finish, holes: [...openingRects, ...fields] })),
-            ...fields.map((f, i) => ({ u0: f.u0, u1: f.u1, y0: f.y0, y1: f.y1, finish: f.finish, holes: [...openingRects, ...fields.slice(i + 1)] }))
+            ...paint.spans[side].filter(s => s.place && s.place.kind !== 'INNER').map(s => ({ u0: s.u0 <= 1e-3 ? from : s.u0, u1: s.u1 >= length - 1e-3 ? to : s.u1, y0: 0, y1: 50, finish: s.finish, origin: s.own?.origin, holes: [...openingRects, ...fields] })),
+            ...fields.map((f, i) => ({ u0: f.u0, u1: f.u1, y0: f.y0, y1: f.y1, finish: f.finish, origin: f.origin, holes: [...openingRects, ...fields.slice(i + 1)] }))
         ];
         for (const area of areas) {
             const spec = MATERIALS[area.finish?.id];
@@ -11449,7 +11452,7 @@ function initPrintDialog() {
 initPrintDialog();
 
 // ---- Materiały i kolory: narzędzie „Maluj” i okno „Materiały” ----
-const paint = { finish: { ...DEFAULT_FINISHES.facade }, scope: 'SIDE', start: null }; // finish = null przywraca ustawienie domyślne
+const paint = { finish: { ...DEFAULT_FINISHES.facade }, scope: 'SIDE', reach: 'WALL', start: null }; // finish = null przywraca ustawienie domyślne
 const FIELD_SNAP = 0.08, WALL_TOP = 50; // m; pole dociągnięte do góry ściany sięga dalej niż jej wierzch, także pod skosem
 
 const setOrDelete = (object, key, value) => { if (value) object[key] = value; else delete object[key]; };
@@ -11603,17 +11606,89 @@ function bandTarget(floorIdx, point) {
     return wallTarget({ wall, miter, floorIdx: at, holder: wall, base: floor.elevationY, shape: computeWallShape(wall, miter, floor), paint }, point);
 }
 
+/** Początek i koniec lica od strony side, w metrach od początku osi ściany. */
+function faceEnds({ wall, miter, side }) {
+    const d = wallDirection(wall), line = side === 1 ? [miter.startLeft, miter.endLeft] : [miter.startRight, miter.endRight];
+    return line.map(q => (q.x - wall.start.x) * d.x + (q.z - wall.start.z) * d.z).sort((a, b) => a - b);
+}
+const outerSpans = face => face.paint.spans[face.side].filter(s => s.place?.kind === 'FACADE');
+const outerBands = (floorIdx, wall, side) => wallBands(floorIdx, wall, side).filter(c => isFloorShown(c.floorIdx));
+/** Góra lica od podłogi piętra, razem z pasem stropu, który do niego należy. */
+const faceTop = face => Math.max(...face.shape.top.flatMap(t => [...t.front, ...t.back]), ...face.bands.filter(c => !c.face.rank).map(c => c.y1));
+
+/**
+ * Cała ściana domu, do której należy lico: odcinki w tej samej linii na wszystkich widocznych piętrach.
+ * [{ face, sign, shift }] jak w planeFaces, a w face to samo, czego używa wallTarget. Nic z tego nie jest zapisywane.
+ */
+function wallPlane({ wall, side, floorIdx }) {
+    const key = `${wall.id}|${side}`;
+    if (planeCache.has(key)) return planeCache.get(key);
+    const lazy = (object, name, make) => Object.defineProperty(object, name, { enumerable: true, configurable: true, get() { const value = make(); Object.defineProperty(object, name, { value, enumerable: true, writable: true }); return value; } });
+    const faces = projectData.floors.flatMap((floor, idx) => {
+        if (!isFloorShown(idx) || (isInGround(idx) && idx !== floorIdx)) return [];
+        const miters = solveWallMiters(floor.walls);
+        return floor.walls.filter(w => miters.has(w.id)).flatMap(w => [1, -1].map(s => {
+            const d = wallDirection(w), full = { wall: w, holder: w, miter: miters.get(w.id), side: s, floorIdx: idx, base: floor.elevationY };
+            // Podział na materiały i kształt liczą się dopiero dla ścian z tej samej płaszczyzny
+            lazy(full, 'paint', () => wallPaint(idx, w));
+            lazy(full, 'shape', () => computeWallShape(w, full.miter, floor));
+            lazy(full, 'bands', () => outerBands(idx, w, s));
+            const [from, to] = faceEnds(full), face = { full, start: w.start, dir: { x: d.x, z: d.z }, normal: { x: d.nx * s, z: d.nz * s }, half: w.thickness / 2, from, to, y0: floor.elevationY };
+            lazy(face, 'y1', () => floor.elevationY + faceTop(full));
+            lazy(face, 'ranges', () => outerSpans(full).map(sp => [sp.u0, sp.u1]));
+            return face;
+        }));
+    });
+    const target = faces.find(f => f.full.wall === wall && f.full.side === side), plane = target ? planeFaces(target, faces) : [];
+    planeCache.set(key, plane);
+    return plane;
+}
+
+/** Początek rytmu okładziny z bryłą dla lica: wspólny punkt { s, y } całej ściany w układzie tego lica. */
+const originFor = ({ face, sign, shift }, s, y) => {
+    const round = v => Math.round(v * 1e4) / 1e4;
+    return { u: round((s - shift) * sign), y: round(y - face.y0), ...(sign < 0 && { reversed: true }) };
+};
+
 function wallTarget(face, point) {
     const { wall, holder, floorIdx } = face, d = wallDirection(wall), across = (point.x - wall.start.x) * d.nx + (point.z - wall.start.z) * d.nz, side = across >= 0 ? 1 : -1;
     const u = (point.x - wall.start.x) * d.x + (point.z - wall.start.z) * d.z, y = Math.max(0, point.y - face.base), span = face.paint.spans[side].find(s => u <= s.u1);
     const field = face.paint.fields[side].findLast(f => u >= f.u0 && u <= f.u1 && y >= f.y0 && y <= f.y1), { place } = span;
-    Object.assign(face, { side, span, field, bands: holder === wall && place?.kind === 'FACADE' ? wallBands(floorIdx, wall, side).filter(c => isFloorShown(c.floorIdx)) : [] });
+    Object.assign(face, { side, span, field, bands: holder === wall && place?.kind === 'FACADE' ? outerBands(floorIdx, wall, side) : [] });
     if (!place) return { error: 'Wskaż bok ściany' };
     const isOutside = place.kind === 'FACADE' || place.kind === 'DORMER';
     const label = field ? 'Prostokąt na ścianie' : place.kind === 'ROOM' ? `Ściana: ${place.room.name}`
         : place.kind === 'DORMER' ? 'Ściana lukarny' : isOutside ? `Elewacja: ${projectData.floors[floorIdx].name}` : 'Ściana w środku';
+    // „Cała ściana”: te same odcinki na wszystkich piętrach; prostokąt narysowany przez kilka ścian ma wspólny group
+    const isWhole = paint.reach === 'WALL' && holder === wall && place.kind === 'FACADE' && !isWallElevation2DMode && ['SIDE', 'FIELD'].includes(paint.scope);
+    const plane = isWhole ? wallPlane(face) : [];
+    if (plane.length > 1) {
+        face.plane = plane;
+        const group = field?.group, parts = plane.flatMap(({ face: { full } }) => field
+            ? full.paint.fields[full.side].filter(f => group && f.group === group).map(f => ({ face: full, field: f }))
+            : [{ face: full, spans: outerSpans(full) }]);
+        const storeys = [...new Set(plane.map(m => m.face.full.floorIdx))].sort((a, b) => a - b).map(i => projectData.floors[i].name);
+        if (!field || parts.length > 1) return {
+            place: 'facade', label: field ? 'Prostokąt na całej ścianie' : `Cała ściana: ${storeys.join(', ')}`, current: (field || span).finish, face, parts,
+            apply(scope, finish) {
+                if (field) {
+                    for (const { face: { holder: owner }, field: { source } } of parts) if (finish) source.finish = { ...finish }; else owner.fields = owner.fields.filter(f => f !== source);
+                    return;
+                }
+                const extent = plane.flatMap(({ face: f, sign, shift }) => [f.from, f.to].map(v => shift + sign * v)), s = Math.min(...extent), y = Math.min(...plane.map(m => m.face.y0));
+                for (const member of plane) {
+                    const { wall: w, side: at, paint: own } = member.face.full, { length } = wallDirection(w);
+                    for (const sp of own.spans[at].filter(q => q.place?.kind === 'FACADE')) {
+                        if (sp.own) w.finishes = w.finishes.filter(f => f !== sp.own);
+                        const u0 = Math.max(0, sp.u0), u1 = Math.min(length, sp.u1);
+                        if (finish && u1 > u0) (w.finishes ||= []).push({ side: at, at: Math.round((u0 + u1) * 500) / 1000, finish: { ...finish }, ...(MATERIALS[finish.id].relief && { origin: originFor(member, s, y) }) });
+                    }
+                }
+            }
+        };
+    }
     return {
-        place: isOutside ? 'facade' : 'walls', label, current: (field || span).finish, face,
+        place: isOutside ? 'facade' : 'walls', label, current: (field || span).finish, face, parts: [{ face, field, spans: [span] }],
         apply(scope, finish) {
             if (scope === 'SIDE' && field) {
                 if (finish) field.source.finish = finish; else holder.fields = holder.fields.filter(f => f !== field.source);
@@ -11634,19 +11709,25 @@ function wallTarget(face, point) {
 
 /** Punkt kursora na płaszczyźnie lica, dociągnięty do krawędzi okien, pól i końców ściany. */
 function fieldPoint(face, clientX, clientY) {
-    const { wall, side, shape, base } = face, d = wallDirection(wall), normal = new THREE.Vector3(d.nx * side, 0, d.nz * side);
+    const { wall, side, base } = face, d = wallDirection(wall), normal = new THREE.Vector3(d.nx * side, 0, d.nz * side);
     const on = new THREE.Vector3(wall.start.x, base, wall.start.z).addScaledVector(normal, wall.thickness / 2), p = new THREE.Vector3();
     mouseNDC.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
     raycaster.setFromCamera(mouseNDC, activeCamera);
     if (!raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(normal, on), p)) return null;
-    const line = side === 1 ? [face.miter.startLeft, face.miter.endLeft] : [face.miter.startRight, face.miter.endRight];
-    const ends = line.map(q => (q.x - wall.start.x) * d.x + (q.z - wall.start.z) * d.z), top = Math.max(...shape.top.flatMap(t => [...t.front, ...t.back]), ...face.bands.filter(c => !c.face.rank).map(c => c.y1));
-    const u = (p.x - wall.start.x) * d.x + (p.z - wall.start.z) * d.z, y = p.y - base;
-    const openings = [...shape.openings.values()].filter(Boolean), fields = face.paint.fields[side], spans = face.paint.spans[side].flatMap(s => [s.u0, s.u1]).filter(Number.isFinite);
+    const u = (p.x - wall.start.x) * d.x + (p.z - wall.start.z) * d.z, y = p.y - base, us = [], ys = [], ends = [], levels = [];
+    // Przy całej ścianie przyciągają okna, prostokąty i krawędzie wszystkich jej części, w układzie wskazanego lica
+    for (const { face: f, sign, shift } of face.plane ? face.plane.map(m => ({ ...m, face: m.face.full })) : [{ face, sign: 1, shift: 0 }]) {
+        const top = faceTop(f), lift = f.base - base, own = f.paint.fields[f.side], openings = [...f.shape.openings.values()].filter(Boolean), edges = faceEnds(f);
+        ends.push(...edges.map(v => shift + sign * v));
+        levels.push(lift, lift + top);
+        us.push(...[...edges, ...f.paint.spans[f.side].flatMap(s => [s.u0, s.u1]).filter(Number.isFinite), ...openings.flatMap(o => o.map(q => q.u)), ...own.flatMap(q => [q.u0, q.u1])].map(v => shift + sign * v));
+        ys.push(...[0, top, ...openings.flatMap(o => o.map(q => Math.min(q.y, top))), ...own.flatMap(q => [q.y0, Math.min(q.y1, top)])].map(v => v + lift));
+    }
+    const bottom = Math.min(...levels), top = Math.max(...levels);
     const snap = (v, marks) => { const [near] = marks.sort((a, b) => Math.abs(a - v) - Math.abs(b - v)); return Math.abs(near - v) < FIELD_SNAP ? near : Math.round(v * 100) / 100; };
     return {
-        u: Math.max(Math.min(...ends), Math.min(Math.max(...ends), snap(u, [...ends, ...spans, ...openings.flatMap(o => o.map(q => q.u)), ...fields.flatMap(f => [f.u0, f.u1])]))),
-        y: Math.max(0, Math.min(top, snap(y, [0, top, ...openings.flatMap(o => o.map(q => Math.min(q.y, top))), ...fields.flatMap(f => [f.y0, Math.min(f.y1, top)])]))), top
+        u: Math.max(Math.min(...ends), Math.min(Math.max(...ends), snap(u, us))),
+        y: Math.max(bottom, Math.min(top, snap(y, ys))), top
     };
 }
 
@@ -11655,23 +11736,34 @@ const fieldBetween = (face, a, b) => {
     return { side: face.side, u0: Math.min(a.u, b.u), u1: Math.max(a.u, b.u), y0: Math.min(a.y, b.y), y1: y1 > a.top - 1e-6 ? WALL_TOP : y1 };
 };
 
+/** Prostokąt między dwoma punktami jako pola na kolejnych ścianach: [{ face, field }]. */
+function fieldPieces(face, a, b) {
+    if (!face.plane) return [{ face, field: fieldBetween(face, a, b) }];
+    const rect = { s0: Math.min(a.u, b.u), s1: Math.max(a.u, b.u), y0: Math.min(a.y, b.y) + face.base, y1: Math.max(a.y, b.y) + face.base };
+    return splitAcross(rect, face.plane).map(({ face: part, y1, ...rest }) => ({
+        face: part.full, field: { side: part.full.side, ...rest, y1: Number.isFinite(y1) ? y1 : WALL_TOP },
+        origin: originFor(face.plane.find(m => m.face === part), rect.s0, rect.y0)
+    }));
+}
+
 /** Podgląd: wybrany materiał na wskazanym miejscu, tuż nad jego powierzchnią. */
-function previewPaint(target, field = null) {
+function previewPaint(target, pieces = null) {
     const finish = paint.finish || target.current, material = finish && finishMaterial(finish), lift = 0.006, polygons = [];
-    if (target.face) {
-        const { wall, miter, shape, side, base, span } = target.face, d = wallDirection(wall), own = target.face.paint.fields;
-        const fields = field ? { ...own, [side]: [...own[side], { ...field, finish }] } : own, chosen = field ? fields[side].at(-1) : target.face.field;
-        for (const p of wallPieces(wall, miter, shape, { ...target.face.paint, fields })) {
-            if (p.side !== side || (chosen ? p.field !== chosen : p.field || p.span !== span)) continue;
+    for (const { face, field, spans } of pieces || target.parts || []) {
+        const { wall, miter, shape, side, base } = face, d = wallDirection(wall), own = face.paint.fields;
+        const fields = pieces ? { ...own, [side]: [...own[side], { ...field, finish }] } : own, chosen = pieces ? fields[side].at(-1) : field;
+        for (const p of wallPieces(wall, miter, shape, { ...face.paint, fields })) {
+            if (p.side !== side || (chosen ? p.field !== chosen : p.field || !spans.includes(p.span))) continue;
             polygons.push({ points: p.points.map(q => ({ x: q.x + d.nx * side * lift, y: q.y + base, z: q.z + d.nz * side * lift })), uv: p.uv, material });
         }
-        for (const cell of target.face.bands) {
-            for (const p of bandPieces(cell, { ...target.face.paint, fields })) {
-                if (chosen ? p.field !== chosen : p.field || p.span !== span) continue;
+        for (const cell of face.bands) {
+            for (const p of bandPieces(cell, { ...face.paint, fields })) {
+                if (chosen ? p.field !== chosen : p.field || !spans.includes(p.span)) continue;
                 polygons.push({ points: p.points.map(q => ({ x: q.x + d.nx * side * lift, y: q.y, z: q.z + d.nz * side * lift })), uv: p.uv, material });
             }
         }
-    } else if (target.room) {
+    }
+    if (target.room) {
         const { floorIdx, room } = target.room, { elevationY } = projectData.floors[floorIdx], pattern = floorPattern(floorIdx, room);
         for (const t of THREE.ShapeUtils.triangulateShape(room.outline.map(([x, z]) => new THREE.Vector2(x, z)), [])) {
             const points = t.map(i => room.outline[i]);
@@ -11691,7 +11783,8 @@ function previewPaint(target, field = null) {
     previewGroup.add(mesh);
 }
 
-const isFaceAlive = face => projectData.floors.some(f => f.walls.includes(face.holder)) || (projectData.roofs || []).some(r => r.dormers?.includes(face.holder));
+const isFaceAlive = face => (projectData.floors.some(f => f.walls.includes(face.holder)) || (projectData.roofs || []).some(r => r.dormers?.includes(face.holder)))
+    && (face.plane || []).every(m => projectData.floors[m.face.full.floorIdx]?.walls.includes(m.face.full.wall));
 
 function paintError(target) {
     if (target.error) return target.error;
@@ -11704,8 +11797,7 @@ function hoverPaint(clientX, clientY) {
     if (paint.start) {
         const { target, from } = paint.start, to = fieldPoint(target.face, clientX, clientY);
         if (!to) return;
-        const field = fieldBetween(target.face, from, to);
-        if (field.u1 - field.u0 > 0.02 && field.y1 - field.y0 > 0.02) previewPaint(target, field);
+        if (Math.abs(to.u - from.u) > 0.02 && Math.abs(to.y - from.y) > 0.02) previewPaint(target, fieldPieces(target.face, from, to));
         showFloatingBadge(clientX, clientY, `${formatLength(Math.abs(to.u - from.u))} × ${formatLength(Math.abs(to.y - from.y))}`);
         return;
     }
@@ -11715,21 +11807,24 @@ function hoverPaint(clientX, clientY) {
     if (!error && paint.scope !== 'FIELD') previewPaint(target);
     if (!error && paint.scope === 'FIELD') {
         const at = fieldPoint(target.face, clientX, clientY);
-        if (at) previewPaint(target, { side: target.face.side, u0: at.u - 0.04, u1: at.u + 0.04, y0: at.y - 0.04, y1: at.y + 0.04 });
+        if (at) previewPaint(target, fieldPieces(target.face, { u: at.u - 0.04, y: at.y - 0.04, top: at.top }, { u: at.u + 0.04, y: at.y + 0.04, top: at.top }));
     }
     showFloatingBadge(clientX, clientY, error || `${target.label} | teraz: ${target.current ? finishName(target.current) : 'surowy beton'}`);
 }
 
 function commitPaint(clientX, clientY, shiftHeld) {
     if (paint.start && isFaceAlive(paint.start.target.face)) {
-        const { target, from } = paint.start, to = fieldPoint(target.face, clientX, clientY), field = to && fieldBetween(target.face, from, to);
-        if (!field || field.u1 - field.u0 < 0.05 || field.y1 - field.y0 < 0.05) { setTelemetry('Prostokąt jest za mały. Wskaż przeciwległy narożnik.', true); return; }
+        const { target, from } = paint.start, to = fieldPoint(target.face, clientX, clientY);
+        const pieces = to && Math.abs(to.u - from.u) >= 0.05 && Math.abs(to.y - from.y) >= 0.05 ? fieldPieces(target.face, from, to) : [];
+        if (!pieces.length) { setTelemetry('Prostokąt jest za mały. Wskaż przeciwległy narożnik.', true); return; }
         paint.start = null;
         clearPreviews();
         executeWithUndo('Pomaluj prostokąt na ścianie', () => {
-            const { holder } = target.face;
-            const covers = f => f.side === field.side && f.u0 >= field.u0 - 1e-3 && f.u1 <= field.u1 + 1e-3 && f.y0 >= field.y0 - 1e-3 && f.y1 <= field.y1 + 1e-3;
-            holder.fields = [...(holder.fields || []).filter(f => !covers(f)), { ...field, finish: { ...paint.finish } }];
+            const group = pieces.length > 1 ? nextId('pr') : null;
+            for (const { face: { holder }, field, origin } of pieces) {
+                const covers = f => f.side === field.side && f.u0 >= field.u0 - 1e-3 && f.u1 <= field.u1 + 1e-3 && f.y0 >= field.y0 - 1e-3 && f.y1 <= field.y1 + 1e-3;
+                holder.fields = [...(holder.fields || []).filter(f => !covers(f)), { ...field, ...(group && { group, origin }), finish: { ...paint.finish } }];
+            }
         });
         setTelemetry(`Prostokąt: ${finishName(paint.finish)}. Aby go usunąć, wybierz „Przywróć domyślny” i kliknij go z zakresem „Tylko to miejsce”.`);
         return;
@@ -11825,6 +11920,8 @@ function syncPaintOptions() {
         onChange: finish => { paint.finish = finish; syncPaintOptions(); }
     }));
     document.getElementById('sel-paint-scope').value = paint.scope;
+    document.getElementById('sel-paint-reach').value = paint.reach;
+    document.getElementById('box-paint-reach').style.display = ['SIDE', 'FIELD'].includes(paint.scope) ? '' : 'none';
 }
 
 function renderMaterialsDialog() {
@@ -11859,7 +11956,8 @@ function renderMaterialsDialog() {
 function initMaterials() {
     const dialog = document.getElementById('cad-materials-dialog');
     document.getElementById('finish-colors').append(...COLORS.map(([name, value]) => new Option(name, value)));
-    document.getElementById('sel-paint-scope').addEventListener('change', e => { paint.scope = e.target.value; paint.start = null; clearPreviews(); });
+    document.getElementById('sel-paint-scope').addEventListener('change', e => { paint.scope = e.target.value; paint.start = null; clearPreviews(); syncPaintOptions(); });
+    document.getElementById('sel-paint-reach').addEventListener('change', e => { paint.reach = e.target.value; paint.start = null; clearPreviews(); });
     document.getElementById('btn-materials').addEventListener('click', () => {
         closeAllDropdownMenus();
         renderMaterialsDialog();
