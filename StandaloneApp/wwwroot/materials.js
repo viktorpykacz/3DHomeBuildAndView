@@ -95,10 +95,10 @@ export function registerCustomMaterial(m) {
     return true;
 }
 
-/** Definicje własnych materiałów użytych w projekcie (do zapisu razem z nim). */
+/** Definicje własnych materiałów użytych w projekcie (do zapisu razem z nim), bez czystego zdjęcia potrzebnego tylko do edycji. */
 export function usedCustomMaterials(json, definitions) {
     const ids = new Set([...json.matchAll(/"(u_[a-z0-9_-]+)"/g)].map(m => m[1]));
-    return [...ids].map(id => definitions.get(id)).filter(Boolean);
+    return [...ids].map(id => definitions.get(id)).filter(Boolean).map(({ source, ...definition }) => definition);
 }
 
 export const LAYOUT_NAMES = { GRID: 'Prosto', BRICK: 'Cegiełka 1/2', THIRD: 'Przesunięcie 1/3', HERRINGBONE: 'Jodełka' };
@@ -115,7 +115,7 @@ export function readFinish(finish, place) {
     const spec = finish && Object.hasOwn(MATERIALS, finish.id) ? MATERIALS[finish.id] : null;
     if (!spec || (place && !spec.where.includes(place))) return null;
     const out = {
-        id: finish.id, color: /^#[0-9a-f]{6}$/i.test(finish.color) ? finish.color.toLowerCase() : spec.color,
+        id: finish.id, color: spec.custom ? spec.color : /^#[0-9a-f]{6}$/i.test(finish.color) ? finish.color.toLowerCase() : spec.color,
         ...(spec.sizes && { size: spec.sizes.includes(finish.size) ? finish.size : spec.size }),
         ...((spec.pattern || spec.relief) && finish.turn && { turn: true })
     };
@@ -131,6 +131,7 @@ export function readFinish(finish, place) {
 
 export const finishKey = f => {
     const spec = MATERIALS[f.id];
+    if (spec?.custom) return f.id; // kolor to tylko średnia zdjęcia, mógł się zmienić przy edycji materiału
     const layout = spec?.layouts?.includes(f.layout) && f.layout !== 'GRID' ? f.layout : '';
     const joint = spec?.layouts ? clampJoint(f.joint) : DEFAULT_JOINT;
     const jointColor = spec?.layouts ? cleanJointColor(f.jointColor) : DEFAULT_JOINT_COLOR;

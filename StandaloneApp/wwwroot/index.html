@@ -1177,6 +1177,7 @@
         .finish-controls :is(select, input):focus-visible { outline: 1px solid var(--ui-accent); border-color: var(--ui-accent); }
         .finish-swatch { flex: none; width: 34px; height: 22px; border: 1px solid #565656; border-radius: 3px; }
         .finish-swatch.empty { border-style: dashed; }
+        .finish-controls input[type="number"] { width: 46px; background: var(--ui-bg-deep); border: 1px solid #565656; border-radius: 3px; color: #fff; padding: 2px 4px; font: inherit; }
         .finish-turn { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
         #box-materials { color-scheme: dark; max-height: 66vh; overflow-y: auto; padding-right: 12px; font-size: 12px; color: #ced4da; }
         #box-materials h3 { margin: 18px 0 8px; font-size: 13px; font-weight: 600; color: #e6edf3; }
@@ -2153,6 +2154,7 @@
                 <label class="opt-field">Kolor fugi: <input id="inp-tile-joint-color" type="color" value="#d9d9d9" /></label>
                 <label class="opt-field"><input id="inp-tile-floor" type="checkbox" checked /> podłoga</label>
                 <label class="opt-field">Ściany do [m]: <input id="inp-tile-height" type="number" step="0.1" min="0" max="4" value="2.1" style="width: 60px;" /></label>
+                <button id="btn-tile-band" class="cad-btn" title="Pas z innych płytek na zadanej wysokości, kładziony razem z płytkami">Pas dekoracyjny…</button>
                 <span class="opt-hint">LPM w pokoju: płytki na podłodze i ścianach do wysokości (0 = bez ścian) | Ctrl+Z: cofnij | Esc: zakończ</span>
             </div>
             <div id="opt-note" class="cad-opt-group">
@@ -2625,6 +2627,7 @@
             </div>
             <div class="cad-modal-footer">
                 <button id="material-cancel" class="cad-btn" style="padding: 5px 12px;">Zamknij</button>
+                <button id="material-new" class="cad-btn" style="padding: 5px 12px; display: none;">Nowy materiał</button>
                 <button id="material-save" class="cad-btn" style="padding: 5px 14px; font-weight: 600;">Zapisz w bibliotece</button>
             </div>
         </div>

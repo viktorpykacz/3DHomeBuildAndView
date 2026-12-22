@@ -63,7 +63,7 @@ import { OCCLUSION, OCCLUSION_FRAGMENT, OCCLUSION_VERTEX, hemisphereKernel } fro
 import { flightPath, orbitPath } from './flythrough.js';
 import { BEARING, FROST_ZONES, foundationLayout, lintelSchedule, readFoundation } from './foundations.js';
 import { ASSEMBLIES, GROUND_FACTOR, LAYERS, RULES as U_RULES, assemblyThickness, readEnvelope, roomHeatLoss, roomTemperature, uValue } from './assemblies.js';
-import { packFor, tileEstimate } from './tiles.js';
+import { packFor, tileBand, tileEstimate } from './tiles.js';
 import { SnapshotStore } from './project-snapshot.js';
 import { MotionScale, QUALITIES, maxRatio } from './render-quality.js';
 import { MAX_STEP, boxSolid, movePerson, startPlace, wallSolids } from './walk.js';
@@ -831,7 +831,7 @@ function wallPieces(wall, miter, shape, paint = null) {
         for (const { polygon: part, rect: span } of splitFace(polygon, spans)) {
             if (!span) continue;
             for (const { polygon: piece, rect: field } of splitFace(part, paint.fields[side])) {
-                push(order(piece.map(([u, y]) => at(side, u, y))), alongWall, (field || span).finish, { place: span.place, span: span.span, field, side });
+                push(order(piece.map(([u, y]) => at(side, u, y))), field?.fromBottom ? p => [alongWall(p)[0], p.y - field.y0] : alongWall, (field || span).finish, { place: span.place, span: span.span, field, side });
             }
         }
     };
@@ -4110,6 +4110,13 @@ function getMaterialReport() {
             const outline = storeyOutline(floor);
             if (floorIdx !== base.index || !base.height) add('facade', facadeFinish(floorIdx - 1), outline.edges.reduce((s, e) => s + Math.hypot(e.x1 - e.x0, e.z1 - e.z0), 0) * slabThickness(projectData.floors, floorIdx));
         }
+        for (const furn of floor.furnitures || []) { // fronty z własnego materiału; zwykły kolor frontu nie jest materiałem do kupienia
+            const finish = MATERIALS[furn.front]?.custom && readFinish({ id: furn.front }), size = furn.customSize || CATALOG_ITEMS[furn.assetId]?.size;
+            if (!finish || !size) continue;
+            const area = (furnitureParts(furn.assetId, size, furn.wardrobe) || []).filter(p => p.mat === 'front')
+                .reduce((s, p) => { const [a, b] = [p.w, p.h, p.d].sort((x, y) => y - x); return s + a * b; }, 0);
+            if (area) add('fronts', finish, area);
+        }
         for (const room of getRooms(floorIdx).filter(r => !r.unlisted)) add('floors', roomFinish(floorIdx, room, 'floors'), room.area);
         const underSlopes = floorIdx === projectData.floors.length - 1 && (projectData.roofs || []).some(isPitched);
         for (const m of roomMouldings(floorIdx)) {
@@ -4157,7 +4164,7 @@ function getMaterialReport() {
 function withTileCounts(report, entries) {
     const byName = new Map();
     for (const e of entries) {
-        if (e.unit !== 'm²') continue;
+        if (e.unit !== 'm²' || !e.finish || e.place === 'fronts') continue;
         const spec = MATERIALS[e.finish.id], size = spec?.layouts ? e.finish.size || spec.size : spec?.custom ? `${spec.tile.width * 100}x${spec.tile.height * 100}` : null;
         if (!size || !/^\d+(\.\d+)?x\d+(\.\d+)?$/.test(size)) continue;
         const key = `${e.place}|${finishName(e.finish)}`, sum = byName.get(key) || { size, finish: e.finish, area: 0, perimeter: 0 };
@@ -6231,16 +6238,10 @@ function closeMaterialDialog() {
 function loadMaterialImage(blob) {
     const url = URL.createObjectURL(blob), image = new Image();
     image.onload = () => {
-        editor.image = image;
-        const canvas = document.getElementById('material-canvas');
-        editor.scale = Math.min(canvas.width / image.width, canvas.height / image.height, 1);
-        editor.ox = (canvas.width - image.width * editor.scale) / 2;
-        editor.oy = (canvas.height - image.height * editor.scale) / 2;
         const small = scaledPixels(image, 600), found = findPhotoRect(small.gray, small.width, small.height);
         const k = image.width / small.width;
-        editor.rect = found ? { x0: found.x0 * k, y0: found.y0 * k, x1: found.x1 * k, y1: found.y1 * k } : { x0: image.width * 0.25, y0: image.height * 0.25, x1: image.width * 0.75, y1: image.height * 0.75 };
+        showMaterialImage(image, found ? { x0: found.x0 * k, y0: found.y0 * k, x1: found.x1 * k, y1: found.y1 * k } : { x0: image.width * 0.25, y0: image.height * 0.25, x1: image.width * 0.75, y1: image.height * 0.75 });
         materialStatus(found ? 'Zaznaczono zdjęcie produktu. Odczytuję tekst…' : 'Nie znalazłem zdjęcia: zaznacz je prostokątem. Odczytuję tekst…');
-        drawMaterialEditor();
         const ocr = scaledCanvas(image, 2400);
         postToHost({ type: 'OCR_IMAGE', requestId: String(++editor.ocrId), dataUrl: ocr.toDataURL('image/png') });
     };
@@ -6279,7 +6280,10 @@ function onOcrResult(msg) {
 const materialStatus = text => { document.getElementById('material-status').textContent = text; };
 
 /** Wycinek zdjęcia jako tekstura (najwyżej 512 px) z fugą na prawej i dolnej krawędzi. */
-function materialTexture() {
+const materialJoint = () => parseFloat(document.getElementById('material-joint').value) || 0;
+const isFullPhoto = () => { const { image, rect: r } = editor; return Math.min(r.x0, r.x1) < 1 && Math.min(r.y0, r.y1) < 1 && Math.max(r.x0, r.x1) > image.width - 1 && Math.max(r.y0, r.y1) > image.height - 1; };
+
+function materialTexture(hasJoint = true) {
     const { image, rect } = editor;
     if (!image || !rect) return null;
     const w = Math.abs(rect.x1 - rect.x0), h = Math.abs(rect.y1 - rect.y0);
@@ -6288,7 +6292,7 @@ function materialTexture() {
     canvas.width = Math.round(w * k);
     canvas.height = Math.round(h * k);
     ctx.drawImage(image, Math.min(rect.x0, rect.x1), Math.min(rect.y0, rect.y1), w, h, 0, 0, canvas.width, canvas.height);
-    const joint = parseFloat(document.getElementById('material-joint').value) || 0, size = materialSize(canvas);
+    const joint = hasJoint ? materialJoint() : 0, size = materialSize(canvas);
     if (joint > 0) {
         ctx.fillStyle = document.getElementById('material-joint-color').value;
         const jx = Math.max(1, Math.round(canvas.width * joint / 1000 / size.width)), jy = Math.max(1, Math.round(canvas.height * joint / 1000 / size.height));
@@ -6368,20 +6372,78 @@ function saveCustomMaterial() {
     if (!texture) { materialStatus('Najpierw wklej zrzut i zaznacz prostokąt zdjęcia.'); return; }
     const where = [...document.querySelectorAll('#material-where input:checked')].map(b => b.value);
     if (!where.length) { materialStatus('Zaznacz, gdzie można użyć materiału.'); return; }
-    const size = materialSize(texture), small = texture.getContext('2d').getImageData(0, 0, texture.width, texture.height);
+    const { editing } = editor, joint = materialJoint(), size = materialSize(texture), small = texture.getContext('2d').getImageData(0, 0, texture.width, texture.height);
     const name = document.getElementById('material-name').value.trim() || 'Własny materiał';
     const material = {
-        id: `u_${Date.now().toString(36)}`, name, code: document.getElementById('material-code').value.trim() || null,
+        id: editing?.id || `u_${Date.now().toString(36)}`, name, code: document.getElementById('material-code').value.trim() || null,
         width: size.width, height: size.height, where, roughness: parseFloat(document.getElementById('material-gloss').value),
-        color: averageColor(small.data, texture.width, { x0: 0, y0: 0, x1: texture.width, y1: texture.height }), dataUrl: texture.toDataURL('image/jpeg', 0.85)
+        color: averageColor(small.data, texture.width, { x0: 0, y0: 0, x1: texture.width, y1: texture.height }), dataUrl: texture.toDataURL('image/jpeg', 0.85),
+        // Czyste zdjęcie bez fugi, żeby dało się ją potem zmienić (tylko w bibliotece)
+        ...(joint > 0 && { joint, jointColor: document.getElementById('material-joint-color').value, source: materialTexture(false).toDataURL('image/jpeg', 0.9) })
     };
+    const isSamePhoto = editing && editor.image === editor.savedImage && isFullPhoto();
+    if (isSamePhoto && !joint && !editing.source) Object.assign(material, { dataUrl: editing.dataUrl, color: editing.color }); // bez kolejnej kompresji
+    if (isSamePhoto && joint && editing.source) material.source = editing.source;
     registerCustomMaterial(material);
     customDefinitions.set(material.id, material);
     postToHost({ type: 'SAVE_MATERIAL', material });
-    editor.image = editor.rect = null;
-    ['material-name', 'material-code', 'material-width', 'material-height'].forEach(id => { document.getElementById(id).value = ''; });
+    if (editing) refreshCustomMaterial(material.id);
+    clearMaterialEditor();
+    materialStatus(editing ? `Zmieniono „${name}” wszędzie, gdzie jest użyty.` : `Zapisano „${name}”. Jest w oknie Materiały, w „Maluj” w grupie „Własne”${where.includes('fronts') ? ' i w kolorach frontów kuchni' : ''}.`);
+}
+
+const MATERIAL_FIELDS = ['material-name', 'material-code', 'material-width', 'material-height'];
+
+function clearMaterialEditor() {
+    editor.image = editor.rect = editor.editing = editor.savedImage = null;
+    editor.ocrId++; // spóźniony odczyt tekstu nie może wypełnić pustych pól
+    MATERIAL_FIELDS.forEach(id => { document.getElementById(id).value = ''; });
+    document.getElementById('material-joint').value = 0;
+    syncMaterialEditing();
     drawMaterialEditor();
-    materialStatus(`Zapisano „${name}”. Jest w oknie Materiały, w „Maluj” w grupie „Własne”${where.includes('fronts') ? ' i w kolorach frontów kuchni' : ''}.`);
+}
+
+function syncMaterialEditing() {
+    document.getElementById('material-save').textContent = editor.editing ? 'Zapisz zmiany' : 'Zapisz w bibliotece';
+    document.getElementById('material-new').style.display = editor.editing ? '' : 'none';
+}
+
+/** Wczytuje zapisany materiał do edytora; zapis pod tym samym id zmienia go wszędzie, gdzie jest użyty. */
+function editCustomMaterial(m) {
+    const image = new Image();
+    image.onload = () => {
+        editor.ocrId++;
+        Object.assign(editor, { editing: m, savedImage: image });
+        const values = { 'material-name': m.name, 'material-code': m.code || '', 'material-width': Math.round(m.width * 1000) / 10, 'material-height': Math.round(m.height * 1000) / 10, 'material-joint': m.source ? m.joint : 0, 'material-joint-color': m.jointColor || '#d9d9d9' };
+        for (const [id, value] of Object.entries(values)) document.getElementById(id).value = value;
+        const gloss = document.getElementById('material-gloss');
+        gloss.value = [...gloss.options].map(o => o.value).sort((a, b) => Math.abs(a - m.roughness) - Math.abs(b - m.roughness))[0];
+        document.querySelectorAll('#material-where input').forEach(box => { box.checked = m.where.includes(box.value); });
+        showMaterialImage(image, { x0: 0, y0: 0, x1: image.width, y1: image.height });
+        syncMaterialEditing();
+        materialStatus(`Edytujesz „${m.name}”. Zmień pola albo wklej nowy zrzut (Ctrl+V).`);
+    };
+    image.src = m.source || m.dataUrl;
+}
+
+/** Po zmianie definicji: nowe tekstury na ścianach i frontach, a projekt, który używa materiału, ma zmianę do zapisania. */
+function refreshCustomMaterial(id) {
+    const old = [finishMaterials.get(id)?.material, frontMaterials.get(id)].filter(Boolean);
+    finishMaterials.delete(id);
+    frontMaterials.delete(id);
+    if (JSON.stringify(projectData).includes(`"${id}"`)) markDirty();
+    rebuildEntireScene();
+    old.forEach(material => { material.map?.dispose(); material.dispose(); });
+}
+
+function showMaterialImage(image, rect) {
+    const canvas = document.getElementById('material-canvas');
+    editor.image = image;
+    editor.scale = Math.min(canvas.width / image.width, canvas.height / image.height, 1);
+    editor.ox = (canvas.width - image.width * editor.scale) / 2;
+    editor.oy = (canvas.height - image.height * editor.scale) / 2;
+    editor.rect = rect;
+    drawMaterialEditor();
 }
 
 function renderMaterialLibrary(materials) {
@@ -6400,7 +6462,10 @@ function renderMaterialLibrary(materials) {
         remove.style.cssText = 'position: absolute; top: 2px; right: 2px; padding: 0 5px; font-size: 11px;';
         remove.className = 'cad-btn';
         remove.addEventListener('click', () => { if (confirm(`Usunąć „${m.name}” z biblioteki? Projekty, które go używają, zachowają swoją kopię.`)) postToHost({ type: 'DELETE_MATERIAL', id: m.id }); });
-        item.append(img, caption, remove);
+        const edit = Object.assign(document.createElement('button'), { textContent: 'Edytuj', title: `Zmień „${m.name}”`, className: 'cad-btn' });
+        edit.style.cssText = 'width: 100%; padding: 1px 0; font-size: 11px; justify-content: center;';
+        edit.addEventListener('click', () => editCustomMaterial(m));
+        item.append(img, caption, edit, remove);
         box.append(item);
     }
 }
@@ -6419,6 +6484,7 @@ function renderMaterialLibrary(materials) {
     initJournal();
     ['material-close', 'material-cancel'].forEach(id => document.getElementById(id).addEventListener('click', closeMaterialDialog));
     document.getElementById('material-save').addEventListener('click', saveCustomMaterial);
+    document.getElementById('material-new').addEventListener('click', () => { clearMaterialEditor(); materialStatus('Nowy materiał: wklej zrzut strony produktu (Ctrl+V) albo wybierz plik.'); });
     document.getElementById('material-file').addEventListener('click', () => document.getElementById('material-file-input').click());
     document.getElementById('material-file-input').addEventListener('change', e => { const [file] = e.target.files; if (file) loadMaterialImage(file); e.target.value = ''; });
     ['material-width', 'material-height', 'material-joint', 'material-joint-color'].forEach(id => document.getElementById(id).addEventListener('input', drawMaterialEditor));
@@ -6479,19 +6545,48 @@ function tileTarget(clientX, clientY) {
     return place?.kind === 'ROOM' && place.floorIdx === floorIdx ? { floorIdx, room: place.room, key: place.key } : null;
 }
 
+// Pas dekoracyjny kładziony razem z płytkami: { finish, y0, height }; ustawienie narzędzia, w projekcie zostaje zwykłe pole ściany
+let bandChoice = null;
+
+async function chooseTileBand() {
+    const materials = tileMaterials(), now = bandChoice?.finish, sizes = [...new Set(materials.flatMap(([, s]) => s.sizes || []))];
+    const values = await askValues('Pas dekoracyjny z płytek', [
+        { id: 'id', label: 'Materiał pasa', value: bandChoice ? now.id : 'tiles', options: [['', 'bez pasa'], ...materials.map(([id, s]) => [id, s.custom ? `${s.name} (własny)` : s.name])] },
+        { id: 'size', label: 'Rozmiar płytki', value: now?.size || '30x10', options: sizes.map(s => [s, /\d/.test(s) ? `${s.replace('x', '×')} cm` : s]) },
+        { id: 'color', label: 'Kolor (materiały z katalogu)', type: 'color', value: now?.color || '#27384f' },
+        { id: 'y0', label: 'Dół pasa nad podłogą [m]', value: bandChoice?.y0 ?? 1.2, step: 0.05, min: 0, max: 4 },
+        { id: 'height', label: 'Wysokość pasa [m]', value: bandChoice?.height ?? 0.1, step: 0.01, min: 0.01, max: 2 }
+    ]);
+    if (!values) return;
+    const main = tileFinish(), finish = values.id && readFinish({ id: values.id, size: values.size, color: values.color, joint: main?.joint, jointColor: main?.jointColor });
+    bandChoice = finish ? { finish, y0: values.y0, height: values.height } : null;
+    const error = bandChoice && tileBand(bandChoice, tileHeight()).error;
+    syncTileBand();
+    setTelemetry(error || (bandChoice ? `Pas dekoracyjny: ${finishName(finish)}. Położy się razem z płytkami po kliknięciu pokoju.` : 'Płytki bez pasa dekoracyjnego.'), !!error);
+}
+
+function syncTileBand() {
+    const m = v => v.toFixed(2).replace('.', ',');
+    document.getElementById('btn-tile-band').textContent = bandChoice ? `Pas: ${m(bandChoice.y0)}–${m(bandChoice.y0 + bandChoice.height)} m` : 'Pas dekoracyjny…';
+}
+
+const tileHeight = () => Math.max(0, Math.min(4, parseFloat(document.getElementById('inp-tile-height').value) || 0));
+
 function previewTile(clientX, clientY) {
     const target = tileTarget(clientX, clientY), finish = tileFinish();
     if (!target) { showFloatingBadge(clientX, clientY, 'Wskaż pokój (obrys z planu albo zamknięty ścianami)'); return; }
     const height = parseFloat(document.getElementById('inp-tile-height').value) || 0, floor = document.getElementById('inp-tile-floor').checked;
-    showFloatingBadge(clientX, clientY, `${target.room.name || 'Pokój'}: ${finish ? finishName(finish) : 'płytki'} | ${[floor && 'podłoga', height > 0 && `ściany do ${height.toFixed(2)} m`].filter(Boolean).join(' + ') || 'nic nie wybrano'}`);
+    showFloatingBadge(clientX, clientY, `${target.room.name || 'Pokój'}: ${finish ? finishName(finish) : 'płytki'} | ${[floor && 'podłoga', height > 0 && `ściany do ${height.toFixed(2)} m`, height > 0 && bandChoice && 'pas'].filter(Boolean).join(' + ') || 'nic nie wybrano'}`);
 }
 
 function tileRoom(clientX, clientY) {
     const target = tileTarget(clientX, clientY), finish = tileFinish();
     if (!target) { setTelemetry('Płytki: kliknij wewnątrz pokoju.', true); return; }
     if (!finish) { setTelemetry('Płytki: wybierz materiał.', true); return; }
-    const height = Math.max(0, Math.min(4, parseFloat(document.getElementById('inp-tile-height').value) || 0)), onFloor = document.getElementById('inp-tile-floor').checked;
+    const height = tileHeight(), onFloor = document.getElementById('inp-tile-floor').checked;
     if (!onFloor && !height) { setTelemetry('Płytki: zaznacz podłogę albo wpisz wysokość na ścianach.', true); return; }
+    const band = height && bandChoice ? tileBand(bandChoice, height) : null;
+    if (band?.error) { setTelemetry(`Płytki: ${band.error}`, true); return; }
     const spans = height ? roomWallSpans(target.floorIdx, target.key) : [];
     executeWithUndo(`Płytki: ${target.room.name || 'pokój'}`, () => {
         if (onFloor) setRoomFinish(target.floorIdx, target.room, 'floors', { ...finish });
@@ -6499,6 +6594,7 @@ function tileRoom(clientX, clientY) {
             const holder = projectData.floors[target.floorIdx].walls.find(w => w.id === wall.id);
             const covers = f => f.side === side && f.u0 >= u0 - 1e-3 && f.u1 <= u1 + 1e-3 && f.y0 >= -1e-3 && f.y1 <= height + 1e-3;
             holder.fields = [...(holder.fields || []).filter(f => !covers(f)), { side, u0, u1, y0: 0, y1: height, finish: { ...finish } }];
+            if (band) holder.fields.push({ side, u0, u1, y0: band.y0, y1: band.y1, fromBottom: true, finish: { ...bandChoice.finish } }); // wzór od dołu pasa, żeby nie przecinać płytek
         }
     });
     const wallArea = spans.reduce((s, x) => s + (x.u1 - x.u0) * height, 0);
@@ -6507,6 +6603,7 @@ function tileRoom(clientX, clientY) {
 
 {
     document.getElementById('inp-tile-material').addEventListener('change', fillTileSizes);
+    document.getElementById('btn-tile-band').addEventListener('click', chooseTileBand);
 }
 
 // ---- Notatki ----
@@ -11206,7 +11303,8 @@ function finishControls({ value, place = null, emptyLabel = '', label, onChange 
     if (!value) { swatch.classList.add('empty'); return box; }
 
     const spec = MATERIALS[value.id], image = patternCanvas(value, 64, 256);
-    swatch.style.background = image ? `url(${image.toDataURL()})` : value.color;
+    swatch.style.background = spec.custom ? `center / cover url(${spec.image})` : image ? `url(${image.toDataURL()})` : value.color;
+    if (spec.custom) return box; // kolor i rozmiar wynikają ze zdjęcia
     if (spec.sizes) {
         const size = document.createElement('select');
         size.setAttribute('aria-label', `Rozmiar: ${label}`);
@@ -11227,6 +11325,23 @@ function finishControls({ value, place = null, emptyLabel = '', label, onChange 
         check.addEventListener('change', () => onChange(readFinish({ ...value, turn: check.checked })));
         turn.append(check, caption);
         box.append(turn);
+    }
+    if (spec.layouts) {
+        const layout = document.createElement('select'), change = more => onChange(readFinish({ ...value, ...more }));
+        layout.append(...spec.layouts.map(id => new Option(LAYOUT_NAMES[id], id)));
+        layout.value = value.layout || 'GRID';
+        layout.title = 'Układ płytek';
+        layout.setAttribute('aria-label', `Układ: ${label}`);
+        layout.addEventListener('change', () => change({ layout: layout.value }));
+        const joint = Object.assign(document.createElement('input'), { type: 'number', min: 0, max: 10, step: 0.5, value: value.joint ?? 2, title: 'Szerokość fugi [mm]' });
+        joint.setAttribute('aria-label', `Fuga w milimetrach: ${label}`);
+        joint.addEventListener('change', () => change({ joint: parseFloat(joint.value) }));
+        const jointColor = Object.assign(document.createElement('input'), { type: 'color', value: value.jointColor || '#d9d9d9', title: 'Kolor fugi' });
+        jointColor.setAttribute('aria-label', `Kolor fugi: ${label}`);
+        jointColor.addEventListener('change', () => change({ jointColor: jointColor.value }));
+        const field = Object.assign(document.createElement('span'), { className: 'finish-turn' });
+        field.append('fuga', joint, 'mm', jointColor);
+        box.append(layout, field);
     }
     return box;
 }
@@ -14489,7 +14604,8 @@ const formatDateTime = iso => new Date(iso).toLocaleString('pl-PL', { dateStyle:
 
 /** Zastępuje cały projekt. unsaved: treści nie ma w żadnym pliku użytkownika (autozapis, kopia). */
 function replaceProject(loaded, name, unsaved) {
-    (loaded.customMaterials || []).forEach(m => { if (registerCustomMaterial(m) && !customDefinitions.has(m.id)) customDefinitions.set(m.id, m); });
+    // Biblioteka ma pierwszeństwo przed kopią z pliku, bo materiał mógł być w niej potem zmieniony
+    (loaded.customMaterials || []).forEach(m => { if (!customDefinitions.has(m.id) && registerCustomMaterial(m)) customDefinitions.set(m.id, m); });
     delete loaded.customMaterials; // w pamięci żyją w katalogu MATERIALS, do pliku trafiają przy zapisie
     projectData = { ...loaded, name };
     selectedItem = null;

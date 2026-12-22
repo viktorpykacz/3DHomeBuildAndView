@@ -71,7 +71,7 @@ Zrobione: narzędzie „Kuchnia” (dwa kliknięcia na licu ściany, wybór zlew
 - Gemini: `kitchen.js` (podział długości na moduły, z testami).
 
 ### Etap 4a: Kreator własnych materiałów ✅ (2026-12-18)
-Zrobione: okno „Własne materiały” (wklejenie albo plik, prostokąt zdjęcia proponowany przez `findPhotoRect`, OCR Windows w `MaterialHost.cs`, rozbiór tekstu w `material-import.js` od Gemini), fuga, połysk, miejsca użycia, biblioteka `materialy/` w folderze danych, kopia użytych materiałów w pliku projektu, fronty kuchni. Na później: nazwa i numer materiału w zestawieniu materiałów, edycja zapisanego materiału.
+Zrobione: okno „Własne materiały” (wklejenie albo plik, prostokąt zdjęcia proponowany przez `findPhotoRect`, OCR Windows w `MaterialHost.cs`, rozbiór tekstu w `material-import.js` od Gemini), fuga, połysk, miejsca użycia, biblioteka `materialy/` w folderze danych, kopia użytych materiałów w pliku projektu, fronty kuchni. Dokończone 2026-12-22: edycja zapisanego materiału (zmienia go wszędzie, gdzie jest użyty), fronty z własnego materiału w zestawieniu; nazwa i numer były tam już wcześniej.
 Materiały ze zrzutów ekranu ze sklepów (płytki, blaty, fronty, panele, okładziny, tkaniny).
 - Okno „Nowy materiał”: wklejenie zrzutu (Ctrl+V) albo pliku.
 - Odczyt tekstu wbudowanym OCR Windows (C#, bez internetu): wymiar („60x60 cm”, „120×60”), nazwa, numer referencyjny lub EAN; pola do poprawienia ręcznie.
@@ -82,7 +82,7 @@ Materiały ze zrzutów ekranu ze sklepów (płytki, blaty, fronty, panele, okła
 - Gemini: wykrywanie prostokąta zdjęcia i rozbiór tekstu OCR na wymiar, nazwę i numer (czyste funkcje z testami).
 
 ### Etap 5: Łazienka i płytki ✅ (2026-12-18)
-Zrobione: narzędzie „Płytki” (klik w pokój: podłoga i ściany do wysokości, także własne materiały), układy płytek z fugą (szerokość, kolor), liczba płytek i paczek w zestawieniu, modele brodzika, kabin, odpływu liniowego, zabudowy stelaża i wnęki (Gemini, `laz-a`). Na później: układ i fuga także w oknie „Maluj”, płytki dekoracyjne (pas, listwa).
+Zrobione: narzędzie „Płytki” (klik w pokój: podłoga i ściany do wysokości, także własne materiały), układy płytek z fugą (szerokość, kolor), liczba płytek i paczek w zestawieniu, modele brodzika, kabin, odpływu liniowego, zabudowy stelaża i wnęki (Gemini, `laz-a`). Dokończone 2026-12-22: układ i fuga w „Maluj” i w oknie Materiały, pas dekoracyjny z innych płytek (także wąski, jako listwa).
 - Narzędzie „Płytki”: rozmiar, wzór (prosto, cegiełka, jodełka), fuga i jej kolor, punkt startu, obrót; na ścianie lub podłodze, w pasie do wysokości.
 - Liczba płytek i paczek z zapasem na docinki, metry fugi; w zestawieniu materiałów.
 - Kabina (drzwi przesuwne, walk-in), brodzik, odpływ liniowy, zabudowa stelaża WC, wnęka w ścianie.

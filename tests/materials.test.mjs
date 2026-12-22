@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../StandaloneApp/wwwroot/materials.js', import.meta.url), 'utf8');
-const { DEFAULT_FINISHES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, colorName, finishKey, finishName, materialReport, patternTile, readFinish, sideSpans, splitFace } =
+const { DEFAULT_FINISHES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, colorName, finishKey, finishName, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials } =
     await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const area = pts => Math.abs(pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
@@ -274,4 +274,19 @@ test('zestawy kolorów elewacji: każde wykończenie pasuje do swojego miejsca',
             assert.equal(read.color, scheme.finishes[place].color);
         }
     }
+});
+
+test('własny materiał po edycji: jeden wiersz zestawienia, nowy kolor, a do projektu nie idzie zdjęcie do edycji', () => {
+    const first = { id: 'u_test1', name: 'Gres', code: '123', width: 0.6, height: 0.6, where: ['walls'], color: '#111111', dataUrl: 'data:a' };
+    registerCustomMaterial(first);
+    const old = readFinish({ id: 'u_test1' }, 'walls');
+    registerCustomMaterial({ ...first, name: 'Gres 2', color: '#222222' });
+    const now = readFinish(old, 'walls');
+    assert.equal(now.color, '#222222');
+    assert.equal(finishKey(old), finishKey(now));
+    const [group] = materialReport([old, now].map(finish => ({ place: 'walls', finish, amount: 2, unit: 'm²' })));
+    assert.deepEqual(group.rows.map(r => [r.name, r.amount]), [['Gres 2 (123)', 4]]);
+    const [saved] = usedCustomMaterials('{"id":"u_test1"}', new Map([['u_test1', { ...first, source: 'data:b' }]]));
+    assert.equal('source' in saved, false);
+    delete MATERIALS.u_test1;
 });

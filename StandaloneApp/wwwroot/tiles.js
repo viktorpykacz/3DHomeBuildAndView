@@ -15,6 +15,14 @@ export const TILE_PACKS = {
 /** Typowa powierzchnia paczki w m² dla rozmiaru katalogowego albo null, gdy rozmiar jest spoza tabeli. */
 export const packFor = size => (typeof size === 'string' && Object.hasOwn(TILE_PACKS, size) ? TILE_PACKS[size] : null);
 
+/** Pas dekoracyjny { y0, height } na ścianie wyłożonej płytkami do wysokości wallHeight: { y0, y1 } albo { error }. */
+export function tileBand({ y0, height } = {}, wallHeight) {
+    if (!(y0 >= 0) || !(height > 0)) return { error: 'Pas musi mieć wysokość i odległość od podłogi.' };
+    const round = v => Math.round(v * 1000) / 1000;
+    if (y0 + height > wallHeight + 1e-6) return { error: `Pas (do ${round(y0 + height).toFixed(2).replace('.', ',')} m) wychodzi ponad płytki (do ${round(wallHeight).toFixed(2).replace('.', ',')} m).` };
+    return { y0: round(y0), y1: round(y0 + height) };
+}
+
 const BASE_WASTE = { GRID: 10, BRICK: 12, THIRD: 12, HERRINGBONE: 15 };
 const ceil = value => (value <= 0 ? 0 : Math.ceil(value - 1e-9));
 

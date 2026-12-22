@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MATERIALS } from '../StandaloneApp/wwwroot/materials.js';
-import { TILE_PACKS, packFor, tileEstimate } from '../StandaloneApp/wwwroot/tiles.js';
+import { TILE_PACKS, packFor, tileBand, tileEstimate } from '../StandaloneApp/wwwroot/tiles.js';
 
 test('TILE_PACKS i packFor obejmują wszystkie rozmiary katalogowe płytek, a spoza tabeli zwracają null', () => {
     for (const size of MATERIALS.tiles.sizes) {
@@ -87,4 +87,12 @@ test('zakresy i błędne dane wejściowe zwracają bezpieczne zera', () => {
         assert.ok(Number.isInteger(res.packs) && res.packs > 0);
         assert.ok(res.jointLength > 0);
     }
+});
+
+test('pas dekoracyjny mieści się w płytkach albo mówi, dlaczego nie', () => {
+    assert.deepEqual(tileBand({ y0: 1.2, height: 0.1 }, 2.1), { y0: 1.2, y1: 1.3 });
+    assert.deepEqual(tileBand({ y0: 2, height: 0.1 }, 2.1), { y0: 2, y1: 2.1 });
+    assert.match(tileBand({ y0: 2.05, height: 0.1 }, 2.1).error, /2,15 m.*2,10 m/);
+    assert.ok(tileBand({ y0: NaN, height: 0.1 }, 2.1).error);
+    assert.ok(tileBand({ y0: 1, height: 0 }, 2.1).error);
 });
