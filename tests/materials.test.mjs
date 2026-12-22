@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../StandaloneApp/wwwroot/materials.js', import.meta.url), 'utf8');
-const { DEFAULT_FINISHES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, colorName, finishKey, finishName, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials } =
+const { DEFAULT_FINISHES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, colorName, finishKey, finishName, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, tileSize, usedCustomMaterials } =
     await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const area = pts => Math.abs(pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
@@ -289,4 +289,14 @@ test('własny materiał po edycji: jeden wiersz zestawienia, nowy kolor, a do pr
     const [saved] = usedCustomMaterials('{"id":"u_test1"}', new Map([['u_test1', { ...first, source: 'data:b' }]]));
     assert.equal('source' in saved, false);
     delete MATERIALS.u_test1;
+});
+
+test('wymiar płytki i punkt startu po ponownym imporcie', () => {
+    assert.deepEqual(tileSize({ id: 'tiles', size: '60x30' }), { width: 0.6, height: 0.3 });
+    assert.equal(tileSize({ id: 'paint' }), null);
+    const wall = (x0, x1, fields) => ({ start: { x: x0, z: 0 }, end: { x: x1, z: 0 }, thickness: 0.2, openings: [], ...(fields && { fields }) });
+    const moved = wall(-1, 4);
+    carryFinishes([wall(0, 4, [{ side: 1, u0: 0.5, u1: 2, y0: 0, y1: 2, start: { u: 1, y: 0.1 }, finish: { id: 'tiles' } }])], [moved]);
+    near(moved.fields[0].start.u, 2);
+    near(moved.fields[0].start.y, 0.1);
 });

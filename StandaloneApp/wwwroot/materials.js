@@ -141,6 +141,14 @@ export const finishKey = f => {
     ].join('|');
 };
 
+/** Wymiar jednej płytki albo powtórzenia własnego zdjęcia w metrach; null, gdy materiał nie dzieli się na płytki. */
+export function tileSize(finish) {
+    const spec = MATERIALS[finish?.id];
+    if (spec?.custom) return { ...spec.tile };
+    const [width, height] = spec?.layouts && /^[\d.]+x[\d.]+$/.test(finish.size || spec.size || '') ? (finish.size || spec.size).split('x').map(v => parseFloat(v) / 100) : [];
+    return width && height ? { width, height } : null;
+}
+
 export function finishName(f) {
     const spec = MATERIALS[f.id], size = f.size === spec.sizes?.[0] && f.id === 'concrete' ? '' : f.size;
     if (spec.custom) return `${spec.name}${spec.code ? ` (${spec.code})` : ''}`;
@@ -378,7 +386,7 @@ export function carryFinishes(oldWalls, newWalls) {
             const found = find(field.side, (field.u0 + field.u1) / 2);
             if (!found) { lost++; continue; }
             const ends = [field.u0, field.u1].map(u => onFace(found.f, point(field.side, u)).u).sort((a, b) => a - b);
-            (found.f.wall.fields ||= []).push({ ...field, side: found.f.side, u0: ends[0], u1: ends[1] });
+            (found.f.wall.fields ||= []).push({ ...field, side: found.f.side, u0: ends[0], u1: ends[1], ...(field.start && { start: { ...field.start, u: onFace(found.f, point(field.side, field.start.u)).u } }) });
         }
         for (const op of wall.openings || []) {
             const x = wall.start.x + dir.x * op.dist, z = wall.start.z + dir.z * op.dist;

@@ -82,7 +82,7 @@ Materiały ze zrzutów ekranu ze sklepów (płytki, blaty, fronty, panele, okła
 - Gemini: wykrywanie prostokąta zdjęcia i rozbiór tekstu OCR na wymiar, nazwę i numer (czyste funkcje z testami).
 
 ### Etap 5: Łazienka i płytki ✅ (2026-12-18)
-Zrobione: narzędzie „Płytki” (klik w pokój: podłoga i ściany do wysokości, także własne materiały), układy płytek z fugą (szerokość, kolor), liczba płytek i paczek w zestawieniu, modele brodzika, kabin, odpływu liniowego, zabudowy stelaża i wnęki (Gemini, `laz-a`). Dokończone 2026-12-22: układ i fuga w „Maluj” i w oknie Materiały, pas dekoracyjny z innych płytek (także wąski, jako listwa).
+Zrobione: narzędzie „Płytki” (klik w pokój: podłoga i ściany do wysokości, także własne materiały), układy płytek z fugą (szerokość, kolor), liczba płytek i paczek w zestawieniu, modele brodzika, kabin, odpływu liniowego, zabudowy stelaża i wnęki (Gemini, `laz-a`). Dokończone 2026-12-22: układ i fuga w „Maluj” i w oknie Materiały, pas dekoracyjny z innych płytek (także wąski, jako listwa). Tego samego dnia: punkt startu wzoru (róg albo środek płytki, podłoga pokoju i pole na ścianie), metry fugi w zestawieniu.
 - Narzędzie „Płytki”: rozmiar, wzór (prosto, cegiełka, jodełka), fuga i jej kolor, punkt startu, obrót; na ścianie lub podłodze, w pasie do wysokości.
 - Liczba płytek i paczek z zapasem na docinki, metry fugi; w zestawieniu materiałów.
 - Kabina (drzwi przesuwne, walk-in), brodzik, odpływ liniowy, zabudowa stelaża WC, wnęka w ścianie.
@@ -134,7 +134,7 @@ Zrobione: warianty w jednym pliku (`variants.js`), przełączanie z cofaniem, po
 
 ### Etap 13: AR na budowie (eksport USDZ zrobiony 2026-12-22, reszta około stanu surowego zamkniętego)
 Telefon z LiDAR-em (iPhone) pokazuje projekt w skali 1:1 na budowie, w trybie spaceru. Safari na iPhonie nie obsługuje WebXR, więc obecny silnik Three.js na telefonie odpada; model przechodzi plikiem.
-- **Krok wspólny:** eksport domu z aplikacji desktopowej do GLB i USDZ (własny zapis w `usdz.js`), osobno warstwa instalacji. Robi się na Windowsie, bez Maca. ✅ 2026-12-22: przycisk „AR na iPhone” zapisuje cały dom, kondygnację bez dachu albo instalacje w przezroczystych ścianach, 1:1 lub jako makietę. Sprawdzone na prawdziwym iPhonie: plik się otwiera i dobrze wygląda.
+- **Krok wspólny:** eksport domu z aplikacji desktopowej do GLB i USDZ (własny zapis w `usdz.js`), osobno warstwa instalacji. Robi się na Windowsie, bez Maca. ✅ 2026-12-22: przycisk „AR na iPhone” zapisuje cały dom, kondygnację bez dachu albo instalacje w przezroczystych ścianach, 1:1 lub jako makietę. Sprawdzone na prawdziwym iPhonie: plik się otwiera i dobrze wygląda. Potem dodane wzory materiałów w USDZ i GLB.
 - **Wariant A, najprostszy:** plik USDZ otwarty w AR Quick Look na iPhonie, bez własnej aplikacji. Model trzeba ręcznie przesunąć i obrócić, dokładność kilkanaście centymetrów; wystarczy do obejrzenia, nie do pomiarów.
 - **Wariant B, własna aplikacja:**
   - dopasowanie po 2–3 narożnikach wskazanych na budowie i na planie;

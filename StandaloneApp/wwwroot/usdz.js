@@ -1,6 +1,7 @@
 // Zapis modelu 3D do formatu USDZ (Apple AR Quick Look na iPhonie/iPadzie) przez tekstowy format USDA i nieskompresowany ZIP.
 // Czyste funkcje bez DOM, Three.js i zewnętrznych zależności (tests/usdz.test.mjs).
-// Wejście jak w model-export.js: [{ name, positions: Float32Array, normals?: Float32Array, indices?: Uint32Array, color: [r, g, b] liniowo 0..1, opacity? }], metry, Y w górę.
+// Wejście jak w model-export.js: [{ name, positions: Float32Array, normals?: Float32Array, indices?: Uint32Array, color: [r, g, b] liniowo 0..1, opacity?,
+// uvs?: Float32Array (0..1 na powtórzenie, v w górę), texture?: { key, bytes: Uint8Array JPEG } }], metry, Y w górę.
 
 const CRC_TABLE = (() => {
     const table = new Uint32Array(256);
@@ -36,25 +37,26 @@ function fmtNum(v, digits = 4) {
     return Math.abs(v) < 1e15 ? String(v) : v.toFixed(digits).replace(/\.?0+$/, '');
 }
 
-function addVertex(vertexMap, outPos, outNrm, x, y, z, qx, qy, qz, nx, ny, nz) {
+function addVertex(vertexMap, outPos, outNrm, x, y, z, qx, qy, qz, nx, ny, nz, outUvs = null, uvs = null, i = 0) {
     const fnx = Number.isFinite(nx) ? nx + 0 : 0;
     const fny = Number.isFinite(ny) ? ny + 0 : 0;
     const fnz = Number.isFinite(nz) ? nz + 0 : 0;
     const qnx = Math.round(fnx * 100) + 0;
     const qny = Math.round(fny * 100) + 0;
     const qnz = Math.round(fnz * 100) + 0;
-    const key = `${qx},${qy},${qz},${qnx},${qny},${qnz}`;
+    const key = `${qx},${qy},${qz},${qnx},${qny},${qnz}${outUvs ? `,${Math.round(uvs[i * 2] * 10000)},${Math.round(uvs[i * 2 + 1] * 10000)}` : ''}`;
     let idx = vertexMap.get(key);
     if (idx === undefined) {
         idx = outPos.length / 3;
         vertexMap.set(key, idx);
         outPos.push(x + 0, y + 0, z + 0);
         outNrm.push(fnx, fny, fnz);
+        if (outUvs) outUvs.push(uvs[i * 2], uvs[i * 2 + 1]);
     }
     return idx;
 }
 
-/** Łączy siatki o tym samym kolorze i kryciu, spawając wspólne wierzchołki (0,1 mm; normalna 0,01) i pomijając zdegenerowane trójkąty. */
+/** Łączy siatki o tym samym kolorze (albo teksturze) i kryciu, spawając wspólne wierzchołki (0,1 mm; normalna 0,01) i pomijając zdegenerowane trójkąty. */
 export function mergeByColor(meshes) {
     if (!meshes?.length) return [];
     const groups = new Map();
@@ -70,7 +72,8 @@ export function mergeByColor(meshes) {
 
         const color = m.color ?? [1, 1, 1];
         const opacity = m.opacity ?? 1;
-        const key = colorKey(color, opacity);
+        const texture = m.texture && m.uvs?.length === vertCount * 2 ? m.texture : null, uvs = texture ? m.uvs : null;
+        const key = texture ? `obraz ${texture.key} ${opacity}` : colorKey(color, opacity);
         let group = groups.get(key);
         if (!group) {
             group = {
@@ -79,6 +82,7 @@ export function mergeByColor(meshes) {
                 positions: [],
                 normals: [],
                 indices: [],
+                ...(texture && { texture, uvs: [] }),
                 vertexMap: new Map()
             };
             groups.set(key, group);
@@ -86,7 +90,7 @@ export function mergeByColor(meshes) {
 
         const nrm = m.normals?.length === p.length ? m.normals : null;
         const localMap = hasIndices && nrm ? new Int32Array(vertCount).fill(-1) : null;
-        const { positions: outPos, normals: outNrm, indices: outIdx, vertexMap } = group;
+        const { positions: outPos, normals: outNrm, indices: outIdx, uvs: outUvs = null, vertexMap } = group;
 
         for (let t = 0; t + 2 < indexCount; t += 3) {
             const i0 = hasIndices ? idx[t] : t;
@@ -113,11 +117,11 @@ export function mergeByColor(meshes) {
 
             if (localMap) {
                 let v0 = localMap[i0];
-                if (v0 < 0) localMap[i0] = v0 = addVertex(vertexMap, outPos, outNrm, x0, y0, z0, qx0, qy0, qz0, nrm[a], nrm[a + 1], nrm[a + 2]);
+                if (v0 < 0) localMap[i0] = v0 = addVertex(vertexMap, outPos, outNrm, x0, y0, z0, qx0, qy0, qz0, nrm[a], nrm[a + 1], nrm[a + 2], outUvs, uvs, i0);
                 let v1 = localMap[i1];
-                if (v1 < 0) localMap[i1] = v1 = addVertex(vertexMap, outPos, outNrm, x1, y1, z1, qx1, qy1, qz1, nrm[b], nrm[b + 1], nrm[b + 2]);
+                if (v1 < 0) localMap[i1] = v1 = addVertex(vertexMap, outPos, outNrm, x1, y1, z1, qx1, qy1, qz1, nrm[b], nrm[b + 1], nrm[b + 2], outUvs, uvs, i1);
                 let v2 = localMap[i2];
-                if (v2 < 0) localMap[i2] = v2 = addVertex(vertexMap, outPos, outNrm, x2, y2, z2, qx2, qy2, qz2, nrm[c], nrm[c + 1], nrm[c + 2]);
+                if (v2 < 0) localMap[i2] = v2 = addVertex(vertexMap, outPos, outNrm, x2, y2, z2, qx2, qy2, qz2, nrm[c], nrm[c + 1], nrm[c + 2], outUvs, uvs, i2);
                 outIdx.push(v0, v1, v2);
                 continue;
             }
@@ -140,9 +144,9 @@ export function mergeByColor(meshes) {
                 nz0 = nz1 = nz2 = cz / len;
             }
 
-            const v0 = addVertex(vertexMap, outPos, outNrm, x0, y0, z0, qx0, qy0, qz0, nx0, ny0, nz0);
-            const v1 = addVertex(vertexMap, outPos, outNrm, x1, y1, z1, qx1, qy1, qz1, nx1, ny1, nz1);
-            const v2 = addVertex(vertexMap, outPos, outNrm, x2, y2, z2, qx2, qy2, qz2, nx2, ny2, nz2);
+            const v0 = addVertex(vertexMap, outPos, outNrm, x0, y0, z0, qx0, qy0, qz0, nx0, ny0, nz0, outUvs, uvs, i0);
+            const v1 = addVertex(vertexMap, outPos, outNrm, x1, y1, z1, qx1, qy1, qz1, nx1, ny1, nz1, outUvs, uvs, i1);
+            const v2 = addVertex(vertexMap, outPos, outNrm, x2, y2, z2, qx2, qy2, qz2, nx2, ny2, nz2, outUvs, uvs, i2);
             outIdx.push(v0, v1, v2);
         }
     }
@@ -155,7 +159,8 @@ export function mergeByColor(meshes) {
                 opacity: g.opacity,
                 positions: g.positions,
                 normals: g.normals,
-                indices: g.indices
+                indices: g.indices,
+                ...(g.texture && { texture: g.texture, uvs: g.uvs })
             });
         }
     }
@@ -163,9 +168,17 @@ export function mergeByColor(meshes) {
 }
 
 /** Zapisuje siatki do tekstu USDA 1.0 z kotwiczeniem poziomym AR Quick Look i materiałami UsdPreviewSurface. */
-export function meshesToUsda(meshes, options) {
-    const { scale = 1, origin = [0, 0, 0] } = options || {};
-    const merged = mergeByColor(meshes);
+export const meshesToUsda = (meshes, options) => writeUsda(mergeByColor(meshes), options);
+
+/** Ścieżki obrazów w archiwum: klucz tekstury → { name, bytes }. */
+function textureFiles(merged) {
+    const files = new Map();
+    for (const { texture } of merged) if (texture && !files.has(texture.key)) files.set(texture.key, { name: `tekstury/wzor_${files.size + 1}.jpg`, bytes: texture.bytes });
+    return files;
+}
+
+function writeUsda(merged, options) {
+    const { scale = 1, origin = [0, 0, 0] } = options || {}, files = textureFiles(merged);
     const unit = scale < 0.5 ? 1000000 : 10000; // makieta 1:100 zaokrąglona do 0,1 mm gubiłaby w domu centymetry
     const ox = origin[0] || 0, oy = origin[1] || 0, oz = origin[2] || 0;
     const lines = [
@@ -192,7 +205,7 @@ export function meshesToUsda(meshes, options) {
         lines.push('', '    def Scope "Materialy"', '    {');
         for (let m = 0; m < merged.length; m++) {
             const matName = `Kolor_${m + 1}`;
-            const { color, opacity } = merged[m];
+            const { color, opacity, texture } = merged[m];
             const r = fmtNum(round4(color[0]));
             const g = fmtNum(round4(color[1]));
             const b = fmtNum(round4(color[2]));
@@ -205,19 +218,39 @@ export function meshesToUsda(meshes, options) {
                 '            def Shader "PreviewSurface"',
                 '            {',
                 '                uniform token info:id = "UsdPreviewSurface"',
-                `                color3f inputs:diffuseColor = (${r}, ${g}, ${b})`,
+                texture ? `                color3f inputs:diffuseColor.connect = </Dom/Materialy/${matName}/Obraz.outputs:rgb>` : `                color3f inputs:diffuseColor = (${r}, ${g}, ${b})`,
                 '                float inputs:metallic = 0',
                 `                float inputs:opacity = ${op}`,
                 '                float inputs:roughness = 0.8',
                 '                token outputs:surface',
                 '            }',
+                ...(texture ? [
+                    '',
+                    '            def Shader "Obraz"',
+                    '            {',
+                    '                uniform token info:id = "UsdUVTexture"',
+                    `                asset inputs:file = @${files.get(texture.key).name}@`,
+                    `                float2 inputs:st.connect = </Dom/Materialy/${matName}/Wspolrzedne.outputs:result>`,
+                    '                token inputs:sourceColorSpace = "sRGB"',
+                    '                token inputs:wrapS = "repeat"',
+                    '                token inputs:wrapT = "repeat"',
+                    '                float3 outputs:rgb',
+                    '            }',
+                    '',
+                    '            def Shader "Wspolrzedne"',
+                    '            {',
+                    '                uniform token info:id = "UsdPrimvarReader_float2"',
+                    '                string inputs:varname = "st"',
+                    '                float2 outputs:result',
+                    '            }'
+                ] : []),
                 '        }'
             );
         }
         lines.push('    }');
 
         for (let m = 0; m < merged.length; m++) {
-            const { positions: pos, normals: nrm, indices: idx } = merged[m];
+            const { positions: pos, normals: nrm, indices: idx, uvs } = merged[m];
             const nVerts = pos.length / 3;
             const nTris = idx.length / 3;
             const pts = new Array(nVerts);
@@ -257,6 +290,7 @@ export function meshesToUsda(meshes, options) {
                 '            interpolation = "vertex"',
                 '        )',
                 `        point3f[] points = [${pts.join(', ')}]`,
+                ...(uvs ? [`        texCoord2f[] primvars:st = [${Array.from({ length: nVerts }, (_, v) => `(${fmtNum(round4(uvs[v * 2]))}, ${fmtNum(round4(uvs[v * 2 + 1]))})`).join(', ')}] (`, '            interpolation = "vertex"', '        )'] : []),
                 '        uniform token subdivisionScheme = "none"',
                 '    }'
             );
@@ -361,6 +395,6 @@ export function zipStore(files) {
 
 /** Zapisuje siatki do pliku USDZ (archiwum ZIP z wyrównanym do 64 B plikiem dom.usda na pierwszym miejscu). */
 export function meshesToUsdz(meshes, options) {
-    const usda = meshesToUsda(meshes, options);
-    return zipStore([{ name: 'dom.usda', bytes: new TextEncoder().encode(usda) }]);
+    const merged = mergeByColor(meshes);
+    return zipStore([{ name: 'dom.usda', bytes: new TextEncoder().encode(writeUsda(merged, options)) }, ...textureFiles(merged).values()]);
 }

@@ -205,3 +205,9 @@ test('moveItems: komin przesuwa się i obraca o 90° z zamianą wymiarów', () =
     assert.deepEqual(chimneys[0], { id: 'k', x: 3, z: 1, width: 0.8, depth: 0.5 });
     assert.deepEqual(chimneys[1], { id: 'inny', x: 0, z: 0, width: 0.5, depth: 0.5 });
 });
+
+test('lustro ściany przenosi punkt startu płytek na drugą stronę', () => {
+    const floor = { walls: [{ id: 'w', start: { x: 0, z: 0 }, end: { x: 4, z: 0 }, thickness: 0.2, fields: [{ side: 1, u0: 0, u1: 3, y0: 0, y1: 2, start: { u: 1, y: 0.2 } }] }] };
+    moveItems(floor, [], [{ type: 'WALL', id: 'w' }], { mirror: 'X', c: { x: 0, z: 0 } });
+    assert.deepEqual(floor.walls[0].fields[0], { side: 1, u0: 1, u1: 4, y0: 0, y1: 2, start: { u: 3, y: 0.2 } });
+});

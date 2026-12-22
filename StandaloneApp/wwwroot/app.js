@@ -47,7 +47,7 @@ import {
 } from './drawing.js';
 import { cornerViews, elevationSides } from './elevation.js';
 import {
-    COLORS, DEFAULT_FINISHES, FACADE_SCHEMES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, REPORT_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, usedCustomMaterials
+    COLORS, DEFAULT_FINISHES, FACADE_SCHEMES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, REPORT_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, tileSize, usedCustomMaterials
 } from './materials.js';
 import { bandBoxes, claddingBoxes } from './cladding.js';
 import { PANEL_STYLES, baseboardRuns, ceilingBeams, insetOutline, readInterior, runsLength, wainscotItems } from './interior.js';
@@ -832,7 +832,10 @@ function wallPieces(wall, miter, shape, paint = null) {
         for (const { polygon: part, rect: span } of splitFace(polygon, spans)) {
             if (!span) continue;
             for (const { polygon: piece, rect: field } of splitFace(part, paint.fields[side])) {
-                push(order(piece.map(([u, y]) => at(side, u, y))), field?.fromBottom ? p => [alongWall(p)[0], p.y - field.y0] : alongWall, (field || span).finish, { place: span.place, span: span.span, field, side });
+                // Punkt startu wzoru jest liczony od początku ściany i podłogi piętra, pas dekoracyjny zaczyna się od swojego dołu
+                const from = field?.start && (wall.start.x * d.x + wall.start.z * d.z + field.start.u) * sign;
+                const uv = field?.start ? p => [alongWall(p)[0] - from, p.y - field.start.y] : field?.fromBottom ? p => [alongWall(p)[0], p.y - field.y0] : alongWall;
+                push(order(piece.map(([u, y]) => at(side, u, y))), uv, (field || span).finish, { place: span.place, span: span.span, field, side });
             }
         }
     };
@@ -3518,6 +3521,11 @@ const facadeFinish = floorIdx => {
     return readFinish(projectData.floors[Math.max(0, floorIdx)]?.finishes?.facade, place) || houseFinish(place);
 };
 const roomEntry = (floorIdx, room) => (projectData.floors[floorIdx].finishes?.rooms || []).find(r => polygonContains(room.outline, r.x, r.z));
+/** Współrzędne wzoru podłogi pokoju, od wybranego punktu startu płytek. */
+function floorPattern(floorIdx, room) {
+    const entry = room && roomEntry(floorIdx, room), start = entry?.floors && entry.floorStart;
+    return start ? ([x, z]) => [x - start.x, z - start.z] : p => p;
+}
 const roomFinish = (floorIdx, room, place) => readFinish(roomEntry(floorIdx, room)?.[place], place) || houseFinish(place);
 const GATE_FINISHES = { white: { id: 'lacquer', color: '#f8f9fa' }, wood: { id: 'veneer', color: '#936037' }, oak: { id: 'veneer', color: '#936037' }, black: { id: 'lacquer', color: '#1a1a1a' } };
 const OPENING_PLACES = { WINDOW: 'frames', DOOR: 'doors', GARAGE_DOOR: 'gates' };
@@ -3705,7 +3713,10 @@ function finishMaterial(finish) {
             map.anisotropy = 8;
             material.map = map;
         }
-        if (material.map) material.userData.plainColor = new THREE.Color(finish.color); // do eksportu bez tekstur
+        if (material.map) { // do eksportu: jednolity kolor (OBJ) i obraz jednego powtórzenia wzoru (GLB, USDZ)
+            material.userData.plainColor = new THREE.Color(finish.color);
+            material.userData.picture = { key, url: () => spec.custom ? spec.image : canvas.toDataURL('image/jpeg', 0.88) };
+        }
         material.userData.shared = true;
         entry = { material };
         finishMaterials.set(key, entry);
@@ -3890,7 +3901,7 @@ function addRoomFloors(floorIdx, footprint, floorGroup) {
     const floor = projectData.floors[floorIdx];
     if (!floor.finishes?.rooms?.length) return;
     const common = finishKey(houseFinish('floors')), polygons = [];
-    const add = (outline, finish) => {
+    const add = (outline, finish, pattern) => {
         const triangles = THREE.ShapeUtils.triangulateShape(outline.map(([x, z]) => new THREE.Vector2(x, z)), []), material = finishMaterial(finish);
         for (const t of triangles) {
             const corners = t.map(i => outline[i]);
@@ -3899,23 +3910,24 @@ function addRoomFloors(floorIdx, footprint, floorGroup) {
                 if (!part) continue;
                 const isClockwise = part.reduce((s, p, i) => { const q = part[(i + 1) % part.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) > 0;
                 const points = isClockwise ? [...part].reverse() : part;
-                polygons.push({ points: points.map(([x, z]) => ({ x, y: 0.003, z })), uv: points, material });
+                polygons.push({ points: points.map(([x, z]) => ({ x, y: 0.003, z })), uv: points.map(pattern), material });
             }
         }
     };
     const rooms = getRooms(floorIdx);
     rooms.forEach(room => {
         const finish = roomFinish(floorIdx, room, 'floors');
-        if (finishKey(finish) !== common) add(room.outline, finish);
+        const entry = roomEntry(floorIdx, room);
+        if (finishKey(finish) !== common || (entry?.floors && entry.floorStart)) add(room.outline, finish, floorPattern(floorIdx, room));
     });
     for (const wall of floor.walls) {
         const d = wallDirection(wall), half = wall.thickness / 2;
         for (const op of (wall.openings || []).filter(o => o.type === 'DOOR' && o.sill < 0.05)) {
             const at = (u, v) => [wall.start.x + d.x * u + d.nx * v, wall.start.z + d.z * u + d.nz * v];
-            const sides = [1, -1].map(s => rooms.find(r => polygonContains(r.outline, ...at(op.dist, s * (half + 0.1))))).map(r => r && roomFinish(floorIdx, r, 'floors'));
+            const near = [1, -1].map(s => rooms.find(r => polygonContains(r.outline, ...at(op.dist, s * (half + 0.1))))), sides = near.map(r => r && roomFinish(floorIdx, r, 'floors'));
             if (!sides[0] || !sides[1] || sides.some(f => finishKey(f) === common)) continue;
             const [a, b] = [op.dist - op.width / 2, op.dist + op.width / 2];
-            add([at(a, -half), at(b, -half), at(b, half), at(a, half)], sides[0]);
+            add([at(a, -half), at(b, -half), at(b, half), at(a, half)], sides[0], floorPattern(floorIdx, near[0]));
         }
     }
     if (!polygons.length) return;
@@ -4179,8 +4191,9 @@ function withTileCounts(report, entries) {
         const sum = byName.get(`${group.place}|${row.name}`);
         if (!sum) continue;
         const [w, h] = sum.size.split('x').map(v => parseFloat(v) / 100);
+        const joint = MATERIALS[sum.finish.id].custom ? customDefinitions.get(sum.finish.id)?.joint || 0 : sum.finish.joint ?? 2;
         const est = tileEstimate({ area: sum.area, perimeter: sum.perimeter, width: w, height: h, joint: sum.finish.joint ?? 2, layout: sum.finish.layout || 'GRID', packArea: packFor(sum.size) });
-        if (est.tiles) row.name += ` — ok. ${est.tiles} szt.${est.packs ? `, ${countOf(est.packs, ['paczka', 'paczki', 'paczek'])}` : ''} (zapas ${est.wastePercent}%)`;
+        if (est.tiles) row.name += ` — ok. ${est.tiles} szt.${est.packs ? `, ${countOf(est.packs, ['paczka', 'paczki', 'paczek'])}` : ''} (zapas ${est.wastePercent}%)${joint > 0 ? `, fuga ok. ${Math.ceil(est.jointLength)} mb` : ''}`;
     }
     return report;
 }
@@ -6575,7 +6588,75 @@ function syncTileBand() {
 
 const tileHeight = () => Math.max(0, Math.min(4, parseFloat(document.getElementById('inp-tile-height').value) || 0));
 
+// ---- Punkt startu płytek: field.start { u, y } na polu ściany, floorStart { x, z } przy pokoju. Zawsze róg płytki. ----
+const TILE_CLICKS = { CORNER: 'róg płytki', CENTER: 'środek płytki' };
+
+/** Miejsce startu pod kursorem: { point (w scenie), label, apply() } albo { error }. */
+function tileStartAt(clientX, clientY) {
+    const target = paintTargetAt(clientX, clientY), isCenter = document.getElementById('inp-tile-click').value === 'CENTER';
+    if (!target || target.error) return { error: target?.error || 'Wskaż płytki na podłodze albo ścianie' };
+    const size = tileSize(target.current), cm = v => `${Math.round(v * 100)} cm`;
+    if (!size) return { error: 'Tu nie ma płytek. Najpierw je połóż' };
+    if (isCenter && target.current.layout === 'HERRINGBONE') return { error: 'W jodełce punktem startu może być tylko róg płytki' };
+    const { width, height } = target.current.turn ? { width: size.height, height: size.width } : size, half = isCenter ? [width / 2, height / 2] : [0, 0];
+    if (target.face) {
+        const { face } = target, { field, wall, side, base } = face;
+        if (!field) return { error: 'Punkt startu działa na płytkach położonych narzędziem „Płytki” albo prostokątem w „Maluj”' };
+        const at = fieldPoint(face, clientX, clientY);
+        if (!at) return { error: 'Wskaż miejsce na ścianie' };
+        const middle = (field.u0 + field.u1) / 2, u = Math.abs(at.u - middle) < FIELD_SNAP ? middle : at.u, d = wallDirection(wall), out = side * (wall.thickness / 2 + 0.01);
+        const round = v => Math.round(v * 10000) / 10000;
+        return {
+            point: new THREE.Vector3(wall.start.x + d.x * u + d.nx * out, base + at.y, wall.start.z + d.z * u + d.nz * out),
+            label: `${cm(u - field.u0)} od brzegu pola, ${cm(at.y)} nad podłogą`,
+            apply: () => { field.source.start = { u: round(u - half[0]), y: round(at.y - half[1]) }; }
+        };
+    }
+    if (target.place !== 'floors' || !target.room) return { error: 'Punkt startu ustawia się w pokoju: na podłodze albo ścianie' };
+    const { floorIdx, room } = target.room, { elevationY, walls } = projectData.floors[floorIdx];
+    const raw = new THREE.Vector3();
+    if (!raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -elevationY), raw)) return { error: 'Wskaż miejsce na podłodze' };
+    // Dociąganie do ścian, środka pokoju oraz brzegów i środków drzwi
+    const xs = room.outline.map(p => p[0]), zs = room.outline.map(p => p[1]), box = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+    const marks = { x: [...xs, (box[0] + box[1]) / 2], z: [...zs, (box[2] + box[3]) / 2] };
+    for (const wall of walls) {
+        const d = wallDirection(wall), axis = Math.abs(d.z) < 1e-6 ? 'x' : Math.abs(d.x) < 1e-6 ? 'z' : null, reach = wall.thickness / 2 + 0.1;
+        for (const op of axis ? (wall.openings || []).filter(o => o.type !== 'WINDOW' || o.sill < 0.05) : []) {
+            const c = [wall.start.x + d.x * op.dist, wall.start.z + d.z * op.dist];
+            if (![1, -1].some(s => polygonContains(room.outline, c[0] + d.nx * reach * s, c[1] + d.nz * reach * s))) continue;
+            const v = axis === 'x' ? c[0] : c[1];
+            marks[axis].push(v - op.width / 2, v, v + op.width / 2);
+        }
+    }
+    const snap = (v, list) => { const near = list.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a); return Math.abs(near - v) < FIELD_SNAP ? near : Math.round(v * 100) / 100; };
+    const x = snap(raw.x, marks.x), z = snap(raw.z, marks.z), round = v => Math.round(v * 10000) / 10000;
+    return {
+        point: new THREE.Vector3(x, elevationY + 0.02, z), label: `${cm(x - box[0])} od lewej, ${cm(z - box[2])} od góry pokoju`,
+        apply() {
+            if (!roomEntry(floorIdx, room)?.floors) setRoomFinish(floorIdx, room, 'floors', { ...target.current });
+            roomEntry(floorIdx, room).floorStart = { x: round(x - half[0]), z: round(z - half[1]) };
+        }
+    };
+}
+
+function setTileStart(clientX, clientY) {
+    const start = tileStartAt(clientX, clientY);
+    if (start.error) { setTelemetry(`Punkt startu płytek: ${start.error}.`, true); return; }
+    executeWithUndo('Punkt startu płytek', start.apply);
+    setTelemetry(`Płytki zaczynają się tutaj (${TILE_CLICKS[document.getElementById('inp-tile-click').value]}): ${start.label}.`);
+}
+
 function previewTile(clientX, clientY) {
+    const click = TILE_CLICKS[document.getElementById('inp-tile-click').value];
+    if (click) {
+        const start = tileStartAt(clientX, clientY);
+        showFloatingBadge(clientX, clientY, start.error || `Tu ${click}: ${start.label}`);
+        if (start.error) return;
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.04, 16, 12), MAT.previewValid);
+        dot.position.copy(start.point);
+        previewGroup.add(dot);
+        return;
+    }
     const target = tileTarget(clientX, clientY), finish = tileFinish();
     if (!target) { showFloatingBadge(clientX, clientY, 'Wskaż pokój (obrys z planu albo zamknięty ścianami)'); return; }
     const height = parseFloat(document.getElementById('inp-tile-height').value) || 0, floor = document.getElementById('inp-tile-floor').checked;
@@ -6583,6 +6664,7 @@ function previewTile(clientX, clientY) {
 }
 
 function tileRoom(clientX, clientY) {
+    if (TILE_CLICKS[document.getElementById('inp-tile-click').value]) { setTileStart(clientX, clientY); return; }
     const target = tileTarget(clientX, clientY), finish = tileFinish();
     if (!target) { setTelemetry('Płytki: kliknij wewnątrz pokoju.', true); return; }
     if (!finish) { setTelemetry('Płytki: wybierz materiał.', true); return; }
@@ -6596,7 +6678,8 @@ function tileRoom(clientX, clientY) {
         for (const { wall, side, u0, u1 } of spans) {
             const holder = projectData.floors[target.floorIdx].walls.find(w => w.id === wall.id);
             const covers = f => f.side === side && f.u0 >= u0 - 1e-3 && f.u1 <= u1 + 1e-3 && f.y0 >= -1e-3 && f.y1 <= height + 1e-3;
-            holder.fields = [...(holder.fields || []).filter(f => !covers(f)), { side, u0, u1, y0: 0, y1: height, finish: { ...finish } }];
+            const start = (holder.fields || []).find(f => covers(f) && f.start && !f.fromBottom)?.start; // zmiana płytki nie gubi punktu startu
+            holder.fields = [...(holder.fields || []).filter(f => !covers(f)), { side, u0, u1, y0: 0, y1: height, ...(start && { start }), finish: { ...finish } }];
             if (band) holder.fields.push({ side, u0, u1, y0: band.y0, y1: band.y1, fromBottom: true, finish: { ...bandChoice.finish } }); // wzór od dołu pasa, żeby nie przecinać płytek
         }
     });
@@ -10298,6 +10381,14 @@ const toBase64 = buffer => {
 /** Widoczne siatki domu w układzie świata, z kolorem materiału, rodzajem elementu i kondygnacją; siatki z kilkoma materiałami dzielone na grupy. */
 function collectModelMeshes() {
     const sheets = [groundBlueprintMesh, raisedBlueprintMesh, siteMapMesh]; // podkłady rysunkowe nie są częścią domu
+    const pictures = new Map(), pictureOf = ({ map, userData: { picture } }) => {
+        if (!map || !picture) return null;
+        if (!pictures.has(picture.key)) {
+            const url = picture.url();
+            pictures.set(picture.key, /^data:image\/jpeg;base64,/.test(url) ? { key: picture.key, bytes: Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0)) } : null);
+        }
+        return pictures.get(picture.key);
+    };
     const ownerValue = (o, key) => { for (let p = o; p; p = p.parent) if (p.userData?.[key] !== undefined) return p.userData[key]; return null; };
     const out = [], normalMatrix = new THREE.Matrix3(), m = new THREE.Matrix4(), v = new THREE.Vector3();
     const isShown = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
@@ -10316,14 +10407,16 @@ function collectModelMeshes() {
                 const count = Math.min(g.count, (index ? index.count : pos.count) - g.start);
                 if (count < 3) continue;
                 const positions = new Float32Array(count * 3), normals = nor ? new Float32Array(count * 3) : null;
+                const uv = geometry.attributes.uv, texture = uv && pictureOf(material), uvs = texture ? new Float32Array(count * 2) : null;
                 for (let i = 0; i < count; i++) {
                     const src = index ? index.getX(g.start + i) : g.start + i;
                     v.fromBufferAttribute(pos, src).applyMatrix4(m).toArray(positions, i * 3);
+                    if (uvs) uvs.set([uv.getX(src) * material.map.repeat.x, uv.getY(src) * material.map.repeat.y], i * 2);
                     if (normals) v.fromBufferAttribute(nor, src).applyMatrix3(normalMatrix).normalize().toArray(normals, i * 3);
                 }
                 const tint = (material.map && material.userData.plainColor) || material.color;
                 const color = tint ? [tint.r, tint.g, tint.b].map(c => Math.max(0, Math.min(1, c))) : [0.7, 0.7, 0.7];
-                out.push({ name: obj.userData?.kind || obj.name || 'element', kind: ownerValue(obj, 'kind'), storey: ownerValue(obj, 'storey'), positions, normals, color, opacity: material.transparent ? material.opacity : 1 });
+                out.push({ name: obj.userData?.kind || obj.name || 'element', kind: ownerValue(obj, 'kind'), storey: ownerValue(obj, 'storey'), positions, normals, ...(texture && { texture, uvs }), color, opacity: material.transparent ? material.opacity : 1 });
             }
         }
     });
@@ -10357,7 +10450,7 @@ async function exportUsdz() {
     if (storey !== null) meshes = meshes.filter(m => m.storey === storey);
     if (values.content === 'mep') {
         if (!meshes.some(m => INSTALLATION_KINDS.includes(m.kind))) { setTelemetry('W tej części domu nie ma punktów instalacji.', true); return; }
-        meshes = meshes.filter(m => INSTALLATION_KINDS.includes(m.kind) || GHOST_KINDS[m.kind]).map(m => GHOST_KINDS[m.kind] ? { ...m, opacity: Math.min(m.opacity, GHOST_KINDS[m.kind]) } : m);
+        meshes = meshes.filter(m => INSTALLATION_KINDS.includes(m.kind) || GHOST_KINDS[m.kind]).map(m => GHOST_KINDS[m.kind] ? { ...m, texture: null, opacity: Math.min(m.opacity, GHOST_KINDS[m.kind]) } : m);
     }
     if (!meshes.length) { setTelemetry('Ta część domu jest pusta.', true); return; }
     const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
@@ -11066,6 +11159,7 @@ function setRoomFinish(floorIdx, room, place, finish) {
         rooms.push(entry = { x: Math.round(x * 1000) / 1000, z: Math.round(z * 1000) / 1000 });
     }
     setOrDelete(entry, place, finish);
+    if (!entry.floors) delete entry.floorStart;
     finishes.rooms = rooms.filter(r => r.floors || r.walls || r.interior);
 }
 
@@ -11243,10 +11337,10 @@ function previewPaint(target, field = null) {
             polygons.push({ points: p.points.map(q => ({ x: q.x + d.nx * side * lift, y: q.y + base, z: q.z + d.nz * side * lift })), uv: p.uv, material });
         }
     } else if (target.room) {
-        const { floorIdx, room } = target.room, { elevationY } = projectData.floors[floorIdx];
+        const { floorIdx, room } = target.room, { elevationY } = projectData.floors[floorIdx], pattern = floorPattern(floorIdx, room);
         for (const t of THREE.ShapeUtils.triangulateShape(room.outline.map(([x, z]) => new THREE.Vector2(x, z)), [])) {
             const points = t.map(i => room.outline[i]);
-            polygons.push({ points: points.map(([x, z]) => ({ x, y: elevationY + lift, z })), uv: points, material });
+            polygons.push({ points: points.map(([x, z]) => ({ x, y: elevationY + lift, z })), uv: points.map(pattern), material });
         }
     }
     if (!polygons.length) return;

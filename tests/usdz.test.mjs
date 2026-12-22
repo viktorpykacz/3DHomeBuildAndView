@@ -366,3 +366,19 @@ test('makieta 1:100 zachowuje milimetry domu', () => {
     const usda = meshesToUsda([{ positions: new Float32Array([0, 0.012, 0, 1, 0.012, 0, 0, 0.012, 1]), color: [1, 1, 1] }], { scale: 0.01 });
     assert.match(usda, /points = \[\(0, 0\.00012, 0\)/);
 });
+
+test('tekstura: osobna siatka ze współrzędnymi, obraz w archiwum po pliku USD', () => {
+    const quad = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]), color: [1, 1, 1] }, texture = { key: 'deski', bytes: new Uint8Array([0xFF, 0xD8, 1, 2, 3]) };
+    const meshes = [quad, { ...quad, texture, uvs: new Float32Array([0, 0, 2, 0, 0, 2]) }, { ...quad, texture, uvs: new Float32Array([0.5, 0, 2, 0, 0, 2]) }];
+    const merged = mergeByColor(meshes);
+    assert.equal(merged.length, 2);
+    assert.equal(merged[1].uvs.length / 2, merged[1].positions.length / 3);
+    assert.equal(merged[1].positions.length / 3, 4, 'wierzchołek o innych współrzędnych tekstury zostaje osobny');
+    const usda = meshesToUsda(meshes);
+    assert.match(usda, /asset inputs:file = @tekstury\/wzor_1\.jpg@/);
+    assert.match(usda, /primvars:st = \[\(0, 0\), \(2, 0\), \(0, 2\), \(0\.5, 0\)\]/);
+    assert.equal(usda.split('UsdUVTexture').length, 2);
+    const files = parseZipArchive(meshesToUsdz(meshes));
+    assert.deepEqual(files.map(f => f.name), ['dom.usda', 'tekstury/wzor_1.jpg']);
+    assert.deepEqual([...files[1].bytes], [...texture.bytes]);
+});

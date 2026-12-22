@@ -2149,10 +2149,11 @@
             </div>
             <div id="opt-tile" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg>PŁYTKI</span>
-                <label class="opt-field">Płytka: <select id="inp-tile-material" class="ribbon-select"></select></label>
-                <label class="opt-field">Rozmiar: <select id="inp-tile-size" class="ribbon-select"></select></label>
+                <label class="opt-field" title="Punkt startu: kliknij w położone płytki, od tego miejsca zaczyna się wzór">Klik: <select id="inp-tile-click" class="ribbon-select" style="width: 150px; min-width: 0;"><option value="">kładzie płytki</option><option value="CORNER">ustawia róg płytki</option><option value="CENTER">ustawia środek płytki</option></select></label>
+                <label class="opt-field">Płytka: <select id="inp-tile-material" class="ribbon-select" style="width: 95px; min-width: 0;"></select></label>
+                <label class="opt-field">Rozmiar: <select id="inp-tile-size" class="ribbon-select" style="width: 90px; min-width: 0;"></select></label>
                 <label class="opt-field">Kolor: <input id="inp-tile-color" type="color" value="#e9ecef" /></label>
-                <label class="opt-field">Układ: <select id="inp-tile-layout" class="ribbon-select"></select></label>
+                <label class="opt-field">Układ: <select id="inp-tile-layout" class="ribbon-select" style="width: 90px; min-width: 0;"></select></label>
                 <label class="opt-field">Fuga [mm]: <input id="inp-tile-joint" type="number" step="0.5" min="0" max="10" value="2" style="width: 50px;" /></label>
                 <label class="opt-field">Kolor fugi: <input id="inp-tile-joint-color" type="color" value="#d9d9d9" /></label>
                 <label class="opt-field"><input id="inp-tile-floor" type="checkbox" checked /> podłoga</label>

@@ -50,3 +50,17 @@ test('OBJ: wierzchołki, normalne, ściany z przesunięciem numerów i MTL', () 
     assert.ok(obj.includes('f 4//4 5//5 6//6'));
     assert.equal((mtl.match(/newmtl/g) || []).length, 2);
 });
+
+test('GLB: obraz wzoru raz w pliku, współrzędne z v w dół', () => {
+    const texture = { key: 'deski', bytes: new Uint8Array([0xFF, 0xD8, 9]) }, uvs = new Float32Array([0, 0.25, 1, 0, 0, 1]);
+    const glb = meshesToGlb([triangle, { ...triangle, texture, uvs }, { ...triangle, texture, uvs }]), dv = new DataView(glb), length = dv.getUint32(12, true);
+    const json = JSON.parse(new TextDecoder().decode(new Uint8Array(glb, 20, length))), bin = 28 + length;
+    assert.equal(json.images.length, 1);
+    assert.equal(json.materials.length, 2);
+    assert.equal(json.materials[1].pbrMetallicRoughness.baseColorTexture.index, 0);
+    const image = json.bufferViews[json.images[0].bufferView];
+    assert.deepEqual([...new Uint8Array(glb, bin + image.byteOffset, image.byteLength)], [0xFF, 0xD8, 9]);
+    const uv = json.accessors[json.meshes[1].primitives[0].attributes.TEXCOORD_0];
+    assert.equal(dv.getFloat32(bin + json.bufferViews[uv.bufferView].byteOffset + 4, true), 0.75);
+    assert.ok(!('TEXCOORD_0' in json.meshes[0].primitives[0].attributes));
+});

@@ -162,7 +162,7 @@ export function moveItems(floor, areas, items, move, chimneys = []) {
         w.start = end; w.end = start; // odwrócenie kierunku zachowuje strony po odbiciu
         (w.openings || []).forEach(o => { o.dist = back(o.dist); o.flip = !o.flip; });
         (w.finishes || []).forEach(f => { f.at = back(f.at); });
-        (w.fields || []).forEach(f => { if (typeof f.u0 === 'number') [f.u0, f.u1] = [back(f.u1), back(f.u0)]; });
+        (w.fields || []).forEach(f => { if (typeof f.u0 === 'number') [f.u0, f.u1] = [back(f.u1), back(f.u0)]; if (f.start) f.start = { ...f.start, u: back(f.start.u) }; });
     });
     each(floor.furnitures, 'FURNITURE', f => {
         f.pos = t.point(f.pos);
