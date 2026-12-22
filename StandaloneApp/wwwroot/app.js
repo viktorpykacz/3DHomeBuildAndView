@@ -15469,6 +15469,35 @@ function renderBackups({ ok, items }) {
     }));
 }
 
+/** Lista ostatnio używanych projektów pod strzałką obok „Wczytaj”. */
+function renderRecent({ items }) {
+    const box = document.getElementById('list-recent'), empty = document.createElement('div');
+    empty.className = 'recent-empty';
+    empty.textContent = 'Tu pojawią się projekty, które otworzysz albo zapiszesz.';
+    box.replaceChildren(...(items.length ? items.map(({ path, name, folder, time, exists }) => {
+        const btn = document.createElement('button'), title = document.createElement('strong'), details = document.createElement('small');
+        const isCurrent = path.toLowerCase() === projectPath?.toLowerCase();
+        btn.className = 'recent-item';
+        btn.disabled = isCurrent || !exists;
+        btn.title = path;
+        title.textContent = name;
+        details.textContent = `${isCurrent ? 'otwarty teraz' : exists ? formatDateTime(time) : 'brak pliku'} · ${folder}`;
+        btn.append(title, details);
+        btn.addEventListener('click', async () => {
+            closeAllDropdownMenus();
+            if (await confirmLosingChanges('Wczytanie innego projektu')) postToHost({ type: 'OPEN_RECENT', path });
+        });
+        return btn;
+    }) : [empty]));
+}
+
+document.getElementById('btn-recent').addEventListener('click', e => {
+    const { left, bottom } = e.currentTarget.getBoundingClientRect();
+    Object.assign(document.getElementById('menu-recent').style, { left: `${Math.round(left - 30)}px`, top: `${Math.round(bottom + 6)}px` });
+    postToHost({ type: 'LIST_RECENT' });
+});
+document.getElementById('btn-recent-other').addEventListener('click', () => document.getElementById('btn-load').click());
+
 document.getElementById('btn-backups').addEventListener('click', () => {
     closeAllDropdownMenus();
     document.getElementById('list-backups').replaceChildren();
@@ -15737,12 +15766,15 @@ if (window.chrome && window.chrome.webview) {
             setTelemetry(msg.backupTime
                 ? `Otwarto kopię z: ${formatDateTime(msg.backupTime)}. Aby do niej wrócić na stałe, zapisz projekt.`
                 : `Wczytano projekt BIM: ${msg.filePath}`);
+            if (!msg.backupTime) postToHost({ type: 'PROJECT_OPENED', path: msg.filePath });
         } else if (msg.type === 'PROJECT_AUTOSAVED') {
             onAutosaved(msg.ok);
         } else if (msg.type === 'RECOVERY_FOUND') {
             offerRecovery(msg);
         } else if (msg.type === 'PROJECT_RECOVERED') {
             recoverProject(msg);
+        } else if (msg.type === 'RECENT_LISTED') {
+            renderRecent(msg);
         } else if (msg.type === 'BACKUPS_LISTED') {
             renderBackups(msg);
         } else if (msg.type === 'MATERIALS_LISTED') {

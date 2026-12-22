@@ -16,6 +16,7 @@ namespace HomeBuilderStandalone
     public sealed class ProjectStore : IDisposable
     {
         public const int BackupsPerProject = 10;
+        public const int RecentCount = 10;
         private const string ProjectFile = "projekt.json";
         private const string InfoFile = "info.json";
         private const string LockFile = "blokada";
@@ -26,6 +27,9 @@ namespace HomeBuilderStandalone
         public sealed record BackupInfo(string Id, string Name, string SourcePath, DateTime Time, double SizeMb);
         public sealed record AutosaveInfo(string Id, string Name, DateTime Time);
 
+        public sealed record RecentInfo(string Path, DateTime Time);
+
+        private readonly string _recentFile;
         private readonly string _autosaveRoot;
         private string _sessionDir = "";
         private FileStream? _lock;
@@ -43,6 +47,7 @@ namespace HomeBuilderStandalone
         {
             _autosaveRoot = Path.Combine(dataDirectory, "autozapis");
             BackupsRoot = Path.Combine(dataDirectory, "kopie");
+            _recentFile = Path.Combine(dataDirectory, "ostatnie.json");
             StartSession();
         }
 
@@ -125,6 +130,30 @@ namespace HomeBuilderStandalone
             // Tylko pozycja z listy, nigdy dowolna ścieżka z komunikatu
             BackupInfo? info = ListBackups().FirstOrDefault(b => b.Id == id);
             return info == null ? null : (info, File.ReadAllText(Path.Combine(BackupsRoot, info.Id)));
+        }
+
+        // ------------------------------------------------------------------ ostatnio używane
+
+        /// <summary>Ostatnio otwierane i zapisywane projekty, od najnowszego. Gdy listy jeszcze nie ma, powstaje z plików, które mają kopie.</summary>
+        public List<RecentInfo> ListRecent()
+        {
+            try
+            {
+                if (File.Exists(_recentFile))
+                    return (JsonSerializer.Deserialize<List<RecentInfo>>(File.ReadAllText(_recentFile)) ?? new()).Where(r => !string.IsNullOrEmpty(r?.Path)).ToList();
+            }
+            catch (JsonException ex)
+            {
+                AppLogger.Error("HOST", "Uszkodzona lista ostatnio używanych projektów, powstanie nowa", ex);
+            }
+            return ListBackups().Select(b => b.SourcePath).Where(p => p.Length > 0 && File.Exists(p)).Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(p => new RecentInfo(p, File.GetLastWriteTime(p))).OrderByDescending(r => r.Time).Take(RecentCount).ToList();
+        }
+
+        public void AddRecent(string path)
+        {
+            var items = ListRecent().Where(r => !string.Equals(r.Path, path, StringComparison.OrdinalIgnoreCase)).Prepend(new RecentInfo(path, DateTime.Now));
+            WriteAtomically(_recentFile, JsonSerializer.Serialize(items.Take(RecentCount)));
         }
 
         // ------------------------------------------------------------------ autozapis

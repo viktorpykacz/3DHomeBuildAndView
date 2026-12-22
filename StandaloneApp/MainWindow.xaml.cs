@@ -233,6 +233,27 @@ namespace HomeBuilderStandalone
             if (!sent) SendToWebView(new { type = "HOST_ERROR", message = "Nie udało się odczytać kopii." });
         }
 
+        /// <summary>Lista ostatnio używanych projektów; plików z odłączonego dysku nie da się otworzyć, ale zostają na liście.</summary>
+        private void HandleListRecent()
+        {
+            var items = new List<ProjectStore.RecentInfo>();
+            TryStore("Nie udało się odczytać ostatnio używanych projektów", store => items = store.ListRecent());
+            SendToWebView(new
+            {
+                type = "RECENT_LISTED",
+                items = items.Select(r => new { path = r.Path, name = Path.GetFileNameWithoutExtension(r.Path), folder = Path.GetDirectoryName(r.Path), time = r.Time.ToString("s"), exists = File.Exists(r.Path) })
+            });
+        }
+
+        private void HandleOpenRecent(JsonElement root)
+        {
+            string path = root.GetProperty("path").GetString() ?? "";
+            bool isListed = false;
+            TryStore("Nie udało się odczytać ostatnio używanych projektów", store => isListed = store.ListRecent().Any(r => r.Path == path)); // nigdy dowolna ścieżka z komunikatu
+            if (isListed && File.Exists(path)) OpenProject(path);
+            else SendToWebView(new { type = "HOST_ERROR", message = $"Nie ma już pliku: {path}" });
+        }
+
         private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
         {
             try
@@ -274,6 +295,16 @@ namespace HomeBuilderStandalone
                         string discardedId = root.GetProperty("id").GetString() ?? "";
                         TryStore("Nie udało się usunąć autozapisu", store => store.DiscardRecoverable(discardedId));
                         OfferRecovery(); // po kilku awariach mogą czekać starsze
+                        break;
+                    case "LIST_RECENT":
+                        HandleListRecent();
+                        break;
+                    case "OPEN_RECENT":
+                        HandleOpenRecent(root);
+                        break;
+                    case "PROJECT_OPENED": // plik okazał się projektem, więc trafia na listę ostatnio używanych
+                        string openedPath = root.GetProperty("path").GetString() ?? "";
+                        if (_chosenProjectPaths.Contains(openedPath)) TryStore("Nie udało się zapamiętać ostatnio używanego projektu", store => store.AddRecent(openedPath));
                         break;
                     case "LIST_BACKUPS":
                         HandleListBackups();
@@ -403,6 +434,7 @@ namespace HomeBuilderStandalone
             string? warning = SaveProjectFile(path, payload);
             _chosenProjectPaths.Add(path);
             AppLogger.Info("HOST", $"Zapisano projekt JSON: {path} ({payload.Length / 1024.0:F1} KB).");
+            TryStore("Nie udało się zapamiętać ostatnio używanego projektu", store => store.AddRecent(path));
             SendToWebView(new { type = "PROJECT_SAVED", filePath = path, warning });
         }
 
@@ -587,18 +619,15 @@ namespace HomeBuilderStandalone
                 Filter = "Projekt 3DHomeBuildAndView (*.json)|*.json|Wszystkie pliki (*.*)|*.*"
             };
 
-            if (dialog.ShowDialog(this) == true)
-            {
-                string json = File.ReadAllText(dialog.FileName);
-                _chosenProjectPaths.Add(dialog.FileName);
-                AppLogger.Info("HOST", $"Wczytano projekt JSON: {dialog.FileName} ({json.Length / 1024.0:F1} KB).");
-                SendToWebView(new
-                {
-                    type = "PROJECT_LOADED",
-                    filePath = dialog.FileName,
-                    payload = json
-                });
-            }
+            if (dialog.ShowDialog(this) == true) OpenProject(dialog.FileName);
+        }
+
+        private void OpenProject(string path)
+        {
+            string json = File.ReadAllText(path);
+            _chosenProjectPaths.Add(path);
+            AppLogger.Info("HOST", $"Wczytano projekt JSON: {path} ({json.Length / 1024.0:F1} KB).");
+            SendToWebView(new { type = "PROJECT_LOADED", filePath = path, payload = json });
         }
 
         private async void HandleOpenBlueprintImage(string? purpose)
