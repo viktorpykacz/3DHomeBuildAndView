@@ -63,6 +63,7 @@ import { OCCLUSION, OCCLUSION_FRAGMENT, OCCLUSION_VERTEX, hemisphereKernel } fro
 import { flightPath, orbitPath } from './flythrough.js';
 import { BEARING, FROST_ZONES, foundationLayout, lintelSchedule, readFoundation } from './foundations.js';
 import { ASSEMBLIES, GROUND_FACTOR, LAYERS, RULES as U_RULES, assemblyThickness, readEnvelope, roomHeatLoss, roomTemperature, uValue } from './assemblies.js';
+import { meshesToUsdz } from './usdz.js';
 import { packFor, tileBand, tileEstimate } from './tiles.js';
 import { SnapshotStore } from './project-snapshot.js';
 import { MotionScale, QUALITIES, maxRatio } from './render-quality.js';
@@ -2837,6 +2838,7 @@ function rebuildEntireScene() {
 
         const floorGroup = new THREE.Group();
         floorGroup.position.y = floor.elevationY;
+        floorGroup.userData.storey = fIdx;
         buildingGroup.add(floorGroup);
 
         // 1. Blueprint Reference Quad
@@ -3703,6 +3705,7 @@ function finishMaterial(finish) {
             map.anisotropy = 8;
             material.map = map;
         }
+        if (material.map) material.userData.plainColor = new THREE.Color(finish.color); // do eksportu bez tekstur
         material.userData.shared = true;
         entry = { material };
         finishMaterials.set(key, entry);
@@ -4307,16 +4310,16 @@ function stairRailRuns(stair, height, floor) {
     const rect = { x0: Math.min(stair.x0, stair.x1), z0: Math.min(stair.z0, stair.z1), x1: Math.max(stair.x0, stair.x1), z1: Math.max(stair.z0, stair.z1) };
     const free = floor ? railingEdges(rect, floor.walls) : [];
     const isFree = p => p.side === 'ARC' || p.side === 'INNER' || free.some(e => e.side === p.side && (p.side === 'N' || p.side === 'S' ? p.x >= e.x0 - 1e-6 && p.x <= e.x1 + 1e-6 : p.z >= e.z0 - 1e-6 && p.z <= e.z1 + 1e-6));
-    const inset = 0.05, cx = (rect.x0 + rect.x1) / 2, cz = (rect.z0 + rect.z1) / 2, runs = [];
+    const inset = 0.05, cx = (rect.x0 + rect.x1) / 2, cz = (rect.z0 + rect.z1) / 2, runs = [], open = new Map(); // słupki obu stron przychodzą na przemian, więc każdy bok ma swój ciąg
     for (const p of stairRailPosts(stair, height)) {
-        if (!isFree(p)) { runs.push(null); continue; }
+        if (!isFree(p)) { open.delete(p.side); continue; }
         // Słupek 5 cm do środka stopnia
         const inward = p.side === 'ARC' ? { x: cx - p.x, z: cz - p.z } : p.side === 'INNER' ? { x: 0, z: 0 } : { N: { x: 0, z: 1 }, S: { x: 0, z: -1 }, W: { x: 1, z: 0 }, E: { x: -1, z: 0 } }[p.side];
         const len = Math.hypot(inward.x, inward.z) || 1, at = { x: p.x + inward.x / len * inset, z: p.z + inward.z / len * inset, y: p.y, side: p.side };
-        const last = runs.at(-1);
-        if (last && last.at(-1).side === p.side) last.push(at); else runs.push([at]);
+        if (!open.has(p.side)) { open.set(p.side, []); runs.push(open.get(p.side)); }
+        open.get(p.side).push(at);
     }
-    return runs.filter(r => r && r.length);
+    return runs;
 }
 const STAIR_RAIL = 0.9;
 
@@ -10273,6 +10276,7 @@ function initSavedViews() {
     document.getElementById('btn-mep-lamp').addEventListener('click', editLamp);
     document.getElementById('btn-export-dxf').addEventListener('click', exportDxf);
     document.getElementById('btn-export-glb').addEventListener('click', () => exportModel('glb'));
+    document.getElementById('btn-export-usdz').addEventListener('click', exportUsdz);
     document.getElementById('btn-export-obj').addEventListener('click', () => exportModel('obj'));
     renderSavedViews();
 }
@@ -10291,12 +10295,14 @@ const toBase64 = buffer => {
     return btoa(s);
 };
 
-/** Widoczne siatki domu w układzie świata, z kolorem materiału; siatki z kilkoma materiałami dzielone na grupy. */
+/** Widoczne siatki domu w układzie świata, z kolorem materiału, rodzajem elementu i kondygnacją; siatki z kilkoma materiałami dzielone na grupy. */
 function collectModelMeshes() {
+    const sheets = [groundBlueprintMesh, raisedBlueprintMesh, siteMapMesh]; // podkłady rysunkowe nie są częścią domu
+    const ownerValue = (o, key) => { for (let p = o; p; p = p.parent) if (p.userData?.[key] !== undefined) return p.userData[key]; return null; };
     const out = [], normalMatrix = new THREE.Matrix3(), m = new THREE.Matrix4(), v = new THREE.Vector3();
     const isShown = o => { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; };
     buildingGroup.traverse(obj => {
-        if (!obj.isMesh || !isShown(obj) || !obj.layers.test(perspCamera.layers) || !obj.geometry?.attributes?.position) return;
+        if (!obj.isMesh || sheets.includes(obj) || !isShown(obj) || !obj.layers.test(perspCamera.layers) || !obj.geometry?.attributes?.position) return;
         const geometry = obj.geometry, pos = geometry.attributes.position, nor = geometry.attributes.normal, index = geometry.index;
         const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
         const groups = Array.isArray(obj.material) && geometry.groups.length ? geometry.groups : [{ start: 0, count: index ? index.count : pos.count, materialIndex: 0 }];
@@ -10315,8 +10321,9 @@ function collectModelMeshes() {
                     v.fromBufferAttribute(pos, src).applyMatrix4(m).toArray(positions, i * 3);
                     if (normals) v.fromBufferAttribute(nor, src).applyMatrix3(normalMatrix).normalize().toArray(normals, i * 3);
                 }
-                const color = material.color ? [material.color.r, material.color.g, material.color.b].map(c => Math.max(0, Math.min(1, c))) : [0.7, 0.7, 0.7];
-                out.push({ name: obj.userData?.kind || obj.name || 'element', positions, normals, color, opacity: material.transparent ? material.opacity : 1 });
+                const tint = (material.map && material.userData.plainColor) || material.color;
+                const color = tint ? [tint.r, tint.g, tint.b].map(c => Math.max(0, Math.min(1, c))) : [0.7, 0.7, 0.7];
+                out.push({ name: obj.userData?.kind || obj.name || 'element', kind: ownerValue(obj, 'kind'), storey: ownerValue(obj, 'storey'), positions, normals, color, opacity: material.transparent ? material.opacity : 1 });
             }
         }
     });
@@ -10331,6 +10338,36 @@ function exportModel(ext) {
         const { obj, mtl } = meshesToObj(meshes, `${name.replace(/[\\/:*?"<>|]/g, '_')}.mtl`);
         postToHost({ type: 'SAVE_FILE', ext, name, text: obj, extra: [{ ext: 'mtl', text: mtl }] });
     }
+}
+
+const INSTALLATION_KINDS = ['MEP', 'CEILING_LIGHT', 'HEATING_FIELD'], GHOST_KINDS = { WALL: 0.14, SLAB: 0.3, FLOOR: 0.3, STAIR: 0.3 }; // przezroczyste tło instalacji
+
+/** Model do AR Quick Look na iPhonie: cały dom, kondygnacja bez dachu albo instalacje w przezroczystych ścianach. */
+async function exportUsdz() {
+    const values = await askValues('Model AR na iPhone (USDZ)', [
+        { id: 'part', label: 'Część domu', value: 'house', options: [['house', 'cały dom'], ...projectData.floors.map((f, i) => [String(i), `${f.name} (bez dachu)`])] },
+        { id: 'content', label: 'Zawartość', value: 'all', options: [['all', 'dom z meblami i instalacjami'], ['mep', 'instalacje w przezroczystych ścianach']] },
+        { id: 'scale', label: 'Skala', value: '1', options: [['1', '1:1 (na budowie)'], ['0.05', 'makieta 1:20'], ['0.02', 'makieta 1:50'], ['0.01', 'makieta 1:100']] }
+    ]);
+    if (!values) return;
+    setTelemetry('Przygotowuję model AR…');
+    await new Promise(r => setTimeout(r, 30));
+    const storey = values.part === 'house' ? null : Number(values.part), scale = Number(values.scale);
+    let meshes = withWholeHouse(() => collectModelMeshes(), false, true);
+    if (storey !== null) meshes = meshes.filter(m => m.storey === storey);
+    if (values.content === 'mep') {
+        if (!meshes.some(m => INSTALLATION_KINDS.includes(m.kind))) { setTelemetry('W tej części domu nie ma punktów instalacji.', true); return; }
+        meshes = meshes.filter(m => INSTALLATION_KINDS.includes(m.kind) || GHOST_KINDS[m.kind]).map(m => GHOST_KINDS[m.kind] ? { ...m, opacity: Math.min(m.opacity, GHOST_KINDS[m.kind]) } : m);
+    }
+    if (!meshes.length) { setTelemetry('Ta część domu jest pusta.', true); return; }
+    const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+    for (const { positions: p } of meshes) for (let i = 0; i < p.length; i++) { const k = i % 3; if (p[i] < min[k]) min[k] = p[i]; if (p[i] > max[k]) max[k] = p[i]; }
+    // W skali 1:1 podłoga modelu leży na prawdziwej podłodze (albo na terenie), makieta stoi na stole spodem
+    const level = scale < 1 ? min[1] : storey === null ? groundLevel(projectData) : projectData.floors[storey].elevationY;
+    const bytes = meshesToUsdz(meshes, { scale, origin: [(min[0] + max[0]) / 2, level, (min[2] + max[2]) / 2] });
+    const part = storey === null ? '' : `_${projectData.floors[storey].name}`, what = values.content === 'mep' ? '_instalacje' : '';
+    postToHost({ type: 'SAVE_FILE', ext: 'usdz', name: `${projectData.name || 'Dom'}${part}${what}_AR`, base64: toBase64(bytes) });
+    setTelemetry(`Model AR gotowy (${(bytes.length / 1e6).toFixed(1).replace('.', ',')} MB). Wyślij plik na iPhone'a i otwórz go w aplikacji Pliki.`);
 }
 
 /** Okluzja z głębi sceny (occlusion.js): render rysuje na płótnie szary obraz, przez który mnoży się klatkę zrzutu. */

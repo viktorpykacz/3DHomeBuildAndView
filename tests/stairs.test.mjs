@@ -133,3 +133,12 @@ test('wyjście ze schodów na piętrze: bok i zakres ostatniego stopnia', async 
     const l = stairExit({ x0: 0, z0: 0, x1: 3, z1: 3, entry: 'S', shape: 'L', winders: 3, turn: 'LEFT', risers: 16 }, 2.8);
     assert.equal(l.side, 'W');
 });
+
+test('balustrada nie zagradza wyjścia ze schodów', async () => {
+    const { stairRailPosts } = await import('../StandaloneApp/wwwroot/stairs.js');
+    const straight = stairRailPosts({ x0: 0, z0: 0, x1: 1, z1: 3, entry: 'N', shape: 'STRAIGHT', risers: 16 }, 3);
+    assert.deepEqual([...new Set(straight.map(p => p.side))].sort(), ['E', 'W']);
+    assert.equal(straight.length, 30);
+    const l = stairRailPosts({ x0: 0, z0: 0, x1: 3, z1: 3, entry: 'S', shape: 'L', winders: 3, turn: 'LEFT', risers: 16 }, 2.8);
+    assert.ok(!l.some(p => p.side === 'W'));
+});

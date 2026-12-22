@@ -81,8 +81,8 @@ export function stairRailPosts(s, height) {
         else if (s.entry === 'W') { u = z - s.z0; v = x - s.x0; } else { u = s.z1 - z; v = s.x1 - x; }
         return { u: mirror ? width - u : u, v };
     };
-    const posts = [];
-    treads.forEach(({ polygon, y }) => {
+    const posts = [], exitSide = s.shape === 'SPIRAL' ? null : stairExit(s, height)?.side; // przez tę krawędź ostatniego stopnia się wychodzi
+    treads.forEach(({ polygon, y }, k) => {
         if (s.shape === 'SPIRAL') {
             const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, far = polygon.reduce((best, p) => Math.hypot(p.x - cx, p.z - cz) > Math.hypot(best.x - cx, best.z - cz) - eps ? p : best, polygon[0]);
             const outer = polygon.filter(p => Math.abs(Math.hypot(p.x - cx, p.z - cz) - Math.hypot(far.x - cx, far.z - cz)) < 1e-3);
@@ -100,7 +100,7 @@ export function stairRailPosts(s, height) {
                 const onInner = (Math.abs(a.u - b0) < 1e-4 && Math.abs(b.u - b0) < 1e-4 && Math.max(a.v, b.v) <= d0 + 1e-4) || (Math.abs(a.v - d0) < 1e-4 && Math.abs(b.v - d0) < 1e-4 && Math.max(a.u, b.u) <= b0 + 1e-4);
                 if (onInner) side = 'INNER';
             }
-            if (side && side !== entrySide) posts.push({ x, z, y, side });
+            if (side && side !== entrySide && !(k === treads.length - 1 && side === exitSide)) posts.push({ x, z, y, side });
         });
     });
     return posts;

@@ -436,6 +436,7 @@ namespace HomeBuilderStandalone
             ["dxf"] = "Rysunek DXF (*.dxf)|*.dxf",
             ["glb"] = "Model glTF binarny (*.glb)|*.glb",
             ["obj"] = "Model OBJ (*.obj)|*.obj",
+            ["usdz"] = "Model AR na iPhone (*.usdz)|*.usdz",
             ["mp4"] = "Film MP4 (*.mp4)|*.mp4",
             ["webm"] = "Film WebM (*.webm)|*.webm"
         };

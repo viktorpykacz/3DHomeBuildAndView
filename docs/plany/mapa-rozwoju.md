@@ -132,9 +132,9 @@ Zrobione: warianty w jednym pliku (`variants.js`), przełączanie z cofaniem, po
 - Warianty w jednym pliku (np. „kuchnia otwarta / zamknięta”), przełączanie i porównanie statystyk.
 - Dziennik budowy: wpisy z datą i zdjęciami przypięte do miejsc w modelu.
 
-### Etap 13: AR na budowie (dalsza przyszłość, około stanu surowego zamkniętego)
+### Etap 13: AR na budowie (eksport USDZ zrobiony 2026-12-22, reszta około stanu surowego zamkniętego)
 Telefon z LiDAR-em (iPhone) pokazuje projekt w skali 1:1 na budowie, w trybie spaceru. Safari na iPhonie nie obsługuje WebXR, więc obecny silnik Three.js na telefonie odpada; model przechodzi plikiem.
-- **Krok wspólny:** eksport domu z aplikacji desktopowej do GLB i USDZ (gotowe eksportery Three.js), osobno warstwa instalacji. Robi się na Windowsie, bez Maca.
+- **Krok wspólny:** eksport domu z aplikacji desktopowej do GLB i USDZ (własny zapis w `usdz.js`), osobno warstwa instalacji. Robi się na Windowsie, bez Maca. ✅ 2026-12-22: przycisk „AR na iPhone” zapisuje cały dom, kondygnację bez dachu albo instalacje w przezroczystych ścianach, 1:1 lub jako makietę. Do sprawdzenia na prawdziwym iPhonie.
 - **Wariant A, najprostszy:** plik USDZ otwarty w AR Quick Look na iPhonie, bez własnej aplikacji. Model trzeba ręcznie przesunąć i obrócić, dokładność kilkanaście centymetrów; wystarczy do obejrzenia, nie do pomiarów.
 - **Wariant B, własna aplikacja:**
   - dopasowanie po 2–3 narożnikach wskazanych na budowie i na planie;
