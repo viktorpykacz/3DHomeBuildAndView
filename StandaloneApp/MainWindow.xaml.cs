@@ -365,14 +365,24 @@ namespace HomeBuilderStandalone
             }
         }
 
+        /// <summary>Pliki projektu wskazane przez użytkownika w oknie plików; tylko do nich wolno zapisać bez pytania.</summary>
+        private readonly HashSet<string> _chosenProjectPaths = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Z polem path zapisuje od razu do znanego pliku, bez niego (albo gdy pliku nie znamy lub zniknął folder) pyta o miejsce.</summary>
         private void HandleSaveProjectJson(JsonElement root)
         {
             string payload = root.TryGetProperty("payload", out JsonElement p) ? (p.GetString() ?? "{}") : "{}";
             string name = root.TryGetProperty("name", out JsonElement n) ? (n.GetString() ?? "") : "";
             name = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).Trim();
+            string path = root.TryGetProperty("path", out JsonElement known) ? (known.GetString() ?? "") : "";
+            if (_chosenProjectPaths.Contains(path) && Directory.Exists(Path.GetDirectoryName(path)))
+            {
+                SaveProjectTo(path, payload);
+                return;
+            }
             var dialog = new SaveFileDialog
             {
-                Title = "Zapisz Projekt Domu BIM (JSON)",
+                Title = "Zapisz projekt jako",
                 Filter = "Projekt 3DHomeBuildAndView (*.json)|*.json",
                 FileName = $"{(name.Length > 0 ? name : "ProjektDomu_BIM")}.json",
                 DefaultExt = ".json"
@@ -380,19 +390,20 @@ namespace HomeBuilderStandalone
 
             if (dialog.ShowDialog(this) == true)
             {
-                string? warning = SaveProjectFile(dialog.FileName, payload);
-                AppLogger.Info("HOST", $"Zapisano projekt JSON: {dialog.FileName} ({payload.Length / 1024.0:F1} KB).");
-                SendToWebView(new
-                {
-                    type = "PROJECT_SAVED",
-                    filePath = dialog.FileName,
-                    warning
-                });
+                SaveProjectTo(dialog.FileName, payload);
             }
             else
             {
                 SendToWebView(new { type = "PROJECT_SAVE_CANCELLED" });
             }
+        }
+
+        private void SaveProjectTo(string path, string payload)
+        {
+            string? warning = SaveProjectFile(path, payload);
+            _chosenProjectPaths.Add(path);
+            AppLogger.Info("HOST", $"Zapisano projekt JSON: {path} ({payload.Length / 1024.0:F1} KB).");
+            SendToWebView(new { type = "PROJECT_SAVED", filePath = path, warning });
         }
 
         /// <summary>Zwraca ostrzeżenie do pokazania użytkownikowi albo null.</summary>
@@ -579,6 +590,7 @@ namespace HomeBuilderStandalone
             if (dialog.ShowDialog(this) == true)
             {
                 string json = File.ReadAllText(dialog.FileName);
+                _chosenProjectPaths.Add(dialog.FileName);
                 AppLogger.Info("HOST", $"Wczytano projekt JSON: {dialog.FileName} ({json.Length / 1024.0:F1} KB).");
                 SendToWebView(new
                 {

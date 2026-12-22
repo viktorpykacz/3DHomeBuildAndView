@@ -14938,8 +14938,8 @@ document.getElementById('btn-confirm-scale').addEventListener('click', () => {
 // Keyboard Shortcuts
 window.addEventListener('keydown', e => {
     // Zapis / wczytanie projektu działa globalnie (także w polach tekstowych i w trybie spaceru)
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey) {
-        const projectBtnId = { s: 'btn-save', o: 'btn-load' }[e.key.toLowerCase()];
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        const projectBtnId = e.shiftKey ? { s: 'btn-save-as' }[e.key.toLowerCase()] : { s: 'btn-save', o: 'btn-load' }[e.key.toLowerCase()];
         if (projectBtnId) {
             e.preventDefault();
             if (!e.repeat) {
@@ -15101,6 +15101,10 @@ document.getElementById('btn-save').addEventListener('click', () => {
     closeAllDropdownMenus();
     saveProject();
 });
+document.getElementById('btn-save-as').addEventListener('click', () => {
+    closeAllDropdownMenus();
+    saveProject(true);
+});
 document.getElementById('btn-load').addEventListener('click', async () => {
     closeAllDropdownMenus();
     if (await confirmLosingChanges('Wczytanie innego projektu')) postToHost({ type: 'LOAD_PROJECT_JSON' });
@@ -15109,6 +15113,7 @@ document.getElementById('btn-load').addEventListener('click', async () => {
 // Numery wersji projektu: bieżącej i tej z ostatniego potwierdzonego zapisu
 let projectRevision = 0;
 let savedRevision = 0;
+let projectPath = null;    // plik, na którym pracujemy; null: nowy projekt, kopia albo odzyskany autozapis, więc zapis pyta o miejsce
 let pendingSave = null; // { revision, finish } do odpowiedzi hosta na SAVE_PROJECT_JSON
 
 const isProjectDirty = () => projectRevision !== savedRevision;
@@ -15128,6 +15133,7 @@ function markClean(revision = projectRevision) {
 function syncProjectTitle() {
     const isDirty = isProjectDirty(), label = document.getElementById('lbl-project-name');
     label.textContent = `${projectData.name || 'Nowy projekt'}${isDirty ? ' *' : ''}`;
+    document.getElementById('btn-save').title = projectPath ? `Zapisz (Ctrl+S): ${projectPath}` : 'Zapisz projekt (Ctrl+S)';
     syncAutosaveHint();
     postToHost({ type: 'PROJECT_STATE', hasUnsavedChanges: isDirty });
     if (isDirty) autosaveTimer ??= setTimeout(autosave, AUTOSAVE_DELAY_MS);
@@ -15211,6 +15217,7 @@ async function offerRecovery({ id, name, time }) {
 
 function recoverProject({ name, payload, images }) {
     resetHistory();
+    projectPath = null;
     for (const [id, data] of Object.entries(images)) snapshots.addImage(data, id);
     replaceProject(snapshots.unpack(payload), name, true);
     autosave(); // stary autozapis znika dopiero po nowym
@@ -15261,12 +15268,12 @@ document.querySelectorAll('#recovery-dialog button[value]').forEach(btn => {
 });
 document.getElementById('recovery-dialog').addEventListener('keydown', e => e.stopPropagation());
 
-/** Zapis przez okno hosta. Wynik true dopiero po potwierdzeniu, że plik powstał. */
-function saveProject() {
+/** Zapis do pliku, na którym pracujemy; bez pliku albo z asNew przez okno „Zapisz jako”. Wynik true dopiero po potwierdzeniu, że plik powstał. */
+function saveProject(asNew = false) {
     if (pendingSave || !window.chrome?.webview) return Promise.resolve(false);
     return new Promise(resolve => {
         pendingSave = { revision: projectRevision, finish: isSaved => { pendingSave = null; resolve(isSaved); } };
-        postToHost({ type: 'SAVE_PROJECT_JSON', name: projectData.name || 'Nowy projekt', payload: JSON.stringify(withCustomMaterials(projectData), null, 2) });
+        postToHost({ type: 'SAVE_PROJECT_JSON', ...(!asNew && projectPath && { path: projectPath }), name: projectData.name || 'Nowy projekt', payload: JSON.stringify(withCustomMaterials(projectData), null, 2) });
     });
 }
 
@@ -15481,6 +15488,7 @@ if (window.chrome && window.chrome.webview) {
             showCadProgressError(msg.message);
         } else if (msg.type === 'PROJECT_SAVED') {
             projectData.name = projectNameFromPath(msg.filePath);
+            projectPath = msg.filePath;
             markClean(pendingSave?.revision);
             setTelemetry(msg.warning || `Zapisano projekt BIM do pliku: ${msg.filePath}`, !!msg.warning);
             pendingSave?.finish(true);
@@ -15509,6 +15517,7 @@ if (window.chrome && window.chrome.webview) {
                 return;
             }
             resetHistory();
+            projectPath = msg.backupTime ? null : msg.filePath;
             replaceProject(loaded, projectNameFromPath(msg.filePath), !!msg.backupTime);
             setTelemetry(msg.backupTime
                 ? `Otwarto kopię z: ${formatDateTime(msg.backupTime)}. Aby do niej wrócić na stałe, zapisz projekt.`
@@ -15630,6 +15639,8 @@ function initRibbonUI() {
         const ribbonContainer = document.getElementById('cad-ribbon-container');
         if (!ribbonContainer) return;
         ribbonContainer.classList.toggle('minimized');
+        closeRibbonGroups();
+        fitRibbon();
     });
 
     document.getElementById('btn-toggle-cam-qat')?.addEventListener('click', () => {
@@ -15640,12 +15651,86 @@ function initRibbonUI() {
         document.getElementById('btn-save')?.click();
     });
 
+    document.getElementById('btn-save-as-ribbon').addEventListener('click', () => document.getElementById('btn-save-as').click());
+
     document.getElementById('btn-load-ribbon')?.addEventListener('click', () => {
         document.getElementById('btn-load')?.click();
     });
 }
 
+// ---- Dopasowanie wstążki do szerokości okna ----
+// Gdy zakładka się nie mieści, przyciski robią się węższe (.tight), a potem kolejne grupy zwijają się do jednego przycisku
+// z rozwijaną zawartością: najpierw te z najmniejszym data-collapse, na końcu grupy bez niego, od prawej. Elementy zostają te same.
+function initRibbonGroups() {
+    const body = document.getElementById('cad-ribbon-body');
+    for (const panel of body.querySelectorAll('.ribbon-panel')) {
+        const footer = panel.querySelector('.ribbon-panel-footer').textContent.trim(), name = panel.dataset.name || footer[0] + footer.slice(1).toLowerCase();
+        const icon = panel.dataset.icon || panel.querySelector('use')?.getAttribute('href').slice(1) || 'i-box';
+        const button = Object.assign(document.createElement('button'), { type: 'button', className: 'ribbon-tool-btn lg ribbon-group-btn', title: `Pokaż narzędzia: ${name}` });
+        button.setAttribute('aria-haspopup', 'true');
+        button.setAttribute('aria-expanded', 'false');
+        button.innerHTML = '<svg class="ico" aria-hidden="true"><use/></svg><span class="ribbon-label"></span>';
+        button.querySelector('use').setAttribute('href', `#${icon}`);
+        button.querySelector('.ribbon-label').textContent = `${name} ▾`;
+        button.addEventListener('click', () => {
+            const wasOpen = panel.classList.contains('open');
+            closeRibbonGroups();
+            closeAllDropdownMenus();
+            if (wasOpen) return;
+            const content = panel.querySelector('.ribbon-panel-content'), { left, bottom } = button.getBoundingClientRect();
+            content.style.left = '0'; // pełna szerokość do pomiaru
+            panel.classList.add('open');
+            button.setAttribute('aria-expanded', 'true');
+            content.style.left = `${Math.max(6, Math.min(left, window.innerWidth - content.offsetWidth - 6))}px`;
+            content.style.top = `${bottom + 4}px`;
+        });
+        panel.prepend(button);
+        // Wybór narzędzia zamyka grupę; ustawienia (pola, lista z przyciskami, przełączniki warstw) zostawiają ją otwartą
+        panel.querySelector('.ribbon-panel-content').addEventListener('click', e => {
+            const tool = e.target.closest('button');
+            if (tool && !tool.closest('.ribbon-inputs-column') && !tool.matches('[aria-pressed], .mep-menu-btn')) closeRibbonGroups();
+        });
+    }
+    document.addEventListener('pointerdown', e => { if (!e.target.closest?.('.ribbon-panel.open, .mep-menu')) closeRibbonGroups(); }, true);
+    document.addEventListener('click', e => { if (e.target.closest?.('.mep-menu-item')) closeRibbonGroups(); }, true);
+    window.addEventListener('keydown', e => { if (e.key === 'Escape') closeRibbonGroups(); });
+    window.addEventListener('resize', closeRibbonGroups);
+    new ResizeObserver(() => requestAnimationFrame(fitRibbon)).observe(body);
+    // Podpisy i listy zmieniają się w trakcie pracy (piętra, warianty, godzina), a z nimi szerokość grup
+    let waiting = false;
+    new MutationObserver(changes => {
+        if (waiting || changes.every(c => (c.target.nodeType === 1 ? c.target : c.target.parentElement)?.closest('.ribbon-panel.open, .ribbon-tab-panel:not(.active)'))) return;
+        waiting = true;
+        requestAnimationFrame(() => { waiting = false; fitRibbon(); });
+    }).observe(body, { childList: true, characterData: true, subtree: true });
+    fitRibbon();
+}
+
+function closeRibbonGroups() {
+    for (const panel of document.querySelectorAll('.ribbon-panel.open')) {
+        panel.classList.remove('open');
+        panel.querySelector('.ribbon-group-btn').setAttribute('aria-expanded', 'false');
+    }
+}
+
+function fitRibbon() {
+    const body = document.getElementById('cad-ribbon-body'), tab = body.querySelector('.ribbon-tab-panel.active');
+    if (!tab || body.closest('.minimized')) return;
+    const panels = [...tab.querySelectorAll('.ribbon-panel')], order = p => Number(p.dataset.collapse) || Infinity;
+    const queue = panels.map((panel, i) => ({ panel, i })).sort((a, b) => (order(a.panel) === order(b.panel) ? b.i - a.i : order(a.panel) - order(b.panel)));
+    const isTooWide = () => body.scrollWidth > body.clientWidth;
+    body.classList.remove('tight');
+    panels.forEach(p => p.classList.remove('collapsed'));
+    if (isTooWide()) body.classList.add('tight');
+    for (const { panel } of queue) {
+        if (!isTooWide()) break;
+        panel.classList.add('collapsed');
+    }
+    panels.filter(p => !p.classList.contains('collapsed')).forEach(p => p.classList.remove('open'));
+}
+
 function switchRibbonTab(tabId) {
+    closeRibbonGroups();
     document.querySelectorAll('.ribbon-tab-btn').forEach(btn => {
         const isActive = btn.dataset.tab === tabId;
         btn.classList.toggle('active', isActive);
@@ -15658,6 +15743,7 @@ function switchRibbonTab(tabId) {
     if (ribbonContainer?.classList.contains('minimized')) {
         ribbonContainer.classList.remove('minimized');
     }
+    fitRibbon();
 }
 
 // ============================================================================
@@ -15933,6 +16019,7 @@ function renderFurnitureCatalog(onPick, kind = 'FURNITURE') {
 
 function createNewProject(template, projectName, wallHeight, numFloors) {
     resetHistory();
+    projectPath = null;
     selectedItem = null;
 
     let floors = [];
@@ -17129,6 +17216,7 @@ function renderBimOpeningList(result) {
 
 // Initialize Scene & Start Render Loop
 initRibbonUI();
+initRibbonGroups();
 initContextMenuAndModals();
 initAutoBimModal();
 applyTimeOfDay(projectData.timeOfDayHours);

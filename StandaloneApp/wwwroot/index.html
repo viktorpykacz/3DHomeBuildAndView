@@ -303,6 +303,37 @@
             white-space: nowrap;
             line-height: 16px;
         }
+        /* Węższe okno: przyciski tylko tak szerokie, jak podpis */
+        .tight .ribbon-panel { padding: 0 3px; }
+        .tight .ribbon-tool-btn.lg { width: auto; min-width: 48px; max-width: 67px; }
+        .tight .ribbon-tool-btn.lg.mep-menu-btn { max-width: none; padding: 5px 5px 0; }
+        .tight .ribbon-tool-btn.sm { padding: 0 6px; gap: 5px; }
+        .tight .ribbon-inputs-column { padding: 0 3px; }
+        .tight .ribbon-divider { margin: 2px 0; }
+        /* Grupa, która się nie mieści: jeden przycisk, a jej narzędzia w okienku pod nim */
+        .ribbon-panel:not(.collapsed) > .ribbon-group-btn { display: none; }
+        .ribbon-panel.collapsed > .ribbon-group-btn { width: auto; min-width: 58px; max-width: 78px; margin: auto 0; }
+        .ribbon-panel.collapsed > .ribbon-panel-footer { visibility: hidden; width: 0; }
+        .ribbon-panel.collapsed > .ribbon-panel-content { display: none; }
+        .ribbon-panel.collapsed.open > .ribbon-panel-content {
+            display: flex;
+            position: fixed;
+            z-index: 30;
+            flex-wrap: wrap;
+            justify-content: flex-start;
+            max-width: min(640px, calc(100vw - 12px));
+            padding: 8px;
+            background: #2b2b2b;
+            border: 1px solid #565656;
+            border-radius: 4px;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        }
+        .ribbon-panel.open > .ribbon-group-btn { background: var(--ui-hover); }
+        .ribbon-panel:has(.ribbon-panel-content .ribbon-tool-btn[data-tool].active) > .ribbon-group-btn,
+        .ribbon-panel:has(.ribbon-panel-content .ribbon-tool-btn[data-paving-mode].active) > .ribbon-group-btn { color: var(--ui-accent); border-color: var(--ui-accent); }
+        @media (max-width: 1150px) {
+            .ribbon-tab-btn { padding: 3px 10px 0; letter-spacing: 0; }
+        }
         .ribbon-divider {
             width: 1px;
             background: var(--ui-line);
@@ -1303,6 +1334,7 @@
         <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"/><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
         <symbol id="i-printer" viewBox="0 0 24 24"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /> <path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6" /> <rect x="6" y="14" width="12" height="8" rx="1" /></symbol>
         <symbol id="i-save" viewBox="0 0 24 24"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /> <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" /> <path d="M7 3v4a1 1 0 0 0 1 1h7" /></symbol>
+        <symbol id="i-save-all" viewBox="0 0 24 24"><path d="M10 2v3a1 1 0 0 0 1 1h5" /> <path d="M18 18v-6a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6" /> <path d="M18 22H4a2 2 0 0 1-2-2V6" /> <path d="M8 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9.172a2 2 0 0 1 1.414.586l2.828 2.828A2 2 0 0 1 22 6.828V16a2 2 0 0 1-2 2z" /></symbol>
         <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2" /></symbol>
         <symbol id="i-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5" /> <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" /></symbol>
         <symbol id="i-redo-2" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5" /> <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13" /></symbol>
@@ -1415,7 +1447,8 @@
                 </div>
                 <div class="qat-divider"></div>
                 <button id="btn-new-project" class="qat-btn" title="Nowy projekt BIM (Ctrl+N)"><svg class="ico" aria-hidden="true"><use href="#i-file-plus"/></svg></button>
-                <button id="btn-save" class="qat-btn" title="Zapisz projekt BIM do pliku JSON (Ctrl+S)"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg></button>
+                <button id="btn-save" class="qat-btn" title="Zapisz projekt (Ctrl+S)"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg></button>
+                <button id="btn-save-as" class="qat-btn" title="Zapisz jako: wybierz nowy plik (Ctrl+Shift+S)"><svg class="ico" aria-hidden="true"><use href="#i-save-all"/></svg></button>
                 <button id="btn-load" class="qat-btn" title="Wczytaj projekt BIM z pliku JSON (Ctrl+O)"><svg class="ico" aria-hidden="true"><use href="#i-folder-open"/></svg></button>
                 <div class="qat-divider"></div>
                 <button id="btn-undo" class="qat-btn" disabled title="Cofnij ostatnią operację (Ctrl+Z)"><svg class="ico" aria-hidden="true"><use href="#i-undo-2"/></svg></button>
@@ -1463,6 +1496,15 @@
                         <button id="tool-select" class="ribbon-tool-btn lg active" data-tool="SELECT" title="Tryb bezpiecznej nawigacji i wyboru obiektów (Esc)"><svg class="ico" aria-hidden="true"><use href="#i-mouse-pointer-2"/></svg><span class="ribbon-label">Wybierz</span></button>
                         <button id="btn-move-selected" class="ribbon-tool-btn lg" title="Przesuń zaznaczony obiekt (M / PPM -> Przesuń)"><svg class="ico" aria-hidden="true"><use href="#i-move"/></svg><span class="ribbon-label">Przesuń</span></button>
                         <button id="btn-delete-selected" class="ribbon-tool-btn lg danger" title="Usuń zaznaczony obiekt (Delete / PPM na obiekcie)"><svg class="ico" aria-hidden="true"><use href="#i-trash-2"/></svg><span class="ribbon-label">Usuń</span></button>
+                    </div>
+                    <div class="ribbon-panel-footer">SELEKCJA</div>
+                </div>
+
+                <div class="ribbon-divider"></div>
+
+                <!-- Panel: Przekształcenia i notatki -->
+                <div class="ribbon-panel" data-collapse="1">
+                    <div class="ribbon-panel-content">
                         <div class="ribbon-btn-column">
                             <button id="btn-mirror-x" class="ribbon-tool-btn sm" title="Odbij zaznaczone względem pionowej osi przez ich środek"><svg class="ico" aria-hidden="true"><use href="#i-flip-horizontal-2"/></svg><span class="ribbon-label">Lustro ↔</span></button>
                             <button id="btn-mirror-z" class="ribbon-tool-btn sm" title="Odbij zaznaczone względem poziomej osi przez ich środek"><svg class="ico" aria-hidden="true"><use href="#i-flip-vertical-2"/></svg><span class="ribbon-label">Lustro ↕</span></button>
@@ -1479,7 +1521,7 @@
                             <button id="tool-note" class="ribbon-tool-btn sm" data-tool="PLACE_NOTE" title="Notatka tekstowa na planie (drukuje się z rzutem)"><svg class="ico" aria-hidden="true"><use href="#i-type"/></svg><span class="ribbon-label">Notatka</span></button>
                         </div>
                     </div>
-                    <div class="ribbon-panel-footer">SELEKCJA I EDYCJA</div>
+                    <div class="ribbon-panel-footer">EDYCJA</div>
                 </div>
 
                 <div class="ribbon-divider"></div>
@@ -1500,7 +1542,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Stolarka Otworowa -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="3">
                     <div class="ribbon-panel-content">
                         <button id="tool-window" class="ribbon-tool-btn lg" data-tool="PLACE_WINDOW" title="Wstaw okno w ścianę"><svg class="ico" aria-hidden="true"><use href="#i-x-window"/></svg><span class="ribbon-label">Okno</span></button>
                         <button id="tool-door" class="ribbon-tool-btn lg" data-tool="PLACE_DOOR" title="Wstaw drzwi w ścianę"><svg class="ico" aria-hidden="true"><use href="#i-door-open"/></svg><span class="ribbon-label">Drzwi</span></button>
@@ -1516,7 +1558,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Kondygnacje (Levels) -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-name="Poziomy">
                     <div class="ribbon-panel-content">
                         <div class="ribbon-btn-column">
                             <select id="sel-active-floor" class="ribbon-select" aria-label="Aktywne piętro" title="Piętro, na którym pracujesz"></select>
@@ -1535,7 +1577,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Dach -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="2">
                     <div class="ribbon-panel-content">
                         <button id="tool-roof" class="ribbon-tool-btn lg" data-tool="DRAW_ROOF" title="Dodaj dach dwuspadowy albo płaski, wskazując dwa przeciwległe narożniki budynku"><svg class="ico" aria-hidden="true"><use href="#i-x-roof"/></svg><span class="ribbon-label">Dach</span></button>
                         <div class="ribbon-btn-column">
@@ -1588,7 +1630,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Sprzęt AGD -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="1" data-name="Sprzęt AGD">
                     <div class="ribbon-panel-content">
                         <div class="ribbon-btn-column">
                             <button class="ribbon-tool-btn sm catalog-btn" data-catalog="appliance_dishwasher_60" title="Zmywarka do naczyń 60 cm"><svg class="ico" aria-hidden="true"><use href="#i-washing-machine"/></svg><span class="ribbon-label">Zmywarka AGD 60</span></button>
@@ -1601,7 +1643,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Salon & Jadalnia -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="2">
                     <div class="ribbon-panel-content">
                         <div class="ribbon-btn-column">
                             <button class="ribbon-tool-btn sm catalog-btn" data-catalog="furniture_sofa_220" title="Sofa 3-osobowa 220 cm (Klawisz R = obrót)"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Sofa 220 cm</span></button>
@@ -1614,7 +1656,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Własne Zasoby & GLB -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="3" data-name="Własne modele">
                     <div class="ribbon-panel-content">
                         <button id="btn-create-custom-furniture" class="ribbon-tool-btn lg" title="Kreator własnej szafki lub mebla o dowolnych wymiarach"><svg class="ico" aria-hidden="true"><use href="#i-package-plus"/></svg><span class="ribbon-label">Własny Mebel</span></button>
                         <button id="btn-import-glb" class="ribbon-tool-btn lg" title="Wgraj własny model 3D w formacie GLB / GLTF"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span class="ribbon-label">Wgraj GLB</span></button>
@@ -1644,7 +1686,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: warstwy na planie, budowane z MEP_LAYERS -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="1" data-name="Warstwy" data-icon="i-layers">
                     <div id="mep-layer-toggles" class="ribbon-panel-content"></div>
                     <div class="ribbon-panel-footer">WARSTWY NA PLANIE</div>
                 </div>
@@ -1653,7 +1695,7 @@
             <!-- TAB 4: OTOCZENIE -->
             <div id="tab-outdoor" class="ribbon-tab-panel" role="tabpanel">
                 <!-- Panel: Teren -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="2">
                     <div class="ribbon-panel-content">
                         <div class="ribbon-inputs-column">
                             <div class="ribbon-input-row">
@@ -1689,14 +1731,14 @@
                     <div class="ribbon-panel-footer">TARAS I WEJŚCIA</div>
                 </div>
                 <!-- Panel: Wyposażenie -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="9">
                     <div class="ribbon-panel-content">
                         <button id="btn-garden-catalog" class="ribbon-tool-btn lg" title="Jacuzzi, sauna, meble ogrodowe, grill, altana, wiata, samochód: wstaw na teren albo taras"><svg class="ico" aria-hidden="true"><use href="#i-x-garden"/></svg><span class="ribbon-label">Wyposażenie</span></button>
                     </div>
                     <div class="ribbon-panel-footer">WYPOSAŻENIE</div>
                 </div>
                 <!-- Panel: Ogród -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="3">
                     <div class="ribbon-panel-content">
                         <button id="btn-plants-catalog" class="ribbon-tool-btn lg" title="Drzewa, krzewy, trawy i żywopłoty: wstaw na teren"><svg class="ico" aria-hidden="true"><use href="#i-tree-deciduous"/></svg><span class="ribbon-label">Rośliny</span></button>
                         <div class="ribbon-inputs-column">
@@ -1710,7 +1752,7 @@
                     <div class="ribbon-panel-footer">OGRÓD</div>
                 </div>
                 <!-- Panel: Działka -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="1">
                     <div class="ribbon-panel-content">
                         <button class="ribbon-tool-btn lg" data-paving-mode="PLOT" title="Rysuj granice działki punkt po punkcie albo zaznacz te, które już są"><svg class="ico" aria-hidden="true"><use href="#i-x-plot"/></svg><span class="ribbon-label">Granice</span></button>
                         <button class="ribbon-tool-btn lg" data-paving-mode="LIMIT" title="Rysuj linię zabudowy od granicy do granicy"><svg class="ico" aria-hidden="true"><use href="#i-x-limit"/></svg><span class="ribbon-label">Linia zabudowy</span></button>
@@ -1726,7 +1768,7 @@
             <!-- TAB 5: WSTAW / PODKŁAD -->
             <div id="tab-insert" class="ribbon-tab-panel" role="tabpanel">
                 <!-- Panel: Podkład 2D -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="2" data-name="Podkład">
                     <div class="ribbon-panel-content">
                         <button id="btn-load-blueprint" class="ribbon-tool-btn lg" title="Wgraj plik graficzny rzutu budynku (PNG / JPG)"><svg class="ico" aria-hidden="true"><use href="#i-map"/></svg><span class="ribbon-label">Wgraj Rzut</span></button>
                         <button id="tool-calibrate" class="ribbon-tool-btn lg" data-tool="CALIBRATE" title="Skaluj podkład klikając 2 punkty o znanym wymiarze"><svg class="ico" aria-hidden="true"><use href="#i-ruler"/></svg><span class="ribbon-label">Kalibruj</span></button>
@@ -1744,10 +1786,11 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Pliki Projektu & Statystyki -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-name="Projekt">
                     <div class="ribbon-panel-content">
                         <button id="btn-new-ribbon" class="ribbon-tool-btn lg" title="Kreator nowego projektu CAD/BIM"><svg class="ico" aria-hidden="true"><use href="#i-file-plus"/></svg><span class="ribbon-label">Nowy Projekt</span></button>
-                        <button id="btn-save-ribbon" class="ribbon-tool-btn lg" title="Zapisz projekt BIM do pliku JSON"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg><span class="ribbon-label">Zapisz BIM</span></button>
+                        <button id="btn-save-ribbon" class="ribbon-tool-btn lg" title="Zapisz do pliku, na którym pracujesz (Ctrl+S)"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg><span class="ribbon-label">Zapisz</span></button>
+                        <button id="btn-save-as-ribbon" class="ribbon-tool-btn lg" title="Zapisz jako: wybierz nowy plik (Ctrl+Shift+S)"><svg class="ico" aria-hidden="true"><use href="#i-save-all"/></svg><span class="ribbon-label">Zapisz jako</span></button>
                         <button id="btn-load-ribbon" class="ribbon-tool-btn lg" title="Wczytaj projekt BIM z pliku JSON"><svg class="ico" aria-hidden="true"><use href="#i-folder-open"/></svg><span class="ribbon-label">Wczytaj BIM</span></button>
                         <button id="btn-print" class="ribbon-tool-btn lg" title="Rzut piętra, instalacje i przekrój w skali, zapisane do pliku PDF"><svg class="ico" aria-hidden="true"><use href="#i-printer"/></svg><span class="ribbon-label">Wydruk PDF</span></button>
                         <button id="btn-backups" class="ribbon-tool-btn lg" title="Poprzednie wersje zapisanych projektów (10 ostatnich dla każdego)"><svg class="ico" aria-hidden="true"><use href="#i-history"/></svg><span class="ribbon-label">Kopie</span></button>
@@ -1761,7 +1804,7 @@
                     </div>
                     <div class="ribbon-panel-footer">PROJEKT & STATYSTYKI</div>
                 </div>
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="1">
                     <div class="ribbon-panel-content">
                         <div class="ribbon-inputs-column">
                             <div class="ribbon-input-row">
@@ -1782,7 +1825,7 @@
             <!-- TAB 6: WIDOK & ŚWIATŁO -->
             <div id="tab-view" class="ribbon-tab-panel" role="tabpanel">
                 <!-- Panel: Kamery -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="4" data-name="Kamery">
                     <div class="ribbon-panel-content">
                         <button id="btn-toggle-cam" class="ribbon-tool-btn lg" title="Przełącz widok: 3D Orbit / 2D Płaski rzut z góry"><svg class="ico" aria-hidden="true"><use href="#i-video"/></svg><span class="ribbon-label">Widok 3D Orbit</span></button>
                         <button id="btn-start-fpp-side" class="ribbon-tool-btn lg" title="Włącz wirtualny spacer pierwszoosobowy (Tab)"><svg class="ico" aria-hidden="true"><use href="#i-footprints"/></svg><span class="ribbon-label">Spacer FPP</span></button>
@@ -1794,7 +1837,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Zapisane widoki i zrzut -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="5" data-name="Widoki">
                     <div class="ribbon-panel-content">
                         <div class="ribbon-inputs-column">
                             <div class="ribbon-input-row">
@@ -1816,7 +1859,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Eksport -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="1">
                     <div class="ribbon-panel-content">
                         <div class="ribbon-btn-column">
                             <button id="btn-export-dxf" class="ribbon-tool-btn sm" title="Rzut aktywnej kondygnacji do DXF (milimetry, warstwy: ściany, stolarka, meble, wymiary, opisy)"><svg class="ico" aria-hidden="true"><use href="#i-x-plan"/></svg><span class="ribbon-label">Rzut DXF</span></button>
@@ -1833,7 +1876,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Słońce i Oświetlenie -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="6" data-name="Słońce" data-icon="i-sun">
                     <div class="ribbon-panel-content">
                         <div class="ribbon-inputs-column">
                             <div class="ribbon-input-row">
@@ -1868,7 +1911,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Jakość obrazu -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="2">
                     <div class="ribbon-panel-content">
                         <div class="ribbon-inputs-column">
                             <div class="ribbon-input-row">
@@ -1890,7 +1933,7 @@
                 <div class="ribbon-divider"></div>
 
                 <!-- Panel: Wymiary -->
-                <div class="ribbon-panel">
+                <div class="ribbon-panel" data-collapse="3">
                     <div class="ribbon-panel-content">
                         <button id="tool-measure" class="ribbon-tool-btn lg" data-tool="MEASURE" title="Zmierz odległość dwóch punktów na rzucie, w 3D albo w widoku ściany. Pomiar nie zapisuje się w projekcie"><svg class="ico" aria-hidden="true"><use href="#i-ruler"/></svg><span class="ribbon-label">Miarka</span></button>
                         <div class="ribbon-btn-column">
