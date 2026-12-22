@@ -153,3 +153,6 @@ Telefon z LiDAR-em (iPhone) pokazuje projekt w skali 1:1 na budowie, w trybie sp
 
 ## Propozycja kolejności
 1 → 4 → 4a → 5 → 2 → 2a → 6 → 7 → 8 → 3 → 9 → 10 → 11 → 12, a etap 13 (AR) dopiero przy stanie surowym zamkniętym. Najpierw rzeczy, z których korzysta się co dzień przy urządzaniu domu (edycja, kuchnia, łazienka), potem duże tematy bryły (dach, przegrody) i dokumentacja.
+
+### Uzupełnienia po zamknięciu mapy (2026-12-22)
+Zrobione: strzałki przy notatkach (plan, wydruk, DXF) i lustro względem osi z dwóch punktów, także jako kopia (`notes.js`, `mirrorAcross`: Gemini, zlecenie not-a); elewacje i przekrój na spadku podają poziom terenu przy obu skrajnych ścianach.

@@ -27,6 +27,25 @@ test('DXF: wymiar jako linie i napis z długością', () => {
     assert.ok(dxf.includes('\r\nWYMIARY\r\n'));
 });
 
+test('DXF: tekst ze strzałką daje 4 linie na warstwie OPISY, a grot kończy się w tip', () => {
+    const dxf = toDxf([{ type: 'text', x: 1, y: 2, rows: ['Uwaga'], size: 2.5, arrow: [3.5, -1.2] }], { scale: 100 });
+    assert.equal(count(dxf, 'LINE'), 4);
+    assert.equal(count(dxf, 'TEXT'), 1);
+    const tokens = dxf.split('\r\n'), lines = [];
+    for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i] === '0' && tokens[i + 1] === 'LINE') {
+            const entry = {};
+            for (let j = i + 2; j < tokens.length && tokens[j] !== '0'; j += 2) entry[tokens[j]] = tokens[j + 1];
+            lines.push({ layer: entry['8'], a: [Number(entry['10']), Number(entry['20'])], b: [Number(entry['11']), Number(entry['21'])] });
+        }
+    }
+    assert.equal(lines.length, 4);
+    assert.ok(lines.every(l => l.layer === 'OPISY'));
+    // W DXF milimetry i y w górę: [3.5, -1.2] m → [3500, 1200] mm
+    assert.deepEqual(lines[1].a, [3500, 1200]);
+    assert.deepEqual(lines[3].b, [3500, 1200]);
+});
+
 const triangle = { name: 'trójkąt', positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]), color: [1, 0.5, 0] };
 
 test('GLB: nagłówek, długość i JSON z siatką i materiałem', () => {

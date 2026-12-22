@@ -151,7 +151,7 @@ test('moveItems: obrót grupy obraca meble, słupy, schody i normalne punktów',
     assert.deepEqual([floor.stairs[0].x0, floor.stairs[0].z0, floor.stairs[0].x1, floor.stairs[0].z1], [0, -1, 3, 0]);
 });
 
-import { alignShifts, canTurn, itemsTransform } from '../StandaloneApp/wwwroot/selection.js';
+import { alignShifts, canTurn, itemsTransform, mirrorAcross } from '../StandaloneApp/wwwroot/selection.js';
 
 test('moveItems: lustro odwraca ścianę, żeby drzwi otwierały się na odbitą stronę', () => {
     const floor = {
@@ -210,4 +210,82 @@ test('lustro ściany przenosi punkt startu płytek na drugą stronę', () => {
     const floor = { walls: [{ id: 'w', start: { x: 0, z: 0 }, end: { x: 4, z: 0 }, thickness: 0.2, fields: [{ side: 1, u0: 0, u1: 3, y0: 0, y1: 2, start: { u: 1, y: 0.2 } }] }] };
     moveItems(floor, [], [{ type: 'WALL', id: 'w' }], { mirror: 'X', c: { x: 0, z: 0 } });
     assert.deepEqual(floor.walls[0].fields[0], { side: 1, u0: 1, u1: 4, y0: 0, y1: 2, start: { u: 3, y: 0.2 } });
+});
+
+test('mirrorAcross: osie pozioma, pionowa, 45° i 30° oraz canTurn dla schodów', () => {
+    assert.equal(mirrorAcross({ x: 1, z: 2 }, { x: 1.005, z: 2.005 }), null);
+    const origin = { x: 1.5, z: -0.5 };
+    const axes = [
+        [0, true],
+        [90, true],
+        [45, true],
+        [30, false]
+    ];
+    const samples = [{ x: 4.2, z: 2.1 }, { x: -1.3, z: 3.4 }, { x: 0.2, z: -2.7 }];
+    for (const [deg, stairsOk] of axes) {
+        const rad = deg * Math.PI / 180, ux = Math.cos(rad), uz = Math.sin(rad);
+        const a = origin, b = { x: origin.x + ux * 4, z: origin.z + uz * 4 };
+        const move = mirrorAcross(a, b);
+        assert.ok(move);
+        assert.deepEqual(move.c, a);
+        assert.equal(canTurn([{ type: 'STAIR' }], move.angle), stairsOk);
+        if (stairsOk) assert.equal(Math.abs(move.angle % 90), 0);
+
+        const t = itemsTransform(move);
+        for (const s of [0, 1.5, 4]) {
+            const onAxis = { x: a.x + ux * s, z: a.z + uz * s }, img = t.point(onAxis);
+            assert.ok(Math.hypot(img.x - onAxis.x, img.z - onAxis.z) < 2e-3);
+        }
+        for (const p of samples) {
+            const q = t.point(p), back = t.point(q);
+            assert.ok(Math.hypot(back.x - p.x, back.z - p.z) < 2e-3);
+            const mid = { x: (p.x + q.x) / 2 - a.x, z: (p.z + q.z) / 2 - a.z };
+            assert.ok(Math.abs(mid.x * uz - mid.z * ux) < 2e-3, 'środek odcinka leży na osi');
+            assert.ok(Math.abs((q.x - p.x) * ux + (q.z - p.z) * uz) < 3e-3, 'odcinek prostopadły do osi');
+        }
+    }
+});
+
+test('mirrorAcross w moveItems: drzwi i normalna ściany dla osi 30°, front mebla dla 45°', () => {
+    const a30 = { x: 1, z: 0.5 }, b30 = { x: 1 + Math.cos(Math.PI / 6) * 5, z: 0.5 + Math.sin(Math.PI / 6) * 5 };
+    const move30 = mirrorAcross(a30, b30), t30 = itemsTransform(move30);
+    const w0 = { id: 'w', start: { x: 0, z: 2 }, end: { x: 4, z: 2 }, openings: [{ id: 'd', type: 'DOOR', dist: 1.2, width: 0.9, flip: false }] };
+    const oldLen = Math.hypot(w0.end.x - w0.start.x, w0.end.z - w0.start.z);
+    const oldDir = { x: (w0.end.x - w0.start.x) / oldLen, z: (w0.end.z - w0.start.z) / oldLen };
+    const oldNormal = { x: -oldDir.z, z: oldDir.x };
+    const expectedDoor = t30.point({ x: w0.start.x + oldDir.x * 1.2, z: w0.start.z + oldDir.z * 1.2 });
+    const expectedNormal = t30.vector(oldNormal);
+
+    const floor = { walls: [w0] };
+    moveItems(floor, [], [{ type: 'WALL', id: 'w' }], move30);
+    const w = floor.walls[0], len = Math.hypot(w.end.x - w.start.x, w.end.z - w.start.z);
+    const dir = { x: (w.end.x - w.start.x) / len, z: (w.end.z - w.start.z) / len };
+    const normal = { x: -dir.z, z: dir.x };
+    const doorAt = { x: w.start.x + dir.x * w.openings[0].dist, z: w.start.z + dir.z * w.openings[0].dist };
+    assert.ok(Math.hypot(doorAt.x - expectedDoor.x, doorAt.z - expectedDoor.z) < 3e-3);
+    assert.ok(Math.hypot(normal.x - expectedNormal.x, normal.z - expectedNormal.z) < 3e-3);
+    assert.equal(w.openings[0].flip, true);
+
+    const move45 = mirrorAcross({ x: 0, z: 0 }, { x: 3, z: 3 }), t45 = itemsTransform(move45);
+    const oldRot = Math.PI / 6, expectedFront = t45.vector({ x: Math.sin(oldRot), z: Math.cos(oldRot) });
+    const floor45 = { furnitures: [{ id: 'f', pos: { x: 2, y: 0, z: 0.5 }, rotY: oldRot }] };
+    moveItems(floor45, [], [{ type: 'FURNITURE', id: 'f' }], move45);
+    const furn = floor45.furnitures[0], front = { x: Math.sin(furn.rotY), z: Math.cos(furn.rotY) };
+    assert.deepEqual(furn.pos, { x: 0.5, y: 0, z: 2 });
+    assert.ok(Math.hypot(front.x - expectedFront.x, front.z - expectedFront.z) < 2e-3);
+});
+
+test('moveItems dla notatek: grot idzie z notatką jako nowy obiekt, a pinArrows zostawia go na miejscu', () => {
+    const shared = { x: 4, z: 1 };
+    const floor = { notes: [{ id: 'n1', x: 2, z: 1, text: 'A', size: 0.25, arrow: shared }, { id: 'n2', x: 0, z: 0, text: 'B', size: 0.25 }] };
+    moveItems(floor, [], [{ type: 'NOTE', id: 'n1' }, { type: 'NOTE', id: 'n2' }], { dx: 1.5, dz: -0.5 });
+    assert.deepEqual({ x: floor.notes[0].x, z: floor.notes[0].z }, { x: 3.5, z: 0.5 });
+    assert.deepEqual(floor.notes[0].arrow, { x: 5.5, z: 0.5 });
+    assert.notEqual(floor.notes[0].arrow, shared);
+    assert.deepEqual(shared, { x: 4, z: 1 });
+    assert.equal('arrow' in floor.notes[1], false);
+
+    moveItems(floor, [], [{ type: 'NOTE', id: 'n1' }], { dx: 2, dz: 3, pinArrows: true });
+    assert.deepEqual({ x: floor.notes[0].x, z: floor.notes[0].z }, { x: 5.5, z: 3.5 });
+    assert.deepEqual(floor.notes[0].arrow, { x: 5.5, z: 0.5 });
 });

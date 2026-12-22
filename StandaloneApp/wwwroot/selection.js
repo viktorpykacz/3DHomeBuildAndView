@@ -134,6 +134,18 @@ export function itemsTransform({ dx = 0, dz = 0, angle = 0, quarter = 0, mirror 
 /** Zgodność wstecz: przesunięcie i obrót o quarter × 90°. */
 export const groupTransform = move => itemsTransform(move);
 
+const round6 = v => Math.round(v * 1e6) / 1e6 + 0;
+
+/** Ruch odbijający plan względem prostej przez punkty `a` i `b` (`{ x, z }`), albo `null`, gdy są bliżej niż 1 cm. */
+export function mirrorAcross(a, b) {
+    const dx = b.x - a.x, dz = b.z - a.z;
+    if (Math.hypot(dx, dz) < 0.01) return null;
+    let angle = round6(-2 * Math.atan2(dz, dx) * 180 / Math.PI);
+    if (angle <= -180) angle = round6(angle + 360);
+    else if (angle > 180) angle = round6(angle - 360);
+    return { mirror: 'Z', angle, c: { x: a.x, z: a.z } };
+}
+
 /** Czy grupę da się obrócić o ten kąt: prostokąty (schody, balkony, otwory w stropie, podłogówka) tylko co 90°. */
 export const canTurn = (items, angle) => Math.abs(angle / 90 - Math.round(angle / 90)) < 1e-9 || !items.some(i => RECT_TYPES.has(i.type));
 
@@ -185,7 +197,10 @@ export function moveItems(floor, areas, items, move, chimneys = []) {
             if (t.mirrored && s.turn) s.turn = s.turn === 'LEFT' ? 'RIGHT' : 'LEFT';
         });
     }
-    each(floor.notes, 'NOTE', n => { const p = t.point(n); n.x = p.x; n.z = p.z; });
+    each(floor.notes, 'NOTE', n => {
+        const p = t.point(n); n.x = p.x; n.z = p.z;
+        if (n.arrow && !move.pinArrows) n.arrow = t.point(n.arrow);
+    });
     // Kominy należą do budynku: x, z to środek, przy obrocie o 90° szerokość i głębokość się zamieniają
     each(chimneys, 'CHIMNEY', ch => {
         const p = t.point(ch); ch.x = p.x; ch.z = p.z;

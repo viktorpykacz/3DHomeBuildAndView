@@ -8,11 +8,12 @@
 //   { type: 'lines', lines: [[[x, y], ...], ...], width, color, dash, closed }
 //   { type: 'area', polygons: [[[x, y], ...], ...], fill, color, width, opacity }
 //   { type: 'walls', groups: [{ fill, polygons }], width }   wspólny obrys stykających się ścian
-//   { type: 'text', x, y, rows, size, color, angle, anchor, bold, maxWidth, shift: [mm, mm] }
+//   { type: 'text', x, y, rows, size, color, angle, anchor, bold, maxWidth, shift: [mm, mm], arrow: [x, y] }
 //   { type: 'dimension', a, b, offset, offsetMm, label }     odsunięcie w metrach albo w milimetrach
 //   { type: 'image', x, y, width, height, href, opacity }
 
 import { facePoint } from './roof.js';
+import { noteLeader } from './notes.js';
 
 export const FORMATS = { A4: [297, 210], A3: [420, 297] };
 export const SCALES = [50, 100, 200];
@@ -34,7 +35,7 @@ export function sheetSize(format, isPortrait = false, hasLegend = false) {
     return { width, height, area: { x: MARGIN, y: MARGIN, w: width - 2 * MARGIN - (hasLegend ? LEGEND_WIDTH : 0), h: height - 2 * MARGIN - STRIP } };
 }
 
-/** Prostokąt zajęty przez elementy w metrach, bez napisów i wymiarów odsuniętych w milimetrach, bo ich miejsce podaje pad. */
+/** Prostokąt zajęty przez elementy w metrach, bez napisów (poza wskazywanym punktem arrow) i wymiarów odsuniętych w milimetrach, bo ich miejsce podaje pad. */
 export function itemBounds(items) {
     const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
     const add = ([x, y]) => {
@@ -48,6 +49,7 @@ export function itemBounds(items) {
         else if (item.type === 'area') item.polygons.flat().forEach(add);
         else if (item.type === 'walls') item.groups.flatMap(g => g.polygons).flat().forEach(add);
         else if (item.type === 'image') { add([item.x, item.y]); add([item.x + item.width, item.y + item.height]); }
+        else if (item.type === 'text' && item.arrow) add(item.arrow);
         else if (item.type === 'dimension' && item.offsetMm === undefined) {
             const { a, b, offset = 0 } = item, length = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, n = [-(b[1] - a[1]) / length * offset, (b[0] - a[0]) / length * offset];
             [a, b].forEach(p => { add(p); add([p[0] + n[0], p[1] + n[1]]); });
@@ -230,7 +232,7 @@ function drawItem(item, { k, x: ox, y: oy }) {
         return !all.length ? '' : `<path d="${all.map(p => path(p, true)).join('')}" fill="${INK}" stroke="${color}" stroke-width="${num(width * 2)}" stroke-linejoin="miter" stroke-miterlimit="1.5"/>`
             + item.groups.map(g => g.polygons.length ? `<path d="${g.polygons.map(p => path(p, true)).join('')}" fill="${g.fill}" stroke="${g.fill}" stroke-width="0.04" stroke-linejoin="miter"/>` : '').join('');
     }
-    if (item.type === 'text') return drawText(item, ox + item.x * k, oy + item.y * k, k);
+    if (item.type === 'text') return drawText(item, ox + item.x * k, oy + item.y * k, k, ox, oy);
     if (item.type === 'dimension') return drawDimension(item, k, ox, oy);
     if (item.type === 'image') {
         const opacity = item.opacity ?? 1;
@@ -239,13 +241,26 @@ function drawItem(item, { k, x: ox, y: oy }) {
     return '';
 }
 
-function drawText({ rows, size = 2.4, color = INK, angle = 0, anchor = 'middle', bold = false, maxWidth = null, shift = [0, 0], halo = true }, x, y, k) {
-    const longest = Math.max(...rows.map(r => textWidth(r, size)));
+function drawText({ rows, size = 2.4, color = INK, angle = 0, anchor = 'middle', bold = false, maxWidth = null, shift = [0, 0], halo = true, arrow = null }, x, y, k, ox = 0, oy = 0) {
+    const longest = rows.length ? Math.max(...rows.map(r => textWidth(r, size))) : 0;
     const real = maxWidth === null ? size : Math.max(1.3, Math.min(size, size * maxWidth * k / longest)), step = real * 1.25;
     const first = -(rows.length - 1) * step / 2 + real * 0.35;
     const outline = halo ? ' stroke="#fff" stroke-width="0.6" paint-order="stroke"' : '';
     const turn = angle ? ` transform="rotate(${num(angle)} ${num(x)} ${num(y)})"` : '';
-    return `<g${turn} font-size="${num(real)}" fill="${color}" text-anchor="${anchor}"${outline}>${rows.map((row, i) =>
+    let leader = '';
+    if (arrow) {
+        const box = {
+            width: (rows.length ? Math.max(...rows.map(r => textWidth(r, real))) : 0) + 1.6,
+            height: (rows.length ? real + (rows.length - 1) * step : 0) + 1.6
+        };
+        const shape = noteLeader([x + shift[0], y + shift[1]], box, [ox + arrow[0] * k, oy + arrow[1] * k], 2);
+        if (shape) {
+            const pt = ([px, py]) => `${num(px)} ${num(py)}`;
+            leader = `<path d="M${shape.line.map(pt).join('L')}" fill="none" stroke="${color}" stroke-width="0.18"/>`
+                + `<path d="M${shape.head.map(pt).join('L')}Z" fill="${color}"/>`;
+        }
+    }
+    return `${leader}<g${turn} font-size="${num(real)}" fill="${color}" text-anchor="${anchor}"${outline}>${rows.map((row, i) =>
         `<text x="${num(x + shift[0])}" y="${num(y + shift[1] + first + i * step)}"${bold && i === 0 ? ' font-weight="600"' : ''}>${escapeXml(row)}</text>`).join('')}</g>`;
 }
 

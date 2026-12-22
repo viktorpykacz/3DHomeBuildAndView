@@ -32,7 +32,8 @@ import {
     outsideOfOpening, railLength, railRuns, raisedAt, raisedBy, stepsFor
 } from './terrace.js';
 import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
-import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
+import { noteLeader } from './notes.js';
+import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, itemsTransform, mirrorAcross, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
 import {
     MEP_ITEM_COLUMNS, MEP_LAYERS, MEP_TYPES, MOUNTS, colorOf, cornerDistance, defaultSize, facePosition, formatAmount, hatch, heatingField, mepItemCells, mepReport, nearestFace,
@@ -5783,6 +5784,7 @@ function pasteEntries(clip, what) {
     updateActiveToolSummary();
     if (items.length > 1) startMovingGroup();
     else if (items.length) startMovingSelectedItem();
+    if (movingObject) movingObject.isPaste = true;
     setTelemetry(`${what}: ${selectionSummary(items, SELECTION_NAMES)}. Stoją w tym samym miejscu planu: przesuń kursor i kliknij nowe miejsce albo Esc, żeby zostały.`);
 }
 
@@ -5856,6 +5858,69 @@ function transformSelection(action, items, move) {
 function mirrorSelection(axis) {
     const items = editableSelection('Lustro');
     if (items) transformSelection(axis === 'X' ? 'Lustro względem pionowej osi' : 'Lustro względem poziomej osi', items, { mirror: axis, c: selectionPivot(items) });
+}
+
+// Lustro względem osi wskazanej dwoma punktami na planie
+let mirrorPick = null; // { items, boxes }: elementy zapamiętane przed wskazaniem osi
+
+function startMirrorAxis() {
+    const items = editableSelection('Lustro względem osi');
+    if (!items) return;
+    const boxes = [...selectionBoxes(items).values()];
+    ensurePlanView();
+    selectTool('MIRROR_AXIS');
+    mirrorPick = { items, boxes };
+    setTelemetry('Lustro: wskaż na planie dwa punkty osi (Shift: tylko w poziomie albo w pionie, Esc: anuluj).');
+}
+
+/** Ruch lustra; oś odchylona najwyżej o 1° od poziomu, pionu albo 45° przyjmuje dokładnie ten kąt. */
+function mirrorMove(a, b) {
+    const move = mirrorAcross(a, b), square = move && Math.round(move.angle / 90) * 90;
+    return move && Math.abs(move.angle - square) <= 2 ? { ...move, angle: square } : move;
+}
+
+function previewMirrorAxis(clientX, clientY, shiftHeld) {
+    const found = mirrorPick && measurePointAt(clientX, clientY, shiftHeld), [from] = measurePoints;
+    if (!found) return;
+    const y = found.p.y, move = from && mirrorMove(from, found.p);
+    addMeasureLines([[from || found.p, found.p]], 0x9c36b5);
+    if (move) {
+        const t = itemsTransform(move);
+        addMeasureLines(mirrorPick.boxes.flatMap(b => {
+            const c = [[b.x0, b.z0], [b.x1, b.z0], [b.x1, b.z1], [b.x0, b.z1]].map(([x, z]) => ({ ...t.point({ x, z }), y }));
+            return c.map((p, i) => [p, c[(i + 1) % 4]]);
+        }), 0x1971c2);
+    }
+    showFloatingBadge(clientX, clientY, [from ? 'Drugi punkt osi' : 'Pierwszy punkt osi', SNAP_NAMES[found.kind]].filter(Boolean).join(' | '));
+}
+
+async function clickMirrorAxis(clientX, clientY, shiftHeld) {
+    const found = mirrorPick && measurePointAt(clientX, clientY, shiftHeld);
+    if (!found) return;
+    if (!measurePoints.length) { measurePoints = [found.p]; return; }
+    const move = mirrorMove(measurePoints[0], found.p), { items } = mirrorPick;
+    if (!move) { setTelemetry('Lustro: drugi punkt osi musi leżeć dalej od pierwszego.', true); return; }
+    if (!canTurn(items, move.angle)) {
+        measurePoints = [];
+        setTelemetry('Schody, balkony, otwory w stropie, kominy i pola podłogówki odbijają się tylko względem osi poziomej, pionowej albo pod 45°. Wskaż taką oś (Shift) albo ujmij je z zaznaczenia.', true);
+        return;
+    }
+    selectTool('SELECT');
+    const values = await askValues('Lustro względem osi', [{ id: 'keep', label: 'Oryginał', value: 'NO', options: [['NO', 'Odbij zaznaczone elementy'], ['YES', 'Zostaw i wstaw odbitą kopię']] }]);
+    if (!values) return;
+    if (values.keep !== 'YES') { transformSelection('Lustro względem osi', items, move); return; }
+    const clip = copySelection();
+    if (!clip) { setTelemetry('Lustro: tych elementów nie da się skopiować.', true); return; }
+    let copies = [];
+    executeWithUndo(`Lustrzana kopia (${items.length})`, () => {
+        const floor = getActiveFloor();
+        copies = insertCopies(clip, floor);
+        moveItems(floor, pavingAreas(), copies, move);
+    });
+    setSelection(copies);
+    rebuildEntireScene();
+    updateActiveToolSummary();
+    setTelemetry(`Lustro: wstawiono odbitą kopię. ${selectionSummary(copies, SELECTION_NAMES)}.${clip.skipped ? ` Pominięto ${clip.skipped}.` : ''}`);
 }
 
 /** Okno z polami: fields = [{ id, label, value, step?, min?, max?, options? }]. Zwraca wartości albo null. */
@@ -6769,13 +6834,49 @@ const readNoteOptions = () => ({ text: document.getElementById('inp-note-text').
 function loadNoteOptions(note) {
     document.getElementById('inp-note-text').value = note.text;
     document.getElementById('inp-note-size').value = note.size;
+    document.getElementById('inp-note-arrow').checked = !!note.arrow;
+}
+
+// Strzałka notatki: po wstawieniu tekstu albo zaznaczeniu pola „Strzałka” następny klik wskazuje jej koniec
+let noteArrow = null; // { id, isSelected }: notatka czekająca na koniec strzałki
+const noteById = id => (getActiveFloor().notes || []).find(n => n.id === id);
+
+function toggleNoteArrow() {
+    const isOn = document.getElementById('inp-note-arrow').checked;
+    if (selectedItem?.type !== 'NOTE' || activeTool === 'PLACE_NOTE') { if (!isOn) noteArrow = null; return; }
+    const { id } = selectedItem;
+    if (!isOn) { executeWithUndo('Usuń strzałkę notatki', () => { delete noteById(id).arrow; }); return; }
+    selectTool('PLACE_NOTE');
+    noteArrow = { id, isSelected: true };
+    setTelemetry('Strzałka notatki: kliknij miejsce, które ma wskazywać (Esc: anuluj).');
+}
+
+function previewNoteArrow(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY), note = noteById(noteArrow.id), y = getActiveFloor().elevationY + 0.1;
+    if (!pt || !note) return;
+    addMeasureLines([[{ x: note.x, y, z: note.z }, { x: pt.x, y, z: pt.z }]], 0x5f3dc4);
+    showFloatingBadge(clientX, clientY, 'Koniec strzałki');
 }
 
 function placeNote(clientX, clientY) {
     const pt = getFloorIntersectionXZ(clientX, clientY);
     if (!pt) return;
+    if (noteArrow && noteById(noteArrow.id)) {
+        const { id, isSelected } = noteArrow;
+        noteArrow = null;
+        executeWithUndo('Strzałka notatki', () => { noteById(id).arrow = { x: Math.round(pt.x * 100) / 100, z: Math.round(pt.z * 100) / 100 }; });
+        clearPreviews();
+        if (isSelected) { selectTool('SELECT'); updateActiveToolSummary(); }
+        setTelemetry(isSelected ? 'Dodano strzałkę do notatki.' : 'Dodano strzałkę. Kliknij, by wstawić następną notatkę (Esc: zakończ).');
+        return;
+    }
     const note = { id: nextId('note'), x: Math.round(pt.x * 100) / 100, z: Math.round(pt.z * 100) / 100, ...readNoteOptions() };
     executeWithUndo('Dodaj notatkę', () => { (getActiveFloor().notes ||= []).push(note); });
+    if (document.getElementById('inp-note-arrow').checked) {
+        noteArrow = { id: note.id };
+        setTelemetry('Wstawiono notatkę. Kliknij miejsce, które ma wskazywać strzałka (Esc: bez strzałki).');
+        return;
+    }
     setTelemetry('Wstawiono notatkę. Zmień jej tekst w pasku opcji albo kliknij, by wstawić następną (Esc: zakończ).');
 }
 
@@ -6790,7 +6891,7 @@ function addNotes(floorIdx, floorGroup) {
     for (const note of projectData.floors[floorIdx].notes || []) {
         const rows = noteRows(note.text);
         if (!rows.length) continue;
-        const label = roomLabelMaterial(rows, false, isItemSelected('NOTE', note.id) ? '#1971c2' : '#5f3dc4'), scale = (note.size || 0.25) / 44;
+        const color = isItemSelected('NOTE', note.id) ? '#1971c2' : '#5f3dc4', label = roomLabelMaterial(rows, false, color), scale = (note.size || 0.25) / 44;
         const sprite = new THREE.Sprite(label.material);
         sprite.scale.set(label.width * scale, label.height * scale, 1);
         sprite.position.set(note.x, 0.12, note.z);
@@ -6799,6 +6900,17 @@ function addNotes(floorIdx, floorGroup) {
         noteSprites.push(sprite);
         selectableObjects.push(sprite);
         floorGroup.add(sprite);
+        const leader = note.arrow && noteLeader([note.x, note.z], { width: label.width * scale, height: label.height * scale }, [note.arrow.x, note.arrow.z], (note.size || 0.25) * 0.8);
+        if (!leader) continue;
+        const material = new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, depthTest: false, transparent: true });
+        const tip = new THREE.ShapeGeometry(new THREE.Shape(leader.head.map(([x, z]) => new THREE.Vector2(x, -z)))).rotateX(-Math.PI / 2);
+        for (const geometry of [strokeGeometry([leader.line], (note.size || 0.25) * 0.08), tip]) {
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.position.y = 0.11;
+            mesh.renderOrder = 7;
+            noteSprites.push(mesh);
+            floorGroup.add(mesh);
+        }
     }
 }
 
@@ -6853,7 +6965,7 @@ function commitGroupMove(clientX, clientY) {
     let moved = 0;
     if (Math.abs(delta.x) > 0.001 || Math.abs(delta.z) > 0.001 || quarter) {
         executeWithUndo(`Przesuń grupę (${items.length})`, () => {
-            moved = moveItems(getActiveFloor(), pavingAreas(), items, { dx: delta.x, dz: delta.z, quarter, c: pivot }, projectData.chimneys);
+            moved = moveItems(getActiveFloor(), pavingAreas(), items, { dx: delta.x, dz: delta.z, quarter, c: pivot, pinArrows: items.length === 1 && !movingObject.isPaste }, projectData.chimneys); // sama notatka odsuwa się od miejsca, które wskazuje
         });
     }
     document.getElementById('floating-dim-badge').style.display = 'none';
@@ -7145,6 +7257,8 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     clearPreviews();
     if (activeTool === 'MAP_PICK') { previewMapPick(clientX, clientY); return; }
     if (activeTool === 'DRAW_KITCHEN') { previewKitchen(clientX, clientY); return; }
+    if (activeTool === 'MIRROR_AXIS') { previewMirrorAxis(clientX, clientY, shiftHeld); return; }
+    if (activeTool === 'PLACE_NOTE' && noteArrow) { previewNoteArrow(clientX, clientY); return; }
     if (activeTool === 'TILE') { previewTile(clientX, clientY); return; }
     if (activeTool === 'PLACE_CHIMNEY') { showFloatingBadge(clientX, clientY, 'Kliknij środek komina'); return; }
     if (activeTool === 'LEVEL_PICK') { const pt = getFloorIntersectionXZ(clientX, clientY); if (pt) showFloatingBadge(clientX, clientY, `Teren tutaj: ${levelLabel(terrainAt(pt.x, pt.z))} | kliknij, żeby wpisać rzędną`); return; }
@@ -9101,7 +9215,7 @@ function addSectionNotes(section, frame, cuts, out) {
         }
     });
     if (hasTerrain(projectData)) addGroundLine(section, frame, out);
-    addSectionLevels(section, out);
+    addSectionLevels(section, out, u => { const p = fromSection(frame, { u, y: 0 }); return terrainAt(p.x, p.z); });
 }
 
 function addRoomHeights(room, groups, floorY, structure, out) {
@@ -9161,8 +9275,11 @@ function addGroundLine(section, frame, out) {
     out.lines(groundHatch(spans, y), 0x868e96);
 }
 
-function addSectionLevels(section, out) {
-    const levels = levelsOf(section), [, to] = sectionSpan(section, housePoints(), 0.45);
+function addSectionLevels(section, out, groundAt) {
+    const [from, to] = sectionSpan(section, housePoints(), 0.45), slope = terrain() ? [from + 0.45, to - 0.45].map(groundAt) : null;
+    // Na spadku poziom terenu podaje się przy obu ścianach skrajnych, a nie w najniższym punkcie domu
+    const levels = slope ? sectionLevels(section, projectData.floors, projectData.roofs || [], slope[1]) : levelsOf(section);
+    if (slope) out.text(`${formatLevel(slope[0])}  Teren`, { u: from, y: slope[0] - 0.3, align: -1, maxScale: 1.05 });
     const places = spreadLabels(levels.map(l => l.y), out.gap + 0.02);
     levels.forEach(({ y, name }, i) => {
         out.lines([[{ u: to, y }, { u: to + 0.5, y }], [{ u: to + 0.5, y }, { u: to + 0.75, y: places[i] }]], 0x343a40);
@@ -9874,7 +9991,7 @@ function printedFloor(floorIdx, isBackground) {
     items.push({ type: 'lines', lines: overhead, closed: true, width: 0.15, color: isBackground ? thin : '#1971c2', dash: [1.4, 0.9] });
     for (const note of floor.notes || []) {
         const rows = noteRows(note.text);
-        if (rows.length) items.push({ type: 'text', x: note.x, y: note.z, rows, size: 2.5, color: ink });
+        if (rows.length) items.push({ type: 'text', x: note.x, y: note.z, rows, size: 2.5, color: ink, ...(note.arrow && { arrow: [note.arrow.x, note.arrow.z] }) });
     }
     return { items, openings };
 }
@@ -10916,7 +11033,7 @@ function elevationDrawing(side) {
     items.push({ type: 'lines', lines: groundHatch([[from, to]], 0).map(([p, q]) => { const h = groundAt(q.u); return [[p.u, -(p.y + h)], [q.u, -h]]; }), width: 0.13, color: '#868e96' });
 
     const notes = printedNotes(items);
-    addSectionLevels(side.section, notes);
+    addSectionLevels(side.section, notes, groundAt);
     const left = box.u0 - 1.1;
     items.push({ type: 'dimension', a: [left, -groundAt(box.u0)], b: [left, -box.y1], offset: 0 });
     return { title: side.title, items, pad: { left: 6, right: notes.labelWidth + 3, top: 5, bottom: 5 } };
@@ -11914,6 +12031,10 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         return;
     }
 
+    if (activeTool === 'MIRROR_AXIS') {
+        clickMirrorAxis(clientX, clientY, shiftHeld);
+        return;
+    }
     if (activeTool === 'PLACE_NOTE') {
         placeNote(clientX, clientY);
         return;
@@ -13393,6 +13514,9 @@ function updateActiveToolSummary() {
         case 'LEVEL_PICK':
             summaryEl.textContent = 'Rzędne terenu';
             break;
+        case 'MIRROR_AXIS':
+            summaryEl.textContent = 'Lustro względem osi: wskaż dwa punkty';
+            break;
         case 'MAP_PICK':
             summaryEl.textContent = mapPick.kind === 'SCALE' ? 'Skala mapy' : 'Przesuwanie mapy';
             break;
@@ -13704,6 +13828,8 @@ function selectTool(toolName) {
     pavingDraft = [];
     if (toolName === 'PLACE_NOTE') ensurePlanView(); // notatki widać tylko na planie
     kitchenStart = null;
+    mirrorPick = null;
+    noteArrow = null;
     if (isSectionView() && !['SELECT', 'MEASURE', 'DRAW_DIMENSION', 'MOVE_OBJECT'].includes(toolName)) ensurePlanView(); // rysuje się na planie
     wallChainStart = null;
     slabOpeningStart = null;
@@ -15295,11 +15421,13 @@ function initContextMenuAndModals() {
     document.getElementById('btn-furn-configure').addEventListener('click', configureWardrobe);
     document.getElementById('btn-mirror-x')?.addEventListener('click', () => mirrorSelection('X'));
     document.getElementById('btn-mirror-z')?.addEventListener('click', () => mirrorSelection('Z'));
+    document.getElementById('btn-mirror-axis').addEventListener('click', startMirrorAxis);
     document.getElementById('btn-rotate-angle')?.addEventListener('click', rotateSelectionByAngle);
     document.getElementById('btn-array')?.addEventListener('click', arraySelection);
     document.getElementById('btn-align')?.addEventListener('click', alignSelection);
     document.getElementById('inp-note-text')?.addEventListener('change', changeSelectedNote);
     document.getElementById('inp-note-size')?.addEventListener('change', changeSelectedNote);
+    document.getElementById('inp-note-arrow').addEventListener('change', toggleNoteArrow);
     document.getElementById('btn-move-selected')?.addEventListener('click', () => {
         startMovingSelectedItem();
     });

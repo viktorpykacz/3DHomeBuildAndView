@@ -222,3 +222,30 @@ test('warstwy ściany na rzucie dzielą wielokąty ściany między licami', asyn
     assert.deepEqual(ys(layers[0][0]).map(v => Math.round(v * 1000) / 1000), [-0.2, -0.2, -0.1, -0.1]);
     assert.deepEqual(ys(layers[1][1]).map(v => Math.round(v * 1000) / 1000), [-0.1, -0.1, 0.2, 0.2]);
 });
+
+test('tekst ze strzałką ma linię i wypełniony grot przed tekstem, a bez arrow ich nie ma', () => {
+    const frame = { type: 'lines', lines: [[[0, 0], [4, 2]]], color: '#123456' };
+    const plain = { type: 'text', x: 1, y: 1, rows: ['Uwaga'], size: 2.5, color: '#ab1234' };
+    const plainSvg = buildSheet({ items: [frame, plain], title: 'x', pad }, { scale: 100, format: 'A4' }).svg;
+    assert.ok(!plainSvg.includes('stroke="#ab1234"'));
+    assert.ok(!plainSvg.includes('Z" fill="#ab1234"'));
+    assert.equal(buildSheet({ items: [frame, { ...plain, arrow: [1, 1] }], title: 'x', pad }, { scale: 100, format: 'A4' }).svg, plainSvg);
+
+    const withArrow = { ...plain, arrow: [3, 1], shift: [2, 0] };
+    const { svg, place } = buildSheet({ items: [frame, withArrow], title: 'x', pad }, { scale: 100, format: 'A4' });
+    const lineIdx = svg.indexOf('fill="none" stroke="#ab1234" stroke-width="0.18"');
+    const headMatch = svg.match(/<path d="M([\d.]+) ([\d.]+)L[\d.]+ [\d.]+L[\d.]+ [\d.]+Z" fill="#ab1234"\/>/);
+    const textIdx = svg.indexOf('fill="#ab1234" text-anchor="middle"');
+    assert.ok(lineIdx > 0 && headMatch && textIdx > 0);
+    assert.ok(lineIdx < textIdx && headMatch.index < textIdx);
+    near(Number(headMatch[1]), place.x + 3 * place.k, 0.002);
+    near(Number(headMatch[2]), place.y + 1 * place.k, 0.002);
+});
+
+test('arrow daleko poza rysunkiem powiększa obszar arkusza', () => {
+    assert.deepEqual(itemBounds([lineOf(3), { type: 'text', x: 1, y: 1, rows: ['Notatka'], arrow: [40, -12] }]), { x0: 0, y0: -12, x1: 40, y1: 0 });
+    const small = buildSheet({ items: [lineOf(3), { type: 'text', x: 1, y: 1, rows: ['Notatka'] }], title: 'x', pad }, { scale: 100, format: 'A4' });
+    const wide = buildSheet({ items: [lineOf(3), { type: 'text', x: 1, y: 1, rows: ['Notatka'], arrow: [40, 0] }], title: 'x', pad }, { scale: 100, format: 'A4' });
+    assert.equal(small.fits, true);
+    assert.equal(wide.fits, false);
+});

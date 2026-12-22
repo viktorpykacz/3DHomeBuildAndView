@@ -1,6 +1,8 @@
 // Eksport rysunku (elementy z drawing.js, w metrach, y w dół arkusza) do DXF R12 w milimetrach, y w górę.
 // Czyste funkcje bez DOM i Three.js (tests/dxf.test.mjs). Linie wymiarowe idą jako linie i tekst, nie jako obiekty DIMENSION.
 
+import { noteLeader } from './notes.js';
+
 /** Warstwy i kolory ACI. Element może podać własną warstwę w polu layer. */
 export const DXF_LAYERS = { SCIANY: 7, STOLARKA: 4, MEBLE: 8, WYMIARY: 1, OPISY: 2, POMIESZCZENIA: 3, LINIE: 7, WYPELNIENIA: 9 };
 const BY_TYPE = { walls: 'SCIANY', dimension: 'WYMIARY', text: 'OPISY', area: 'WYPELNIENIA', lines: 'LINIE' };
@@ -27,7 +29,21 @@ export function toDxf(items, { scale = 100 } = {}) {
         else if (item.type === 'area') item.polygons.forEach(p => poly(layer, p, true));
         else if (item.type === 'walls') item.groups.forEach(g => g.polygons.forEach(p => poly(layer, p, true)));
         else if (item.type === 'text') {
-            const rows = item.rows || [], h = paper(item.size || 2.4) / 1000, step = h * 1.25;
+            const rows = item.rows || [], size = item.size || 2.4, h = paper(size) / 1000, step = h * 1.25;
+            if (item.arrow) {
+                const longest = rows.length ? Math.max(...rows.map(r => r.length * size * 0.54)) : 0;
+                const real = item.maxWidth == null ? size : Math.max(1.3, Math.min(size, size * item.maxWidth * 1000 / scale / longest));
+                const rh = paper(real) / 1000, rstep = rh * 1.25, pad = paper(1.6) / 1000, shift = item.shift || [0, 0];
+                const box = {
+                    width: (rows.length ? Math.max(...rows.map(r => r.length * rh * 0.54)) : 0) + pad,
+                    height: (rows.length ? rh + (rows.length - 1) * rstep : 0) + pad
+                };
+                const leader = noteLeader([item.x + paper(shift[0]) / 1000, item.y + paper(shift[1]) / 1000], box, item.arrow, paper(2) / 1000);
+                if (leader) {
+                    line(layer, leader.line[0], leader.line[1]);
+                    poly(layer, leader.head, true);
+                }
+            }
             rows.forEach((row, i) => text(layer, [item.x, item.y + (i - (rows.length - 1) / 2) * step], row, h * 1000, -(item.angle || 0)));
         } else if (item.type === 'dimension') {
             const { a, b } = item, len = Math.hypot(b[0] - a[0], b[1] - a[1]);

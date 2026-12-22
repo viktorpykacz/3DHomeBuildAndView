@@ -1468,11 +1468,14 @@
                             <button id="btn-mirror-z" class="ribbon-tool-btn sm" title="Odbij zaznaczone względem poziomej osi przez ich środek"><svg class="ico" aria-hidden="true"><use href="#i-flip-vertical-2"/></svg><span class="ribbon-label">Lustro ↕</span></button>
                         </div>
                         <div class="ribbon-btn-column">
+                            <button id="btn-mirror-axis" class="ribbon-tool-btn sm" title="Odbij zaznaczone względem osi wskazanej dwoma punktami, z możliwością zostawienia oryginału"><svg class="ico" aria-hidden="true"><use href="#i-flip-horizontal-2"/></svg><span class="ribbon-label">Lustro: oś</span></button>
                             <button id="btn-rotate-angle" class="ribbon-tool-btn sm" title="Obróć zaznaczone o wpisany kąt wokół ich środka"><svg class="ico" aria-hidden="true"><use href="#i-rotate-cw"/></svg><span class="ribbon-label">Obróć o kąt</span></button>
-                            <button id="btn-array" class="ribbon-tool-btn sm" title="Szyk: kopie zaznaczonych co wpisany odstęp"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="ribbon-label">Szyk</span></button>
                         </div>
                         <div class="ribbon-btn-column">
+                            <button id="btn-array" class="ribbon-tool-btn sm" title="Szyk: kopie zaznaczonych co wpisany odstęp"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="ribbon-label">Szyk</span></button>
                             <button id="btn-align" class="ribbon-tool-btn sm" title="Wyrównaj zaznaczone albo rozłóż je co równy odstęp"><svg class="ico" aria-hidden="true"><use href="#i-align-start-vertical"/></svg><span class="ribbon-label">Wyrównaj</span></button>
+                        </div>
+                        <div class="ribbon-btn-column">
                             <button id="tool-note" class="ribbon-tool-btn sm" data-tool="PLACE_NOTE" title="Notatka tekstowa na planie (drukuje się z rzutem)"><svg class="ico" aria-hidden="true"><use href="#i-type"/></svg><span class="ribbon-label">Notatka</span></button>
                         </div>
                     </div>
@@ -2165,6 +2168,7 @@
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-type"/></svg>NOTATKA</span>
                 <label class="opt-field">Tekst: <input id="inp-note-text" class="dark-input" type="text" maxlength="160" value="Notatka" style="width: 240px;" /></label>
                 <label class="opt-field">Litery [m]: <input id="inp-note-size" type="number" step="0.05" min="0.1" max="1" value="0.25" style="width: 60px;" /></label>
+                <label class="opt-field" title="Strzałka od tekstu do wskazanego miejsca: po wstawieniu tekstu kliknij jej koniec"><input id="inp-note-arrow" type="checkbox" /> Strzałka</label>
                 <span class="opt-hint">LPM: wstaw | znak | dzieli wiersze | M: przesuń | Del: usuń</span>
             </div>
             <div id="opt-section" class="cad-opt-group">
