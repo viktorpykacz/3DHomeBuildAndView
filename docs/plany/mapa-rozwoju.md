@@ -66,7 +66,7 @@ Zrobione: typy przegród z warstwami dla całego domu, U z porównaniem do WT 20
 Zrobione: narzędzie „Kuchnia” (dwa kliknięcia na licu ściany, wybór zlewu, zmywarki, płyty, okapu, szafek wiszących i lodówki), układ z `kitchen.js` (Gemini, moduły 80/60/50/45/40/30 i blendy do 15 cm), blat na całą strefę, szafki wiszące omijają okna i drzwi. Potem: kuchnia w kształcie L (drugie kliknięcie na sąsiedniej ścianie, szafka narożna 90 cm, `planKitchenL` od Gemini), fartuch z płytek jako pole ściany, kolor frontów (przy wstawianiu i przyciskiem „Fronty”), zestawienie elementów po wstawieniu (`kitchenList`). Dokończone 2026-12-20: listwa przyblatowa, kuchnia w kształcie U (`planKitchenU`, trzecia ściana znajdowana sama), wyspa z hokerami albo z płytą (`planIsland`), arkusz „Ściana kuchni” w skali 1:25 z łańcuchami wymiarów szafek i wysokościami. Etap 4 zamknięty.
 - Ciąg szafek rysowany wzdłuż ściany: dobór szerokości do długości (60/40/30 + blenda), narożniki, słupki pod AGD.
 - Blat, cokół, listwa i panel ścienny (fartuch) powstają same; szafki wiszące nad dolnymi, okap.
-- Fronty, uchwyty i kolory dla całej kuchni naraz.
+- Fronty, uchwyty i kolory dla całej kuchni naraz. Uchwyty zrobione 2026-12-22: relingi, gałki albo listwy krawędziowe w czterech kolorach, w oknie kuchni i pod przyciskiem „Fronty”, na arkuszu ściany kuchni i w zestawieniu (szt.).
 - Widok ściany kuchni z wymiarami szafek do wydruku i lista elementów.
 - Gemini: `kitchen.js` (podział długości na moduły, z testami).
 
@@ -122,7 +122,7 @@ Zrobione: grupa „Tekstylia i dekoracje” (zasłony, roleta, żaluzja dopasowa
 - Schody w kształcie L, kręcone i ażurowe, balustrady schodów i antresoli.
 
 ### Etap 11: Kontrola projektu (część 1 zrobiona 2026-12-20)
-Zrobione: przycisk „Kontrola” obok statystyk: doświetlenie 1:8, wysokość pomieszczeń, szerokość drzwi, meble w polu otwierania drzwi; czerwone okręgi na rzucie i „Pokaż”. Dokończone 2026-12-20: trójkąt roboczy kuchni, miejsce przed frontami (60 cm), meble zasłaniające okna. Etap 11 zamknięty. `checks.js` napisany przez Claude (limit Gemini).
+Zrobione: przycisk „Kontrola” obok statystyk: doświetlenie 1:8, wysokość pomieszczeń, szerokość drzwi, meble w polu otwierania drzwi; czerwone okręgi na rzucie i „Pokaż”. Dokończone 2026-12-20: trójkąt roboczy kuchni, miejsce przed frontami (60 cm), meble zasłaniające okna. Etap 11 zamknięty. `checks.js` napisany przez Claude (limit Gemini). Dokończone 2026-12-22: szerokość przejść (najszersza droga między drzwiami i do mebli) oraz meble i bateria zlewu na drodze skrzydeł okien.
 - Raport: doświetlenie pokoi (okna do podłogi co najmniej 1:8), wysokość pomieszczeń, szerokość drzwi i przejść, ciąg roboczy kuchni, kolizje mebli z otwieraniem drzwi i okien.
 - Znaczniki problemów na planie z przejściem do miejsca.
 - Gemini: `checks.js` (reguły na danych, progi tylko w jednej stałej).

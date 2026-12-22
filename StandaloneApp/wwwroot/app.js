@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
-import { FURNITURE, FURNITURE_GROUPS, WARDROBE_DOORS, WARDROBE_INSIDE, fitToWindow, furnitureParts, readWardrobe } from './furniture.js';
+import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, WARDROBE_DOORS, WARDROBE_INSIDE, fitToWindow, frontHandles, furnitureParts, hasHandles, readWardrobe } from './furniture.js';
 import { kitchenList, planIsland, planKitchen, planKitchenL, planKitchenU } from './kitchen.js';
 import { averageColor, findPhotoRect, parseProductText, textureSize } from './material-import.js';
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
@@ -53,7 +53,7 @@ import { bandBoxes, claddingBoxes } from './cladding.js';
 import { PANEL_STYLES, baseboardRuns, ceilingBeams, insetOutline, readInterior, runsLength, wainscotItems } from './interior.js';
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
 import { toDxf } from './dxf.js';
-import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkRooms, checkSwings, checkWindows } from './checks.js';
+import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkPassages, checkRooms, checkSashes, checkSwings, checkWindows } from './checks.js';
 import { JOURNAL_KINDS, formatDate, isValidDate, journalSummary, photoSize, sortedEntries } from './journal.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
@@ -3279,7 +3279,8 @@ const FURNITURE_MATERIALS = {
 };
 // Jedna geometria na wszystkie bryły mebli, wymiar nadaje skala
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1), UNIT_TUBE = new THREE.CylinderGeometry(0.5, 0.5, 1, 28);
-[UNIT_BOX, UNIT_TUBE, ...Object.values(FURNITURE_MATERIALS)].forEach(resource => { resource.userData.shared = true; });
+const HANDLE_MATERIALS = Object.fromEntries(Object.entries(HANDLE_COLORS).map(([id, [, color]]) => [id, matte(new THREE.Color(color).getHex(), 0.35)]));
+[UNIT_BOX, UNIT_TUBE, ...Object.values(FURNITURE_MATERIALS), ...Object.values(HANDLE_MATERIALS)].forEach(resource => { resource.userData.shared = true; });
 
 /** Model z katalogu furniture.js albo null. material zastępuje wszystkie materiały (podgląd wstawiania). */
 function createCatalogModel(assetId, size, material = null, front = null, options = null) {
@@ -3295,6 +3296,17 @@ function createCatalogModel(assetId, size, material = null, front = null, option
         group.add(mesh);
     }
     return group;
+}
+
+/** Uchwyty na frontach mebla kuchennego (handle, handleColor); osobne bryły, bo mają własny kolor. */
+function addHandles(model, furn, size) {
+    for (const p of frontHandles(furn.assetId, size, furn.handle).flat()) {
+        const mesh = new THREE.Mesh(UNIT_BOX, HANDLE_MATERIALS[furn.handleColor] || HANDLE_MATERIALS.inox);
+        mesh.scale.set(p.w, p.h, p.d);
+        mesh.position.set(p.x, p.y + p.h / 2, p.z);
+        mesh.castShadow = mesh.receiveShadow = true;
+        model.add(mesh);
+    }
 }
 
 /** Roślina ma wielkość z wieku ogrodu; żywopłot zachowuje długość nadaną przez użytkownika. */
@@ -3341,7 +3353,7 @@ function heightUnderRoof(furn, size, elevation) {
 function createFurniture3DInstance(furn, elevation = null) {
     const size = isGardenAsset(furn.assetId) ? gardenSize(furn) : furn.customSize || CATALOG_ITEMS[furn.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 };
     const model = createCatalogModel(furn.assetId, elevation === null || isGardenAsset(furn.assetId) ? size : { ...size, y: heightUnderRoof(furn, size, elevation) }, null, furn.front, furn.wardrobe);
-    if (model) return model;
+    if (model) { addHandles(model, furn, elevation === null ? size : { ...size, y: heightUnderRoof(furn, size, elevation) }); return model; }
 
     const group = new THREE.Group();
     if (furn.assetId.startsWith('custom_glb_') && customGltfCache.has(furn.assetId)) {
@@ -4126,6 +4138,8 @@ function getMaterialReport() {
             if (floorIdx !== base.index || !base.height) add('facade', facadeFinish(floorIdx - 1), outline.edges.reduce((s, e) => s + Math.hypot(e.x1 - e.x0, e.z1 - e.z0), 0) * slabThickness(projectData.floors, floorIdx));
         }
         for (const furn of floor.furnitures || []) { // fronty z własnego materiału; zwykły kolor frontu nie jest materiałem do kupienia
+            const handles = hasHandles(furn.assetId) ? frontHandles(furn.assetId, furn.customSize || CATALOG_ITEMS[furn.assetId].size, furn.handle).length : 0;
+            if (handles) entries.push({ place: 'handles', label: `${HANDLES[furn.handle]}, ${(HANDLE_COLORS[furn.handleColor] || HANDLE_COLORS.inox)[0].toLowerCase()}`, amount: handles, unit: 'szt.' });
             const finish = MATERIALS[furn.front]?.custom && readFinish({ id: furn.front }), size = furn.customSize || CATALOG_ITEMS[furn.assetId]?.size;
             if (!finish || !size) continue;
             const area = (furnitureParts(furn.assetId, size, furn.wardrobe) || []).filter(p => p.mat === 'front')
@@ -4903,7 +4917,32 @@ function getProjectChecks() {
         const standing = pieces.filter(p => !SOFT.test(p.assetId) && p.y0 < 0.5 && p.y1 - p.y0 >= 0.3);
         const NO_FRONT = /^(kitchen_(hood|wall|sink|hob|countertop|filler|upstand)|bar_stool|cabinet_wall_60|wc_frame|wall_niche|shower_walkin)$/;
         const fronts = standing.filter(p => ['STORAGE', 'KITCHEN', 'BATH'].includes(p.group) && !NO_FRONT.test(p.assetId));
-        for (const issue of checkFronts(fronts, [...standing, ...wallRects])) located.push({ ...issue, place: places.get(issue.key) });
+        const tight = new Set();
+        for (const issue of checkFronts(fronts, [...standing, ...wallRects])) { tight.add(issue.key); located.push({ ...issue, place: places.get(issue.key) }); }
+
+        // Przejścia: drzwi po obu stronach ściany (tylko od strony pomieszczeń), krzesła i hokery można odsunąć
+        const segments = floor.walls.filter(w => dist2D(w.start, w.end) > 0.05), polygonRects = polygons => polygons.map(p => { // prostokąt opisany na stopniu
+            const xs = p.map(q => q.x), zs = p.map(q => q.z);
+            return { cx: (Math.min(...xs) + Math.max(...xs)) / 2, cz: (Math.min(...zs) + Math.max(...zs)) / 2, w: Math.max(...xs) - Math.min(...xs), d: Math.max(...zs) - Math.min(...zs) };
+        });
+        const solids = [...wallRects.map(w => w.rect),
+            ...slabHoles(floorIdx).map(h => ({ cx: (h.x0 + h.x1) / 2, cz: (h.z0 + h.z1) / 2, w: Math.abs(h.x1 - h.x0), d: Math.abs(h.z1 - h.z0) })),
+            ...(floor.stairs || []).flatMap(s => polygonRects(stairTreads(s, stairHeight(floorIdx)).filter(t => t.y < 2).map(t => t.polygon))),
+            ...(floor.columns || []).map(c => ({ cx: c.pos.x, cz: c.pos.z, w: c.width || 0.3, d: c.depth || c.width || 0.3 }))];
+        const doorSides = segments.flatMap(w => {
+            const d = wallDirection(w);
+            return (w.openings || []).filter(o => o.type === 'DOOR').flatMap(o => [1, -1].flatMap(s => {
+                const face = w.thickness / 2, x = w.start.x + d.x * o.dist + d.nx * face * s, z = w.start.z + d.z * o.dist + d.nz * face * s, room = roomAt(x + d.nx * 0.2 * s, z + d.nz * 0.2 * s);
+                const other = roomAt(x - d.nx * (2 * face + 0.2) * s, z - d.nz * (2 * face + 0.2) * s);
+                return room ? [{ key: `door:${o.id}`, name: other?.name ? `do: ${other.name}` : 'na zewnątrz', x, z, nx: d.nx * s, nz: d.nz * s, width: o.width }] : [];
+            }));
+        });
+        const MOVABLE = /^(dining_chair|bar_stool|office_chair)$/, OPEN_ACCESS = /^(bed_single|bed_double|sofa_u|sofa_l|furniture_sofa_220|dining_table|furniture_table_160|desk)$/;
+        const inTheWay = standing.filter(p => !MOVABLE.test(p.assetId));
+        const targets = [...fronts.map(p => ({ key: p.key, name: p.name, rect: p.rect, front: true })), ...inTheWay.filter(p => OPEN_ACCESS.test(p.assetId)).map(p => ({ key: p.key, name: p.name, rect: p.rect }))];
+        for (const { x, z, ...issue } of checkPassages({ walls: solids, furniture: inTheWay.map(p => p.rect), doors: doorSides, targets })) {
+            if (!issue.keys.every(k => tight.has(k))) located.push({ ...issue, place: { floorIdx, x, z } }); // ciasno przed samym frontem jest już zgłoszone
+        }
 
         const windows = floor.walls.flatMap(w => {
             const d = wallDirection(w);
@@ -4916,6 +4955,21 @@ function getProjectChecks() {
         const blocking = pieces.filter(p => !SOFT.test(p.assetId) && !p.cat?.fitWindow && !/^kitchen_(sink|hob|countertop|upstand)$/.test(p.assetId)); // zlew i płyta leżą w blacie
         const seen = new Set();
         for (const issue of checkWindows(windows, blocking)) if (!seen.has(issue.key)) { seen.add(issue.key); located.push({ ...issue, place: places.get(issue.key) }); }
+
+        // Skrzydła okien otwierane do środka: od 0,95 m dwa (jak w modelu), węższe jedno z zawiasami z lewej albo prawej
+        const sashes = floor.walls.filter(w => outer.has(w.id) && miters.has(w.id)).flatMap(w => {
+            const d = wallDirection(w), m = miters.get(w.id);
+            return (w.openings || []).filter(o => o.type === 'WINDOW' && !o.knee && !isTerraceDoor(w, o)).flatMap(o => {
+                const s = insideOf(w, o, m), inward = [m.normal.x * s, m.normal.z * s], half = o.width / 2 - 0.05, two = o.width >= 0.95;
+                const hinge = k => ({ x: w.start.x + d.x * (o.dist + k * half) + inward[0] * w.thickness / 2, z: w.start.z + d.z * (o.dist + k * half) + inward[1] * w.thickness / 2 });
+                return (two ? [-1, 1] : [-1]).map(k => ({ key: `win:${o.id}`, hinge: hinge(k), along: [-k * d.x, -k * d.z], inward, length: two ? Math.min(half, 1) : 2 * half, sill: o.sill || 0, top: (o.sill || 0) + (o.height || 1.5) }));
+            });
+        });
+        const taps = pieces.filter(p => p.assetId === 'kitchen_sink').map(p => { // bateria zlewu, w miejscu z modelu
+            const s = Math.sin(p.rect.angle), c = Math.cos(p.rect.angle), a = -p.rect.w * 0.2, b = -p.rect.d * 0.3;
+            return { ...p, name: 'Bateria zlewu', rect: { cx: p.rect.cx + a * c + b * s, cz: p.rect.cz - a * s + b * c, w: 0.03, d: p.rect.d * 0.3, angle: p.rect.angle } };
+        });
+        for (const issue of checkSashes(sashes, [...blocking.filter(p => !seen.has(p.key)), ...taps])) located.push({ ...issue, place: places.get(issue.key) });
 
         // Trójkąt roboczy: zlew, płyta i lodówka w jednym pomieszczeniu, punkty przed ich frontami
         const frontPoint = p => ({ x: p.rect.cx + Math.sin(p.rect.angle) * (p.rect.d / 2 + 0.3), z: p.rect.cz + Math.cos(p.rect.angle) * (p.rect.d / 2 + 0.3) });
@@ -4933,7 +4987,7 @@ function getProjectChecks() {
     return located;
 }
 
-const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', WINDOW: 'Meble przy oknach', KITCHEN: 'Trójkąt roboczy kuchni' };
+const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni' };
 
 function renderChecksDialog() {
     const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -4953,7 +5007,7 @@ function renderChecksDialog() {
             parts.push(row);
         }
     }
-    parts.push(el('p', `Progi: okna co najmniej 1:${CHECK_RULES.daylight} powierzchni podłogi pokoi, wysokość ${String(CHECK_RULES.height).replace('.', ',')} m (bez kondygnacji pod skosami), drzwi do pokoi ${Math.round(CHECK_RULES.door * 100)} cm, do łazienki ${Math.round(CHECK_RULES.wetDoor * 100)} cm, wejściowe ${Math.round(CHECK_RULES.entrance * 100)} cm (szerokość otworu), przed frontami szaf, szafek i urządzeń łazienki ${Math.round(CHECK_RULES.front * 100)} cm, trójkąt roboczy kuchni (zlew, płyta, lodówka) o bokach ${String(CHECK_RULES.legMin).replace('.', ',')}–${String(CHECK_RULES.legMax).replace('.', ',')} m. Kontrola pomocnicza, nie zastępuje sprawdzenia projektu.`));
+    parts.push(el('p', `Progi: okna co najmniej 1:${CHECK_RULES.daylight} powierzchni podłogi pokoi, wysokość ${String(CHECK_RULES.height).replace('.', ',')} m (bez kondygnacji pod skosami), drzwi do pokoi ${Math.round(CHECK_RULES.door * 100)} cm, do łazienki ${Math.round(CHECK_RULES.wetDoor * 100)} cm, wejściowe ${Math.round(CHECK_RULES.entrance * 100)} cm (szerokość otworu), przed frontami szaf, szafek i urządzeń łazienki ${Math.round(CHECK_RULES.front * 100)} cm, przejście do mebli ${Math.round(CHECK_RULES.passage * 100)} cm i między drzwiami ${Math.round(CHECK_RULES.doorPassage * 100)} cm (krzesła można odsunąć), okna otwierane do środka co najmniej do ${CHECK_RULES.sash}°, trójkąt roboczy kuchni (zlew, płyta, lodówka) o bokach ${String(CHECK_RULES.legMin).replace('.', ',')}–${String(CHECK_RULES.legMax).replace('.', ',')} m. Kontrola pomocnicza, nie zastępuje sprawdzenia projektu.`));
     box.replaceChildren(...parts);
     rebuildEntireScene();
 }
@@ -6048,7 +6102,8 @@ async function clickKitchen(clientX, clientY) {
         { id: 'island', label: 'Wyspa (naprzeciw pierwszego ramienia, nie przy U)', value: 'NONE', options: [['NONE', 'Bez wyspy'], ['PLAIN', 'Szafki i hokery'], ['HOB', 'Z płytą grzewczą (zamiast płyty w ciągu)']] },
         { id: 'islandGap', label: 'Wyspa: przejście od frontów [m]', value: '1.20', step: 0.05, min: 0.9 },
         { id: 'islandLength', label: 'Wyspa: długość [m]', value: Math.min(2.4, Math.max(1.2, runs.a.length - (isL ? 1.8 : 0.6))).toFixed(2), step: 0.05, min: 0.6 },
-        { id: 'front', label: 'Kolor frontów', value: lastFront, options: frontOptions() }
+        { id: 'front', label: 'Kolor frontów', value: lastFront, options: frontOptions() },
+        ...handleFields()
     ]);
     if (!values) return;
     const flag = id => values[id] === '1', isU = !!u && values.shape === 'U';
@@ -6070,8 +6125,9 @@ async function clickKitchen(clientX, clientY) {
         plan.island = island;
         legs.push([islandRun(runs.a, gap, Math.max(0, Math.min((runs.a.length - length) / 2, free - length)), length), island, 0]);
     }
-    lastFront = values.front;
+    rememberFronts(values);
     const items = legs.flatMap(([run, part, from]) => kitchenFurniture(run, part, values.front, flag('upstand') ? from : null));
+    items.forEach(f => setFronts(f, values));
     const total = legs.filter(([run]) => run.wall).reduce((sum, [run]) => sum + run.length, 0);
     executeWithUndo(`Zabudowa kuchenna ${total.toFixed(2)} m`, () => {
         getActiveFloor().furnitures.push(...items);
@@ -6108,7 +6164,7 @@ function showKitchenList(list, total) {
     dialog.classList.add('show');
     const close = () => { dialog.classList.remove('show'); ['values-dialog-ok', 'values-dialog-cancel', 'values-dialog-close'].forEach(id => { document.getElementById(id).onclick = null; }); };
     ['values-dialog-ok', 'values-dialog-cancel', 'values-dialog-close'].forEach(id => { document.getElementById(id).onclick = close; });
-    setTelemetry('Wstawiono zabudowę kuchenną. Pojedyncze szafki można przesuwać i usuwać, a przycisk „Fronty” zmienia ich kolor.');
+    setTelemetry('Wstawiono zabudowę kuchenną. Pojedyncze szafki można przesuwać i usuwać, a przycisk „Fronty” zmienia ich kolor i uchwyty.');
 }
 
 /** Meble z układu planKitchen: położenie wzdłuż ciągu, tył przy licu ściany. Wyspa (run.wall null) dostaje głębszy blat i hokery,
@@ -6157,7 +6213,17 @@ function kitchenFurniture(run, plan, front, upstandFrom = null) {
 
 const KITCHEN_FRONTS = [['#f1f3f5', 'Biały'], ['#b9c2cb', 'Szary jasny'], ['#868e96', 'Szary'], ['#495057', 'Grafit'], ['#2b3035', 'Antracyt'],
     ['#c89b66', 'Dąb'], ['#8a5a3b', 'Orzech'], ['#3b5d50', 'Butelkowa zieleń'], ['#2b3a55', 'Granat'], ['#d8c3a5', 'Kaszmir']];
-let lastFront = '#b9c2cb';
+let lastFront = '#b9c2cb', lastHandle = 'NONE', lastHandleColor = 'inox';
+const handleFields = furn => [
+    { id: 'handle', label: 'Uchwyty', value: furn?.handle || lastHandle, options: Object.entries(HANDLES) },
+    { id: 'handleColor', label: 'Kolor uchwytów', value: furn?.handleColor || lastHandleColor, options: Object.entries(HANDLE_COLORS).map(([id, [name]]) => [id, name]) }
+];
+/** Kolor frontów i uchwyty wybrane w oknie, dla mebla i dla kolejnych okien. */
+function setFronts(furn, { front, handle, handleColor }) {
+    furn.front = front;
+    if (hasHandles(furn.assetId)) Object.assign(furn, { handle, handleColor });
+}
+const rememberFronts = values => { ({ front: lastFront, handle: lastHandle, handleColor: lastHandleColor } = values); };
 /** Kolory frontów i własne materiały przeznaczone na fronty. */
 const frontOptions = () => [...KITCHEN_FRONTS, ...Object.entries(MATERIALS).filter(([, s]) => s.custom && s.where.includes('fronts')).map(([id, s]) => [id, `${s.name} (własny)`])];
 const BACKSPLASH = { y0: 0.9, y1: 1.45, finish: { id: 'tiles', color: '#e9ecef', size: '30x10' } };
@@ -6208,13 +6274,15 @@ async function changeKitchenFronts() {
     const floor = getActiveFloor(), chosen = selectionList().filter(i => i.type === 'FURNITURE').map(i => i.id);
     const targets = chosen.length ? floor.furnitures.filter(f => chosen.includes(f.id)) : floor.furnitures.filter(f => f.assetId.startsWith('kitchen_'));
     if (!targets.length) { setTelemetry('Fronty: zaznacz szafki albo wstaw kuchnię na tym piętrze.', true); return; }
-    const values = await askValues(chosen.length ? `Kolor frontów zaznaczonych mebli (${targets.length})` : `Kolor frontów kuchni na tym piętrze (${targets.length})`,
-        [{ id: 'front', label: 'Kolor frontów', value: targets[0].front || lastFront, options: frontOptions() }]);
+    const first = targets.find(f => hasHandles(f.assetId)), handled = first && { ...first, handle: first.handle || 'NONE' };
+    const values = await askValues(chosen.length ? `Fronty zaznaczonych mebli (${targets.length})` : `Fronty kuchni na tym piętrze (${targets.length})`,
+        [{ id: 'front', label: 'Kolor frontów', value: targets[0].front || lastFront, options: frontOptions() },
+            ...(targets.some(f => hasHandles(f.assetId)) ? handleFields(handled) : [])]);
     if (!values) return;
-    lastFront = values.front;
+    rememberFronts({ handle: lastHandle, handleColor: lastHandleColor, ...values });
     const ids = new Set(targets.map(f => f.id));
-    executeWithUndo('Kolor frontów', () => { getActiveFloor().furnitures.forEach(f => { if (ids.has(f.id)) f.front = values.front; }); });
-    setTelemetry(`Fronty: ${frontOptions().find(f => f[0] === values.front)[1].toLowerCase()} (${countOf(targets.length, ['mebel', 'meble', 'mebli'])}).`);
+    executeWithUndo('Fronty i uchwyty', () => { getActiveFloor().furnitures.forEach(f => { if (ids.has(f.id)) setFronts(f, values); }); });
+    setTelemetry(`Fronty: ${frontOptions().find(f => f[0] === values.front)[1].toLowerCase()}${values.handle ? `, uchwyty: ${HANDLES[values.handle].toLowerCase()}` : ''} (${countOf(targets.length, ['mebel', 'meble', 'mebli'])}).`);
 }
 
 // ---- Własne materiały ze zrzutów ekranu ----
@@ -10972,6 +11040,8 @@ function kitchenWallDrawing({ floor, wall, rotY, pieces, number }) {
         if (id === 'kitchen_drawers') for (const k of [1, 2]) lines.push([[b.u0, -(0.1 + k * 0.76 / 3)], [b.u1, -(0.1 + k * 0.76 / 3)]]);
         if (id === 'kitchen_fridge') lines.push([[b.u0, -(0.1 + (b.y1 - 0.1) / 2)], [b.u1, -(0.1 + (b.y1 - 0.1) / 2)]]);
         items.push({ type: 'lines', lines, width: /countertop|upstand/.test(id) ? 0.35 : 0.25, color: ink });
+        const handles = frontHandles(id, { x: b.u1 - b.u0, y: b.y1 - b.y0, z: (b.f.customSize || CATALOG_ITEMS[id]?.size)?.z || 0.6 }, b.f.handle), mid = (b.u0 + b.u1) / 2;
+        if (handles.length) items.push({ type: 'lines', lines: handles.flatMap(([p]) => rect(mid + p.x - p.w / 2, mid + p.x + p.w / 2, b.y0 + p.y, b.y0 + p.y + p.h)), width: 0.13, color: ink });
         const mark = KITCHEN_MARKS[id];
         if (mark && b.u1 - b.u0 >= 0.25) items.push({ type: 'text', x: (b.u0 + b.u1) / 2, y: -(b.y0 + b.y1) / 2, rows: [mark], size: 2.2, color: thin, maxWidth: b.u1 - b.u0 - 0.04 });
     }

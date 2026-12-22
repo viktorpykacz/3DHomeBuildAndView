@@ -65,3 +65,57 @@ test('mebel przy oknie i trójkąt roboczy kuchni', async () => {
     assert.equal(far.length, 1);
     assert.ok(far[0].message.includes('lodówka–zlew 5,00 m'));
 });
+
+const room = (w, d, extra = []) => [ // pokój w x d między ścianami 10 cm
+    { cx: w / 2, cz: -0.05, w: w + 0.2, d: 0.1 }, { cx: w / 2, cz: d + 0.05, w: w + 0.2, d: 0.1 },
+    { cx: -0.05, cz: d / 2, w: 0.1, d: d + 0.2 }, { cx: w + 0.05, cz: d / 2, w: 0.1, d: d + 0.2 }, ...extra
+];
+
+test('szerokość przejścia od drzwi do mebla', async () => {
+    const { checkPassages } = await import('../StandaloneApp/wwwroot/checks.js');
+    const door = { key: 'd', name: 'do: Hol', x: 1.5, z: 0, nx: 0, nz: 1, width: 0.9 };
+    const bed = { cx: 1.5, cz: 4, w: 1.6, d: 2 };
+    // Przegroda z mebli w połowie pokoju zostawia przejście `gap` przy prawej ścianie
+    const run = gap => checkPassages({ walls: room(3, 5), doors: [door], targets: [{ key: 'bed', name: 'Łóżko', rect: bed }], furniture: [bed, { cx: (3 - gap) / 2, cz: 2, w: 3 - gap, d: 0.4 }] });
+    assert.deepEqual(run(0.8), []);
+    assert.deepEqual(run(0.61), []);
+    const [narrow, ...rest] = run(0.45);
+    assert.equal(rest.length, 0);
+    assert.equal(narrow.key, 'bed');
+    assert.ok(Math.abs(narrow.width - 0.45) < 0.02, `${narrow.width}`);
+    assert.ok(narrow.x > 2.5 && Math.abs(narrow.z - 2) < 0.35, 'miejsce przewężenia');
+    assert.match(run(0)[0].message, /zastawiają/);
+});
+
+test('przejście między drzwiami i mebel przy cienkiej ścianie sąsiedniego pokoju', async () => {
+    const { checkPassages } = await import('../StandaloneApp/wwwroot/checks.js');
+    const doors = [{ key: 'a', name: 'na zewnątrz', x: 0.7, z: 0, nx: 0, nz: 1, width: 0.9 }, { key: 'b', name: 'do: Pokój', x: 0.7, z: 5, nx: 0, nz: -1, width: 0.9 }];
+    const run = w => checkPassages({ walls: room(1.4, 5), doors, targets: [], furniture: [{ cx: w / 2, cz: 2.5, w, d: 1 }] });
+    assert.deepEqual(run(0.55), []);
+    const [issue] = run(0.75);
+    assert.ok(Math.abs(issue.width - 0.65) < 0.02 && /między drzwiami/.test(issue.message));
+    // Szafa w pokoju bez drzwi, za ścianą: droga nie prowadzi przez ścianę
+    const wall = { cx: 1.5, cz: 2.5, w: 3.2, d: 0.1 }, chest = { cx: 1.5, cz: 2.8, w: 1, d: 0.4 };
+    const door = { key: 'd', name: '', x: 1.5, z: 0, nx: 0, nz: 1, width: 0.9 };
+    assert.deepEqual(checkPassages({ walls: room(3, 5, [wall]), doors: [door], targets: [{ key: 'c', name: 'Komoda', rect: chest }], furniture: [chest] }), []);
+});
+
+test('mebel zatrzymuje skrzydło okna otwierane do środka', async () => {
+    const { checkSashes } = await import('../StandaloneApp/wwwroot/checks.js');
+    const sash = { key: 'w', hinge: { x: 0, z: 0 }, along: [1, 0], inward: [0, 1], length: 0.6, sill: 0.9, top: 2.4 };
+    const tap = (z, y1 = 1.2, x = 0.3) => ({ key: 't', name: 'Bateria', rect: { cx: x, cz: z, w: 0.04, d: 0.04 }, y0: 0.9, y1 });
+    const [issue] = checkSashes([sash], [tap(0.3)]);
+    assert.ok(issue.angle >= 40 && issue.angle <= 50, `${issue.angle}`);
+    assert.equal(checkSashes([sash], [tap(0.3, 0.9)]).length, 0, 'niższa niż parapet');
+    assert.equal(checkSashes([sash], [tap(0.7)]).length, 0, 'poza zasięgiem');
+    assert.equal(checkSashes([sash], [tap(0.4, 1.2, 0)]).length, 0, 'skrzydło otwiera się do kąta prostego');
+});
+
+test('do mebla wystarczy dojść z jednej strony', async () => {
+    const { checkPassages } = await import('../StandaloneApp/wwwroot/checks.js');
+    // Szafa i komoda zostawiają 46 cm, dalej łóżko: do jego nóg prowadzi 46 cm, obok łóżka jest luźniej, ale za węższym przejściem
+    const bed = { cx: 2.3, cz: 1, w: 1.6, d: 2 }, furniture = [bed, { cx: 0.79, cz: 2.58, w: 1.58, d: 0.6 }, { cx: 2.72, cz: 2.505, w: 1.36, d: 0.45 }];
+    const [issue, ...rest] = checkPassages({ walls: room(3.4, 5), furniture, doors: [{ key: 'd', name: '', x: 1.7, z: 5, nx: 0, nz: -1, width: 0.9 }], targets: [{ key: 'bed', name: 'Łóżko', rect: bed }] });
+    assert.equal(rest.length, 0);
+    assert.ok(Math.abs(issue.width - 0.46) < 0.02, `${issue.width}`);
+});

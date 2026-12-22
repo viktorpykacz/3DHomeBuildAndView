@@ -322,6 +322,37 @@ export function furnitureParts(assetId, { x: w, y: h, z: d }, options = null) {
     return MODELS[assetId] ? MODELS[assetId](w, h, d, options).filter(p => Math.min(p.w, p.h, p.d) > 0.0005) : null;
 }
 
+// ---- Uchwyty frontów kuchni, zapisane w meblu jako handle i handleColor ----
+export const HANDLES = { NONE: 'Bez uchwytów', BAR: 'Relingi', KNOB: 'Gałki', EDGE: 'Listwy na krawędzi frontu' };
+export const HANDLE_COLORS = { inox: ['Stal', '#ced4da'], black: ['Czarne', '#22262a'], brass: ['Mosiądz', '#b08d4a'], white: ['Białe', '#f1f3f5'] };
+/** Które meble mają uchwyty: DRAWER poziomo u góry frontu, DOOR pionowo przy krawędzi bez zawiasów. */
+const HANDLED = { kitchen_worktop: 'DOOR', kitchen_base: 'DOOR', kitchen_drawers: 'DRAWER', kitchen_dishwasher: 'DRAWER', kitchen_fridge: 'DOOR', kitchen_island: 'DOOR', kitchen_tall: 'DOOR', kitchen_wall: 'DOOR' };
+export const hasHandles = assetId => !!HANDLED[assetId];
+
+/** Uchwyty [[bryły uchwytu], ...], po jednym na front. Skrzydła parami otwierają się od środka, pojedyncze ma uchwyt z prawej. */
+export function frontHandles(assetId, size, type) {
+    const kind = HANDLED[assetId];
+    if (!kind || !HANDLES[type] || type === 'NONE') return [];
+    const fronts = furnitureParts(assetId, size).filter(p => p.mat === 'front');
+    const columns = [...new Set(fronts.map(p => p.x))].sort((a, b) => a - b);
+    return fronts.map(p => {
+        const face = p.z + p.d / 2, low = assetId === 'kitchen_wall' || p.y > 0.5 && kind === 'DOOR'; // wiszące i górne skrzydła słupków: uchwyt na dole
+        const part = (x, y, z, w, h, d) => box('handle', x, y, face + z, w, h, d);
+        if (type === 'EDGE') return [part(p.x, low ? p.y : p.y + p.h - 0.02, 0.009, p.w, 0.02, 0.018)];
+        const i = columns.indexOf(p.x), side = i % 2 ? -1 : 1;
+        const across = kind === 'DRAWER';
+        const x = across ? p.x : p.x + side * Math.max(0, p.w / 2 - 0.04);
+        if (type === 'KNOB') return [part(x, low ? p.y + 0.04 : p.y + p.h - 0.07, 0.013, 0.028, 0.028, 0.026)];
+        const length = across ? Math.min(0.32, p.w * 0.6) : Math.min(0.2, p.h * 0.6), bar = 0.012, gap = 0.028;
+        if (across) {
+            const y = p.y + p.h - 0.05;
+            return [part(x, y, gap, length, bar, bar), ...[-1, 1].map(s => part(x + s * (length / 2 - 0.02), y, gap / 2, 0.01, bar, gap))];
+        }
+        const y = low ? p.y + 0.04 : p.y + p.h - 0.04 - length;
+        return [part(x, y, gap, bar, length, bar), ...[0.015, length - 0.025].map(o => part(x, y + o, gap / 2, bar, 0.01, gap))];
+    });
+}
+
 // ---- Szafa wnękowa: segmenty wnętrza i drzwi, zapisane w meblu jako wardrobe: { inside: [...], doors } ----
 export const WARDROBE_INSIDE = { RAIL: 'Drążek z półką', DOUBLE: 'Dwa drążki', SHELVES: 'Półki', DRAWERS: 'Szuflady i półki', LONG: 'Drążek na długie ubrania' };
 export const WARDROBE_DOORS = { SLIDING: 'Przesuwne', MIRROR: 'Przesuwne z lustrem', HINGED: 'Uchylne', NONE: 'Bez drzwi (widać wnętrze)' };

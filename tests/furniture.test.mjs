@@ -90,3 +90,23 @@ test('szafa wnękowa: segmenty, drzwi i domyślne ustawienia', async () => {
     const hinged = parts('wardrobe_built', size, { inside: ['RAIL', 'RAIL', 'SHELVES'], doors: 'HINGED' }).filter(p => p.mat === 'front' && p.h > 2);
     assert.equal(hinged.length, 3);
 });
+
+test('uchwyty frontów: po jednym na front, w jego obrysie i przed licem', async () => {
+    const { HANDLES, frontHandles, hasHandles } = await import('../StandaloneApp/wwwroot/furniture.js');
+    for (const [id, item] of Object.entries(FURNITURE).filter(([id]) => hasHandles(id))) {
+        const fronts = furnitureParts(id, item.size).filter(p => p.mat === 'front');
+        for (const type of Object.keys(HANDLES).filter(t => t !== 'NONE')) {
+            const handles = frontHandles(id, item.size, type);
+            assert.equal(handles.length, fronts.length, `${id} ${type}`);
+            handles.forEach((parts, i) => parts.forEach(p => {
+                const f = fronts[i], e = 1e-9;
+                assert.ok(p.x - p.w / 2 >= f.x - f.w / 2 - e && p.x + p.w / 2 <= f.x + f.w / 2 + e && p.y >= f.y - e && p.y + p.h <= f.y + f.h + e, `${id} ${type} poza frontem`);
+                assert.ok(p.z - p.d / 2 >= f.z + f.d / 2 - e, `${id} ${type} w froncie`);
+            }));
+        }
+    }
+    assert.deepEqual(frontHandles('kitchen_base', FURNITURE.kitchen_base.size, undefined), []);
+    assert.deepEqual(frontHandles('kitchen_filler', FURNITURE.kitchen_filler.size, 'BAR'), []);
+    const low = frontHandles('kitchen_wall', FURNITURE.kitchen_wall.size, 'BAR');
+    assert.ok(low[0][0].y < 0.1 && low[0][0].x < 0 && low[1][0].x > 0 && low[1][0].x < 0.1, 'para skrzydeł otwiera się od środka');
+});
