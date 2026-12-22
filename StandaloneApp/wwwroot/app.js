@@ -2988,19 +2988,36 @@ function rebuildEntireScene() {
     updateViewDependentVisibility();
 }
 
+/** Własne wykończenie słupa (na zewnątrz albo w środku); null to surowy beton. */
+const columnFinish = col => readFinish(col.finish, 'facade') || readFinish(col.finish, 'walls');
+
+/** Lamele, rąbki i płyty na czterech bokach słupa: dwie krzyżujące się „ściany” o wymiarach słupa. */
+function addColumnCladding(group, w, d, h, finish) {
+    const side = () => [{ u0: 0, u1: Infinity, place: { kind: 'FACADE' }, finish }], paint = { spans: { 1: side(), [-1]: side() }, fields: { 1: [], [-1]: [] } };
+    for (const wall of [{ id: 'x', start: { x: -w / 2, z: 0 }, end: { x: w / 2, z: 0 }, thickness: d }, { id: 'z', start: { x: 0, z: -d / 2 }, end: { x: 0, z: d / 2 }, thickness: w }]) {
+        Object.assign(wall, { height: h, openings: [] });
+        const miter = solveWallMiters([wall]).get(wall.id);
+        if (miter) addCladding(group, wall, miter, flatWallShape(wall, miter), paint);
+    }
+}
+
 function createColumn3DInstance(col, defaultHeight) {
     const group = new THREE.Group();
     const h = col.height || defaultHeight || 2.75;
     const w = col.width || 0.30;
     const d = col.depth || col.width || 0.30;
     const isSelected = selectedItem && selectedItem.type === 'COLUMN' && selectedItem.id === col.id;
-    const mat = isSelected ? MAT.wallSelected : MAT.concreteColumn;
+    const finish = isPlainScene ? null : columnFinish(col), relief = finish && !col.round && MATERIALS[finish.id].relief;
+    const mat = isSelected ? MAT.wallSelected : relief ? underCladding(finish) : finish ? finishMaterial(finish) : MAT.concreteColumn;
+    if (relief && !isSelected) addColumnCladding(group, w, d, h, finish);
 
     let geom;
     if (col.round) {
         geom = new THREE.CylinderGeometry(w * 0.5, w * 0.5, h, 28);
+        const uv = geom.attributes.uv; // wzór w metrach, jak na innych bryłach
+        for (let i = 0; i < 58; i++) uv.setXY(i, uv.getX(i) * Math.PI * w, uv.getY(i) * h);
     } else {
-        geom = boxGeometry(w, h, d);
+        geom = metricBox(w, h, d);
     }
     const mesh = new THREE.Mesh(geom, mat);
     mesh.position.y = h * 0.5;
@@ -3579,28 +3596,31 @@ function slabBands(floorIdx) {
 function bandPieces(cell, paint = cell.face?.paint) {
     const { face, u0, u1, y0, y1 } = cell, level = face ? projectData.floors[face.floorIdx].elevationY : 0;
     const flip = cell.nx > 0 || cell.nz < 0;
+    // Czoło ściany i krawędź bez ściany leżą w poprzek, więc zamiast u mają ułamek długości odcinka
+    const isWhole = !face || cell.isCap;
     const make = (polygon, uv, more) => {
         const points = polygon.map(([u, y]) => {
-            const t = u1 === u0 ? 0 : (u - u0) / (u1 - u0);
+            const t = isWhole ? u : (u - u0) / (u1 - u0);
             return { x: cell.x0 + (cell.x1 - cell.x0) * t, y, z: cell.z0 + (cell.z1 - cell.z0) * t };
         });
         const uvs = points.map(uv), out = points.map(p => ({ ...p, y: p.y + level }));
         return { points: flip ? out.reverse() : out, uv: flip ? uvs.reverse() : uvs, ...more };
     };
-    if (!face) {
-        const outline = [[0, y0], [1, y0], [1, y1], [0, y1]], length = Math.hypot(cell.x1 - cell.x0, cell.z1 - cell.z0);
-        return [make(outline.map(([t, y]) => [t * length, y]), p => [cell.nx ? p.z : p.x, p.y], { finish: facadeFinish(cell.floorIdx - 1) })]
-            .map(piece => ({ ...piece, span: null }));
-    }
+    const outline = [[0, y0], [1, y0], [1, y1], [0, y1]], acrossUv = p => [cell.nx ? p.z : p.x, p.y + level];
+    if (!face) return [make(outline, acrossUv, { finish: facadeFinish(cell.floorIdx - 1), span: null })];
     // Ściana nad stropem zaczyna się od jego wierzchu: jej prostokąty od podłogi schodzą na pas
     const fields = paint.fields[face.side].map(f => face.rank && f.y0 < 0.01 ? { ...f, y0: -Infinity, field: f } : { ...f, field: f });
+    if (cell.isCap) { // ten sam materiał, co na czole ściany (finishAt w wallPieces)
+        const y = (y0 + y1) / 2, field = fields.findLast(f => u0 >= f.u0 - 1e-3 && u0 <= f.u1 + 1e-3 && y >= f.y0 && y <= f.y1), span = paint.spans[face.side].find(s => u0 <= s.u1);
+        return [make(outline, acrossUv, { finish: (field || span).finish, span, field: field?.field })];
+    }
     const spans = paint.spans[face.side].map(s => ({ ...s, y0: -Infinity, y1: Infinity, span: s }));
     return splitFace([[u0, y0], [u1, y0], [u1, y1], [u0, y1]], spans).flatMap(({ polygon, rect: span }) => !span ? []
         : splitFace(polygon, fields).map(({ polygon: part, rect }) => make(part, wallUv(face.wall, level, rect?.field), { finish: (rect || span).finish, span: span.span, field: rect?.field, isClad: !face.rank })));
 }
 
 /** Odcinki pasa stropu, które należą do jednej strony ściany. */
-const wallBands = (floorIdx, wall, side) => [floorIdx, floorIdx + 1].flatMap(i => slabBands(i) || []).filter(c => c.face?.wall === wall && c.face.side === side);
+const wallBands = (floorIdx, wall, side) => [floorIdx, floorIdx + 1].flatMap(i => slabBands(i) || []).filter(c => c.face?.wall === wall && c.face.side === side && !c.isCap);
 
 /** Otwory w podłodze piętra: narysowane oraz te nad schodami z piętra niżej. */
 function slabHoles(floorIdx) {
@@ -4229,6 +4249,10 @@ function getMaterialReport() {
                 const flat = rest.map(p => [(p.x - o.x) + (p.z - o.z), p.y - o.y]);
                 add('facade', finish, Math.abs(flat.slice(1).reduce((s, q, i) => s + flat[i][0] * q[1] - q[0] * flat[i][1], 0)) / 2);
             }
+        }
+        for (const c of floor.columns || []) {
+            const finish = columnFinish(c), w = c.width || 0.3;
+            if (finish) add('columns', finish, (c.round ? Math.PI * w : 2 * (w + (c.depth || w))) * (c.height || floor.defaultHeight));
         }
         for (const furn of floor.furnitures || []) { // fronty z własnego materiału; zwykły kolor frontu nie jest materiałem do kupienia
             const handles = hasHandles(furn.assetId) ? frontHandles(furn.assetId, furn.customSize || CATALOG_ITEMS[furn.assetId].size, furn.handle).length : 0;
@@ -11506,7 +11530,8 @@ function paintTargetAt(clientX, clientY) {
                 apply: (scope, finish) => { setOrDelete(info.roofItem, 'finish', scope === 'HOUSE' ? null : finish); if (scope === 'HOUSE') setHouseFinish('frames', finish); }
             };
         }
-        if (['BALCONY', 'STAIR', 'COLUMN'].includes(info?.kind)) return { error: 'Tego elementu nie można pomalować' };
+        if (info?.kind === 'COLUMN') return columnTarget(info.column, info.floorIdx);
+        if (['BALCONY', 'STAIR'].includes(info?.kind)) return { error: 'Tego elementu nie można pomalować' };
     }
     return null;
 }
@@ -11520,6 +11545,20 @@ const facadeTarget = floorIdx => ({
         setOrDelete(projectData.floors[floorIdx].finishes ||= {}, 'facade', scope === 'HOUSE' ? null : finish);
     }
 });
+
+/** Zakresy: ten słup, słupy piętra, słupy w całym domu. */
+function columnTarget(column, floorIdx) {
+    const isRelief = column.round && MATERIALS[paint.finish?.id]?.relief;
+    if (isRelief) return { error: 'Lamele, blacha i płyty nie pasują na okrągły słup' };
+    return {
+        place: paint.finish && !readFinish(paint.finish, 'facade') ? 'walls' : 'facade', label: 'Słup', current: columnFinish(column), column, floorIdx,
+        apply(scope, finish) {
+            const floors = scope === 'HOUSE' ? projectData.floors : [projectData.floors[floorIdx]], relief = finish && MATERIALS[finish.id].relief;
+            const chosen = scope === 'SIDE' ? [column] : floors.flatMap(f => f.columns || []).filter(c => !(relief && c.round));
+            chosen.forEach(c => setOrDelete(c, 'finish', finish));
+        }
+    };
+}
 
 const dormerTarget = dormer => ({
     place: 'facade', label: 'Ściana lukarny', current: dormerFinish(dormer),
@@ -11618,7 +11657,7 @@ const fieldBetween = (face, a, b) => {
 
 /** Podgląd: wybrany materiał na wskazanym miejscu, tuż nad jego powierzchnią. */
 function previewPaint(target, field = null) {
-    const finish = paint.finish || target.current, material = finishMaterial(finish), lift = 0.006, polygons = [];
+    const finish = paint.finish || target.current, material = finish && finishMaterial(finish), lift = 0.006, polygons = [];
     if (target.face) {
         const { wall, miter, shape, side, base, span } = target.face, d = wallDirection(wall), own = target.face.paint.fields;
         const fields = field ? { ...own, [side]: [...own[side], { ...field, finish }] } : own, chosen = field ? fields[side].at(-1) : target.face.field;
@@ -11638,6 +11677,13 @@ function previewPaint(target, field = null) {
             const points = t.map(i => room.outline[i]);
             polygons.push({ points: points.map(([x, z]) => ({ x, y: elevationY + lift, z })), uv: points.map(pattern), material });
         }
+    }
+    if (target.column) {
+        const { pos, ...column } = target.column, floor = projectData.floors[target.floorIdx];
+        const group = createColumn3DInstance({ ...column, width: (column.width || 0.3) + lift * 2, depth: (column.depth || column.width || 0.3) + lift * 2, finish: paint.finish }, floor.defaultHeight);
+        group.position.set(pos.x, floor.elevationY, pos.z);
+        previewGroup.add(group);
+        return;
     }
     if (!polygons.length) return;
     const mesh = groupedMesh(polygons);
@@ -11671,7 +11717,7 @@ function hoverPaint(clientX, clientY) {
         const at = fieldPoint(target.face, clientX, clientY);
         if (at) previewPaint(target, { side: target.face.side, u0: at.u - 0.04, u1: at.u + 0.04, y0: at.y - 0.04, y1: at.y + 0.04 });
     }
-    showFloatingBadge(clientX, clientY, error || `${target.label} | teraz: ${finishName(target.current)}`);
+    showFloatingBadge(clientX, clientY, error || `${target.label} | teraz: ${target.current ? finishName(target.current) : 'surowy beton'}`);
 }
 
 function commitPaint(clientX, clientY, shiftHeld) {
@@ -16310,6 +16356,7 @@ function initAutoBimModal() {
                 })),
                 mep: []
             }));
+            const oldColumns = fl.columns || [], paintedAt = p => oldColumns.find(c => c.finish && Math.hypot(c.pos.x - p.x, c.pos.z - p.z) < 0.5)?.finish;
             fl.columns = (currentGeneratedBimColumns || []).map(col => ({
                 id: nextId('col'),
                 pos: { x: Math.round((col.pos.x + dx) * 1000) / 1000, z: Math.round((col.pos.z + dz) * 1000) / 1000 },
@@ -16318,6 +16365,7 @@ function initAutoBimModal() {
                 height: wallHeight,
                 round: !!col.round
             }));
+            fl.columns.forEach(c => setOrDelete(c, 'finish', paintedAt(c.pos)));
             if (bimStairs.stairs.length && document.getElementById('chk-bim-stairs').checked) {
                 const base = projectData.floors[projectData.activeFloorIndex - 1] || fl;
                 const shift = v => Math.round(v * 1000) / 1000;

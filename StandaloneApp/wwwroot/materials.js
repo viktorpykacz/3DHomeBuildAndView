@@ -69,7 +69,7 @@ export const PLACE_NAMES = {
 };
 
 /** Nazwy grup zestawienia materiałów: miejsca wykończeń i elementy wnętrza bez własnego wykończenia (z etykietą zamiast materiału). */
-export const REPORT_NAMES = { ...PLACE_NAMES, handles: 'Uchwyty kuchenne', mouldings: 'Listwy', wainscot: 'Boazeria', beams: 'Belki sufitowe' };
+export const REPORT_NAMES = { ...PLACE_NAMES, columns: 'Słupy', handles: 'Uchwyty kuchenne', mouldings: 'Listwy', wainscot: 'Boazeria', beams: 'Belki sufitowe' };
 
 export const COLORS = [
     ['Biały', '#f3f2ee'], ['Chłodna biel', '#e9ecef'], ['Złamana biel', '#e8e2d4'], ['Jasnoszary', '#cfd2d4'], ['Betonowy', '#a3a6a8'], ['Szary', '#8f9498'], ['Ciemnoszary', '#5c6065'], ['Grafitowy', '#3d434b'], ['Antracyt', '#34383d'], ['Ciemny grafit', '#26292e'], ['Czarny', '#1b1c1e'],

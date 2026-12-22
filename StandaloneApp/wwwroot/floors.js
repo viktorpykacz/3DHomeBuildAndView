@@ -399,9 +399,26 @@ export function bandCells(edges, faces) {
             const last = cells.at(-1);
             if (last && last.face === best) last.t1 = ts[i + 1]; else cells.push({ face: best, t0: ts[i], t1: ts[i + 1] });
         }
-        return cells.map(({ face, t0, t1 }) => ({
+        return cells.flatMap(cell => cell.face ? [cell] : capCells(e, cell, faces, REACH)).map(({ face, t0, t1, capAt }) => ({
             x0: e.x0 + dx * t0, z0: e.z0 + dz * t0, x1: e.x0 + dx * t1, z1: e.z0 + dz * t1, nx: e.nx, nz: e.nz,
-            face, u0: face ? uAt(face, t0) : 0, u1: face ? uAt(face, t1) : 0
+            face, u0: capAt ?? (face ? uAt(face, t0) : 0), u1: capAt ?? (face ? uAt(face, t1) : 0), ...(capAt !== undefined && { isCap: true })
         }));
+    });
+}
+
+/** Odcinek krawędzi stropu bez lica: może leżeć nad czołem ściany. Każda połowa czoła należy do lica po swojej stronie; capAt to koniec ściany. */
+function capCells(e, { t0, t1 }, faces, reach) {
+    const dx = e.x1 - e.x0, dz = e.z1 - e.z0, at = (f, v, t) => (e.x0 + dx * t - f.start.x) * v.x + (e.z0 + dz * t - f.start.z) * v.z;
+    const caps = faces.flatMap(face => [0, face.length].map(end => ({ face, end, out: end ? 1 : -1 })))
+        .filter(({ face, end, out }) => (face.dir.x * e.nx + face.dir.z * e.nz) * out > 0.7 && Math.abs(at(face, face.dir, (t0 + t1) / 2) - end) < reach);
+    const marks = caps.flatMap(({ face }) => {
+        const a = at(face, face.normal, 0), b = at(face, face.normal, 1);
+        return Math.abs(b - a) < 1e-6 ? [] : [0, face.half].map(v => (v - a) / (b - a));
+    });
+    const ts = [t0, ...marks.filter(t => t > t0 + 1e-4 && t < t1 - 1e-4).sort((x, y) => x - y), t1].filter((t, i, all) => i === 0 || t - all[i - 1] > 1e-6);
+    return ts.slice(1).map((to, i) => {
+        const best = caps.map(c => ({ ...c, v: at(c.face, c.face.normal, (ts[i] + to) / 2) })).filter(c => c.v >= 0 && c.v < c.face.half + reach)
+            .sort((x, y) => (x.face.rank - y.face.rank) * 10 + Math.max(0, x.v - x.face.half) - Math.max(0, y.v - y.face.half))[0];
+        return best ? { face: best.face, t0: ts[i], t1: to, capAt: best.end } : { face: null, t0: ts[i], t1: to };
     });
 }

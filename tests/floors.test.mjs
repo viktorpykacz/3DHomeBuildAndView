@@ -205,3 +205,14 @@ test('pas stropu sięga do końca lica ściany, które w narożniku wychodzi poz
     assert.deepEqual(cells.map(c => c.face), [a, b]);
     near(cells[0].x1, 7.22, 0.001);
 });
+
+test('pas stropu nad czołem ściany: każda połowa należy do swojego lica, najpierw ściana pod stropem', () => {
+    const edge = { x0: 10, z0: -0.2, x1: 10, z1: 0.2, nx: 1, nz: 0 };
+    const w = wall(0, 0, 10, 0), front = faceOf(w, { x: 0, z: 1 }), back = faceOf(w, { x: 0, z: -1 });
+    const cells = bandCells([edge], [faceOf(w, { x: 0, z: 1 }, 1), front, back]);
+    assert.deepEqual(cells.map(c => [c.face, c.isCap]), [[back, true], [front, true]]);
+    near(cells[0].z1, 0);
+    near(cells[1].z1, 0.2);
+    cells.forEach(c => near(c.u0, 10));
+    assert.deepEqual(bandCells([{ ...edge, nx: -1 }], [front, back]).map(c => c.face), [null]); // czoło patrzy w drugą stronę
+});
