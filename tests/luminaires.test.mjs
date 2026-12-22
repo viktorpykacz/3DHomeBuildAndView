@@ -31,6 +31,15 @@ test('każda oprawa ma bryłę, świecącą część i źródło przed oprawą',
     assert.ok(fixtureParts('PENDANT').lightZ > 0.6, 'lampa wisząca świeci nisko');
 });
 
+test('profil LED: długość w granicach, obrót na suficie, taśma na ścianie zawsze poziomo', () => {
+    assert.equal(readLamp({ mount: 'CEILING', fixture: 'LED_LINE' }).length, 1.2);
+    assert.equal(readLamp({ mount: 'WALL', fixture: 'LED_STRIP', length: 40 }).length, 6);
+    assert.equal('length' in readLamp({ mount: 'CEILING', length: 3 }), false);
+    const across = fixtureParts('LED_LINE', undefined, { length: 2, turn: 'Z' }).parts[0], wall = fixtureParts('LED_STRIP', undefined, { length: 2, turn: 'Z' }).parts[0];
+    assert.equal(across.h, 2);
+    assert.equal(wall.w, 2);
+});
+
 test('scena światła zmienia tylko lampy ze swojego zakresu', () => {
     assert.deepEqual(applyScene({ scope: ['a', 'b'], on: ['a'] }, ['a', 'b', 'c']), [{ id: 'a', on: true }, { id: 'b', on: false }]);
     assert.deepEqual(applyScene({ on: ['c'] }, ['a', 'c']), [{ id: 'a', on: false }, { id: 'c', on: true }]);

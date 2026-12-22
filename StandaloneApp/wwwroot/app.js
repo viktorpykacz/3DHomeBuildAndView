@@ -57,8 +57,10 @@ import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkRooms, checkS
 import { JOURNAL_KINDS, formatDate, isValidDate, journalSummary, photoSize, sortedEntries } from './journal.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
-import { FIXTURES, KELVINS, applyScene, fixtureParts, kelvinColor, lampPower, readLamp } from './luminaires.js';
+import { FIXTURES, KELVINS, LED_LENGTH, applyScene, fixtureParts, kelvinColor, lampPower, readLamp } from './luminaires.js';
 import { CUBE_FACES, equirect } from './panorama.js';
+import { OCCLUSION, OCCLUSION_FRAGMENT, OCCLUSION_VERTEX, hemisphereKernel } from './occlusion.js';
+import { flightPath, orbitPath } from './flythrough.js';
 import { BEARING, FROST_ZONES, foundationLayout, lintelSchedule, readFoundation } from './foundations.js';
 import { ASSEMBLIES, GROUND_FACTOR, LAYERS, RULES as U_RULES, assemblyThickness, readEnvelope, roomHeatLoss, roomTemperature, uValue } from './assemblies.js';
 import { packFor, tileEstimate } from './tiles.js';
@@ -604,6 +606,7 @@ let animatedDoors = [];
 let switchLightMap = new Map(); // switchId -> [{ key, ref }]
 const lampRefs = new Map();     // id lampy -> { light, bulbMat, power, floorIdx, id, on }, odświeżane przy przebudowie sceny
 const lampsOff = new Set();     // lampy zgaszone w spacerze
+let isSceneSet = false;         // światła ustawione oknem „Sceny światła” zostają przy wejściu do spaceru
 let switchTilts = [];           // ustawiają klawisze włączników po zmianie świateł
 
 // ============================================================================
@@ -3196,6 +3199,7 @@ function createOpening3DAssembly(wall, op, miter, shape = null) {
                 animState.targetAngle = animState.isOpen ? animState.maxAngle : 0;
             }
         };
+        animState.passage = leaf;
         walkthroughInteractables.push(leaf);
         openPassages.set(op.id, () => animState.isOpen ? [-op.width / 2, op.width / 2] : null);
     }
@@ -3221,6 +3225,7 @@ function addMovingPart(wall, op, object, name, gap, apply) {
         getPrompt: () => `[LPM / E] ${state.isOpen ? 'Zamknij' : 'Otwórz'} ${name}`,
         interact: () => { state.isOpen = !state.isOpen; }
     };
+    state.passage = object;
     walkthroughInteractables.push(object);
     openPassages.set(op.id, () => state.isOpen ? gap : null);
 }
@@ -5127,6 +5132,7 @@ function addBalconyDoor(group, wall, op, miter, depth, addBox) {
                 state.targetAngle = state.isOpen ? -out * s * Math.PI * 0.47 : 0;
             }
         };
+        state.passage = group;
         walkthroughInteractables.push(group);
         const edge = s * op.width / 2, gap = [edge, leaves === 1 ? -edge : 0];
         openPassages.set(op.id, () => state.isOpen ? gap : null);
@@ -7663,7 +7669,7 @@ function createMepFixture(mep, floorIdx, isSelected = false) {
     if (type.isLamp) {
         const bulbMat = MAT.mepEmissiveOn.clone();
         bulbMat.userData = {}; // własny materiał lampy, zwalniany razem z nią
-        const lamp = readLamp(mep), { parts, lightZ } = fixtureParts(lamp.fixture, { w, h, d }), tint = kelvinColor(lamp.kelvin);
+        const lamp = readLamp(mep), { parts, lightZ } = fixtureParts(lamp.fixture, { w, h, d }, lamp), tint = kelvinColor(lamp.kelvin);
         const partMat = { body: MAT.mepWhite, cord: MAT.frameAnthracite, glow: bulbMat };
         for (const p of parts) add(p.shape === 'tube' ? mepCylinder(p.w / 2, p.d) : boxGeometry(p.w, p.h, p.d), partMat[p.mat], p.x, p.y, p.z);
         const light = new THREE.PointLight(tint, 0, mount === 'CEILING' ? 22 : 9, 1);
@@ -7751,6 +7757,8 @@ async function editLamp() {
         { id: 'fixture', label: 'Rodzaj oprawy', value: lamp.fixture, options: Object.entries(FIXTURES).filter(([, f]) => f.mount === mount).map(([id, f]) => [id, f.name]) },
         { id: 'kelvin', label: 'Barwa światła', value: String(lamp.kelvin), options: Object.entries(KELVINS) },
         { id: 'lumen', label: 'Jasność [lm] (0 = typowa dla oprawy)', value: mep.lumen ? lamp.lumen : 0, step: 50, min: 0, max: 5000 },
+        { id: 'length', label: 'Długość profilu / taśmy LED [m]', value: lamp.length ?? LED_LENGTH.typical, step: 0.1, min: LED_LENGTH.min, max: LED_LENGTH.max },
+        ...(mount === 'CEILING' ? [{ id: 'turn', label: 'Kierunek profilu LED na planie', value: lamp.turn ?? 'X', options: [['X', 'poziomo'], ['Z', 'pionowo']] }] : []),
         { id: 'scope', label: 'Dotyczy', value: 'one', options: [['one', 'tej lampy'], ['all', `wszystkich lamp „${typeOf(mep.category).name}” na kondygnacji`]] }
     ]);
     if (!values) return;
@@ -7760,6 +7768,10 @@ async function editLamp() {
             t.fixture = values.fixture;
             t.kelvin = Number(values.kelvin);
             if (values.lumen > 0) t.lumen = values.lumen; else delete t.lumen;
+            if (FIXTURES[values.fixture].linear) {
+                t.length = values.length > 0 ? values.length : LED_LENGTH.typical;
+                t.turn = values.turn || 'X';
+            } else { delete t.length; delete t.turn; }
         }
     });
     const set = readLamp({ ...mep, mount, fixture: values.fixture, kelvin: values.kelvin, lumen: values.lumen || undefined });
@@ -7787,11 +7799,12 @@ async function lightScenes() {
             ...scenes.map(sc => [`apply:${sc.id}`, `Włącz scenę „${sc.name}”`]), ['all-on', 'Zapal wszystkie lampy'], ['all-off', 'Zgaś wszystkie lampy'],
             ['save', 'Zapisz obecne światła jako nową scenę'], ...scenes.map(sc => [`delete:${sc.id}`, `Usuń scenę „${sc.name}”`])
         ] },
-        { id: 'name', label: 'Nazwa nowej sceny', value: `Scena ${scenes.length + 1}` },
+        { id: 'name', type: 'text', label: 'Nazwa nowej sceny', value: `Scena ${scenes.length + 1}` },
         { id: 'scope', label: 'Zakres nowej sceny', value: 'house', options: [['house', 'cały dom'], ...rooms.map((r, i) => [String(i), `${projectData.floors[floorIdx].name}: ${roomName(r)}`])] }
     ]);
     if (!values) return;
     const lamps = allLamps(), ids = lamps.map(l => l.mep.id), [action, id] = values.action.split(':');
+    if (action === 'apply' || action.startsWith('all-')) isSceneSet = action !== 'all-on';
     if (action === 'all-on' || action === 'all-off') { setLampsById(ids.map(x => ({ id: x, on: action === 'all-on' }))); setTelemetry(`Lampy: ${action === 'all-on' ? 'wszystkie zapalone' : 'wszystkie zgaszone'} (${ids.length}).`); return; }
     if (action === 'apply') {
         const scene = scenes.find(sc => sc.id === id), changes = applyScene(scene, ids);
@@ -10158,6 +10171,7 @@ function initSavedViews() {
     });
     document.getElementById('btn-hq-shot').addEventListener('click', highQualityShot);
     document.getElementById('btn-panorama').addEventListener('click', panoramaShot);
+    document.getElementById('btn-flythrough').addEventListener('click', flyThrough);
     document.getElementById('btn-light-scenes').addEventListener('click', lightScenes);
     document.getElementById('btn-mep-lamp').addEventListener('click', editLamp);
     document.getElementById('btn-export-dxf').addEventListener('click', exportDxf);
@@ -10222,15 +10236,170 @@ function exportModel(ext) {
     }
 }
 
+/** Okluzja z głębi sceny (occlusion.js): render rysuje na płótnie szary obraz, przez który mnoży się klatkę zrzutu. */
+function occlusionPass(width, height) {
+    const target = new THREE.WebGLRenderTarget(width, height, { depthTexture: new THREE.DepthTexture(width, height, THREE.UnsignedIntType) });
+    const material = new THREE.ShaderMaterial({
+        vertexShader: OCCLUSION_VERTEX, fragmentShader: OCCLUSION_FRAGMENT, depthTest: false, depthWrite: false, toneMapped: false,
+        uniforms: {
+            tDepth: { value: target.depthTexture }, projection: { value: new THREE.Matrix4() }, unprojection: { value: new THREE.Matrix4() },
+            texel: { value: new THREE.Vector2(1 / width, 1 / height) }, kernel: { value: [] }, seed: { value: 0 },
+            radius: { value: OCCLUSION.radius }, strength: { value: OCCLUSION.strength }
+        }
+    });
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material), stage = new THREE.Scene(), flat = new THREE.Camera();
+    quad.frustumCulled = false;
+    stage.add(quad);
+    return {
+        render(camera, frame) {
+            renderer.setRenderTarget(target);
+            renderer.render(scene, camera);
+            renderer.setRenderTarget(null);
+            const { uniforms } = material;
+            uniforms.projection.value.copy(camera.projectionMatrix);
+            uniforms.unprojection.value.copy(camera.projectionMatrixInverse);
+            uniforms.kernel.value = hemisphereKernel(OCCLUSION.samples, frame).map(v => new THREE.Vector3(...v));
+            uniforms.seed.value = frame;
+            renderer.render(stage, flat);
+        },
+        dispose() { target.depthTexture.dispose(); target.dispose(); quad.geometry.dispose(); material.dispose(); }
+    };
+}
+
+// ---- Przelot kamery (flythrough.js): wokół domu albo przez zapisane miejsca ze spaceru, z nagraniem filmu ----
+const FILM = { fps: 30, bitrate: 10e6, maxSeconds: 90 };
+const FILM_TYPES = [['video/mp4;codecs=avc1.640028', 'mp4'], ['video/mp4', 'mp4'], ['video/webm;codecs=vp9', 'webm'], ['video/webm', 'webm']];
+let flight = null; // { path, isWalk, doors, elapsed, recorder?, finish }
+
+async function flyThrough() {
+    const stops = (projectData.views || []).filter(v => v.mode === 'WALK' && projectData.floors[v.floor || 0]);
+    const values = await askValues('Przelot kamery', [
+        { id: 'kind', label: 'Tor', value: stops.length > 1 ? 'walk' : 'orbit', options: [
+            ['orbit', 'Obrót wokół domu (od bieżącego widoku 3D)'], ...(stops.length > 1 ? [['walk', `Przez zapisane miejsca ze spaceru (${stops.length})`]] : [])
+        ] },
+        { id: 'action', label: 'Co zrobić', value: 'record', options: [['record', 'Nagraj film'], ['preview', 'Tylko pokaż']] },
+        { id: 'speed', label: 'Tempo', value: 'normal', options: [['slow', 'wolne'], ['normal', 'zwykłe'], ['fast', 'szybkie']] },
+        { id: 'size', label: 'Rozmiar filmu', value: '1920', options: [['1280', '1280 × 720'], ['1920', '1920 × 1080 (Full HD)']] }
+    ]);
+    if (!values) return;
+    const isWalk = values.kind === 'walk', pace = { slow: 0.65, normal: 1, fast: 1.6 }[values.speed];
+    const path = isWalk
+        ? flightPath(stops.map(v => ({ x: v.x, y: projectData.floors[v.floor || 0].elevationY, z: v.z, yaw: v.yaw, pitch: v.pitch })), { speed: 1.2 * pace, turnSpeed: 0.9 * pace })
+        : orbitPath({ target: camOrbit.target.toArray(), distance: camOrbit.distance, yaw: camOrbit.yaw, pitch: camOrbit.pitch }, { duration: 20 / pace });
+    if (path.duration > FILM.maxSeconds) { setTelemetry(`Przelot trwałby ${Math.round(path.duration)} s, a film może mieć najwyżej ${FILM.maxSeconds} s. Wybierz szybsze tempo albo usuń część zapisanych widoków.`, true); return; }
+    if (selectionList().length) setSelection([]);
+    showView(isWalk ? stops[0] : { mode: 'ORBIT', target: camOrbit.target.toArray(), distance: camOrbit.distance, yaw: camOrbit.yaw, pitch: camOrbit.pitch });
+    rebuildEntireScene();
+    await new Promise(r => setTimeout(r, 400)); // pierwsza klatka po przebudowie trwa dłużej
+    startFlight(path, isWalk, values.action === 'record' ? Number(values.size) : 0);
+}
+
+/** Drzwi i bramy na torze, z czasem, w którym kamera je mija. */
+function doorsOnPath(path) {
+    const doors = [], box = new THREE.Box3(), at = new THREE.Vector3();
+    for (const state of animatedDoors) {
+        if (!state.passage || state.isOpen) continue;
+        box.setFromObject(state.passage).getCenter(at);
+        for (let t = 0; t <= path.duration; t += 0.1) {
+            const p = path.at(t);
+            if (Math.hypot(p.x - at.x, p.z - at.z) > 0.7 || at.y < p.y || at.y > p.y + 2.5) continue;
+            doors.push({ state, from: t - 2.5 });
+            break;
+        }
+    }
+    return doors;
+}
+
+function startFlight(path, isWalk, width) {
+    flight = { path, isWalk, doors: isWalk ? doorsOnPath(path) : [], elapsed: 0, isCancelled: false };
+    if (!width) { setTelemetry(`Przelot: ${Math.round(path.duration)} s. Esc przerywa.`); wakeRenderer(); return; }
+    const [mimeType, ext] = FILM_TYPES.find(([type]) => window.MediaRecorder?.isTypeSupported(type)) || [];
+    if (!mimeType) { flight = null; setTelemetry('Ten komputer nie ma kodeka do nagrania filmu.', true); return; }
+    flight.height = width * 9 / 16;
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, flight.height, false);
+    perspCamera.aspect = 16 / 9;
+    perspCamera.updateProjectionMatrix();
+    const chunks = [], stream = canvas.captureStream(FILM.fps), recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: FILM.bitrate }), current = flight;
+    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    recorder.onerror = () => { current.isCancelled = true; setTelemetry('Nagranie filmu się nie udało.', true); endFlight(); };
+    recorder.onstop = async () => {
+        stream.getTracks().forEach(track => track.stop());
+        if (current.isCancelled) return;
+        const base64 = await new Promise(resolve => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(',') + 1));
+            reader.readAsDataURL(new Blob(chunks, { type: ext === 'mp4' ? 'video/mp4' : 'video/webm' })); // bez kodeków w nazwie: mają przecinki
+        });
+        setTelemetry('Film gotowy. Wybierz miejsce zapisu.');
+        postToHost({ type: 'SAVE_FILE', ext, name: `${projectData.name || 'Dom'}_przelot`, base64 });
+    };
+    flight.recorder = recorder;
+    recorder.start(1000);
+    setTelemetry(`Nagrywam przelot: ${Math.round(path.duration)} s. Obraz jest na ten czas w proporcji filmu. Esc przerywa.`);
+    wakeRenderer();
+}
+
+function moveFlight(dt) {
+    flight.elapsed += dt;
+    const { path, elapsed, isWalk } = flight, at = path.at(Math.min(elapsed, path.duration));
+    if (isWalk) {
+        for (const door of flight.doors) {
+            if (door.isDone || elapsed < door.from) continue;
+            door.isDone = true;
+            if (!door.state.isOpen) door.state.passage.userData.interactable.interact();
+        }
+        fppState.pos.set(at.x, at.y, at.z);
+        fppState.yaw = at.yaw;
+        fppState.pitch = at.pitch;
+        updateWalkthroughLight(dt);
+        perspCamera.position.set(at.x, at.y + eyeHeightAt(fppState.pos), at.z);
+        perspCamera.quaternion.setFromEuler(new THREE.Euler(at.pitch, at.yaw, 0, 'YXZ'));
+        perspCamera.updateMatrixWorld();
+    } else {
+        camOrbit.target.fromArray(at.target);
+        Object.assign(camOrbit, { distance: at.distance, yaw: at.yaw, pitch: at.pitch });
+        updateCameraTransform();
+        if (flight.recorder && perspCamera.aspect !== 16 / 9) { perspCamera.aspect = 16 / 9; perspCamera.updateProjectionMatrix(); }
+    }
+    wakeRenderer();
+}
+
+function endFlight(isCancelled = false) {
+    if (!flight) return;
+    const { recorder, doors } = flight;
+    flight.isCancelled ||= isCancelled;
+    flight = null;
+    for (const { state, isDone } of doors) if (isDone && state.isOpen) state.passage.userData.interactable.interact();
+    if (recorder) {
+        if (recorder.state !== 'inactive') recorder.stop();
+        renderSize = '';
+        perspCamera.aspect = window.innerWidth / window.innerHeight;
+        perspCamera.updateProjectionMatrix();
+        applyRenderSize();
+    }
+    walkSolids = null;
+    setTelemetry(isCancelled ? 'Przelot przerwany.' : recorder ? 'Zapisuję film…' : 'Koniec przelotu.');
+    wakeRenderer();
+}
+window.addEventListener('keydown', e => {
+    if (!flight) return;
+    e.preventDefault();
+    e.stopImmediatePropagation(); // w trakcie przelotu klawisze nie ruszają projektu
+    if (e.key === 'Escape') endFlight(true);
+}, true);
+
 /** Obraz w podwójnej rozdzielczości z dokładniejszą mapą cieni, zmniejszony do zadanego rozmiaru (wygładzone krawędzie). */
 async function highQualityShot() {
     if (is2DOrthoMode || isWallElevation2DMode) { setTelemetry('Zrzut HQ robi się w widoku 3D albo w spacerze.', true); return; }
     const screen = [window.innerWidth, window.innerHeight].map(v => Math.round(v * (window.devicePixelRatio || 1)));
     const values = await askValues('Zrzut w wysokiej jakości', [
         { id: 'frames', label: 'Jakość', value: '16', options: [['1', 'jedna klatka (szybko)'], ['16', '16 klatek: gładkie krawędzie i miękkie cienie'], ['32', '32 klatki (wolniej)']] },
+        { id: 'occlusion', label: 'Przyciemnione kąty i styki (tylko wiele klatek)', value: 'yes', options: [['yes', 'tak'], ['no', 'nie']] },
         { id: 'size', label: 'Rozmiar', value: '1920', options: [['1920', '1920 × 1080 (Full HD)'], ['2560', '2560 × 1440'], ['3840', '3840 × 2160 (4K)'], ['screen', `jak ekran (${screen[0]} × ${screen[1]})`]] }
     ]);
     if (!values) return;
+    const hasOcclusion = values.occlusion === 'yes' && Number(values.frames) > 1;
     const [width, height] = values.size === 'screen' ? screen : [Number(values.size), Math.round(Number(values.size) * 9 / 16)];
     const limit = Math.min(renderer.capabilities.maxTextureSize, 8192), scale = Math.max(1, Math.min(2, limit / width, limit / height));
     setTelemetry('Liczę zrzut w wysokiej jakości…');
@@ -10239,8 +10408,9 @@ async function highQualityShot() {
     const setShadow = size => { shadow.mapSize.set(size, size); shadow.map?.dispose(); shadow.map = null; invalidateShadows(); };
     const sunAt = sunLight.position.clone(), reach = sunAt.distanceTo(sunLight.target.position) * 0.012; // tarcza słońca ~0,7° daje półcień
     const fullW = Math.round(width * scale), fullH = Math.round(height * scale);
-    let big;
+    let big, occlusion = null;
     try {
+        if (hasOcclusion) occlusion = occlusionPass(width, height);
         setShadow(Math.min(8192, renderer.capabilities.maxTextureSize, 4096));
         camera.aspect = width / height;
         camera.updateProjectionMatrix();
@@ -10265,6 +10435,12 @@ async function highQualityShot() {
             renderer.render(scene, camera);
             ctx.drawImage(canvas, 0, 0, width, height); // czytane zaraz po render, jak w renderToImage
             if (!sum) break;
+            if (occlusion) {
+                occlusion.render(camera, i);
+                ctx.globalCompositeOperation = 'multiply';
+                ctx.drawImage(canvas, 0, 0, width, height);
+                ctx.globalCompositeOperation = 'source-over';
+            }
             const data = ctx.getImageData(0, 0, width, height).data;
             for (let k = 0; k < data.length; k++) sum[k] += data[k];
             if (i % 4 === 3) { setTelemetry(`Liczę zrzut w wysokiej jakości… klatka ${i + 1} z ${frames}`); await new Promise(r => setTimeout(r, 0)); }
@@ -10275,6 +10451,7 @@ async function highQualityShot() {
             ctx.putImageData(image, 0, 0);
         }
     } finally {
+        occlusion?.dispose();
         camera.clearViewOffset();
         sunLight.position.copy(sunAt);
         camera.aspect = aspect;
@@ -12449,8 +12626,8 @@ function toggleWalkthroughFPP() {
     });
 
     if (isWalkthroughFPP) {
-        isRoomLightingOn = true;
-        lampsOff.clear();
+        if (!isSceneSet) lampsOff.clear();
+        isRoomLightingOn = !isSceneSet || allLamps().some(l => !lampsOff.has(l.mep.id));
         activeCamera = perspCamera;
         perspCamera.fov = 70; // 20mm Full-Frame architectural wide angle
         perspCamera.updateProjectionMatrix();
@@ -12460,7 +12637,7 @@ function toggleWalkthroughFPP() {
     } else {
         if (document.pointerLockElement) document.exitPointerLock();
         isRoomLightingOn = true;
-        lampsOff.clear();
+        if (!isSceneSet) lampsOff.clear();
         interiorLight.intensity = interiorSideLight.intensity = 0;
         applyTimeOfDay(projectData.timeOfDayHours);
         updateCameraTransform();
@@ -12667,7 +12844,8 @@ function animate(now) {
         invalidateShadows();
     }
 
-    if (isWalkthroughFPP) {
+    if (flight) moveFlight(Math.min(0.25, frameMs * 0.001));
+    else if (isWalkthroughFPP) {
         updateWalkthroughLight(dt);
 
         const speed = (fppState.keys.shift ? 4.8 : 3.1) * dt;
@@ -12710,9 +12888,10 @@ function animate(now) {
         isResting = false;
         motionScale.pause();
     }
-    applyRenderSize(true);
+    if (!flight?.recorder) applyRenderSize(true);
     limitLamps();
     renderer.render(scene, activeCamera);
+    if (flight && flight.elapsed >= flight.path.duration) endFlight();
     disposeRetired();
     countFrame(now);
 }

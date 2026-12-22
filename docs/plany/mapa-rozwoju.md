@@ -95,8 +95,8 @@ Zrobione: listwy przypodłogowe i sufitowe z przerwami na drzwi, sufit podwiesza
 - Sufit podwieszany z obniżeniem i wnęką LED, belki stropowe dekoracyjne.
 - Materiał z własnego zdjęcia (tekstura w zadanym rozmiarze, zapisana w projekcie jak podkład).
 
-### Etap 7: Światło i wizualizacja (część 2 zrobiona 2026-12-20)
-Zrobione: zapisane widoki kamery, zrzut HQ do PNG (podwójna rozdzielczość, mapa cieni 4096). Część 2: oprawy (plafon, wisząca, oczko, kinkiet, kinkiet góra-dół) z barwą w K i jasnością w lm (`luminaires.js`), sceny światła domu albo pokoju, zrzut HQ z 16/32 klatek (wygładzanie, półcień słońca), panorama 360° (`panorama.js`). Zostało: taśmy LED, okluzja otoczenia, nagranie przelotu (wideo przez host).
+### Etap 7: Światło i wizualizacja ✅ (2026-12-22)
+Zrobione: zapisane widoki kamery, zrzut HQ do PNG (podwójna rozdzielczość, mapa cieni 4096). Część 2: oprawy (plafon, wisząca, oczko, kinkiet, kinkiet góra-dół) z barwą w K i jasnością w lm (`luminaires.js`), sceny światła domu albo pokoju, zrzut HQ z 16/32 klatek (wygładzanie, półcień słońca), panorama 360° (`panorama.js`). Dokończone 2026-12-22: profil LED na suficie i taśma LED na ścianie, przyciemnione kąty w zrzucie z wielu klatek (`occlusion.js`), przelot wokół domu albo przez zapisane miejsca ze spaceru z nagraniem MP4 (`flythrough.js` od Gemini, `lot-a`). Etap 7 zamknięty.
 - Katalog opraw (wiszące, plafony, oczka, taśmy LED, kinkiety) z barwą i jasnością; sceny światła na pokój.
 - Zrzut w wysokiej jakości: zatrzymana kamera, kilkadziesiąt klatek z przesuniętą próbką (wygładzanie, miękkie cienie, okluzja), zapis PNG.
 - Panorama 360° z punktu w spacerze i nagranie przelotu po zadanej ścieżce (plik wideo przez host).

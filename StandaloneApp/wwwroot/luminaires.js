@@ -6,9 +6,11 @@
 export const FIXTURES = {
     PLAFOND: { name: 'Plafon', mount: 'CEILING', lumen: 1600 },
     PENDANT: { name: 'Lampa wisząca', mount: 'CEILING', lumen: 1200 },
+    LED_LINE: { name: 'Profil LED', mount: 'CEILING', lumen: 1800, linear: true },
     SPOT: { name: 'Oczko wpuszczane', mount: 'CEILING', lumen: 450 },
     SCONCE: { name: 'Kinkiet', mount: 'WALL', lumen: 500 },
-    UPDOWN: { name: 'Kinkiet góra-dół', mount: 'WALL', lumen: 700 }
+    UPDOWN: { name: 'Kinkiet góra-dół', mount: 'WALL', lumen: 700 },
+    LED_STRIP: { name: 'Taśma LED (np. pod szafkami)', mount: 'WALL', lumen: 800, linear: true }
 };
 
 export const KELVINS = { 2700: 'ciepła 2700 K', 3000: 'ciepła 3000 K', 4000: 'neutralna 4000 K', 5000: 'chłodna 5000 K' };
@@ -16,13 +18,18 @@ export const KELVINS = { 2700: 'ciepła 2700 K', 3000: 'ciepła 3000 K', 4000: '
 /** Zwis lampy wiszącej od sufitu do spodu klosza [m]. */
 export const PENDANT_DROP = 0.7;
 
+/** Długość profilu albo taśmy LED [m]. */
+export const LED_LENGTH = { min: 0.2, max: 6, typical: 1.2 };
+
 /** Ustawienia lampy z wartościami domyślnymi dla jej miejsca montażu. */
 export function readLamp(mep = {}) {
     const mount = mep.mount === 'WALL' ? 'WALL' : 'CEILING';
     const fixture = FIXTURES[mep.fixture]?.mount === mount ? mep.fixture : mount === 'WALL' ? 'SCONCE' : 'PLAFOND';
     const kelvin = KELVINS[mep.kelvin] ? Number(mep.kelvin) : 3000;
     const lumen = Number.isFinite(Number(mep.lumen)) && Number(mep.lumen) > 0 ? Math.max(100, Math.min(5000, Number(mep.lumen))) : FIXTURES[fixture].lumen;
-    return { fixture, kelvin, lumen };
+    if (!FIXTURES[fixture].linear) return { fixture, kelvin, lumen };
+    const length = Number(mep.length) > 0 ? Math.max(LED_LENGTH.min, Math.min(LED_LENGTH.max, Number(mep.length))) : LED_LENGTH.typical;
+    return { fixture, kelvin, lumen, length, turn: mep.turn === 'Z' ? 'Z' : 'X' };
 }
 
 /** Kolor światła o temperaturze barwowej k (przybliżenie krzywej ciała doskonale czarnego) jako liczba 0xRRGGBB. */
@@ -40,10 +47,15 @@ export const lampPower = lumen => lumen / 213;
 
 /**
  * Bryły oprawy: [{ shape: 'box' | 'tube', mat: 'body' | 'glow' | 'cord', x, y, z, w, h, d }] (środek elementu, rura wzdłuż z)
- * oraz miejsce źródła światła lightZ. size to wymiary punktu { w, h, d }.
+ * oraz miejsce źródła światła lightZ. size to wymiary punktu { w, h, d }, a length i turn (X albo Z planu) dotyczą opraw liniowych.
  */
-export function fixtureParts(fixture, size = { w: 0.28, h: 0.28, d: 0.04 }) {
+export function fixtureParts(fixture, size = { w: 0.28, h: 0.28, d: 0.04 }, { length = LED_LENGTH.typical, turn = 'X' } = {}) {
     const { w, h, d } = size;
+    if (FIXTURES[fixture]?.linear) {
+        const onWall = fixture === 'LED_STRIP', wide = onWall ? 0.016 : 0.05, deep = onWall ? 0.012 : 0.03;
+        const bar = (mat, z, along, across, depth) => ({ shape: 'box', mat, x: 0, y: 0, z, ...(turn === 'Z' && !onWall ? { w: across, h: along } : { w: along, h: across }), d: depth });
+        return { lightZ: 0.12, parts: [bar('body', deep / 2, length, wide, deep), bar('glow', deep + 0.001, length - 0.01, wide * 0.7, 0.004)] };
+    }
     if (fixture === 'PENDANT') {
         const shade = Math.max(0.2, w), bottom = PENDANT_DROP;
         return { lightZ: bottom + 0.05, parts: [

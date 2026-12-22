@@ -435,7 +435,9 @@ namespace HomeBuilderStandalone
         {
             ["dxf"] = "Rysunek DXF (*.dxf)|*.dxf",
             ["glb"] = "Model glTF binarny (*.glb)|*.glb",
-            ["obj"] = "Model OBJ (*.obj)|*.obj"
+            ["obj"] = "Model OBJ (*.obj)|*.obj",
+            ["mp4"] = "Film MP4 (*.mp4)|*.mp4",
+            ["webm"] = "Film WebM (*.webm)|*.webm"
         };
 
         /// <summary>Zapisuje plik eksportu (tekst albo base64) i pliki towarzyszące o tej samej nazwie (np. .mtl obok .obj).</summary>
