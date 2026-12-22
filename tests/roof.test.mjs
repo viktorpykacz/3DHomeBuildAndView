@@ -488,3 +488,12 @@ test('podbitki: dwuspadowy 2 prostokąty, kopertowy 4 trapezy z ukośnymi naroż
     h.flatMap(s => s.polygon.slice(2)).forEach(v => assert.ok(near0(v.x, 0) || near0(v.x, 10) || near0(v.z, 0) || near0(v.z, 8)));
 });
 const near0 = (a, b) => Math.abs(a - b) < 1e-6;
+
+test('rura spustowa nie wisi przy oknie kolankowym, które przerywa okap', () => {
+    const run = (x0, x1, z = 7, y = 5) => ({ p: { x: x0, z }, q: { x: x1, z }, y, length: Math.abs(x1 - x0) });
+    const xs = runs => downpipes(runs).map(p => p.x).sort((a, b) => a - b);
+    assert.deepEqual(xs([run(1.14, 9.55), run(-9.5, 0.36)]), [-9.5, 9.55]);
+    assert.deepEqual(xs([run(9.55, 1.14), run(0.36, -9.5)]), [-9.5, 9.55]);
+    assert.deepEqual(xs([run(0, 3), run(4, 5), run(6, 9)]), [0, 9]); // środkowy odcinek między oknami bez rury
+    assert.deepEqual(xs([run(0, 4), run(12, 16)]), [4, 16]); // dwa osobne dachy w jednej linii
+});

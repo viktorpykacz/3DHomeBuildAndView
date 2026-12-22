@@ -742,13 +742,38 @@ export function eaveRuns(pieces) {
     return mergeCollinearRuns(raw);
 }
 
-/** Punkty { x, z, y } rur spustowych: jedna na końcu q do 10 m, dwie na obu końcach powyżej; bliższe niż 0,3 m łączą się w narożniku. */
+/** Najdłuższa przerwa w okapie, którą robi okno kolankowe albo lukarna; rynna przed nią i za nią to jeden okap. */
+const EAVE_GAP = 6;
+
+/** Odcinki rynien w jednej linii, przerwane tylko oknem albo lukarną: [[run, ...], ...], w kolejności od p do q. */
+function eaveLines(runs) {
+    const lines = [];
+    for (const run of runs) {
+        const length = Math.hypot(run.q.x - run.p.x, run.q.z - run.p.z) || 1, x = (run.q.x - run.p.x) / length, z = (run.q.z - run.p.z) / length;
+        const across = run.p.z * x - run.p.x * z, item = { run, u0: run.p.x * x + run.p.z * z, u1: run.q.x * x + run.q.z * z };
+        const line = lines.find(l => l.x * x + l.z * z > 1 - 1e-5 && Math.abs(l.across - across) < 0.01 && Math.abs(l.y - run.y) < 0.01);
+        if (line) line.items.push(item); else lines.push({ x, z, across, y: run.y, items: [item] });
+    }
+    return lines.flatMap(({ items }) => {
+        const chains = [];
+        for (const item of items.sort((a, b) => a.u0 - b.u0)) {
+            const last = chains.at(-1);
+            if (last && item.u0 - last.at(-1).u1 < EAVE_GAP) last.push(item); else chains.push([item]);
+        }
+        return chains.map(chain => chain.map(i => i.run));
+    });
+}
+
+/**
+ * Punkty { x, z, y } rur spustowych: jedna na końcu q okapu do 10 m, dwie na obu końcach powyżej albo gdy okap przerywa okno
+ * lub lukarna (przy samej przerwie rury nie ma, bo wisiałaby na środku elewacji); bliższe niż 0,3 m łączą się w narożniku.
+ */
 export function downpipes(runs) {
     const raw = [];
-    for (const r of runs) {
-        const len = r.length ?? Math.hypot(r.q.x - r.p.x, r.q.z - r.p.z);
-        if (len > 10 + EPS) raw.push({ x: r.p.x, z: r.p.z, y: r.y });
-        raw.push({ x: r.q.x, z: r.q.z, y: r.y });
+    for (const line of eaveLines(runs)) {
+        const { p, y } = line[0], { q } = line.at(-1);
+        if (line.length > 1 || Math.hypot(q.x - p.x, q.z - p.z) > 10 + EPS) raw.push({ x: p.x, z: p.z, y });
+        raw.push({ x: q.x, z: q.z, y: line.at(-1).y });
     }
     const groups = [];
     for (const pt of raw) {

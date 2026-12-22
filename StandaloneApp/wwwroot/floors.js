@@ -368,3 +368,40 @@ export function balconyDirection(wall, opening, normal, balconies) {
         return px >= b.x0 && px <= b.x1 && pz >= b.z0 && pz <= b.z1;
     })) || 0;
 }
+
+/**
+ * Dzieli krawędzie stropu na odcinki należące do lic ścian: [{ x0, z0, x1, z1, nx, nz, face, u0, u1 }].
+ * faces: [{ start, dir, normal (na zewnątrz), length, half, rank, from?, to?, ranges() }], gdzie from..to to końce lica wzdłuż osi (domyślnie 0..length), a ranges() to odcinki [u0, u1] lica od strony elewacji.
+ * Wygrywa niższy rank (ściana pod stropem), potem bliższe lico; face jest null, gdy przy krawędzi nie ma żadnej ściany.
+ */
+export function bandCells(edges, faces) {
+    const ends = f => [f.from ?? 0, f.to ?? f.length];
+    const REACH = 0.35; // m; lico w narożniku wychodzi poza oś, a ściany pięter bywają lekko przesunięte
+    return edges.flatMap(e => {
+        const dx = e.x1 - e.x0, dz = e.z1 - e.z0, near = [];
+        const uAt = (f, t) => (e.x0 + dx * t - f.start.x) * f.dir.x + (e.z0 + dz * t - f.start.z) * f.dir.z;
+        for (const face of faces) {
+            if (face.normal.x * e.nx + face.normal.z * e.nz < 0.7) continue;
+            const a = uAt(face, 0), b = uAt(face, 1);
+            if (Math.max(a, b) < -REACH || Math.min(a, b) > face.length + REACH || Math.abs(b - a) < 1e-6) continue;
+            const gapAt = t => Math.abs((e.x0 + dx * t - face.start.x) * face.normal.x + (e.z0 + dz * t - face.start.z) * face.normal.z - face.half);
+            if (Math.min(gapAt(0), gapAt(0.5), gapAt(1)) < REACH) near.push({ face, a, b, gapAt, ranges: face.ranges() });
+        }
+        const marks = near.flatMap(({ face, a, b, ranges }) => [...ends(face), -REACH, face.length + REACH, ...ranges.flat()].map(u => (u - a) / (b - a)));
+        const ts = [0, ...marks.filter(t => t > 1e-4 && t < 1 - 1e-4).sort((x, y) => x - y), 1].filter((t, i, all) => i === 0 || t - all[i - 1] > 1e-6);
+        const cells = [];
+        for (let i = 0; i + 1 < ts.length; i++) {
+            const t = (ts[i] + ts[i + 1]) / 2;
+            const best = near.map(n => {
+                const u = n.a + (n.b - n.a) * t, [from, to] = ends(n.face), over = Math.max(0, from - u, u - to), gap = n.gapAt(t);
+                return { face: n.face, score: n.face.rank * 10 + gap + over, fits: gap < REACH && over < REACH && u > -REACH && u < n.face.length + REACH && n.ranges.some(([u0, u1]) => u >= u0 && u <= u1) };
+            }).filter(n => n.fits).sort((x, y) => x.score - y.score)[0]?.face || null;
+            const last = cells.at(-1);
+            if (last && last.face === best) last.t1 = ts[i + 1]; else cells.push({ face: best, t0: ts[i], t1: ts[i + 1] });
+        }
+        return cells.map(({ face, t0, t1 }) => ({
+            x0: e.x0 + dx * t0, z0: e.z0 + dz * t0, x1: e.x0 + dx * t1, z1: e.z0 + dz * t1, nx: e.nx, nz: e.nz,
+            face, u0: face ? uAt(face, t0) : 0, u1: face ? uAt(face, t1) : 0
+        }));
+    });
+}

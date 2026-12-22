@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { floorFootprint, outerWalls, outerOutlines, alignToFloor, snapToWallFaces, slabThickness, createFloor, nextFloorElevation, sortFloors, guessFloorFromFileName, balconyDirection, railingEdges
+import { bandCells, floorFootprint, outerWalls, outerOutlines, alignToFloor, snapToWallFaces, slabThickness, createFloor, nextFloorElevation, sortFloors, guessFloorFromFileName, balconyDirection, railingEdges
 } from '../StandaloneApp/wwwroot/floors.js';
 
 const wall = (x1, z1, x2, z2, thickness = 0.4) => ({ id: `${x1},${z1},${x2},${z2}`, start: { x: x1, z: z1 }, end: { x: x2, z: z2 }, thickness, height: 2.75, openings: [] });
@@ -167,4 +167,41 @@ test('outerOutlines: dwa budynki, ściany niezamknięte', () => {
     const outlines = outerOutlines(two);
     assert.deepEqual(outlines.map(o => o.length).sort(), [4, 5]);
     assert.deepEqual(outerOutlines(ring([[0, 0], [10, 0], [10, 6], [0, 6]]).slice(0, 3)), []);
+});
+
+const faceOf = (w, normal, rank = 0, ranges = [[-Infinity, Infinity]]) => {
+    const length = Math.hypot(w.end.x - w.start.x, w.end.z - w.start.z);
+    return { start: w.start, dir: { x: (w.end.x - w.start.x) / length, z: (w.end.z - w.start.z) / length }, normal, length, half: w.thickness / 2, rank, ranges: () => ranges };
+};
+
+test('pas stropu należy do ściany pod nim, a bez niej do ściany nad nim', () => {
+    const edge = { x0: -0.2, z0: 6.2, x1: 10.2, z1: 6.2, nx: 0, nz: 1 };
+    const below = faceOf(wall(6, 6.004, 0, 6.004), { x: 0, z: 1 }), above = faceOf(wall(0, 6, 10, 6), { x: 0, z: 1 }, 1);
+    const cells = bandCells([edge], [above, below]);
+    assert.deepEqual(cells.map(c => c.face), [below, above]);
+    near(cells[0].x0, -0.2);
+    near(cells[0].x1, 6.35, 0.001); // lico w narożniku wychodzi poza oś
+    near(cells[1].x1, 10.2);
+    near(cells[0].u0, 6.2); // ściana biegnie w przeciwną stronę niż krawędź
+    near(cells[1].u1, 10.2);
+});
+
+test('pas stropu: dwie ściany w linii dzielą się na styku, lico od środka i ściana cofnięta nie pasują', () => {
+    const edge = { x0: 0, z0: 0.2, x1: 10, z1: 0.2, nx: 0, nz: 1 };
+    const a = faceOf(wall(0, 0, 4, 0), { x: 0, z: 1 }), b = faceOf(wall(4, 0, 10, 0), { x: 0, z: 1 });
+    const cells = bandCells([edge], [a, b]);
+    assert.deepEqual(cells.map(c => c.face), [a, b]);
+    near(cells[0].x1, 4, 0.001);
+    assert.deepEqual(bandCells([edge], [faceOf(wall(0, 0, 10, 0), { x: 0, z: -1 }), faceOf(wall(0, -2, 10, -2), { x: 0, z: 1 })]).map(c => c.face), [null]);
+    const partly = bandCells([edge], [faceOf(wall(0, 0, 10, 0), { x: 0, z: 1 }, 0, [[3, Infinity]])]); // do 3 m stoi przed nią inna część domu
+    assert.deepEqual(partly.map(c => !!c.face), [false, true]);
+    near(partly[1].x0, 3);
+});
+
+test('pas stropu sięga do końca lica ściany, które w narożniku wychodzi poza jej oś', () => {
+    const edge = { x0: 0, z0: 0.2, x1: 10, z1: 0.2, nx: 0, nz: 1 };
+    const a = { ...faceOf(wall(0, 0, 7, 0), { x: 0, z: 1 }), from: 0, to: 7.22 }, b = { ...faceOf(wall(7, 0, 10, 0), { x: 0, z: 1 }), from: 0.22, to: 3 };
+    const cells = bandCells([edge], [b, a]);
+    assert.deepEqual(cells.map(c => c.face), [a, b]);
+    near(cells[0].x1, 7.22, 0.001);
 });
