@@ -7110,7 +7110,9 @@ function tileRoom(clientX, clientY) {
         if (onFloor) setRoomFinish(target.floorIdx, target.room, 'floors', { ...finish });
         for (const { wall, side, u0, u1 } of spans) {
             const holder = projectData.floors[target.floorIdx].walls.find(w => w.id === wall.id);
-            const covers = f => f.side === side && f.u0 >= u0 - 1e-3 && f.u1 <= u1 + 1e-3 && f.y0 >= -1e-3 && f.y1 <= height + 1e-3;
+            // Wcześniejsze płytki od podłogi i ich pas ustępują w całości, także wyższe od nowych
+            const isOldTile = f => f.fromBottom || (f.y0 < 1e-3 && !!tileSize(readFinish(f.finish)));
+            const covers = f => f.side === side && f.u0 >= u0 - 1e-3 && f.u1 <= u1 + 1e-3 && f.y0 >= -1e-3 && (f.y1 <= height + 1e-3 || isOldTile(f));
             const start = (holder.fields || []).find(f => covers(f) && f.start && !f.fromBottom)?.start; // zmiana płytki nie gubi punktu startu
             holder.fields = [...(holder.fields || []).filter(f => !covers(f)), { side, u0, u1, y0: 0, y1: height, ...(start && { start }), finish: { ...finish } }];
             if (band) holder.fields.push({ side, u0, u1, y0: band.y0, y1: band.y1, fromBottom: true, finish: { ...bandChoice.finish } }); // wzór od dołu pasa, żeby nie przecinać płytek
