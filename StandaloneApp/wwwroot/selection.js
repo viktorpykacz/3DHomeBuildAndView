@@ -172,7 +172,7 @@ export function moveItems(floor, areas, items, move, chimneys = []) {
         if (!t.mirrored) { w.start = start; w.end = end; return; }
         const length = Math.hypot(w.end.x - w.start.x, w.end.z - w.start.z), back = u => round3(length - u);
         w.start = end; w.end = start; // odwrócenie kierunku zachowuje strony po odbiciu
-        (w.openings || []).forEach(o => { o.dist = back(o.dist); o.flip = !o.flip; });
+        (w.openings || []).forEach(o => { o.dist = back(o.dist); o.flip = !o.flip; if (o.canopy) o.canopy = { ...o.canopy, left: o.canopy.right, right: o.canopy.left }; });
         (w.finishes || []).forEach(f => { f.at = back(f.at); });
         [...(w.finishes || []), ...(w.fields || [])].forEach(f => { if (f.origin) f.origin = { ...f.origin, u: back(f.origin.u), reversed: !f.origin.reversed }; });
         (w.fields || []).forEach(f => { if (typeof f.u0 === 'number') [f.u0, f.u1] = [back(f.u1), back(f.u0)]; if (f.start) f.start = { ...f.start, u: back(f.start.u) }; });

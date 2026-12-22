@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    autoRidge, chimneyTop, clipOpeningToRoof, cutChimneys, cutRoofWindows, dormerCheeks, dormerFits, soffits, dormerRoof, downpipes, eaveRuns, expandRoofs, heightOn, insetShape, isPitched, kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, roofWindowFromPlan,
+    FRAME_LAP, autoRidge, chimneyTop, clipOpeningToRoof, cutChimneys, cutRoofWindows, dormerCheeks, dormerFits, soffits, dormerRoof, downpipes, eaveRuns, expandRoofs, gableEnds, heightOn, insetShape, isPitched, kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, roofWindowFromPlan,
     pointOnRoof, polygonArea, ridgeHeight, roofBreaks, roofFaces, roofLines, roofWindowDist, roofWindowFits,
     roofWindowRect, roofWindowSill, shapeTop, undersideAt, visibleRoofPieces, wallTopProfile
 } from '../StandaloneApp/wwwroot/roof.js';
@@ -496,4 +496,66 @@ test('rura spustowa nie wisi przy oknie kolankowym, które przerywa okap', () =>
     assert.deepEqual(xs([run(9.55, 1.14), run(0.36, -9.5)]), [-9.5, 9.55]);
     assert.deepEqual(xs([run(0, 3), run(4, 5), run(6, 9)]), [0, 9]); // środkowy odcinek między oknami bez rury
     assert.deepEqual(xs([run(0, 4), run(12, 16)]), [4, 16]); // dwa osobne dachy w jednej linii
+});
+
+test('rama szczytu wysuwa dach tylko na wolnym końcu z ramą o depth + FRAME_LAP', () => {
+    const depth = 0.6;
+    const withFrame0 = gable('f0', 0, 0, 10, 8, 'X', { overhang: 0.5, frames: [{ end: 0, depth, width: 0.6, band: 0.45 }] });
+    const faces0 = roofFaces([withFrame0]);
+    const xs0 = faces0.flatMap(f => f.polygon.map(p => p.x));
+    near(Math.min(...xs0), -(0.5 + depth + FRAME_LAP), 1e-6);
+    near(Math.max(...xs0), 10.5, 1e-6);
+
+    const withFrame1Z = gable('f1', 0, 0, 8, 10, 'Z', { overhang: 0.3, frames: [{ end: 1, depth: 0.4, width: 0.5, band: 0.4 }] });
+    const zs1 = roofFaces([withFrame1Z]).flatMap(f => f.polygon.map(p => p.z));
+    near(Math.min(...zs1), -0.3, 1e-6);
+    near(Math.max(...zs1), 10 + 0.3 + 0.4 + FRAME_LAP, 1e-6);
+
+    // Szczyt skrzydła dociągnięty do głównego dachu (end: 1 przy z = 0) ignoruje ramę, a wolny (end: 0 przy z = -6) się wysuwa
+    const wingBoth = { ...WING, overhang: 0.2, frames: [{ end: 0, depth: 0.5 }, { end: 1, depth: 0.8 }] };
+    const wingFaces = roofFaces([MAIN, wingBoth]).filter(f => f.roof.id === 'wing');
+    const wingZs = wingFaces.flatMap(f => f.polygon.map(p => p.z));
+    near(Math.min(...wingZs), -6 - 0.2 - 0.5 - FRAME_LAP, 1e-6);
+    near(Math.max(...wingZs), 4, 1e-6); // dociągnięte dokładnie do kalenicy MAIN (z = 4), bez ramy
+
+    // Dachy inne niż GABLE i rama z depth <= 0 są ignorowane
+    const hipWithFrame = hip('hf', 0, 0, 10, 8, 'X', { overhang: 0.4, frames: [{ end: 0, depth: 0.7 }] });
+    near(Math.min(...roofFaces([hipWithFrame]).flatMap(f => f.polygon.map(p => p.x))), -0.4, 1e-6);
+    const zeroDepth = gable('zd', 0, 0, 10, 8, 'X', { overhang: 0.4, frames: [{ end: 0, depth: 0 }] });
+    near(Math.min(...roofFaces([zeroDepth]).flatMap(f => f.polygon.map(p => p.x))), -0.4, 1e-6);
+});
+
+test('gableEnds: wolne i dociągnięte szczyty oraz dachy bez szczytów', () => {
+    const northWing = gable('nw', 6, 8, 12, 14, 'Z');
+    const bridge = gable('br', 6, -6, 12, 0, 'Z');
+    const southMain = gable('sm', 0, -14, 20, -6, 'X');
+    assert.deepEqual(gableEnds(MAIN, [MAIN, WING]), [true, true]);
+    assert.deepEqual(gableEnds(WING, [MAIN, WING]), [true, false]);
+    assert.deepEqual(gableEnds(northWing, [MAIN, northWing]), [false, true]);
+    assert.deepEqual(gableEnds(bridge, [MAIN, southMain, bridge]), [false, false]);
+    assert.deepEqual(gableEnds(hip('h', 0, 0, 10, 8, 'X'), []), [false, false]);
+    assert.deepEqual(gableEnds(flat('f', 0, 0, 10, 8, 3), []), [false, false]);
+});
+
+test('dach w kształcie L: okap przy koszu ma rurę na wolnym końcu, w narożniku kosza nie ma rury od krótkich okapów', () => {
+    // Dwa dachy GABLE tworzące L: ramię główne 8 x 6 m (kalenica X) i skrzydło 6 x 5 m (kalenica Z); kosz w (6, 0)
+    const armA = gable('a', 0, 0, 8, 6, 'X');
+    const armB = gable('b', 0, -5, 6, 0, 'Z');
+    const runs = eaveRuns(visibleRoofPieces([armA, armB]));
+    assert.ok(runs.every(r => r.length <= 10));
+    const pipes = downpipes(runs);
+
+    // W narożniku kosza (6, 0) nie ma żadnej rury
+    assert.ok(!pipes.some(p => Math.hypot(p.x - 6, p.z - 0) < 0.3), `rura w koszu: ${JSON.stringify(pipes)}`);
+    // Oba okapy wychodzące z kosza mają rury na swoich wolnych końcach: (6, -5) oraz (8, 0)
+    assert.ok(pipes.some(p => Math.hypot(p.x - 6, p.z - (-5)) < 0.05));
+    assert.ok(pipes.some(p => Math.hypot(p.x - 8, p.z - 0) < 0.05));
+
+    // Okap z oboma końcami w koszu (dach U) zostaje przy końcu q
+    const leftWing = gable('lw', 0, -5, 3, 0, 'Z');
+    const rightWing = gable('rw', 7, -5, 10, 0, 'Z');
+    const mainU = gable('mu', 0, 0, 10, 6, 'X');
+    const pipesU = downpipes(eaveRuns(visibleRoofPieces([mainU, leftWing, rightWing])));
+    assert.ok(pipesU.some(p => Math.hypot(p.x - 7, p.z - 0) < 0.05));
+    assert.ok(!pipesU.some(p => Math.hypot(p.x - 3, p.z - 0) < 0.3));
 });

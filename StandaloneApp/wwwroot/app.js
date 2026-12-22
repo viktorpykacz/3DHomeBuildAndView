@@ -16,8 +16,9 @@ import {
 import {
     DORMER_WALL, autoRidge, clipOpeningToRoof, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, expandRoofs, facePoint, heightOn, insetShape,
     kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, polygonArea, roofWindowFromPlan, pointOnRoof, ridgeHeight, roofFaces, roofLines, roofWindowDist, roofWindowFits, roofWindowRect, roofWindowSill,
-    shapeTop, undersideAt, visibleRoofPieces, wallTopProfile, isPitched, cutChimneys, chimneyTop, eaveRuns, downpipes, soffits
+    shapeTop, undersideAt, visibleRoofPieces, wallTopProfile, isPitched, cutChimneys, chimneyTop, eaveRuns, downpipes, soffits, gableEnds
 } from './roof.js';
+import { frameSolid, readFrame } from './gable-frame.js';
 import {
     defaultRisers, defaultWinders, recognizeStairs, spiralLayout, stairFromCorners, stairLayout, stairExit, stairRailPosts, stairTreads, treadHeightAt
 } from './stairs.js';
@@ -2438,7 +2439,8 @@ function plotElements() {
         }));
         return [
             ...edges.map(e => ({ kind: 'WALL', name: `ściana (${name})`, normal: [e.nx, e.nz], lines: [[[e.x0, e.z0], [e.x1, e.z1]]] })), ...openings,
-            ...allBalconies(floor).map(b => ({ kind: 'OTHER', name: 'balkon', lines: loop(rectLine(b)) }))
+            ...allBalconies(floor).map(b => ({ kind: 'OTHER', name: 'balkon', lines: loop(rectLine(b)) })),
+            ...floorCanopies(floor).map(c => ({ kind: 'OTHER', name: 'daszek', lines: loop(c.corners) }))
         ];
     });
     const eaves = visibleRoofPieces(expandRoofs(roofs)).map(piece => ({ kind: 'EAVE', name: 'okap', lines: loop(piece.polygon.map(p => [p.x, p.z])) }));
@@ -2915,6 +2917,8 @@ function rebuildEntireScene() {
                 if (fIdx === activeIdx) selectableObjects.push(opGroup);
             }
         }
+
+        addCanopies(floorGroup, floor, fIdx);
 
         // 3b. Build Interactive Wall Endpoint Handles if a wall is selected on this floor
         if (fIdx === activeIdx && selectedItem && selectedItem.type === 'WALL' && selectionList().length < 2 && !isWalkthroughFPP && !isSectionView()) {
@@ -3678,6 +3682,57 @@ function beltOf(floorIdx, wall) {
 }
 const facadeDetails = () => ({ ...FACADE_DEFAULTS, ...(projectData.facadeDetails || {}) });
 
+// Własny daszek przy drzwiach: opening.canopy = { depth, left, right, height, gap, finish? } (left i right patrząc na elewację, gap od góry drzwi)
+const canopyFinish = canopy => readFinish(canopy.finish, 'facade') || houseFinish('trim');
+
+/** Daszki piętra: { wall, op, canopy, corners [x, z] od ściany, dir na zewnątrz, y0 od podłogi piętra }. */
+function floorCanopies(floor) {
+    const { rects } = floor.walls.some(w => w.openings?.some(o => o.canopy)) ? storeyOutline(floor) : { rects: [] };
+    return floor.walls.flatMap(wall => (wall.openings || []).filter(o => o.canopy?.depth > 0).flatMap(op => {
+        const place = outsideOfOpening(wall, op, rects);
+        if (!place) return [];
+        const { p, dir } = place, { depth, left, right, height, gap } = op.canopy, side = [dir[1], -dir[0]]; // w prawo, patrząc na elewację
+        const at = (s, d) => [p[0] + side[0] * s + dir[0] * d, p[1] + side[1] * s + dir[1] * d], a = -op.width / 2 - left, b = op.width / 2 + right;
+        return [{ wall, op, canopy: op.canopy, dir, corners: [at(a, 0), at(b, 0), at(b, depth), at(a, depth)], width: b - a, centre: at((a + b) / 2, depth / 2), y0: (op.sill || 0) + op.height + gap, height }];
+    }));
+}
+
+function addCanopies(floorGroup, floor, floorIdx) {
+    for (const { wall, op, canopy, dir, width, centre, y0, height } of floorCanopies(floor)) {
+        const mat = finishMaterial(canopyFinish(canopy)), group = new THREE.Group(), rim = Math.min(0.05, height / 3);
+        const body = new THREE.Mesh(metricBox(width, height - rim, canopy.depth), mat), cap = new THREE.Mesh(metricBox(width + 0.06, rim, canopy.depth + 0.03), mat);
+        body.position.y = (height - rim) / 2;
+        cap.position.set(0, height - rim / 2, 0.015); // obróbka wystaje 3 cm przed czoło i boki
+        group.add(body, cap);
+        group.traverse(o => { o.castShadow = o.receiveShadow = true; });
+        group.position.set(centre[0], y0, centre[1]);
+        group.rotation.y = Math.atan2(dir[0], dir[1]);
+        group.userData = { kind: 'CANOPY', floorIdx, wall, opening: op };
+        floorGroup.add(group);
+    }
+}
+
+async function editCanopy() {
+    const op = selectedOpening();
+    if (op?.type !== 'DOOR') return;
+    const now = op.canopy || { depth: 0, left: 0.3, right: 0.3, height: 0.25, gap: 0.25 }, cm = v => Math.round(v * 100);
+    const values = await askValues('Daszek nad drzwiami', [
+        { id: 'depth', label: 'Wysięg [cm] (0 = bez daszka)', value: op.canopy ? cm(now.depth) : 120, step: 10, min: 0, max: 400 },
+        { id: 'left', label: 'Poza drzwi w lewo, patrząc na elewację [cm]', value: cm(now.left), step: 5, min: 0, max: 500 },
+        { id: 'right', label: 'Poza drzwi w prawo [cm]', value: cm(now.right), step: 5, min: 0, max: 500 },
+        { id: 'height', label: 'Grubość [cm]', value: cm(now.height), step: 1, min: 6, max: 80 },
+        { id: 'gap', label: 'Spód nad górą drzwi [cm]', value: cm(now.gap), step: 5, min: 0, max: 200 }
+    ]);
+    if (!values) return;
+    const m = (v, min, max) => Math.max(min, Math.min(max, v || 0)) / 100;
+    const canopy = values.depth > 0 ? { depth: m(values.depth, 0, 400), left: m(values.left, 0, 500), right: m(values.right, 0, 500), height: m(values.height, 6, 80), gap: m(values.gap, 0, 200), ...(now.finish && { finish: now.finish }) } : null;
+    executeWithUndo('Daszek nad drzwiami', () => setOrDelete(selectedOpening(), 'canopy', canopy));
+    setTelemetry(canopy ? `Daszek: wysięg ${cm(canopy.depth)} cm. Kolor zmienisz narzędziem „Maluj”.` : 'Drzwi bez własnego daszka.');
+}
+
+/** Odległość płaszczyzny elewacji od domu: przed daszkami i ramami szczytów. */
+const elevationOffset = () => 1 + Math.max(facadeDetails().canopy, 0, ...projectData.floors.flatMap(f => floorCanopies(f).map(c => c.canopy.depth)), ...gableFrames().map(f => f.frame.depth));
+
 /** Dokłada detale od strony elewacji do bryły okna albo drzwi wejściowych (isEntrance: kondygnacja na terenie; układ: z wzdłuż normalnej ściany, strona 1 to +z). */
 function addFacadeDetails(group, wall, op, out, isEntrance = false) {
     if (!out) return;
@@ -3689,7 +3744,7 @@ function addFacadeDetails(group, wall, op, out, isEntrance = false) {
         m.receiveShadow = true;
         group.add(m);
     };
-    if (op.type === 'DOOR' && isEntrance && det.canopy > 0) { // daszek nad wejściem: płyta szersza od drzwi o 30 cm z każdej strony
+    if (op.type === 'DOOR' && isEntrance && det.canopy > 0 && !op.canopy) { // daszek nad wejściem: płyta szersza od drzwi o 30 cm z każdej strony
         const d = det.canopy;
         box(op.width + 0.6, 0.1, d, 0, op.height + CANOPY_GAP + 0.05, face + d / 2);
         for (const s of [-1, 1]) box(0.03, 0.03, d * 0.9, s * (op.width / 2 + 0.2), op.height + CANOPY_GAP - 0.015, face + d * 0.45); // wsporniki
@@ -4291,6 +4346,9 @@ function getMaterialReport() {
         add('fenceGates', finish, gates, 'szt.');
         add('fenceWickets', finish, wickets, 'szt.');
     }
+    for (const { own, solid } of gableFrames()) add('facade', frameFinish(own), solid.area);
+    const canopies = projectData.floors.flatMap(floorCanopies);
+    for (const { canopy, width } of canopies) entries.push({ place: 'canopies', label: `${width.toFixed(2)} × ${canopy.depth.toFixed(2)} m, ${finishName(canopyFinish(canopy))}`.replaceAll('.', ','), amount: 1, unit: 'szt.' });
     const roofs = expandRoofs(projectData.roofs || []);
     for (const piece of visibleRoofPieces(roofs)) add('roof', roofFinish(piece.roof), polygonArea(piece.polygon) * Math.hypot(1, piece.a, piece.b));
     for (const roof of roofs) {
@@ -5448,6 +5506,7 @@ function buildRoofs() {
 
     addGutters(pieces.filter(p => !p.roof.parent), roofSolidGroup);
     addSoffits(pieces.filter(p => !p.roof.parent), roofSolidGroup);
+    addGableFrames(roofSolidGroup);
     const points = roofLines(pieces).flatMap(([p, q]) => [p, q]).map(p => new THREE.Vector3(p.x, 20, p.z));
     const lines = new THREE.LineSegments(
         new THREE.BufferGeometry().setFromPoints(points),
@@ -5564,40 +5623,101 @@ function createDormerWalls(own, faces, material = null) {
 function addGutters(pieces, parent) {
     const runs = eaveRuns(pieces);
     if (!runs.length) return;
-    const metal = finishMaterial(houseFinish('trim')), ground = groundLevel(projectData), group = new THREE.Group();
-    const below = run => run.y - (pieces.find(p => Math.abs(heightOn(p, run.p.x, run.p.z) - run.y) < 0.02)?.vt || 0.3) - 0.04;
+    const metal = finishMaterial(houseFinish('trim')), group = new THREE.Group(), R = 0.065;
     for (const run of runs) {
         const dx = run.q.x - run.p.x, dz = run.q.z - run.p.z, length = Math.hypot(dx, dz);
         if (length < 0.1) continue;
-        const gutter = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, length, 10, 1, false, 0, Math.PI), metal);
-        gutter.position.set((run.p.x + run.q.x) / 2, below(run), (run.p.z + run.q.z) / 2);
-        gutter.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(dx / length, 0, dz / length));
+        // Rynna wisi przed krawędzią dachu, tuż pod wierzchem połaci
+        Object.assign(run, { dir: { x: dx / length, z: dz / length }, out: { x: dz / length, z: -dx / length }, bottom: run.y - 0.07 });
+        const gutter = new THREE.Mesh(new THREE.CylinderGeometry(R, R, length, 10, 1, false, 0, Math.PI), metal);
+        gutter.position.set((run.p.x + run.q.x) / 2 + run.out.x * R, run.bottom, (run.p.z + run.q.z) / 2 + run.out.z * R);
+        gutter.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(run.dir.x, 0, run.dir.z));
         gutter.rotateY(Math.PI / 2);
         group.add(gutter);
-        run.bottom = gutter.position.y;
     }
+    const tube = (from, to) => {
+        const dir = to.clone().sub(from), mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, dir.length(), 10), metal);
+        mesh.position.copy(from).add(to).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        group.add(mesh);
+    };
     for (const pipe of downpipes(runs)) {
-        const top = (runs.find(r => Math.hypot(r.p.x - pipe.x, r.p.z - pipe.z) < 0.4 || Math.hypot(r.q.x - pipe.x, r.q.z - pipe.z) < 0.4)?.bottom ?? pipe.y) - 0.05;
-        // Rura schodzi przy ścianie: od rynny ukośne kolano do lica, dalej pionowo do terenu
-        const roof = pieces.find(p => Math.abs(heightOn(p, pipe.x, pipe.z) - pipe.y) < 0.05)?.roof;
-        const wx = roof ? Math.min(Math.max(pipe.x, roof.x0 - 0.1), roof.x1 + 0.1) : pipe.x, wz = roof ? Math.min(Math.max(pipe.z, roof.z0 - 0.1), roof.z1 + 0.1) : pipe.z;
-        const reach = Math.hypot(wx - pipe.x, wz - pipe.z), knee = top - Math.max(0.15, reach);
-        const base = terrainAt(wx, wz);
-        if (knee - base < 0.3) continue;
-        if (reach > 0.02) {
-            const from = new THREE.Vector3(pipe.x, top, pipe.z), to = new THREE.Vector3(wx, knee, wz), dir = to.clone().sub(from);
-            const elbow = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, dir.length(), 10), metal);
-            elbow.position.copy(from).add(to).multiplyScalar(0.5);
-            elbow.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
-            group.add(elbow);
-        }
-        const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, knee - base, 10), metal);
-        tube.position.set(wx, (knee + base) / 2, wz);
-        group.add(tube);
+        const near = p => Math.hypot(p.x - pipe.x, p.z - pipe.z);
+        const run = runs.filter(r => r.dir).sort((a, b) => Math.min(near(a.p), near(a.q)) - Math.min(near(b.p), near(b.q)))[0];
+        if (!run) continue;
+        const roof = pieces.find(p => Math.abs(heightOn(p, run.p.x, run.p.z) - run.y) < 0.02)?.roof, isAtStart = near(run.p) < near(run.q), end = isAtStart ? run.p : run.q, s = isAtStart ? 1 : -1;
+        // Wzdłuż okapu rura cofa się na ścianę: za okap szczytowy albo ramę szczytu, które wystają przed narożnik domu
+        const frame = roof?.type === 'GABLE' && (roof.frames || []).map(readFrame).find(f => f && f.end === (end[roof.ridge === 'X' ? 'x' : 'z'] < (roof.ridge === 'X' ? roof.x0 + roof.x1 : roof.z0 + roof.z1) / 2 ? 0 : 1));
+        const back = 0.12 + (roof?.overhang || 0) + (frame ? frame.depth : 0), overhang = roof?.overhang || 0;
+        const at = (away, y) => new THREE.Vector3(end.x + run.dir.x * s * back + run.out.x * away, y, end.z + run.dir.z * s * back + run.out.z * away);
+        const top = at(R, run.bottom - 0.03), knee = at(0.06 - overhang, run.bottom - Math.max(0.12, overhang)), base = terrainAt(knee.x, knee.z);
+        if (knee.y - base < 0.3) continue;
+        tube(top, knee);
+        tube(knee, knee.clone().setY(base));
     }
     group.traverse(o => { o.castShadow = true; });
     group.userData = { kind: 'GUTTER' };
     parent.add(group);
+}
+
+/** Ramy szczytów: portal przed ścianą szczytową, od terenu pod wysunięty dach. Zapisane są tylko wymiary (roof.frames). */
+function gableFrames() {
+    const roofs = projectData.roofs || [];
+    return roofs.flatMap(roof => (roof.frames || []).flatMap(own => {
+        const frame = readFrame(own);
+        if (!frame || roof.type !== 'GABLE' || !gableEnds(roof, roofs)[frame.end]) return [];
+        const along = (roof.ridge === 'X' ? [roof.x0, roof.x1] : [roof.z0, roof.z1])[frame.end], sides = roof.ridge === 'X' ? [roof.z0, roof.z1] : [roof.x0, roof.x1];
+        const base = Math.min(...sides.map(s => roof.ridge === 'X' ? terrainAt(along, s) : terrainAt(s, along)));
+        const solid = frameSolid(roof, frame, base);
+        return solid ? [{ roof, own, frame, solid, base }] : [];
+    }));
+}
+
+const frameFinish = own => readFinish(own.finish, 'facade') || houseFinish('trim');
+
+function addGableFrames(parent) {
+    for (const { roof, own, solid } of gableFrames()) {
+        if (!isRoofShown(roof)) continue;
+        const shape = new THREE.Shape(solid.outline.map(p => new THREE.Vector2(p.s, p.y)));
+        const mesh = new THREE.Mesh(new THREE.ExtrudeGeometry(shape, { depth: solid.to - solid.from, bevelEnabled: false }), selectedItem?.id === roof.id ? MAT.roofSelected : finishMaterial(frameFinish(own)));
+        if (solid.axis === 'X') { mesh.rotation.y = -Math.PI / 2; mesh.position.x = solid.to; } else mesh.position.z = solid.from;
+        mesh.castShadow = mesh.receiveShadow = true;
+        mesh.userData = { kind: 'GABLE_FRAME', roof, frame: own };
+        parent.add(mesh);
+        if (!isWalkthroughFPP) selectableObjects.push(mesh);
+    }
+}
+
+/** Słupki ram zatrzymują osobę w spacerze. */
+const frameSolids = () => gableFrames().flatMap(({ roof, frame, solid }) => {
+    const c = (solid.from + solid.to) / 2, d = solid.to - solid.from, sides = roof.ridge === 'X' ? [roof.z0, roof.z1] : [roof.x0, roof.x1];
+    return [sides[0] + frame.width / 2, sides[1] - frame.width / 2].map(s => {
+        const [x, z, w, l] = roof.ridge === 'X' ? [c, s, d, frame.width] : [s, c, frame.width, d];
+        return boxSolid(x, z, w, l, solid.outline.reduce((y, p) => Math.min(y, p.y), Infinity), roof.eave, 0);
+    });
+});
+
+async function editGableFrame() {
+    const roof = selectedRoof();
+    if (roof?.type !== 'GABLE') return;
+    const free = gableEnds(roof, projectData.roofs), names = roof.ridge === 'X' ? ['lewy na planie', 'prawy na planie'] : ['górny na planie', 'dolny na planie'];
+    const now = (roof.frames || []).map(readFrame).filter(Boolean), first = now[0] || readFrame({ end: 0 });
+    const options = [['none', 'bez ramy'], ...[0, 1].filter(e => free[e]).map(e => [String(e), names[e]]), ...(free[0] && free[1] ? [['both', 'oba']] : [])];
+    const values = await askValues('Rama szczytu', [
+        { id: 'end', label: 'Szczyt', value: now.length > 1 ? 'both' : now.length ? String(now[0].end) : 'none', options },
+        { id: 'depth', label: 'Wysunięcie przed ścianę [cm]', value: Math.round(first.depth * 100), step: 5, min: 5, max: 150 },
+        { id: 'width', label: 'Szerokość słupków [cm]', value: Math.round(first.width * 100), step: 5, min: 10, max: 200 },
+        { id: 'band', label: 'Szerokość pasa pod dachem [cm]', value: Math.round(first.band * 100), step: 5, min: 10, max: 200 }
+    ]);
+    if (!values) return;
+    const finishes = roof.frames || [], ends = values.end === 'none' ? [] : values.end === 'both' ? [0, 1] : [Number(values.end)];
+    const frames = ends.map(end => {
+        const finish = (finishes.find(f => f.end === end) || finishes[0])?.finish;
+        return readFrame({ end, depth: values.depth / 100, width: values.width / 100, band: values.band / 100, ...(finish && { finish }) });
+    }).filter(Boolean);
+    executeWithUndo('Rama szczytu', () => { setOrDelete(selectedRoof(), 'frames', frames.length ? frames : null); });
+    const drawn = gableFrames().filter(f => f.roof.id === roof.id).length;
+    setTelemetry(drawn < frames.length ? 'Ramy nie da się narysować: słupki są za szerokie albo okap za nisko.' : frames.length ? 'Dodano ramę szczytu. Kolor zmienisz narzędziem „Maluj”.' : 'Szczyt bez ramy.', drawn < frames.length);
 }
 
 /** Podbitki: poziomy spód okapu od krawędzi połaci do lica ściany, w wykończeniu krawędzi i spodu dachu. */
@@ -5740,7 +5860,7 @@ function objectItem(curr) {
     if (kind === 'SECTION') return { type: kind, id: d.section.id };
     if (kind === 'DIMENSION') return { type: kind, id: d.dimension.id };
     if (kind === 'STAIR') return { type: kind, id: d.stair.id };
-    if (kind === 'ROOF') return { type: kind, id: d.roof.id };
+    if (kind === 'ROOF' || kind === 'GABLE_FRAME') return { type: 'ROOF', id: d.roof.id };
     if (kind === 'COLUMN') return { type: kind, id: d.column.id };
     if (kind === 'NOTE') return { type: kind, id: d.note.id };
     if (kind === 'CHIMNEY') return { type: kind, id: d.chimney.id };
@@ -6746,6 +6866,8 @@ function renderMaterialLibrary(materials) {
     window.addEventListener('mouseup', () => { editor.drag = null; });
     document.getElementById('btn-custom-materials').addEventListener('click', openMaterialDialog);
     document.getElementById('btn-facade-details').addEventListener('click', editFacadeDetails);
+    document.getElementById('btn-gable-frame').addEventListener('click', editGableFrame);
+    document.getElementById('btn-canopy').addEventListener('click', editCanopy);
     document.getElementById('btn-facade-scheme').addEventListener('click', applyFacadeScheme);
     document.getElementById('btn-interior').addEventListener('click', editInterior);
     initSavedViews();
@@ -9191,7 +9313,7 @@ document.getElementById('btn-save-place-dialog').addEventListener('click', () =>
 // a przecięte bryły dostają wypełnienie policzone z tej samej geometrii, którą rysuje scena.
 const CUT_COLORS = {
     WALL: 0x4a4f57, SLAB: 0x646b74, BALCONY: 0x646b74, COLUMN: 0x343a40, STAIR: 0x8a7560, ROOF: 0x7b4a3c, DORMER: 0x4a4f57,
-    PLINTH: 0x646b74, FOUNDATION: 0x8d9299, TERRACE: 0x8a8f96, CHIMNEY: 0x7b4a3c, OPENING: 0x26292e, ROOF_WINDOW: 0x26292e, GLASS: 0x74c0fc, FURNITURE: 0xd8cfc2
+    PLINTH: 0x646b74, FOUNDATION: 0x8d9299, TERRACE: 0x8a8f96, CHIMNEY: 0x7b4a3c, GABLE_FRAME: 0x4a4f57, CANOPY: 0x646b74, OPENING: 0x26292e, ROOF_WINDOW: 0x26292e, GLASS: 0x74c0fc, FURNITURE: 0xd8cfc2
 };
 const STRUCTURE = ['WALL', 'SLAB', 'BALCONY', 'COLUMN', 'ROOF', 'DORMER', 'ROOF_WINDOW']; // wyznaczają wysokość w świetle
 const CUT_DEPTH = 0.002; // m za płaszczyzną cięcia, żeby kamera nie obcięła wypełnienia
@@ -10108,6 +10230,7 @@ function printedFloor(floorIdx, isBackground) {
     const overhead = [
         ...roofs.flatMap(r => (r.windows || []).filter(w => isHere(roofWindowSill(r, w))).map(w => roofWindowRect(r, w))), ...expandRoofs(roofs).filter(r => r.parent && isHere(r.eave))
     ].map(rectLine);
+    overhead.push(...floorCanopies(floor).map(c => c.corners));
     items.push({ type: 'lines', lines: overhead, closed: true, width: 0.15, color: isBackground ? thin : '#1971c2', dash: [1.4, 0.9] });
     for (const note of floor.notes || []) {
         const rows = noteRows(note.text);
@@ -11138,7 +11261,7 @@ function elevationGround(frame) {
 }
 
 function elevationDrawing(side) {
-    const measured = measureElevations(elevationSides(houseBox(), projectData.north ?? null, 1 + facadeDetails().canopy)).get(side.id), items = [], ink = '#1b1f27';
+    const measured = measureElevations(elevationSides(houseBox(), projectData.north ?? null, elevationOffset())).get(side.id), items = [], ink = '#1b1f27';
     if (!measured) return { title: side.title, items, pad: { left: 5, right: 5, top: 5, bottom: 5 } };
     const { frame, box, lines, image } = measured, groundAt = elevationGround(frame);
     items.push({ type: 'image', x: box.u0, y: -box.y1, width: box.u1 - box.u0, height: box.y1 - box.y0, href: image, opacity: 0.55 });
@@ -11310,7 +11433,7 @@ const printChoices = () => [
     ...projectData.floors.map((f, i) => ({ id: `mep:${f.id}`, name: `Instalacje: ${f.name}`, file: `${f.name} instalacje`, hasPoints: floorPoints(f).length + (f.floorHeating || []).length > 0, make: () => mepDrawing(i) })).filter(c => c.hasPoints),
     ...allSections().map(s => ({ id: `section:${s.id}`, name: `Przekrój ${s.name}–${s.name}`, file: `przekrój ${s.name}`, make: () => sectionDrawing(s) })),
     ...(houseBox() ? [
-        ...elevationSides(houseBox(), projectData.north ?? null, 1 + facadeDetails().canopy).map(side => ({ id: `elevation:${side.id}`, name: side.title, file: side.file, make: () => elevationDrawing(side) })),
+        ...elevationSides(houseBox(), projectData.north ?? null, elevationOffset()).map(side => ({ id: `elevation:${side.id}`, name: side.title, file: side.file, make: () => elevationDrawing(side) })),
         { id: 'views', name: 'Widoki 3D', file: 'widoki 3D', make: viewsDrawing }
     ] : []),
     ...(allJoinery().length ? [{ id: 'joinery', name: 'Zestawienie stolarki', file: 'zestawienie stolarki', make: joineryDrawing }] : []),
@@ -11517,6 +11640,11 @@ function paintTargetAt(clientX, clientY) {
                     if (scope === 'HOUSE') setHouseFinish('roof', finish);
                 }
             };
+        }
+        if (info?.kind === 'GABLE_FRAME' || info?.kind === 'CANOPY') {
+            const isFrame = info.kind === 'GABLE_FRAME', holder = isFrame ? info.frame : info.opening.canopy;
+            if (paint.finish && MATERIALS[paint.finish.id].relief) return { error: `Okładziny z bryłą nie pasują na ${isFrame ? 'ramę szczytu' : 'daszek'}` };
+            return { place: 'facade', label: isFrame ? 'Rama szczytu' : 'Daszek', current: isFrame ? frameFinish(holder) : canopyFinish(holder), apply: (scope, finish) => setOrDelete(holder, 'finish', finish) };
         }
         if (info?.kind === 'PLOT') return { error: 'Granicy nie można pomalować' };
         if (isPavingKind(info?.kind)) {
@@ -12664,7 +12792,7 @@ function handleSelectionByObject(curr, additive = false) {
         const { chimney } = curr.userData;
         selectedItem = { type: 'CHIMNEY', id: chimney.id };
         setTelemetry(`Zaznaczono komin ${chimney.width.toFixed(2)} × ${chimney.depth.toFixed(2)} m, czapa na ${formatElevation(chimneyTopOf(chimney))} (M: przesuń, Delete: usuń)`);
-    } else if (kind === 'ROOF') {
+    } else if (kind === 'ROOF' || kind === 'GABLE_FRAME') {
         const { roof } = curr.userData;
         selectedItem = { type: 'ROOF', id: roof.id };
         loadRoofOptions(roof);
@@ -13431,7 +13559,7 @@ function groundHeightAt(x, z, y) {
 
 /** Przeszkody całego budynku: ściany, słupy i zamknięte otwory. Meble nie zatrzymują. */
 function getWalkSolids() {
-    walkSolids ??= [...outdoorSolids(), ...fenceSolids(), ...gardenSolids(), ...railSolids(), ...projectData.floors.flatMap(floor => [
+    walkSolids ??= [...frameSolids(), ...outdoorSolids(), ...fenceSolids(), ...gardenSolids(), ...railSolids(), ...projectData.floors.flatMap(floor => [
         ...wallSolids(floor.walls, floor.elevationY, op => openPassages.get(op.id)?.() || null),
         ...(floor.columns || []).map(c => boxSolid(c.pos.x, c.pos.z, c.width || 0.3, c.depth || c.width || 0.3, floor.elevationY, floor.elevationY + (c.height || 2.75), THREE.MathUtils.degToRad(c.rotY || 0)))
     ])];
@@ -13729,6 +13857,8 @@ function updateActiveToolSummary() {
     syncPavingUI();
     document.getElementById('opt-stairs')?.classList.toggle('active', isStairActive);
     document.getElementById('opt-roof')?.classList.toggle('active', isRoofActive);
+    document.getElementById('btn-gable-frame').style.display = sel?.type === 'ROOF' && selectedRoof()?.type === 'GABLE' ? '' : 'none';
+    document.getElementById('btn-canopy').style.display = sel?.type === 'OPENING' && sel.opening?.type === 'DOOR' ? '' : 'none';
     if (optCalibrate) optCalibrate.classList.toggle('active', isCalibrateActive);
     if (optSelect) {
         optSelect.classList.toggle('active', isSelectActive);

@@ -10,10 +10,12 @@
 // Obrys to zewnętrzne lica ścian, eave to wysokość wierzchu dachu nad obrysem, pitch w stopniach.
 
 import { convexParts, edgeLine, normalizeOutline, offsetOutline, skeletonFaces } from './skeleton.js';
+import { readFrame } from './gable-frame.js';
 
 const EPS = 1e-6;
 const JOIN_DISTANCE = 0.6;    // m, szczyt bliżej innego dachu jest do niego dociągany
 const EDGE_TOLERANCE = 0.03;  // m, punkt na samej krawędzi dachu liczy się jako przykryty
+export const FRAME_LAP = 0.04;
 
 export const isPitched = roof => roof?.type === 'GABLE' || roof?.type === 'HIP' || roof?.type === 'HALF_HIP' || roof?.type === 'POLY';
 const slope = roof => isPitched(roof) ? Math.tan(roof.pitch * Math.PI / 180) : 0;
@@ -43,7 +45,7 @@ export function autoRidge(rect, roofs) {
     return rect.x1 - rect.x0 >= rect.z1 - rect.z0 ? 'X' : 'Z';
 }
 
-/** Końce dachu wzdłuż kalenicy; szczyt przylegający do poprzecznego dachu sięga do jego kalenicy. */
+/** Końce dachu wzdłuż kalenicy; szczyt przylegający do poprzecznego dachu sięga do jego kalenicy, a wolny z ramą nad ramę. */
 function ridgeSpan(roof, roofs) {
     const along = roof.ridge === 'X' ? ['x0', 'x1'] : ['z0', 'z1'];
     const across = roof.ridge === 'X' ? ['z0', 'z1'] : ['x0', 'x1'];
@@ -57,7 +59,25 @@ function ridgeSpan(roof, roofs) {
         if (roof[along[0]] < a && roof[along[1]] >= a - JOIN_DISTANCE && roof[along[1]] <= b) { to = Math.max(to, mid); joinedTo = true; }
         if (roof[along[1]] > b && roof[along[0]] <= b + JOIN_DISTANCE && roof[along[0]] >= a) { from = Math.min(from, mid); joinedFrom = true; }
     }
-    return { from: from - (joinedFrom ? 0 : roof.overhang), to: to + (joinedTo ? 0 : roof.overhang) };
+    const frameOut = end => {
+        if (roof.type !== 'GABLE' || roof.parent || !Array.isArray(roof.frames)) return 0;
+        let depth = 0;
+        for (const raw of roof.frames) {
+            const f = readFrame(raw);
+            if (f && f.end === end && f.depth > depth) depth = f.depth;
+        }
+        return depth > 0 ? depth + FRAME_LAP : 0;
+    };
+    return {
+        from: from - (joinedFrom ? 0 : roof.overhang + frameOut(0)),
+        to: to + (joinedTo ? 0 : roof.overhang + frameOut(1)),
+        free: [!joinedFrom, !joinedTo]
+    };
+}
+
+/** Czy szczyt 0 i 1 dachu dwuspadowego jest wolny (niedociągnięty do innego dachu). */
+export function gableEnds(roof, roofs = []) {
+    return roof?.type === 'GABLE' ? ridgeSpan(roof, roofs).free : [false, false];
 }
 
 /** Usuwa duplikaty i współliniowe punkty na krawędziach wielokąta wypukłego. */
@@ -765,15 +785,38 @@ function eaveLines(runs) {
 }
 
 /**
- * Punkty { x, z, y } rur spustowych: jedna na końcu q okapu do 10 m, dwie na obu końcach powyżej albo gdy okap przerywa okno
- * lub lukarna (przy samej przerwie rury nie ma, bo wisiałaby na środku elewacji); bliższe niż 0,3 m łączą się w narożniku.
+ * Punkty { x, z, y } rur spustowych: jedna na końcu q okapu do 10 m (albo na p, gdy q leży w koszu, a p nie),
+ * dwie na obu końcach powyżej albo gdy okap przerywa okno lub lukarna; bliższe niż 0,3 m łączą się w narożniku.
  */
 export function downpipes(runs) {
+    const inValley = (run, atQ) => {
+        const len = Math.hypot(run.q.x - run.p.x, run.q.z - run.p.z);
+        if (len < EPS) return false;
+        const dx = (run.q.x - run.p.x) / len, dz = (run.q.z - run.p.z) / len;
+        const nx = dz, nz = -dx;
+        const end = atQ ? run.q : run.p, rx = atQ ? -dx : dx, rz = atQ ? -dz : dz;
+        return runs.some(other => {
+            if (other === run) return false;
+            const olen = Math.hypot(other.q.x - other.p.x, other.q.z - other.p.z);
+            if (olen < EPS) return false;
+            const dp = Math.hypot(other.p.x - end.x, other.p.z - end.z, other.y - run.y);
+            const dq = Math.hypot(other.q.x - end.x, other.q.z - end.z, other.y - run.y);
+            if (Math.min(dp, dq) >= 0.3) return false;
+            const odx = (other.q.x - other.p.x) / olen, odz = (other.q.z - other.p.z) / olen;
+            const sign = dp <= dq ? 1 : -1;
+            return sign * (odx * nx + odz * nz) > 0.1 && rx * odz - rz * odx > 0.1;
+        });
+    };
     const raw = [];
     for (const line of eaveLines(runs)) {
         const { p, y } = line[0], { q } = line.at(-1);
-        if (line.length > 1 || Math.hypot(q.x - p.x, q.z - p.z) > 10 + EPS) raw.push({ x: p.x, z: p.z, y });
-        raw.push({ x: q.x, z: q.z, y: line.at(-1).y });
+        if (line.length > 1 || Math.hypot(q.x - p.x, q.z - p.z) > 10 + EPS) {
+            raw.push({ x: p.x, z: p.z, y }, { x: q.x, z: q.z, y: line.at(-1).y });
+        } else if (inValley(line[0], true) && !inValley(line[0], false)) {
+            raw.push({ x: p.x, z: p.z, y });
+        } else {
+            raw.push({ x: q.x, z: q.z, y: line.at(-1).y });
+        }
     }
     const groups = [];
     for (const pt of raw) {
