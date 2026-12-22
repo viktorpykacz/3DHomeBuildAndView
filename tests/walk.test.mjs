@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PERSON_RADIUS, boxSolid, clearance, movePerson, startPlace, wallSolids } from '../StandaloneApp/wwwroot/walk.js';
+import { PERSON_RADIUS, boxSolid, clearance, movePerson, outsidePlace, startPlace, wallSolids } from '../StandaloneApp/wwwroot/walk.js';
 import { floorFootprint } from '../StandaloneApp/wwwroot/floors.js';
 
 const near = (a, b, eps = 1e-3) => assert.ok(Math.abs(a - b) <= eps, `${a} ≠ ${b}`);
@@ -78,4 +78,19 @@ test('start jest w pokoju z najdłuższym widokiem, z dala od ścian i mebli', (
     const wardrobe = boxSolid(0.4, 2, 0.6, 3.6, 0, 2.2), view = startPlace(footprint, closed, 0, [wardrobe]);
     assert.ok(Math.abs(Math.cos(view.yaw)) > 0.3 || Math.sin(view.yaw) < 0, 'patrzy w szafę');
     assert.equal(startPlace(floorFootprint([]), [], 0), null);
+});
+
+test('start na zewnątrz: przed pierwszym wejściem z wolnym miejscem, twarzą do drzwi', () => {
+    const door = { p: [2, 0], dir: [0, -1] }, ground = () => -0.3, start = outsidePlace([door], closed, ground);
+    near(start.x, 2);
+    near(start.z, -4.5);
+    near(start.y, -0.3);
+    near(-Math.cos(start.yaw), 1); // patrzy w stronę +z, na drzwi
+    // Płot 3 m przed drzwiami: start jest po stronie domu
+    assert.ok(outsidePlace([door], [...closed, boxSolid(2, -3, 6, 0.1, -0.3, 1.2)], ground).z > -3);
+    // Zastawione wejście ustępuje następnemu
+    const side = { p: [0, 2], dir: [-1, 0] }, next = outsidePlace([door, side], [...closed, boxSolid(2, -0.8, 3, 1.5, -0.3, 2)], ground);
+    assert.ok(next.x < -1 && Math.abs(next.z - 2) < 1e-6, JSON.stringify(next));
+    assert.equal(outsidePlace([door], closed, () => -Infinity), null);
+    assert.equal(outsidePlace([], closed, ground), null);
 });

@@ -99,6 +99,23 @@ function viewLength(solids, x, z, sx, sz, max = 30) {
     return length;
 }
 
+/**
+ * Miejsce startu na zewnątrz, twarzą do wejścia. entrances: [{ p, dir }] od najważniejszego (dir na zewnątrz),
+ * groundAt(x, z) to poziom podłoża albo -Infinity. null, gdy przed żadnym wejściem nie ma wolnego miejsca.
+ */
+export function outsidePlace(entrances, solids, groundAt) {
+    for (const { p, dir } of entrances) {
+        for (const away of [4.5, 4, 3.5, 3, 2.5, 2, 1.5, 1]) {
+            const x = p[0] + dir[0] * away, z = p[1] + dir[1] * away, y = groundAt(x, z);
+            if (!Number.isFinite(y)) continue;
+            const near = solids.filter(s => blocks(s, y));
+            if (clearance(near, x, z) < PERSON_RADIUS + 0.1 || viewLength(near, x, z, -dir[0], -dir[1], away) < away - 0.3) continue;
+            return { x, y, z, yaw: Math.atan2(dir[0], dir[1]) };
+        }
+    }
+    return null;
+}
+
 /** Miejsce startu: z dala od ścian i mebli, tam gdzie jest najdłuższy widok, twarzą w jego stronę. null, gdy nie ma podłogi. */
 export function startPlace(footprint, solids, y, furniture = []) {
     const GRID = 0.5, ROOMY = 0.8;

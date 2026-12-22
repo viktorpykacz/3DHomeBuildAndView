@@ -70,7 +70,7 @@ import { meshesToUsdz } from './usdz.js';
 import { packFor, tileBand, tileEstimate } from './tiles.js';
 import { SnapshotStore } from './project-snapshot.js';
 import { MotionScale, QUALITIES, maxRatio } from './render-quality.js';
-import { MAX_STEP, boxSolid, movePerson, startPlace, wallSolids } from './walk.js';
+import { MAX_STEP, boxSolid, movePerson, outsidePlace, startPlace, wallSolids } from './walk.js';
 
 function logToHost(level, source, message) {
     try {
@@ -2756,7 +2756,7 @@ function updateViewDependentVisibility() {
     show(sectionMarks, isPlan);
     // Z boku siatka byłaby kreską przez opisy, a trawa zasłaniałaby piwnicę, gdy się ją projektuje
     const isSpatial = isWalkthroughFPP || !(is2DOrthoMode || isWallElevation2DMode);
-    const hasGrass = isSpatial && isGrassOn() && (isWalkthroughFPP || showAllFloorsInCad || getActiveFloor().elevationY > groundLevel(projectData) - 0.05);
+    const hasGrass = isSpatial && (isWalkthroughFPP ? projectData.showGrass !== false : isGrassOn()) && (isWalkthroughFPP || showAllFloorsInCad || getActiveFloor().elevationY > groundLevel(projectData) - 0.05);
     show(grass, hasGrass);
     show(sky, isWalkthroughFPP || hasGrass);
     show(pavingGroup, isPavingShown());
@@ -6936,6 +6936,60 @@ function tileTarget(clientX, clientY) {
     return place?.kind === 'ROOM' && place.floorIdx === floorIdx ? { floorIdx, room: place.room, key: place.key } : null;
 }
 
+const isTilingRoom = () => document.getElementById('inp-tile-click').value === 'ROOM';
+
+/** Odcinki tej samej ściany pokoju co wskazany: leżące w jednej płaszczyźnie i stykające się, choćby ściana była z kilku kawałków. */
+function sameWallSpans(floorIdx, key, wall, side, u) {
+    const lines = roomWallSpans(floorIdx, key).map(s => {
+        const d = wallDirection(s.wall), half = s.wall.thickness / 2, at = v => [s.wall.start.x + d.x * v + d.nx * s.side * half, s.wall.start.z + d.z * v + d.nz * s.side * half];
+        return { ...s, n: [d.nx * s.side, d.nz * s.side], a: at(s.u0), b: at(s.u1) };
+    });
+    const first = lines.find(s => s.wall === wall && s.side === side && u >= s.u0 - 0.3 && u <= s.u1 + 0.3);
+    if (!first) return [];
+    const isFlush = s => s.n[0] * first.n[0] + s.n[1] * first.n[1] > 0.999 && Math.abs((s.a[0] - first.a[0]) * first.n[0] + (s.a[1] - first.a[1]) * first.n[1]) < 0.02;
+    const along = p => p[0] * first.n[1] - p[1] * first.n[0], range = s => [along(s.a), along(s.b)].sort((x, y) => x - y);
+    const found = [first], rest = lines.filter(s => s !== first && isFlush(s));
+    for (let i = 0; i < found.length; i++) {
+        const [from, to] = range(found[i]);
+        for (const s of [...rest]) {
+            const [a, b] = range(s);
+            if (a <= to + 0.05 && b >= from - 0.05) { found.push(s); rest.splice(rest.indexOf(s), 1); }
+        }
+    }
+    return found;
+}
+
+/** Ściana pod kursorem na rzucie: najbliższe lico do 25 cm od kliknięcia. */
+function planWallAt(floorIdx, x, z) {
+    return projectData.floors[floorIdx].walls.map(wall => {
+        const d = wallDirection(wall), dx = x - wall.start.x, dz = z - wall.start.z, across = dx * d.nx + dz * d.nz, u = dx * d.x + dz * d.z;
+        return { wall, side: across >= 0 ? 1 : -1, u, away: u < 0 || u > d.length ? Infinity : Math.abs(across) - wall.thickness / 2 };
+    }).filter(w => w.away < 0.25).sort((a, b) => a.away - b.away)[0] || null;
+}
+
+/** Co dostanie płytki po kliknięciu: { floorIdx, room, key, spans, onFloor } albo { error }. */
+function tileSpot(clientX, clientY) {
+    const isRoom = isTilingRoom(), byFloor = () => {
+        const target = tileTarget(clientX, clientY);
+        return target ? { ...target, spans: isRoom ? roomWallSpans(target.floorIdx, target.key) : [], onFloor: !isRoom || document.getElementById('inp-tile-floor').checked } : { error: 'Wskaż pokój (obrys z planu albo zamknięty ścianami)' };
+    };
+    if (isRoom) return byFloor();
+    let hit;
+    if (isPlanMode()) {
+        const pt = getFloorIntersectionXZ(clientX, clientY), floorIdx = projectData.floors.indexOf(getActiveFloor()), near = pt && planWallAt(floorIdx, pt.x, pt.z);
+        if (!near) return byFloor();
+        const place = wallPaint(floorIdx, near.wall).spans[near.side].find(s => near.u <= s.u1)?.place;
+        hit = { ...near, floorIdx, place };
+    } else {
+        const target = paintTargetAt(clientX, clientY), face = target?.face;
+        if (!face) return target?.place === 'floors' ? byFloor() : { error: target?.error || 'Wskaż ścianę albo podłogę w pokoju' };
+        hit = { wall: face.wall, side: face.side, u: (Math.max(0, face.span.u0) + Math.min(wallDirection(face.wall).length, face.span.u1)) / 2, floorIdx: face.floorIdx, place: face.span.place };
+    }
+    if (hit.place?.kind !== 'ROOM') return { error: 'Wskaż ścianę od strony pokoju' };
+    const spans = sameWallSpans(hit.floorIdx, hit.place.key, hit.wall, hit.side, hit.u);
+    return spans.length ? { floorIdx: hit.floorIdx, room: hit.place.room, key: hit.place.key, spans, onFloor: false } : { error: 'Wskaż bok ściany, nie jej koniec' };
+}
+
 // Pas dekoracyjny kładziony razem z płytkami: { finish, y0, height }; ustawienie narzędzia, w projekcie zostaje zwykłe pole ściany
 let bandChoice = null;
 
@@ -6953,7 +7007,7 @@ async function chooseTileBand() {
     bandChoice = finish ? { finish, y0: values.y0, height: values.height } : null;
     const error = bandChoice && tileBand(bandChoice, tileHeight()).error;
     syncTileBand();
-    setTelemetry(error || (bandChoice ? `Pas dekoracyjny: ${finishName(finish)}. Położy się razem z płytkami po kliknięciu pokoju.` : 'Płytki bez pasa dekoracyjnego.'), !!error);
+    setTelemetry(error || (bandChoice ? `Pas dekoracyjny: ${finishName(finish)}. Położy się razem z płytkami po kliknięciu ściany.` : 'Płytki bez pasa dekoracyjnego.'), !!error);
 }
 
 function syncTileBand() {
@@ -7032,22 +7086,26 @@ function previewTile(clientX, clientY) {
         previewGroup.add(dot);
         return;
     }
-    const target = tileTarget(clientX, clientY), finish = tileFinish();
-    if (!target) { showFloatingBadge(clientX, clientY, 'Wskaż pokój (obrys z planu albo zamknięty ścianami)'); return; }
-    const height = parseFloat(document.getElementById('inp-tile-height').value) || 0, floor = document.getElementById('inp-tile-floor').checked;
-    showFloatingBadge(clientX, clientY, `${target.room.name || 'Pokój'}: ${finish ? finishName(finish) : 'płytki'} | ${[floor && 'podłoga', height > 0 && `ściany do ${height.toFixed(2)} m`, height > 0 && bandChoice && 'pas'].filter(Boolean).join(' + ') || 'nic nie wybrano'}`);
+    const target = tileSpot(clientX, clientY), finish = tileFinish();
+    if (target.error) { showFloatingBadge(clientX, clientY, target.error); return; }
+    const height = target.spans.length ? tileHeight() : 0, floor = target.onFloor, base = projectData.floors[target.floorIdx].elevationY;
+    if (height) addMeasureLines(target.spans.flatMap(({ wall, side, u0, u1 }) => { // obrys miejsca, które dostanie płytki
+        const d = wallDirection(wall), out = side * (wall.thickness / 2 + 0.01), at = (u, y) => ({ x: wall.start.x + d.x * u + d.nx * out, y: base + y, z: wall.start.z + d.z * u + d.nz * out });
+        return [[at(u0, 0), at(u1, 0)], [at(u1, 0), at(u1, height)], [at(u1, height), at(u0, height)], [at(u0, height), at(u0, 0)]];
+    }), 0x2f9e44);
+    showFloatingBadge(clientX, clientY, `${target.room.name || 'Pokój'}: ${finish ? finishName(finish) : 'płytki'} | ${[floor && 'podłoga', height > 0 && `${isTilingRoom() ? 'ściany' : 'ta ściana'} do ${height.toFixed(2)} m`, height > 0 && bandChoice && 'pas'].filter(Boolean).join(' + ') || 'nic nie wybrano'}`);
 }
 
 function tileRoom(clientX, clientY) {
     if (TILE_CLICKS[document.getElementById('inp-tile-click').value]) { setTileStart(clientX, clientY); return; }
-    const target = tileTarget(clientX, clientY), finish = tileFinish();
-    if (!target) { setTelemetry('Płytki: kliknij wewnątrz pokoju.', true); return; }
+    const target = tileSpot(clientX, clientY), finish = tileFinish();
+    if (target.error) { setTelemetry(`Płytki: ${target.error}.`, true); return; }
     if (!finish) { setTelemetry('Płytki: wybierz materiał.', true); return; }
-    const height = tileHeight(), onFloor = document.getElementById('inp-tile-floor').checked;
-    if (!onFloor && !height) { setTelemetry('Płytki: zaznacz podłogę albo wpisz wysokość na ścianach.', true); return; }
+    const height = target.spans.length ? tileHeight() : 0, { onFloor } = target;
+    if (!onFloor && !height) { setTelemetry(isTilingRoom() ? 'Płytki: zaznacz podłogę albo wpisz wysokość na ścianach.' : 'Płytki: wpisz wysokość na ścianie.', true); return; }
     const band = height && bandChoice ? tileBand(bandChoice, height) : null;
     if (band?.error) { setTelemetry(`Płytki: ${band.error}`, true); return; }
-    const spans = height ? roomWallSpans(target.floorIdx, target.key) : [];
+    const spans = height ? target.spans : [];
     executeWithUndo(`Płytki: ${target.room.name || 'pokój'}`, () => {
         if (onFloor) setRoomFinish(target.floorIdx, target.room, 'floors', { ...finish });
         for (const { wall, side, u0, u1 } of spans) {
@@ -7063,6 +7121,9 @@ function tileRoom(clientX, clientY) {
 }
 
 {
+    const syncReach = () => { document.getElementById('box-tile-floor').style.display = isTilingRoom() ? '' : 'none'; };
+    document.getElementById('inp-tile-click').addEventListener('change', () => { syncReach(); clearPreviews(); });
+    syncReach();
     document.getElementById('inp-tile-material').addEventListener('change', fillTileSizes);
     document.getElementById('btn-tile-band').addEventListener('click', chooseTileBand);
 }
@@ -13449,7 +13510,7 @@ function toggleWalkthroughFPP() {
         activeCamera = perspCamera;
         perspCamera.fov = 70; // 20mm Full-Frame architectural wide angle
         perspCamera.updateProjectionMatrix();
-        standOnFloor(projectData.activeFloorIndex);
+        standBeforeHouse();
         lockPointer();
         setTelemetry(`TRYB SPACERU FPP | Ruch: WASD + Shift | Interakcja (Włączniki / Drzwi / Szafki): LPM lub E | Piętro: klawisze ${projectData.floors.map((f, i) => `[${i + 1}] ${f.name}`).join(' / ')} | Wyjście: Tab`);
     } else {
@@ -13589,6 +13650,28 @@ function standOnFloor(floorIdx) {
     const footprint = floorFootprint(floor.walls, [...slabHoles(floorIdx), ...(floor.stairs || [])]);
     const place = startPlace(footprint, getWalkSolids(), floor.elevationY, furniture) || { x: 0, z: 0, yaw: 0 };
     fppState.pos.set(place.x, floor.elevationY, place.z);
+    fppState.yaw = place.yaw;
+    fppState.pitch = 0;
+}
+
+/** Wejścia do domu od najważniejszego: drzwi z daszkiem albo do wiatrołapu, potem szersze; na końcu okna tarasowe i bramy. */
+function houseEntrances() {
+    const floorIdx = Math.max(0, currentPlinth().index), house = houseOnGround();
+    return projectData.floors[floorIdx].walls.flatMap(wall => (wall.openings || []).flatMap(op => {
+        const place = op.type !== 'WINDOW' || isTerraceDoor(wall, op) ? outsideOfOpening(wall, op, house) : null;
+        if (!place) return [];
+        const { p, dir } = place, inside = roomPlace(floorIdx, p[0] - dir[0] * (wall.thickness + 0.3), p[1] - dir[1] * (wall.thickness + 0.3))?.room?.name || '';
+        const isHall = /wiatro|hol|hall|przedpok|korytarz|sie[nń]|wej[sś]/i.test(inside);
+        return [{ ...place, rank: op.type === 'DOOR' ? 10 + (op.canopy ? 4 : 0) + (isHall ? 4 : 0) + op.width : op.type === 'WINDOW' ? 5 : 0 }];
+    })).sort((a, b) => b.rank - a.rank);
+}
+
+/** Spacer zaczyna się na dworze, przed wejściem. Bez wejścia z wolnym miejscem przed nim: wewnątrz piętra. */
+function standBeforeHouse() {
+    const level = projectData.floors[Math.max(0, currentPlinth().index)].elevationY;
+    const place = outsidePlace(houseEntrances(), getWalkSolids(), (x, z) => groundHeightAt(x, z, level));
+    if (!place) { standOnFloor(projectData.activeFloorIndex); return; }
+    fppState.pos.set(place.x, place.y, place.z);
     fppState.yaw = place.yaw;
     fppState.pitch = 0;
 }

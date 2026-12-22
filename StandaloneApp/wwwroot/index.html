@@ -1597,7 +1597,7 @@
                     <div class="ribbon-panel-content">
                         <button id="tool-paint" class="ribbon-tool-btn lg" data-tool="PAINT" title="Pomaluj ścianę, elewację, podłogę, dach, okno albo drzwi"><svg class="ico" aria-hidden="true"><use href="#i-paint-roller"/></svg><span class="ribbon-label">Maluj</span></button>
                         <button id="btn-interior" class="ribbon-tool-btn lg" title="Listwy przypodłogowe i sufitowe (z przerwami na drzwi), boazeria lub ramki sztukaterii, belki sufitowe oraz sufit podwieszany z wnęką LED, dla całego domu albo jednego pokoju"><svg class="ico" aria-hidden="true"><use href="#i-x-moulding"/></svg><span class="ribbon-label">Listwy i sufit</span></button>
-                        <button id="tool-tile" class="ribbon-tool-btn lg" data-tool="TILE" title="Płytki w pomieszczeniu: kliknij pokój, a podłoga i ściany do podanej wysokości dostaną płytki"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg><span class="ribbon-label">Płytki</span></button>
+                        <button id="tool-tile" class="ribbon-tool-btn lg" data-tool="TILE" title="Płytki w pomieszczeniu: kliknij ścianę albo podłogę; w pasku opcji możesz też wybrać cały pokój naraz"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg><span class="ribbon-label">Płytki</span></button>
                         <button id="btn-materials" class="ribbon-tool-btn lg" title="Materiały całego domu, pięter i pokoi w jednym oknie"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Materiały</span></button>
                         <button id="btn-custom-materials" class="ribbon-tool-btn lg" title="Własny materiał ze zrzutu ekranu ze sklepu (płytki, blaty, fronty, panele)"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="ribbon-label">Własne materiały</span></button>
                         <button id="btn-facade-details" class="ribbon-tool-btn lg" title="Detale elewacji: parapety zewnętrzne, opaski okienne, rolety w kasetach, daszek nad wejściem i gzyms między kondygnacjami (kolor obróbek z okna Materiały)"><svg class="ico" aria-hidden="true"><use href="#i-x-window-trim"/></svg><span class="ribbon-label">Detale elewacji</span></button>
@@ -2203,17 +2203,17 @@
             </div>
             <div id="opt-tile" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg>PŁYTKI</span>
-                <label class="opt-field" title="Punkt startu: kliknij w położone płytki, od tego miejsca zaczyna się wzór">Klik: <select id="inp-tile-click" class="ribbon-select" style="width: 150px; min-width: 0;"><option value="">kładzie płytki</option><option value="CORNER">ustawia róg płytki</option><option value="CENTER">ustawia środek płytki</option></select></label>
+                <label class="opt-field" title="Płytki na jednej ścianie albo podłodze, w całym pokoju naraz, albo punkt startu: kliknij w położone płytki, od tego miejsca zaczyna się wzór">Klik: <select id="inp-tile-click" class="ribbon-select" style="width: 165px; min-width: 0;"><option value="">jedna ściana / podłoga</option><option value="ROOM">cały pokój</option><option value="CORNER">ustawia róg płytki</option><option value="CENTER">ustawia środek płytki</option></select></label>
                 <label class="opt-field">Płytka: <select id="inp-tile-material" class="ribbon-select" style="width: 95px; min-width: 0;"></select></label>
                 <label class="opt-field">Rozmiar: <select id="inp-tile-size" class="ribbon-select" style="width: 90px; min-width: 0;"></select></label>
                 <label class="opt-field">Kolor: <input id="inp-tile-color" type="color" value="#e9ecef" /></label>
                 <label class="opt-field">Układ: <select id="inp-tile-layout" class="ribbon-select" style="width: 90px; min-width: 0;"></select></label>
                 <label class="opt-field">Fuga [mm]: <input id="inp-tile-joint" type="number" step="0.5" min="0" max="10" value="2" style="width: 50px;" /></label>
                 <label class="opt-field">Kolor fugi: <input id="inp-tile-joint-color" type="color" value="#d9d9d9" /></label>
-                <label class="opt-field"><input id="inp-tile-floor" type="checkbox" checked /> podłoga</label>
+                <label id="box-tile-floor" class="opt-field"><input id="inp-tile-floor" type="checkbox" checked /> podłoga</label>
                 <label class="opt-field">Ściany do [m]: <input id="inp-tile-height" type="number" step="0.1" min="0" max="4" value="2.1" style="width: 60px;" /></label>
                 <button id="btn-tile-band" class="cad-btn" title="Pas z innych płytek na zadanej wysokości, kładziony razem z płytkami">Pas dekoracyjny…</button>
-                <span class="opt-hint">LPM w pokoju: płytki na podłodze i ścianach do wysokości (0 = bez ścian) | Ctrl+Z: cofnij | Esc: zakończ</span>
+                <span class="opt-hint">LPM na ścianie albo podłodze: płytki tylko tam | Ctrl+Z: cofnij | Esc: zakończ</span>
             </div>
             <div id="opt-note" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-type"/></svg>NOTATKA</span>
