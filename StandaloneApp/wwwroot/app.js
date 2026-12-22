@@ -10641,7 +10641,7 @@ async function saveView() {
     if (!name?.trim()) return;
     executeWithUndo(`Zapisz widok: ${name.trim()}`, () => { projectData.views = [...(projectData.views || []), { id: `view_${Date.now().toString(36)}`, name: name.trim().slice(0, 60), ...view }]; });
     renderSavedViews();
-    setTelemetry(`Zapisano widok „${name.trim()}”.`);
+    setTelemetry(`Dodano widok „${name.trim()}”. Zapisz projekt (Ctrl+S), żeby został na stałe.`);
 }
 
 function initSavedViews() {
