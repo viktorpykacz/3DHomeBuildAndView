@@ -35,6 +35,7 @@ import {
 import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
 import { noteLeader } from './notes.js';
 import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, itemsTransform, mirrorAcross, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
+import { moveWall, moveWallEnd, clearances, clearanceDelta, snapOffset, wallNormal } from './wall-edit.js';
 import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
 import {
     MEP_ITEM_COLUMNS, MEP_LAYERS, MEP_TYPES, MOUNTS, colorOf, cornerDistance, defaultSize, facePosition, formatAmount, hatch, heatingField, mepItemCells, mepReport, nearestFace,
@@ -602,9 +603,6 @@ scene.add(dimLineHoriz, dimLineVert);
 // Interactive objects registry for Raycasting & Walkthrough animations
 let wallPickMeshes = [];
 let selectableObjects = [];
-let wallEndpointHandles = [];
-let hoveredWallHandle = null;
-let isDraggingWallEndpoint = null;
 let walkthroughInteractables = [];
 const openPassages = new Map(); // id otworu → funkcja zwracająca [od, do] wzdłuż ściany, gdy jest otwarty, albo null
 let walkSolids = null;          // przeszkody w spacerze, liczone ponownie po przebudowie i po ruszeniu drzwi
@@ -912,230 +910,227 @@ const paintedWall = (wall, miter, shape, paint) => groupedMesh(wallPieces(wall, 
     .map(p => ({ ...p, material: !p.finish ? MAT.wallFront : p.side ? underCladding(p.finish) : finishMaterial(p.finish) })));
 
 
-function buildWallEndpointHandles(wall, floorGroup) {
-    wallEndpointHandles = [];
-    if (!wall || isWalkthroughFPP) return;
+// ---- Edycja ścian: uchwyty na końcach, przeciąganie i wymiary tymczasowe ----
 
-    const endpoints = [
-        { name: 'start', pt: wall.start, label: 'Początek' },
-        { name: 'end', pt: wall.end, label: 'Koniec' }
-    ];
+const SELECT_TINT = new THREE.MeshBasicMaterial({ color: 0x339af0, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+const SELECT_LINE = new THREE.LineBasicMaterial({ color: 0x1971c2 });
+const HOVER_LINE = new THREE.LineBasicMaterial({ color: 0x4dabf7 });
+// Otwór siedzi w ścianie, która na rzucie go przykrywa: jego obrys jest rysowany na wierzchu
+const onTop = material => Object.assign(material.clone(), { depthTest: false, transparent: true });
+const OPENING_MARKS = [onTop(SELECT_TINT), onTop(SELECT_LINE), onTop(HOVER_LINE)];
+[SELECT_TINT, SELECT_LINE, HOVER_LINE, ...OPENING_MARKS].forEach(m => { m.userData.shared = true; });
 
-    const wallH = wall.height || 2.75;
+/** Bryła otworu w układzie jego grupy: do obrysu zaznaczenia i podświetlenia. */
+const openingBox = (wall, op) => new THREE.BoxGeometry(op.width, op.height, wall.thickness + 0.04).translate(0, op.height / 2, 0);
 
-    for (const ep of endpoints) {
-        const handleGroup = new THREE.Group();
-        handleGroup.position.set(ep.pt.x, 0, ep.pt.z);
-
-        // 1. Vertical axis glowing cylinder
-        const pinGeom = new THREE.CylinderGeometry(0.065, 0.065, wallH, 16);
-        pinGeom.translate(0, wallH * 0.5, 0);
-        const pinMat = new THREE.MeshStandardMaterial({
-            color: 0x1971c2,
-            roughness: 0.25,
-            metalness: 0.2,
-            emissive: 0x0c3b6d,
-            emissiveIntensity: 0.5
-        });
-        const pinMesh = new THREE.Mesh(pinGeom, pinMat);
-        handleGroup.add(pinMesh);
-
-        // 2. Top grip sphere
-        const sphereGeom = new THREE.SphereGeometry(0.18, 16, 16);
-        sphereGeom.translate(0, wallH + 0.12, 0);
-        const sphereMat = new THREE.MeshStandardMaterial({
-            color: 0x1971c2,
-            roughness: 0.2,
-            metalness: 0.3,
-            emissive: 0x0c3b6d,
-            emissiveIntensity: 0.7
-        });
-        const sphereMesh = new THREE.Mesh(sphereGeom, sphereMat);
-        handleGroup.add(sphereMesh);
-
-        // 3. Ground / 2D ring (clearly visible from top-down ortho 2D view)
-        const ringGeom = new THREE.RingGeometry(0.16, 0.28, 24);
-        ringGeom.rotateX(-Math.PI / 2);
-        ringGeom.translate(0, 0.02, 0);
-        const ringMat = new THREE.MeshBasicMaterial({
-            color: 0x339af0,
-            transparent: true,
-            opacity: 0.9,
-            side: THREE.DoubleSide
-        });
-        const ringMesh = new THREE.Mesh(ringGeom, ringMat);
-        handleGroup.add(ringMesh);
-
-        // 4. Large Invisible Hitbox for easy clicking (radius 0.38m, full wall height + padding)
-        const hitGeom = new THREE.CylinderGeometry(0.38, 0.38, wallH + 0.40, 12);
-        hitGeom.translate(0, (wallH + 0.40) * 0.5, 0);
-        const hitMesh = new THREE.Mesh(hitGeom, new THREE.MeshBasicMaterial({ visible: false }));
-        handleGroup.add(hitMesh);
-
-        handleGroup.userData = {
-            kind: 'WALL_HANDLE',
-            wall,
-            endpoint: ep.name,
-            pinMesh,
-            sphereMesh,
-            ringMesh
-        };
-
-        floorGroup.add(handleGroup);
-        wallEndpointHandles.push(handleGroup);
-        selectableObjects.push(handleGroup);
+/** Obrys (i przy zaznaczeniu lekkie zabarwienie) obiektu o podanej geometrii, w jego położeniu. */
+function addHighlight(parent, geometry, place, isSelected, isOpening = false) {
+    const [tint, line, hover] = isOpening ? OPENING_MARKS : [SELECT_TINT, SELECT_LINE, HOVER_LINE];
+    const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 25), isSelected ? line : hover);
+    const marks = isSelected ? [new THREE.Mesh(geometry.clone(), tint), lines] : [lines];
+    for (const mark of marks) {
+        mark.applyMatrix4(place);
+        mark.renderOrder = 9;
+        parent.add(mark);
     }
 }
 
-function startDraggingWallEndpoint(wall, endpoint, clientX, clientY) {
-    closeAllDropdownMenus();
-    const fixedEndpoint = endpoint === 'start' ? 'end' : 'start';
-    const fixedPt = { ...wall[fixedEndpoint] };
-    const origPt = { ...wall[endpoint] };
-    const origLen = dist2D(wall.start, wall.end);
+function hoverOutline(clientX, clientY) {
+    mouseNDC.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+    raycaster.setFromCamera(mouseNDC, activeCamera);
+    const hit = raycaster.intersectObjects(selectableObjects, true)[0], object = hit && pickedObject(hit);
+    const { kind, wall, opening } = object?.userData || {};
+    if ((kind !== 'WALL' && kind !== 'OPENING') || isItemSelected(kind, kind === 'WALL' ? wall.id : opening.id)) return;
+    object.updateWorldMatrix(true, false);
+    const geometry = kind === 'WALL' ? object.geometry : openingBox(wall, opening);
+    addHighlight(previewGroup, geometry, object.matrixWorld, false, kind === 'OPENING');
+    if (kind === 'OPENING') geometry.dispose();
+}
 
-    isDraggingWallEndpoint = {
-        wall,
-        endpoint,
-        fixedEndpoint,
-        fixedPt,
-        origPt,
-        origLen,
-        initialStart: { ...wall.start },
-        initialEnd: { ...wall.end }
+let wallDrag = null; // { kind: 'END' | 'BODY', id, end, original, grab, x0, y0, result }
+
+/** Ściana, którą można teraz edytować uchwytami: jedyny zaznaczony element w narzędziu „Wybierz”. */
+function editedWall() {
+    if (activeTool !== 'SELECT' || isWalkthroughFPP || isSectionView() || isWallElevation2DMode || flight) return null;
+    const list = selectionList();
+    return list.length === 1 && list[0].type === 'WALL' ? getActiveFloor().walls.find(w => w.id === list[0].id) || null : null;
+}
+
+const wallOverlay = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'wall-overlay' }));
+const wallLines = wallOverlay.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+const overlayPart = className => wallOverlay.appendChild(Object.assign(document.createElement('div'), { className, hidden: true }));
+const endGrips = ['start', 'end'].map(end => {
+    const grip = overlayPart('wall-grip');
+    grip.title = 'Przeciągnij koniec ściany (Shift: dowolny kąt, Alt: bez połączonych ścian)';
+    grip.addEventListener('mousedown', e => {
+        const wall = editedWall();
+        if (e.button !== 0 || !wall) return;
+        e.preventDefault();
+        startWallDrag('END', wall, e, end);
+    });
+    return grip;
+});
+const wallLabels = ['LENGTH', 1, -1].map(key => {
+    const label = overlayPart('wall-dim');
+    label.title = key === 'LENGTH' ? 'Długość ściany (kliknij, żeby wpisać)' : 'Odstęp w świetle (kliknij, żeby wpisać)';
+    label.addEventListener('click', () => editWallLabel(key, label));
+    return { key, label, value: 0 };
+});
+wallOverlay.addEventListener('wheel', e => { e.preventDefault(); canvas.dispatchEvent(new WheelEvent('wheel', e)); }, { passive: false });
+
+function editWallLabel(key, label) {
+    const wall = editedWall();
+    if (!wall || label.querySelector('input')) return;
+    const input = Object.assign(document.createElement('input'), { value: wallLabels.find(l => l.key === key).value.toFixed(2) });
+    label.replaceChildren(input);
+    let done = false;
+    const close = apply => {
+        if (done) return;
+        done = true;
+        const value = parseFloat(input.value.replace(',', '.'));
+        input.remove();
+        if (apply && value > 0) applyWallValue(wall.id, key, value);
+        updateWallOverlay();
     };
-
-    canvas.style.cursor = 'grabbing';
-    showFloatingBadge(clientX, clientY, `Długość: ${origLen.toFixed(2)} m`);
-    setTelemetry(`Przeciąganie końca ściany (${endpoint === 'start' ? 'początek' : 'koniec'}). Przesuwaj kursor myszy, aby skrócić lub wydłużyć ścianę (Shift = kąt 45°).`);
+    input.addEventListener('keydown', e => {
+        e.stopPropagation();
+        if (e.key === 'Enter') close(true);
+        else if (e.key === 'Escape') close(false);
+    });
+    input.addEventListener('blur', () => close(false));
+    input.focus();
+    input.select();
 }
 
-function updateDraggingWallEndpoint(clientX, clientY, shiftHeld) {
-    if (!isDraggingWallEndpoint) return;
-    const { wall, endpoint, fixedPt, origPt, origLen, initialStart, initialEnd } = isDraggingWallEndpoint;
-    const pt = getFloorIntersectionXZ(clientX, clientY);
-    if (!pt) return;
-
-    // 1. Determine direction constraint
-    // By default, preserve the wall's line / axis (strictly orthogonal or original line)
-    const isHoriz = Math.abs(initialStart.z - initialEnd.z) < 0.04;
-    const isVert = Math.abs(initialStart.x - initialEnd.x) < 0.04;
-
-    let candidate = { x: pt.x, z: pt.z };
-
-    if (!shiftHeld) {
-        if (isHoriz) {
-            candidate.z = fixedPt.z;
-        } else if (isVert) {
-            candidate.x = fixedPt.x;
-        } else {
-            // Project along original wall line
-            const dir = normalize2D({ x: origPt.x - fixedPt.x, z: origPt.z - fixedPt.z });
-            const proj = (pt.x - fixedPt.x) * dir.x + (pt.z - fixedPt.z) * dir.z;
-            candidate = {
-                x: fixedPt.x + dir.x * Math.max(0.20, proj),
-                z: fixedPt.z + dir.z * Math.max(0.20, proj)
-            };
-        }
+/** Wpisana długość albo odstęp; połączone ściany idą razem. */
+function applyWallValue(id, key, value) {
+    const walls = getActiveFloor().walls, wall = walls.find(w => w.id === id);
+    if (!wall) return;
+    if (key === 'LENGTH') {
+        const length = dist2D(wall.start, wall.end), k = Math.max(0.2, Math.min(60, value)) / length;
+        const target = { x: wall.start.x + (wall.end.x - wall.start.x) * k, z: wall.start.z + (wall.end.z - wall.start.z) * k };
+        commitWalls('Zmień długość ściany', moveWallEnd(walls, id, 'end', target));
     } else {
-        // Shift held: 45° angle snap from fixedPt
-        const dx = pt.x - fixedPt.x;
-        const dz = pt.z - fixedPt.z;
-        const angle = Math.atan2(dz, dx);
-        const snappedAngle = Math.round(angle / (Math.PI / 4)) * (Math.PI / 4);
-        const dist = Math.hypot(dx, dz);
-        candidate = {
-            x: fixedPt.x + Math.cos(snappedAngle) * dist,
-            z: fixedPt.z + Math.sin(snappedAngle) * dist
-        };
-    }
-
-    // 2. Node snapping to other walls
-    const floor = getActiveFloor();
-    let snappedNode = false;
-    for (const otherW of floor.walls) {
-        if (otherW.id === wall.id) continue;
-        if (dist2D(candidate, otherW.start) < 0.25) {
-            candidate = { ...otherW.start };
-            snappedNode = true;
-            break;
-        }
-        if (dist2D(candidate, otherW.end) < 0.25) {
-            candidate = { ...otherW.end };
-            snappedNode = true;
-            break;
-        }
-    }
-
-    // 3. Grid / Step snapping (0.05 m = 5 cm steps if not node-snapped)
-    let newLen = dist2D(fixedPt, candidate);
-    if (!snappedNode) {
-        newLen = Math.max(0.20, Math.round(newLen * 20) / 20);
-        const curDir = normalize2D({ x: candidate.x - fixedPt.x, z: candidate.z - fixedPt.z });
-        candidate = {
-            x: Math.round((fixedPt.x + curDir.x * newLen) * 1000) / 1000,
-            z: Math.round((fixedPt.z + curDir.z * newLen) * 1000) / 1000
-        };
-    }
-
-    // Update wall coordinates
-    wall[endpoint].x = candidate.x;
-    wall[endpoint].z = candidate.z;
-
-    // Update input in options bar
-    const wL = document.getElementById('inp-wall-length');
-    if (wL) wL.value = newLen.toFixed(2);
-
-    // Delta compared to original
-    const delta = newLen - origLen;
-    const deltaStr = Math.abs(delta) > 0.01 ? ` (${delta > 0 ? '+' : ''}${delta.toFixed(2)} m)` : '';
-    showFloatingBadge(clientX, clientY, `Długość: ${newLen.toFixed(2)} m${deltaStr}`);
-    setTelemetry(`Modyfikacja długości ściany: ${newLen.toFixed(2)} m${deltaStr}${snappedNode ? ' [PRZYCIĄGNIĘTO DO NAROŻNIKA]' : ''}`);
-
-    // Rebuild visual scene live
-    rebuildEntireScene();
-}
-
-function finishDraggingWallEndpoint() {
-    if (!isDraggingWallEndpoint) return;
-    const { wall, initialStart, initialEnd } = isDraggingWallEndpoint;
-    const finalStart = { ...wall.start };
-    const finalEnd = { ...wall.end };
-    isDraggingWallEndpoint = null;
-    canvas.style.cursor = 'default';
-
-    const changed = (initialStart.x !== finalStart.x || initialStart.z !== finalStart.z ||
-                     initialEnd.x !== finalEnd.x || initialEnd.z !== finalEnd.z);
-
-    if (changed) {
-        wall.start = { ...initialStart };
-        wall.end = { ...initialEnd };
-
-        executeWithUndo('Zmień długość ściany', () => {
-            wall.start = { ...finalStart };
-            wall.end = { ...finalEnd };
-            const newLen = dist2D(wall.start, wall.end);
-            (wall.openings || []).forEach(op => {
-                if (op.dist + op.width > newLen) {
-                    op.dist = Math.max(0.1, newLen - op.width - 0.1);
-                }
-            });
-        });
-        rebuildEntireScene();
-        const finalLen = dist2D(finalStart, finalEnd);
-        setTelemetry(`✅ Zmieniono długość ściany: ${finalLen.toFixed(2)} m.`);
+        commitWalls('Zmień odstęp ściany', moveWall(walls, id, clearanceDelta(walls, id, key, value)));
     }
 }
 
-function cancelDraggingWallEndpoint() {
-    if (!isDraggingWallEndpoint) return;
-    const { wall, initialStart, initialEnd } = isDraggingWallEndpoint;
-    wall.start = { ...initialStart };
-    wall.end = { ...initialEnd };
-    isDraggingWallEndpoint = null;
-    canvas.style.cursor = 'default';
+function commitWalls(label, walls) {
+    if (JSON.stringify(walls) === JSON.stringify(getActiveFloor().walls)) return;
+    executeWithUndo(label, () => { getActiveFloor().walls = walls; });
+    updateActiveToolSummary();
+    setTelemetry(`✅ ${label}.`);
+}
+
+/** Układa uchwyty i wymiary na ekranie; wywoływane po każdym narysowaniu klatki. */
+function updateWallOverlay() {
+    const wall = editedWall(), y = wall ? getActiveFloor().elevationY : 0;
+    const screen = p => projectToScreen({ x: p.x, y, z: p.z });
+    const place = (element, at) => {
+        element.hidden = !at;
+        if (at) { element.style.left = `${at.x}px`; element.style.top = `${at.y}px`; }
+    };
+    const ends = wall ? [screen(wall.start), screen(wall.end)] : [null, null];
+    endGrips.forEach((grip, i) => place(grip, ends[i]));
+
+    const plan = wall && isPlanMode() && ends[0] && ends[1];
+    const found = plan && !wallDrag ? clearances(getActiveFloor().walls, wall.id) : [];
+    const lines = [];
+    for (const entry of wallLabels) {
+        let at = null;
+        if (plan && entry.key === 'LENGTH') {
+            entry.value = dist2D(wall.start, wall.end);
+            const n = wallNormal(wall), middle = { x: wall.start.x + (wall.end.x - wall.start.x) * 0.25, z: wall.start.z + (wall.end.z - wall.start.z) * 0.25 }; // w środku biegną linie odstępów
+            const a = screen(middle), b = screen({ x: middle.x + n.x, z: middle.z + n.z }), scale = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+            let ux = (b.x - a.x) / scale, uy = (b.y - a.y) / scale;
+            if (uy > 0 || (uy === 0 && ux > 0)) { ux = -ux; uy = -uy; } // nad ścianą albo po jej lewej
+            const gap = wall.thickness / 2 * scale + 24;
+            at = { x: a.x + ux * gap, y: a.y + uy * gap };
+        } else if (plan) {
+            const clearance = found.find(c => c.side === entry.key);
+            if (clearance) {
+                entry.value = clearance.distance;
+                const a = screen(clearance.a), b = screen(clearance.b);
+                lines.push(`<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}"/><circle cx="${a.x}" cy="${a.y}" r="2.5"/><circle cx="${b.x}" cy="${b.y}" r="2.5"/>`);
+                at = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+            }
+        }
+        if (entry.label.querySelector('input')) { if (at) continue; entry.label.replaceChildren(); }
+        place(entry.label, at);
+        const text = entry.value.toFixed(2);
+        if (at && entry.label.textContent !== text) entry.label.textContent = text;
+    }
+    const html = lines.join('');
+    if (wallLines.innerHTML !== html) wallLines.innerHTML = html;
+}
+
+function startWallDrag(kind, wall, e, end = null) {
+    closeAllDropdownMenus();
+    wallDrag = {
+        kind, end, id: wall.id, original: getActiveFloor().walls, floor: getActiveFloor(),
+        grab: getFloorIntersectionXZ(e.clientX, e.clientY), x0: e.clientX, y0: e.clientY, result: null
+    };
+}
+
+/** Punkt, do którego idzie przeciągany koniec: narożnik innej ściany albo długość co 5 cm; z Shift co 45°. */
+function wallEndTarget(pt, wall, end, free) {
+    const fixed = wall[end === 'start' ? 'end' : 'start'];
+    const corner = wallDrag.original.filter(w => w.id !== wall.id).flatMap(w => [w.start, w.end]).find(p => dist2D(pt, p) < 0.25);
+    if (corner) return { ...corner };
+    const own = normalize2D({ x: wall[end].x - fixed.x, z: wall[end].z - fixed.z });
+    let angle = Math.atan2(own.z, own.x), length = (pt.x - fixed.x) * own.x + (pt.z - fixed.z) * own.z;
+    if (free) {
+        angle = Math.round(Math.atan2(pt.z - fixed.z, pt.x - fixed.x) / (Math.PI / 4)) * (Math.PI / 4);
+        length = dist2D(fixed, pt);
+    }
+    length = Math.max(0.2, Math.round(length * 20) / 20);
+    return { x: fixed.x + Math.cos(angle) * length, z: fixed.z + Math.sin(angle) * length };
+}
+
+function updateWallDrag(e) {
+    const { kind, id, end, original, grab, floor } = wallDrag;
+    if (!wallDrag.result && Math.hypot(e.clientX - wallDrag.x0, e.clientY - wallDrag.y0) < 4) return;
+    const pt = getFloorIntersectionXZ(e.clientX, e.clientY), wall = original.find(w => w.id === id);
+    if (!pt || !grab) return;
+    let text;
+    if (kind === 'END') {
+        wallDrag.result = moveWallEnd(original, id, end, wallEndTarget(pt, wall, end, e.shiftKey), { alone: e.altKey, free: e.shiftKey });
+        const moved = wallDrag.result.find(w => w.id === id);
+        text = `Długość: ${dist2D(moved.start, moved.end).toFixed(2)} m`;
+    } else {
+        const n = wallNormal(wall), offset = snapOffset(original, id, (pt.x - grab.x) * n.x + (pt.z - grab.z) * n.z);
+        wallDrag.result = moveWall(original, id, { x: n.x * offset, z: n.z * offset }, { alone: e.altKey });
+        const moved = wallDrag.result.find(w => w.id === id);
+        text = `Przesunięcie: ${Math.abs((moved.start.x - wall.start.x) * n.x + (moved.start.z - wall.start.z) * n.z).toFixed(2)} m`;
+    }
+    floor.walls = wallDrag.result;
+    canvas.style.cursor = 'grabbing';
     rebuildEntireScene();
-    setTelemetry('Anulowano zmianę długości ściany.');
+    showFloatingBadge(e.clientX, e.clientY, text);
+    setTelemetry(`${text} | Alt: bez połączonych ścian, Esc: anuluj`);
+}
+
+/** Kończy przeciąganie; zwraca false, gdy mysz się nie ruszyła (zwykłe kliknięcie). */
+function finishWallDrag() {
+    const { result, original, floor, kind } = wallDrag;
+    wallDrag = null;
+    canvas.style.cursor = 'default';
+    document.getElementById('floating-dim-badge').style.display = 'none';
+    if (!result) return false;
+    floor.walls = original;
+    commitWalls(kind === 'END' ? 'Zmień długość ściany' : 'Przesuń ścianę', result);
+    rebuildEntireScene();
+    return true;
+}
+
+function cancelWallDrag() {
+    const { original, floor } = wallDrag;
+    wallDrag = null;
+    floor.walls = original;
+    canvas.style.cursor = 'default';
+    document.getElementById('floating-dim-badge').style.display = 'none';
+    rebuildEntireScene();
+    setTelemetry('Anulowano zmianę ściany.');
 }
 
 // ---- Otoczenie domu: nawierzchnie ----
@@ -2809,7 +2804,6 @@ function rebuildEntireScene() {
     invalidateShadows();
     wallPickMeshes = [];
     selectableObjects = [];
-    wallEndpointHandles = [];
     walkthroughInteractables = [];
     animatedDoors = [];
     openPassages.clear();
@@ -2890,15 +2884,14 @@ function rebuildEntireScene() {
             if (!miter) continue;
 
             const shape = computeWallShape(wall, miter, floor);
-            const isSelected = selectedItem && selectedItem.type === 'WALL' && selectedItem.id === wall.id;
             const paint = wallPaint(fIdx, wall);
             const wallMesh = paintedWall(wall, miter, shape, paint);
             if (!isPlainScene || reliefInPlain) addCladding(floorGroup, wall, miter, shape, paint, beltOf(fIdx, wall), isFloorShown(fIdx + 1) ? side => wallBands(fIdx, wall, side).filter(c => !c.face.rank) : undefined);
-            if (isSelected) wallMesh.material = MAT.wallSelected;
             wallMesh.castShadow = true;
             wallMesh.receiveShadow = true;
             wallMesh.userData = { kind: 'WALL', floorIdx: fIdx, wall, miter };
             floorGroup.add(wallMesh);
+            if (!isPlainScene && fIdx === activeIdx && isItemSelected('WALL', wall.id)) addHighlight(floorGroup, wallMesh.geometry, new THREE.Matrix4(), true);
 
             if (fIdx === activeIdx) {
                 wallPickMeshes.push(wallMesh);
@@ -2914,20 +2907,22 @@ function rebuildEntireScene() {
                 if ((!isPlainScene || reliefInPlain) && opShape.length === 4) addFacadeDetails(opGroup, wall, op, [1, -1].find(s => paint.spans[s].find(sp => op.dist <= sp.u1)?.place?.kind === 'FACADE'), fIdx === currentPlinth().index);
                 Object.assign(opGroup.userData, { kind: 'OPENING', floorIdx: fIdx, wall, opening: op });
                 floorGroup.add(opGroup);
+                if (!isPlainScene && fIdx === activeIdx && isItemSelected('OPENING', op.id)) {
+                    opGroup.updateMatrix();
+                    const box = openingBox(wall, op);
+                    addHighlight(floorGroup, box, opGroup.matrix, true, true);
+                    box.dispose();
+                }
                 if (fIdx === activeIdx) selectableObjects.push(opGroup);
             }
         }
 
         addCanopies(floorGroup, floor, fIdx);
 
-        // 3b. Build Interactive Wall Endpoint Handles if a wall is selected on this floor
-        if (fIdx === activeIdx && selectedItem && selectedItem.type === 'WALL' && selectionList().length < 2 && !isWalkthroughFPP && !isSectionView()) {
-            const selWall = floor.walls.find(w => w.id === selectedItem.id);
-            if (selWall) {
-                const wL = document.getElementById('inp-wall-length');
-                if (wL && !isDraggingWallEndpoint) wL.value = dist2D(selWall.start, selWall.end).toFixed(2);
-                buildWallEndpointHandles(selWall, floorGroup);
-            }
+        // 3b. Długość zaznaczonej ściany w pasku opcji
+        if (fIdx === activeIdx && selectedItem?.type === 'WALL') {
+            const selWall = floor.walls.find(w => w.id === selectedItem.id), wL = document.getElementById('inp-wall-length');
+            if (selWall && wL) wL.value = dist2D(selWall.start, selWall.end).toFixed(2);
         }
 
         // 3c. Build Structural Columns / Pillars
@@ -7398,8 +7393,8 @@ canvas.addEventListener('mousedown', e => {
             else { pavingDraft = []; clearPreviews(); syncPavingUI(); }
             return;
         }
-        if (isDraggingWallEndpoint) {
-            cancelDraggingWallEndpoint();
+        if (wallDrag) {
+            cancelWallDrag();
             return;
         }
         if (activeTool === 'MOVE_OBJECT') {
@@ -7421,24 +7416,16 @@ canvas.addEventListener('mousedown', e => {
     if (e.button === 0) {
         const pavingHandle = pavingHandleAt(e.clientX, e.clientY);
         if (pavingHandle) { startPavingDrag(pavingHandle); return; }
-        // 1. Check if clicking on Wall Endpoint Handle
-        if (wallEndpointHandles.length > 0) {
-            mouseNDC.x = (e.clientX / window.innerWidth) * 2 - 1;
-            mouseNDC.y = -(e.clientY / window.innerHeight) * 2 + 1;
-            raycaster.setFromCamera(mouseNDC, activeCamera);
-            const handleHits = raycaster.intersectObjects(wallEndpointHandles, true);
-            if (handleHits.length > 0) {
-                let hObj = handleHits[0].object;
-                while (hObj && !hObj.userData.kind) hObj = hObj.parent;
-                if (hObj && hObj.userData.kind === 'WALL_HANDLE') {
-                    startDraggingWallEndpoint(hObj.userData.wall, hObj.userData.endpoint, e.clientX, e.clientY);
-                    return;
-                }
-            }
-        }
-
         // In SELECT mode (default), dragging LMB smoothly orbits/pans the camera; clicking without dragging selects
         if (activeTool === 'SELECT') {
+            // Zaznaczoną ścianę na rzucie łapie się myszą i przeciąga
+            const wall = !e.ctrlKey && !e.metaKey && !e.shiftKey && isPlanMode() ? editedWall() : null;
+            if (wall) {
+                mouseNDC.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+                raycaster.setFromCamera(mouseNDC, activeCamera);
+                const hit = raycaster.intersectObjects(selectableObjects, true)[0], object = hit && pickedObject(hit);
+                if (object?.userData.kind === 'WALL' && object.userData.wall.id === wall.id) { startWallDrag('BODY', wall, e); return; }
+            }
             pendingClickButton = 0;
             if (e.shiftKey && is2DOrthoMode && !isWallElevation2DMode) { // Shift+przeciąganie na rzucie: prostokąt zaznaczania
                 marquee = { x0: e.clientX, y0: e.clientY };
@@ -7465,8 +7452,8 @@ window.addEventListener('mousemove', e => {
         updatePavingDrag(e.clientX, e.clientY, e.shiftKey);
         return;
     }
-    if (isDraggingWallEndpoint) {
-        updateDraggingWallEndpoint(e.clientX, e.clientY, e.shiftKey);
+    if (wallDrag) {
+        updateWallDrag(e);
         return;
     }
 
@@ -7515,13 +7502,17 @@ window.addEventListener('mousemove', e => {
     handleToolHoverPreview(e.clientX, e.clientY, e.shiftKey);
 });
 
+// Sam Alt puszczony po przeciąganiu przeniósłby fokus na menu okna
+window.addEventListener('keyup', e => { if (e.key === 'Alt') e.preventDefault(); });
+
 window.addEventListener('mouseup', e => {
     if (pavingDrag) {
         if (e.button === 0) finishPavingDrag();
         return;
     }
-    if (isDraggingWallEndpoint) {
-        finishDraggingWallEndpoint();
+    if (wallDrag) {
+        const { kind } = wallDrag;
+        if (e.button === 0 && !finishWallDrag() && kind === 'BODY') handleLeftClickToolAction(e.clientX, e.clientY, e.shiftKey);
         return;
     }
     if (marquee && hasDraggedSinceDown) {
@@ -7580,42 +7571,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         return;
     }
 
-    // Check hover over wall endpoint handles when selecting
-    if (wallEndpointHandles.length > 0 && !isDraggingOrbit && !isDraggingPan) {
-        mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
-        mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
-        raycaster.setFromCamera(mouseNDC, activeCamera);
-        const handleHits = raycaster.intersectObjects(wallEndpointHandles, true);
-        if (handleHits.length > 0) {
-            let hObj = handleHits[0].object;
-            while (hObj && !hObj.userData.kind) hObj = hObj.parent;
-            if (hObj && hObj.userData.kind === 'WALL_HANDLE') {
-                canvas.style.cursor = 'grab';
-                if (hoveredWallHandle !== hObj) {
-                    if (hoveredWallHandle?.userData?.sphereMesh) {
-                        hoveredWallHandle.userData.sphereMesh.material.color.setHex(0x1971c2);
-                        hoveredWallHandle.userData.sphereMesh.scale.set(1, 1, 1);
-                    }
-                    hoveredWallHandle = hObj;
-                    if (hoveredWallHandle.userData?.sphereMesh) {
-                        hoveredWallHandle.userData.sphereMesh.material.color.setHex(0xff922b);
-                        hoveredWallHandle.userData.sphereMesh.scale.set(1.25, 1.25, 1.25);
-                    }
-                }
-                const epLabel = hObj.userData.endpoint === 'start' ? 'Początek' : 'Koniec';
-                showFloatingBadge(clientX, clientY, `Uchwyt: ${epLabel} ściany (przeciągnij LPM)`);
-                return;
-            }
-        }
-    }
-    if (hoveredWallHandle) {
-        if (hoveredWallHandle.userData?.sphereMesh) {
-            hoveredWallHandle.userData.sphereMesh.material.color.setHex(0x1971c2);
-            hoveredWallHandle.userData.sphereMesh.scale.set(1, 1, 1);
-        }
-        hoveredWallHandle = null;
-        canvas.style.cursor = 'default';
-    }
+    if (activeTool === 'SELECT' && !isDraggingOrbit && !isDraggingPan) hoverOutline(clientX, clientY);
 
     if (activeTool === 'PAINT') {
         hoverPaint(clientX, clientY);
@@ -7814,23 +7770,16 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
                 z: Math.round((pt.z - movingObject.basePt.z) / 0.05) * 0.05
             };
             movingObject.currentDelta = delta;
-            const w = movingObject.wallRef;
-            const newStart = { x: w.start.x + delta.x, z: w.start.z + delta.z };
-            const newEnd = { x: w.end.x + delta.x, z: w.end.z + delta.z };
-            const dir = normalize2D({ x: newEnd.x - newStart.x, z: newEnd.z - newStart.z });
-            const n = { x: -dir.z, z: dir.x };
-            const ht = w.thickness * 0.5;
-            const miter = {
-                startLeft: { x: newStart.x + n.x * ht, z: newStart.z + n.z * ht },
-                startRight: { x: newStart.x - n.x * ht, z: newStart.z - n.z * ht },
-                endLeft: { x: newEnd.x + n.x * ht, z: newEnd.z + n.z * ht },
-                endRight: { x: newEnd.x - n.x * ht, z: newEnd.z - n.z * ht }
-            };
-            const tempW = { start: newStart, end: newEnd, thickness: w.thickness, height: w.height, openings: [] };
-            const mesh = new THREE.Mesh(buildProceduralWallGeometry(tempW, miter), MAT.previewValid);
-            mesh.position.y = getActiveFloor().elevationY;
-            previewGroup.add(mesh);
-            setTelemetry(`✥ Przesuwanie ściany: Przesunięcie ΔX = ${(delta.x).toFixed(2)} m, ΔZ = ${(delta.z).toFixed(2)} m (LPM = zatwierdź, Esc = anuluj)`);
+            const walls = getActiveFloor().walls, moved = moveWall(walls, movingObject.id, delta);
+            const miters = solveWallMiters(moved);
+            // Podgląd przesuwanej ściany i tych, które się z nią rozciągną
+            moved.forEach((w, i) => {
+                if (w.id !== movingObject.id && JSON.stringify([w.start, w.end]) === JSON.stringify([walls[i].start, walls[i].end])) return;
+                const mesh = new THREE.Mesh(buildProceduralWallGeometry({ ...w, openings: [] }, miters.get(w.id)), MAT.previewValid);
+                mesh.position.y = getActiveFloor().elevationY;
+                previewGroup.add(mesh);
+            });
+            setTelemetry(`✥ Przesuwanie ściany: ΔX = ${delta.x.toFixed(2)} m, ΔZ = ${delta.z.toFixed(2)} m (LPM: zatwierdź, Esc: anuluj)`);
             return;
         }
 
@@ -12772,7 +12721,7 @@ function handleSelectionByObject(curr, additive = false) {
         if (wH) wH.value = wall.height;
         const curLen = dist2D(wall.start, wall.end);
         if (wL) wL.value = curLen.toFixed(2);
-        setTelemetry(`Zaznaczono ścianę [${wall.id}] | Długość: ${curLen.toFixed(2)} m | Grubość: ${(wall.thickness * 100).toFixed(0)} cm (Chwyć uchwyt na końcu ściany aby ją rozciągnąć/skrócić)`);
+        setTelemetry(`Zaznaczono ścianę [${wall.id}] | Długość: ${curLen.toFixed(2)} m | Grubość: ${(wall.thickness * 100).toFixed(0)} cm (na rzucie przeciągnij ścianę albo jej koniec)`);
     } else if (kind === 'OPENING') {
         selectedItem = { type: 'OPENING', id: opening.id, wallId: wall.id, opening };
         if (opening.type === 'GARAGE_DOOR') {
@@ -13197,16 +13146,7 @@ function commitMovingObject(clientX, clientY) {
             return;
         }
         const wallId = movingObject.id;
-        executeWithUndo(`Przesuń ścianę [${wallId}]`, () => {
-            const w = fl.walls?.find(x => x.id === wallId);
-            if (w) {
-                w.start.x += delta.x;
-                w.start.z += delta.z;
-                w.end.x += delta.x;
-                w.end.z += delta.z;
-                for (const { worldPos } of w.mep || []) { worldPos.x += delta.x; worldPos.z += delta.z; }
-            }
-        });
+        executeWithUndo(`Przesuń ścianę [${wallId}]`, () => { fl.walls = moveWall(fl.walls, wallId, delta); });
         setTelemetry(`Przesunięto ścianę.`);
         movingObject = null;
         clearPreviews();
@@ -13794,6 +13734,7 @@ function animate(now) {
     if (!flight?.recorder) applyRenderSize(true);
     limitLamps();
     renderer.render(scene, activeCamera);
+    updateWallOverlay();
     if (flight && flight.elapsed >= flight.path.duration) endFlight();
     disposeRetired();
     countFrame(now);
@@ -14888,27 +14829,7 @@ document.getElementById('inp-wall-height').addEventListener('change', e => {
 document.getElementById('inp-wall-length')?.addEventListener('change', e => {
     const val = Math.max(0.20, Math.min(60.00, parseFloat(e.target.value) || 4.0));
     e.target.value = val.toFixed(2);
-    if (selectedItem?.type === 'WALL') {
-        const w = getActiveFloor().walls.find(x => x.id === selectedItem.id);
-        if (w) {
-            const curLen = dist2D(w.start, w.end);
-            if (curLen > 1e-4) {
-                const dirX = (w.end.x - w.start.x) / curLen;
-                const dirZ = (w.end.z - w.start.z) / curLen;
-                executeWithUndo('Zmień długość ściany', () => {
-                    w.end.x = Math.round((w.start.x + dirX * val) * 1000) / 1000;
-                    w.end.z = Math.round((w.start.z + dirZ * val) * 1000) / 1000;
-                    (w.openings || []).forEach(op => {
-                        if (op.dist + op.width > val) {
-                            op.dist = Math.max(0.1, val - op.width - 0.1);
-                        }
-                    });
-                });
-                rebuildEntireScene();
-                setTelemetry(`Zmieniono długość ściany na ${val.toFixed(2)} m.`);
-            }
-        }
-    }
+    if (selectedItem?.type === 'WALL') applyWallValue(selectedItem.id, 'LENGTH', val);
 });
 
 document.getElementById('inp-open-width').addEventListener('change', e => {
@@ -15255,8 +15176,8 @@ window.addEventListener('keydown', e => {
             cancelPavingDrag();
             return;
         }
-        if (isDraggingWallEndpoint) {
-            cancelDraggingWallEndpoint();
+        if (wallDrag) {
+            cancelWallDrag();
             return;
         }
         if (activeTool === 'MOVE_OBJECT') {

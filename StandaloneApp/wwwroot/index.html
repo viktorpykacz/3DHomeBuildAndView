@@ -1197,6 +1197,20 @@
             white-space: nowrap;
         }
 
+        /* Uchwyty i wymiary zaznaczonej ściany */
+        #wall-overlay, #wall-overlay svg { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+        #wall-overlay { z-index: 8; }
+        #wall-overlay line { stroke: #1971c2; stroke-width: 1; }
+        #wall-overlay circle { fill: #1971c2; }
+        .wall-grip, .wall-dim { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; }
+        .wall-grip[hidden], .wall-dim[hidden] { display: none; }
+        .wall-grip { width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; background: #fff; border: 2px solid #1971c2; box-shadow: 0 0 3px rgba(0, 0, 0, 0.35); cursor: grab; }
+        .wall-grip::after { content: ''; position: absolute; inset: -7px; }
+        .wall-grip:hover { border-color: #e8590c; background: #ffe8cc; }
+        .wall-dim { background: #fff; color: #1864ab; border: 1px solid #74c0fc; border-radius: 3px; padding: 1px 5px; font-size: 12px; font-weight: 600; cursor: text; white-space: nowrap; }
+        .wall-dim:hover { border-color: #1971c2; }
+        .wall-dim input { width: 52px; border: 0; outline: 0; font: inherit; color: inherit; text-align: center; background: transparent; }
+
         /* Floating Dimension Pill */
         #floating-dim-badge,
         #measure-label {
@@ -2014,7 +2028,7 @@
                     <input id="inp-wall-length" type="number" step="0.05" min="0.20" max="60.00" value="4.00" />
                     <span class="opt-unit">m</span>
                 </div>
-                <span class="opt-hint">Łańcuch CAD | Chwyć uchwyt na końcu ściany aby ją rozciągnąć/skrócić | Wpisz długość | Esc: anuluj</span>
+                <span class="opt-hint">Na rzucie przeciągnij ścianę albo jej koniec | Alt: bez połączonych | Kliknij wymiar, żeby wpisać | Esc: anuluj</span>
             </div>
 
             <!-- Column Tool Options -->
