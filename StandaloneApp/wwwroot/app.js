@@ -36,6 +36,7 @@ import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, p
 import { noteLeader } from './notes.js';
 import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, itemsTransform, mirrorAcross, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { moveWall, moveWallEnd, clearances, clearanceDelta, snapOffset, wallNormal } from './wall-edit.js';
+import { normalsFromHeight, smoothNoise, blurred } from './relief.js';
 import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
 import {
     MEP_ITEM_COLUMNS, MEP_LAYERS, MEP_TYPES, MOUNTS, colorOf, cornerDistance, defaultSize, facePosition, formatAmount, hatch, heatingField, mepItemCells, mepReport, nearestFace,
@@ -3926,6 +3927,7 @@ function finishMaterial(finish) {
             material.userData.plainColor = new THREE.Color(finish.color);
             material.userData.picture = { key, url: () => spec.custom ? spec.image : canvas.toDataURL('image/jpeg', 0.88) };
         }
+        if (!spec.custom) addRelief(material, finish, spec);
         material.userData.shared = true;
         entry = { material };
         finishMaterials.set(key, entry);
@@ -3949,9 +3951,66 @@ function evictFinishes() {
         if (finishMaterials.size <= MAX_FINISHES) return;
         if (generation === sceneGeneration) continue;
         material.map?.dispose();
+        material.normalMap?.dispose();
+        material.roughnessMap?.dispose();
         material.dispose();
         finishMaterials.delete(key);
     }
+}
+
+// Głębokość faktury w metrach: fug i krawędzi we wzorach, ziarna na powierzchniach gładkich
+const PATTERN_DEPTH = { grid: 0.002, brick: 0.006, boards: 0.004, planks: 0.0012, slabs: 0.002, paver: 0.008, herringbone: 0.008, flagstone: 0.01, grains: 0.008, rooftile: 0.015, seam: 0.012 };
+const GRAIN_DEPTH = { plaster: 0.0012, paint: 0.0004, concrete: 0.0008, carpet: 0.002, rustic: 0.0012, lawn: 0.004 };
+
+/** Wysokości 0..1 kafla wzoru (fugi nisko, elementy wysoko) albo sam szum dla powierzchni bez wzoru. */
+function reliefHeights(finish, spec) {
+    const tile = PATTERN_DEPTH[spec.pattern] ? patternTile(finish) : null;
+    if (!tile) {
+        if (!GRAIN_DEPTH[finish.id]) return null;
+        const size = 256, fine = smoothNoise(size, size, 96, 5), coarse = smoothNoise(size, size, 24, 9);
+        return { heights: fine.map((v, i) => 0.7 * v + 0.3 * coarse[i]), w: size, h: size, width: 1, height: 1, depth: GRAIN_DEPTH[finish.id], hasJoints: false };
+    }
+    const scale = 512 / Math.max(1, tile.width, tile.height), canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const w = canvas.width = Math.max(4, Math.round(tile.width * scale)), h = canvas.height = Math.max(4, Math.round(tile.height * scale));
+    const sx = w / tile.width, sy = h / tile.height;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, w, h);
+    for (const c of tile.cells) {
+        if (c.part === 'print' || c.part === 'light') continue;
+        ctx.fillStyle = c.part === 'edge' ? '#555' : '#ddd';
+        const x = c.x * sx, y = h - (c.y + c.h) * sy;
+        if (c.part !== 'grain') { ctx.fillRect(x, y, c.w * sx, c.h * sy); continue; }
+        ctx.beginPath();
+        ctx.ellipse(x + c.w * sx / 2, y + c.h * sy / 2, c.w * sx / 2, c.h * sy / 2, 0, 0, 2 * Math.PI);
+        ctx.fill();
+    }
+    const data = ctx.getImageData(0, 0, w, h).data, noise = smoothNoise(w, h, 64, 5);
+    const heights = Float32Array.from({ length: w * h }, (_, i) => data[i * 4] / 255 * 0.88 + noise[i] * 0.12);
+    return { heights: blurred(heights, w, h), w, h, width: tile.width, height: tile.height, depth: PATTERN_DEPTH[spec.pattern], hasJoints: true };
+}
+
+/** Mapa normalnych, a przy wzorach z fugami także mapa połysku (fugi bardziej matowe). */
+function addRelief(material, finish, spec) {
+    const relief = reliefHeights(finish, spec);
+    if (!relief) return;
+    const { heights, w, h, width, height, depth, hasJoints } = relief;
+    const texture = pixels => {
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        canvas.getContext('2d').putImageData(new ImageData(pixels, w, h), 0, 0);
+        const map = new THREE.CanvasTexture(canvas);
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+        map.repeat.set(1 / width, 1 / height);
+        map.anisotropy = 8;
+        return map;
+    };
+    material.normalMap = texture(normalsFromHeight(heights, w, h, depth * w / width, depth * h / height));
+    if (!hasJoints) return;
+    const rough = new Uint8ClampedArray(w * h * 4);
+    for (let i = 0; i < w * h; i++) rough.fill(heights[i] < 0.5 ? 255 : 200, i * 4, i * 4 + 4);
+    material.roughnessMap = texture(rough);
+    material.roughness = Math.min(1, spec.roughness / (200 / 255));
 }
 
 /** Kafel wzoru jako obraz albo null dla materiału gładkiego. pxPerMeter: najwyższa gęstość obrazu. */
