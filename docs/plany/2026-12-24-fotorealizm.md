@@ -35,3 +35,10 @@ Zrzuty tych samych ujęć przed i po każdym punkcie; obracanie widoku i spacer 
 
 ## Dla wykonawcy
 Kolejność punktów jak wyżej, commit po każdym. Obliczenia bez Three.js w czystych modułach z testami (wzór: `occlusion.js`).
+
+## Wynik próby (2026-12-24, Intel Iris Xe, dom startowy: 2,4 tys. trójkątów, 2 lampy)
+- `three-gpu-pathtracer` 0.0.22 z `three-mesh-bvh` 0.7.8 działa z Three.js r160 po dwóch obejściach: `Scene.prototype.environmentRotation` / `backgroundRotation` i własny `FullScreenQuad` zamiast `Pass.js`.
+- Przez domyślny Direct3D (także D3D11on12) powierzchnie wychodzą puste. Przez Vulkan (`--use-angle=vulkan`) obraz jest poprawny.
+- Scenę trzeba przygotować: każda część bryły jako osobna siatka z jednym materiałem, instancje rozwinięte, `MeshLambertMaterial` zamieniony na standardowy, szkło z `transmission`, niebo jako obraz równoprostokątny.
+- Czasy przez Vulkan: z zewnątrz 1600×1000, 256 próbek: 60 s; wnętrze 1280×800, 128 próbek: 67 s. W jednym przebiegu wnętrze 1600×1000 z 256 próbkami liczyło się 13 minut, więc czas bywa niestabilny.
+- Do dopracowania: ekspozycja wnętrz (lampy dobrane do zwykłego widoku), ziarno (odszumianie).
