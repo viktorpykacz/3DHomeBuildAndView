@@ -1,43 +1,14 @@
 # GitHub Copilot Instructions for 3DHomeBuildAndView
 
-## Project Structure
-- `StandaloneApp/HomeBuilderStandalone.csproj`: .NET 9 WPF desktop host application.
-- `StandaloneApp/PdfCadParser.cs`: C# vector PDF parser extracting geometry, texts, layers and scale.
-- `StandaloneApp/wwwroot/bim-recognition.js`: Auto-BIM recognition of walls, columns and openings (tested in `tests/`).
-- `StandaloneApp/wwwroot/floors.js`: Storey outline, slab openings and alignment between storeys (tested in `tests/`).
-- `StandaloneApp/wwwroot/roof.js`: Roof planes, joining roofs, roof windows, knee windows and dormers, wall tops and window shapes under slopes (tested in `tests/`).
-- `StandaloneApp/wwwroot/furniture.js`: Furniture catalogue and models (tested in `tests/`).
-- `StandaloneApp/wwwroot/furniture-recognition.js`: Reading furniture from CAD plans (tested in `tests/`).
-- `StandaloneApp/wwwroot/stairs.js`: Stair treads and reading stairs from CAD plans (tested in `tests/`).
-- `StandaloneApp/wwwroot/rooms.js`: Rooms from CAD plans and from closed wall layouts (tested in `tests/`).
-- `StandaloneApp/wwwroot/stats.js`: House, storey and room statistics and their CSV export (tested in `tests/`).
-- `StandaloneApp/wwwroot/walk.js`: Walkthrough collisions and start position (tested in `tests/`).
-- `StandaloneApp/wwwroot/project-snapshot.js`: Light project snapshots for undo and autosave (tested in `tests/`).
-- `StandaloneApp/wwwroot/render-quality.js`: Choice of render resolution (tested in `tests/`).
-- `StandaloneApp/wwwroot/measure.js`: Measuring, snapping and dimension lines (tested in `tests/`).
-- `StandaloneApp/wwwroot/sun.js`: Position of the sun, sunrise and sunset, sunlit hours (tested in `tests/`).
-- `StandaloneApp/ProjectStore.cs`: Project files, backups and autosave on disk.
-- `StandaloneApp/MainWindow.xaml.cs`: WebView2 host and asynchronous JSON bridge.
-- `StandaloneApp/wwwroot/mep.js`: Kinds of installation points, plan symbols, floor heating fields, points report (tested in `tests/`).
-- `StandaloneApp/wwwroot/section.js`: Vertical section: cutting solids with a plane, fills, room heights, levels (tested in `tests/`).
-- `StandaloneApp/wwwroot/outdoor.js`: Level of the terrain, plinth, grass around a basement, ground line of a section (tested in `tests/`).
-- `StandaloneApp/wwwroot/paving.js`: Shapes of paved and green areas, paths and the strip around the house, cutting out the house and overlaps, kerbs (tested in `tests/`).
-- `StandaloneApp/wwwroot/terrace.js`: Terraces, outdoor steps, garage ramps, rails and covers, with limits from the building regulations (tested in `tests/`).
-- `StandaloneApp/wwwroot/garden.js`: Garden equipment catalogue (hot tubs, saunas, garden furniture, car), their models from boxes, service strips and plan symbols (tested in `tests/`).
-- `StandaloneApp/wwwroot/fence.js`: Fences: runs, posts, gate openings, models, gate leaves, plan symbols and totals (tested in `tests/`).
-- `StandaloneApp/wwwroot/plants.js`: Plant catalogue (trees, shrubs, grasses, hedges), growth with age, models from boxes, plan symbols and winter shade (tested in `tests/`).
-- `StandaloneApp/wwwroot/terrain.js`: Sloped terrain from spot levels: Delaunay triangles, height at a point, cutting polygons along the triangles, contours (tested in `tests/`).
-- `StandaloneApp/wwwroot/plot.js`: Plot boundaries, distances to them, building line, share of built-up and green area, and their recognition from a PDF plan (tested in `tests/`).
-- `StandaloneApp/wwwroot/materials.js`: Catalogue of finishes with real pattern sizes, splitting wall faces, totals per material (tested in `tests/`).
-- `StandaloneApp/wwwroot/drawing.js`: Printing in scale: sheets, plan symbols, outer dimensions, hidden-line removal, SVG in millimetres (tested in `tests/`).
-- `StandaloneApp/wwwroot/app.js`: Core 3D engine (Three.js r160), wall drawing, openings, sectional garage doors, furniture, MEP, FPP walkthrough, and Auto-BIM modal canvas.
-- `StandaloneApp/wwwroot/index.html`: Ribbon UI, options bar, Auto-BIM modal, HUD controls.
+A Windows CAD/BIM app: a thin .NET 9 WPF host with WebView2 running a Three.js r160 engine (`StandaloneApp/wwwroot/`).
+
+**Read [`CLAUDE.md`](../CLAUDE.md) before changing code.** It is the only up-to-date description of the modules, the host–JS bridge, the state model and the Auto-BIM pipeline. Working rules are in [`AGENTS.md`](../AGENTS.md).
 
 ## Development Rules
-- Keep JavaScript pure vanilla ES6+ without external npm bundlers.
-- Ensure all Auto-BIM walls maintain strict orthogonal axes (Horizontal walls have identical Z coordinates; Vertical walls have identical X coordinates).
-- Plan recognition must never invent elements without evidence on the drawing; opening type comes from its symbol, not its width. Run `node --test "tests/*.test.mjs"` after changes.
-- Openings in walls support `WINDOW`, `DOOR`, and `GARAGE_DOOR`.
-- Always verify JavaScript syntax using `Get-Content -Raw StandaloneApp/wwwroot/app.js | node --input-type=module --check`.
-- Target .NET 9.0 on Windows x64.
+- Keep JavaScript pure vanilla ES6+ without npm packages or bundlers.
+- Auto-BIM walls are strictly orthogonal (horizontal walls have equal Z coordinates, vertical walls equal X); hand-drawn walls may have any angle.
+- Plan recognition must never invent elements without evidence on the drawing; the opening type comes from its symbol, not its width.
+- Never hardcode CAD layer names from a specific drawing.
+- UI labels, log messages and documentation are in Polish.
+- After changes run `node --test "tests/*.test.mjs"`, and check `app.js` with `Get-Content -Raw StandaloneApp/wwwroot/app.js | node --input-type=module --check`.
 - Do not commit `bin/` or `obj/` directories.
