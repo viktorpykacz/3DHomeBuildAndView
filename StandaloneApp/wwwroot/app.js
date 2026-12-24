@@ -37,6 +37,7 @@ import { noteLeader } from './notes.js';
 import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, itemsTransform, mirrorAcross, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { moveWall, moveWallEnd, clearances, clearanceDelta, snapOffset, wallNormal } from './wall-edit.js';
 import { normalsFromHeight, smoothNoise, blurred } from './relief.js';
+import { createLiveRefine } from './live-refine.js';
 import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
 import {
     MEP_ITEM_COLUMNS, MEP_LAYERS, MEP_TYPES, MOUNTS, colorOf, cornerDistance, defaultSize, facePosition, formatAmount, hatch, heatingField, mepItemCells, mepReport, nearestFace,
@@ -335,9 +336,13 @@ applyRenderSize();
 // Obraz rysuje się tylko przez chwilę po zdarzeniu, które mogło go zmienić. Poza tym karta graficzna odpoczywa.
 const AWAKE_MS = 1500;
 let awakeUntil = 0;
-const wakeRenderer = () => { awakeUntil = performance.now() + AWAKE_MS; };
+let changes = 0; // licznik zmian obrazu: wygładzanie zaczyna od nowa, gdy się zwiększy
+const stayAwake = () => { awakeUntil = performance.now() + AWAKE_MS; };
+const wakeRenderer = () => { changes++; stayAwake(); };
+// Sam ruch myszy bez przycisków nic nie zmienia: co zmienia (podświetlenie, podgląd, kamera), widać w refineKey
+const wakeByEvent = e => { if ((e.type === 'mousemove' || e.type === 'pointermove') && !e.buttons) stayAwake(); else wakeRenderer(); };
 ['pointermove', 'mousemove', 'mousedown', 'mouseup', 'wheel', 'keydown', 'keyup', 'click', 'input', 'change', 'resize', 'focus', 'pointerlockchange', 'visibilitychange']
-    .forEach(type => window.addEventListener(type, wakeRenderer, { capture: true, passive: true }));
+    .forEach(type => window.addEventListener(type, wakeByEvent, { capture: true, passive: true }));
 window.chrome?.webview?.addEventListener('message', wakeRenderer);
 
 /** Wywołaj, gdy zmieniło się coś, co rzuca cień, albo położenie słońca. */
@@ -10997,16 +11002,18 @@ async function exportUsdz() {
 }
 
 /** Okluzja z głębi sceny (occlusion.js): render rysuje na płótnie szary obraz, przez który mnoży się klatkę zrzutu. */
-function occlusionPass(width, height) {
+function occlusionPass(width, height, isMultiplied = false) {
     const target = new THREE.WebGLRenderTarget(width, height, { depthTexture: new THREE.DepthTexture(width, height, THREE.UnsignedIntType) });
     const material = new THREE.ShaderMaterial({
         vertexShader: OCCLUSION_VERTEX, fragmentShader: OCCLUSION_FRAGMENT, depthTest: false, depthWrite: false, toneMapped: false,
         uniforms: {
             tDepth: { value: target.depthTexture }, projection: { value: new THREE.Matrix4() }, unprojection: { value: new THREE.Matrix4() },
             texel: { value: new THREE.Vector2(1 / width, 1 / height) }, kernel: { value: [] }, seed: { value: 0 },
-            radius: { value: OCCLUSION.radius }, strength: { value: OCCLUSION.strength }
+            radius: { value: OCCLUSION.radius }, strength: { value: OCCLUSION.strength * (isMultiplied ? 0.65 : 1) }
         }
     });
+    // Na żywo okluzja mnoży klatkę od razu na płótnie
+    if (isMultiplied) Object.assign(material, { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.DstColorFactor, blendDst: THREE.ZeroFactor });
     const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material), stage = new THREE.Scene(), flat = new THREE.Camera();
     quad.frustumCulled = false;
     stage.add(quad);
@@ -11020,7 +11027,10 @@ function occlusionPass(width, height) {
             uniforms.unprojection.value.copy(camera.projectionMatrixInverse);
             uniforms.kernel.value = hemisphereKernel(OCCLUSION.samples, frame).map(v => new THREE.Vector3(...v));
             uniforms.seed.value = frame;
+            const autoClear = renderer.autoClear;
+            renderer.autoClear = !isMultiplied;
             renderer.render(stage, flat);
+            renderer.autoClear = autoClear;
         },
         dispose() { target.depthTexture.dispose(); target.dispose(); quad.geometry.dispose(); material.dispose(); }
     };
@@ -11169,6 +11179,7 @@ async function highQualityShot() {
     const sunAt = sunLight.position.clone(), reach = sunAt.distanceTo(sunLight.target.position) * 0.012; // tarcza słońca ~0,7° daje półcień
     const fullW = Math.round(width * scale), fullH = Math.round(height * scale);
     let big, occlusion = null;
+    isCapturing = true;
     try {
         if (hasOcclusion) occlusion = occlusionPass(width, height);
         setShadow(Math.min(8192, renderer.capabilities.maxTextureSize, 4096));
@@ -11211,6 +11222,7 @@ async function highQualityShot() {
             ctx.putImageData(image, 0, 0);
         }
     } finally {
+        isCapturing = false;
         occlusion?.dispose();
         camera.clearViewOffset();
         sunLight.position.copy(sunAt);
@@ -13766,6 +13778,7 @@ function animate(now) {
     const frameMs = now - lastFrameTime, dt = Math.min(0.05, frameMs * 0.001);
     lastFrameTime = now;
     if (Object.values(fppState.keys).some(Boolean)) wakeRenderer();
+    if (refineFrame()) return;
     if (performance.now() > awakeUntil) {
         rest();
         return;
@@ -13835,6 +13848,40 @@ function animate(now) {
 }
 
 let isResting = false;
+
+// ---- Wygładzanie po zatrzymaniu (live-refine.js) ----
+const liveRefine = createLiveRefine(THREE, renderer, scene, sunLight, occlusionPass);
+const STILL_TICKS = 15; // ok. ćwierć sekundy bez zmian
+let refinedKey = '', stillTicks = 0, isCapturing = false;
+
+/** Wszystko, co decyduje o wyglądzie klatki. */
+const refineKey = () => [
+    changes, sceneGeneration, window.innerWidth, window.innerHeight,
+    ...activeCamera.matrixWorld.elements, ...activeCamera.projectionMatrix.elements,
+    ...previewGroup.children.map(o => o.id),
+    sunLight.intensity, hemiLight.intensity, interiorLight.intensity, interiorSideLight.intensity
+].join();
+
+/** Zwraca true, gdy tę klatkę obsłużyło wygładzanie (także wtedy, gdy obraz jest już gotowy i stoi). */
+function refineFrame() {
+    const isStill = !isCapturing && !flight && renderQuality !== 'FAST' && !wallDrag && !marquee && !isDraggingOrbit && !isDraggingPan
+        && (isWalkthroughFPP || (activeTool === 'SELECT' && !is2DOrthoMode && !isWallElevation2DMode));
+    const key = isStill ? refineKey() : '';
+    if (!isStill || key !== refinedKey) {
+        refinedKey = key;
+        stillTicks = 0;
+        liveRefine.reset();
+        return false;
+    }
+    if (++stillTicks < STILL_TICKS) return false;
+    if (!liveRefine.isDone) {
+        applyRenderSize();
+        liveRefine.step(activeCamera);
+        disposeRetired();
+        if (liveRefine.isDone) showFrameStats('wygładzony');
+    }
+    return true;
+}
 
 /** Ostatnia klatka po ruchu ma pełną rozdzielczość, potem obraz stoi. */
 function rest() {
