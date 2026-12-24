@@ -13865,7 +13865,7 @@ const refineKey = () => [
 /** Zwraca true, gdy tę klatkę obsłużyło wygładzanie (także wtedy, gdy obraz jest już gotowy i stoi). */
 function refineFrame() {
     const isStill = !isCapturing && !flight && renderQuality !== 'FAST' && !wallDrag && !marquee && !isDraggingOrbit && !isDraggingPan
-        && (isWalkthroughFPP || (activeTool === 'SELECT' && !is2DOrthoMode && !isWallElevation2DMode));
+        && !isWalkthroughFPP && activeTool === 'SELECT' && !is2DOrthoMode && !isWallElevation2DMode; // w spacerze przycinał ruch po każdym zatrzymaniu
     const key = isStill ? refineKey() : '';
     if (!isStill || key !== refinedKey) {
         refinedKey = key;

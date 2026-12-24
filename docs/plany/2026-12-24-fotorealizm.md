@@ -42,3 +42,7 @@ Kolejność punktów jak wyżej, commit po każdym. Obliczenia bez Three.js w cz
 - Scenę trzeba przygotować: każda część bryły jako osobna siatka z jednym materiałem, instancje rozwinięte, `MeshLambertMaterial` zamieniony na standardowy, szkło z `transmission`, niebo jako obraz równoprostokątny.
 - Czasy przez Vulkan: z zewnątrz 1600×1000, 256 próbek: 60 s; wnętrze 1280×800, 128 próbek: 67 s. W jednym przebiegu wnętrze 1600×1000 z 256 próbkami liczyło się 13 minut, więc czas bywa niestabilny.
 - Do dopracowania: ekspozycja wnętrz (lampy dobrane do zwykłego widoku), ziarno (odszumianie).
+
+## Decyzje po próbie (2026-12-24)
+- Etapu B nie budujemy.
+- Wygładzanie po zatrzymaniu zostaje tylko w widoku 3D. W spacerze przycinało ruch po każdym zatrzymaniu i jest wyłączone.
