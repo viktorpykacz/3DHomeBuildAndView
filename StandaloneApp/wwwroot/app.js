@@ -472,23 +472,56 @@ scene.add(interiorLight, interiorSideLight);
 let daylight = 1; // 0 w nocy, 1 przy wysokim słońcu
 
 // Niebo i trawa stoją poza buildingGroup, więc nie powstają od nowa przy przebudowie i nie wchodzą do przekroju.
-const skyColors = { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sun: { value: new THREE.Vector3(0, 1, 0) }, glow: { value: 0 } };
+const skyColors = { top: { value: new THREE.Color() }, horizon: { value: new THREE.Color() }, sun: { value: new THREE.Vector3(0, 1, 0) }, glow: { value: 0 }, gain: { value: 1 } };
 const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({
     side: THREE.BackSide, depthTest: false, depthWrite: false, toneMapped: false, uniforms: skyColors,
     vertexShader: `varying vec3 vDir;
         void main() { vDir = position; gl_Position = projectionMatrix * mat4(mat3(viewMatrix)) * vec4(position, 1.0); }`,
-    fragmentShader: `varying vec3 vDir; uniform vec3 top, horizon, sun; uniform float glow;
+    fragmentShader: `varying vec3 vDir; uniform vec3 top, horizon, sun; uniform float glow, gain;
         void main() {
             vec3 dir = normalize(vDir);
             float toSun = max(dot(dir, sun), 0.0);
             vec3 color = mix(horizon, top, pow(clamp(dir.y, 0.0, 1.0), 0.55)) + glow * vec3(1.0, 0.86, 0.66) * (pow(toSun, 1500.0) * 3.0 + pow(toSun, 24.0) * 0.22);
-            gl_FragColor = vec4(color, 1.0);
+            gl_FragColor = vec4(color * gain, 1.0);
             #include <colorspace_fragment>
         }`
 }));
 sky.frustumCulled = false;
 sky.renderOrder = -10;
 scene.add(sky);
+
+// Otoczenie, które odbija się w szybach, metalu i płytkach i świeci z nieba na ściany: to samo niebo nad płaską ziemią.
+// Na rzucie, w przekroju i na elewacjach jest czarne (bez zmiany shaderów), więc wyglądają jak bez niego.
+const ENV = { gain: 0.5, ground: new THREE.Color(0x5d5a4c) };
+const pmrem = new THREE.PMREMGenerator(renderer);
+const envScene = new THREE.Scene(), envGround = new THREE.Mesh(new THREE.CircleGeometry(40, 32).rotateX(-Math.PI / 2).translate(0, -1.5, 0), new THREE.MeshBasicMaterial({ toneMapped: false }));
+const envSky = new THREE.Mesh(sky.geometry, sky.material);
+envSky.frustumCulled = false;
+envSky.renderOrder = -10;
+envScene.add(envSky, envGround);
+const blackScene = new THREE.Scene();
+blackScene.background = new THREE.Color(0x000000);
+const blackEnvironment = pmrem.fromScene(blackScene).texture;
+let skyEnvironment = null, skyEnvironmentKey = '';
+
+function applyEnvironment() {
+    scene.environment = (is2DOrthoMode || isWallElevation2DMode) && !isWalkthroughFPP ? blackEnvironment : skyEnvironment?.texture || blackEnvironment;
+}
+
+/** Odtwarza mapę otoczenia po zmianie kolorów nieba (pora dnia). */
+function bakeEnvironment() {
+    const { top, horizon, sun, glow, gain } = skyColors;
+    const key = [top.value.getHexString(), horizon.value.getHexString(), ...sun.value.toArray().map(v => v.toFixed(2)), glow.value].join();
+    if (key === skyEnvironmentKey) return;
+    skyEnvironmentKey = key;
+    gain.value = ENV.gain;
+    envGround.material.color.copy(ENV.ground).multiplyScalar(0.15 + 0.6 * daylight);
+    const old = skyEnvironment;
+    skyEnvironment = pmrem.fromScene(envScene);
+    gain.value = 1;
+    applyEnvironment();
+    old?.dispose();
+}
 
 const GRASS_REACH = 250, GRASS_TILE = 3; // m
 
@@ -2735,6 +2768,7 @@ let roofPlanGroup = null;  // linie dachu: widok z góry, żeby nie zasłaniać 
 let shadowsForPlan = null;
 
 function updateViewDependentVisibility() {
+    applyEnvironment();
     const isPlan = is2DOrthoMode && !isWallElevation2DMode && !isWalkthroughFPP;
     if (raisedBlueprintMesh) raisedBlueprintMesh.visible = isPlan;
     if (siteMapMesh) siteMapMesh.visible = isPlan && projectData.activeFloorIndex === Math.max(0, currentPlinth().index);
@@ -13511,16 +13545,17 @@ function applyTimeOfDay(hours) {
         daylight = 0.15 + 0.85 * warmFactor;
         sunLight.color.setRGB(1.0, 0.68 + 0.29 * warmFactor, 0.42 + 0.50 * warmFactor);
         sunLight.intensity = 0.5 + 1.9 * warmFactor;
-        hemiLight.intensity = 0.25 + 0.50 * warmFactor;
+        hemiLight.intensity = 0.10 + 0.22 * warmFactor; // resztę światła z góry daje mapa otoczenia
         scene.background.setRGB(0.08 + 0.08 * warmFactor, 0.10 + 0.12 * warmFactor, 0.14 + 0.18 * warmFactor);
     } else {
         daylight = 0;
         sunLight.position.set(-8, 12, -8);
         sunLight.color.setHex(0x4c6ef5);
         sunLight.intensity = 0.12;
-        hemiLight.intensity = 0.12;
+        hemiLight.intensity = 0.08;
         scene.background.setHex(0x090b10);
     }
+    bakeEnvironment();
     if (isSectionView()) lightSection();
     else if (!isWalkthroughFPP) {
         interiorLight.intensity = interiorSideLight.intensity = 0;
@@ -13638,9 +13673,9 @@ function updateWalkthroughLight(dt) {
     const day = daylight * (isRoomLightingOn ? 1 : 0.45);
     const indoors = isIndoors(fppState.pos) ? 1 : 0;
     const targets = [
-        [hemiLight, 0.10 + 0.50 * day + 0.15 * lamps + (1 - indoors) * 0.35 * (1 - daylight)], // na dworze po zmroku świeci jeszcze niebo
+        [hemiLight, 0.05 + 0.22 * day + 0.15 * lamps + (1 - indoors) * 0.2 * (1 - daylight)], // na dworze po zmroku świeci jeszcze niebo
         [sunLight, daylight > 0 ? 0.3 + 1.5 * daylight : 0.12],
-        [interiorLight, indoors * (0.10 + 0.85 * day + 0.25 * lamps)],
+        [interiorLight, indoors * (0.08 + 0.50 * day + 0.25 * lamps)],
         [interiorSideLight, indoors * (0.05 + 0.60 * day + 0.10 * lamps)]
     ];
     for (const [light, target] of targets) {
