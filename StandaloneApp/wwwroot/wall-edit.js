@@ -200,3 +200,175 @@ export function snapOffset(walls, id, offset) {
     }
     return best ?? Math.round(offset * 20) / 20;
 }
+
+function shiftOrigin(item, delta) {
+    const copy = structuredClone(item);
+    if (copy.origin && typeof copy.origin.u === 'number') copy.origin.u = round(copy.origin.u - delta);
+    else if (typeof copy.origin === 'number') copy.origin = round(copy.origin - delta);
+    if (copy.start && typeof copy.start.u === 'number') copy.start.u = round(copy.start.u - delta);
+    return copy;
+}
+
+/** Dzieli ścianę `id` w odległości `at` od `start` na dwie części (`id` oraz `newId`) w tym samym miejscu listy. */
+export function splitWall(walls, id, at, newId) {
+    const wall = walls.find(w => w.id === id);
+    if (!wall || typeof at !== 'number' || !Number.isFinite(at)) return { error: 'SHORT' };
+    const d = dirOf(wall), total = len(sub(wall.end, wall.start));
+    if (at < MIN_LENGTH - 1e-9 || total - at < MIN_LENGTH - 1e-9) return { error: 'SHORT' };
+    for (const o of wall.openings || []) {
+        const half = o.width / 2;
+        if (o.dist - half + 1e-9 < at && at < o.dist + half - 1e-9) return { error: 'OPENING' };
+    }
+    const mid = point(add(wall.start, mul(d, at)));
+    const first = { ...structuredClone(wall), end: { ...mid }, openings: [] };
+    const second = { ...structuredClone(wall), id: newId, start: { ...mid }, openings: [] };
+    for (const o of wall.openings || []) {
+        if (o.dist <= at) first.openings.push(structuredClone(o));
+        else { const c = shiftOrigin(o, at); c.dist = round(c.dist - at); second.openings.push(c); }
+    }
+    if (wall.finishes) {
+        first.finishes = [];
+        second.finishes = [];
+        for (const f of wall.finishes) {
+            if (typeof f.at === 'number') {
+                if (f.at <= at) first.finishes.push(structuredClone(f));
+                else { const c = shiftOrigin(f, at); c.at = round(c.at - at); second.finishes.push(c); }
+            } else {
+                first.finishes.push(structuredClone(f));
+                second.finishes.push(shiftOrigin(f, at));
+            }
+        }
+    }
+    // Kolor strony bez wpisu w tej części przechodzi z drugiej: podział w obrębie pokoju nie może zostawić połowy bez farby
+    for (const [piece, other, shift, length] of [[first, second, -at, at], [second, first, at, total - at]]) {
+        for (const f of (wall.finishes ? other.finishes.filter(f => typeof f.at === 'number') : [])) {
+            if (piece.finishes.some(p => p.side === f.side)) continue;
+            piece.finishes.push({ ...shiftOrigin(f, shift), at: round(length / 2) });
+        }
+    }
+    if (wall.fields) {
+        first.fields = [];
+        second.fields = [];
+        for (const f of wall.fields) {
+            if (typeof f.u0 === 'number') {
+                const u0 = Math.min(f.u0, f.u1 ?? total), u1 = Math.max(f.u0, f.u1 ?? total);
+                const a1 = Math.min(u1, at), b0 = Math.max(u0, at);
+                if (a1 - u0 >= 0.01 - 1e-6) first.fields.push({ ...structuredClone(f), u0: round(u0), u1: round(a1) });
+                if (u1 - b0 >= 0.01 - 1e-6) second.fields.push({ ...shiftOrigin(f, at), u0: round(b0 - at), u1: round(u1 - at) });
+            } else {
+                first.fields.push(structuredClone(f));
+                second.fields.push(shiftOrigin(f, at));
+            }
+        }
+    }
+    if (wall.mep) {
+        first.mep = [];
+        second.mep = [];
+        for (const m of wall.mep) {
+            const u = m.worldPos ? dot(sub(m.worldPos, wall.start), d) : 0;
+            (u <= at ? first.mep : second.mep).push(structuredClone(m));
+        }
+    }
+    return { walls: walls.flatMap(w => (w.id === id ? [first, second] : [structuredClone(w)])) };
+}
+
+function trimmedEnd(wall, clickAt, rawCross) {
+    const d = dirOf(wall), total = len(sub(wall.end, wall.start));
+    const uCross = dot(sub(rawCross, wall.start), d);
+    const uClick = clickAt ? dot(sub(clickAt, wall.start), d) : total / 2;
+    let moveStart;
+    if (uCross <= 1e-6) moveStart = true;
+    else if (uCross >= total - 1e-6) moveStart = false;
+    else if (uClick === uCross) moveStart = uCross < total / 2;
+    else moveStart = uClick > uCross;
+    const exactLen = moveStart ? total - uCross : uCross;
+    const cross = point(rawCross);
+    const after = moveStart ? { ...wall, start: cross } : { ...wall, end: cross };
+    const same = after.start.x === wall.start.x && after.start.z === wall.start.z && after.end.x === wall.end.x && after.end.z === wall.end.z;
+    return { after: same ? wall : after, exactLen };
+}
+
+/** Przycina albo przedłuża jedną (`single`) lub dwie ściany do punktu przecięcia ich osi. */
+export function trimWalls(walls, firstId, firstAt, secondId, secondAt, { single = false } = {}) {
+    if (firstId === secondId) return { error: 'SAME' };
+    const first = walls.find(w => w.id === firstId), second = walls.find(w => w.id === secondId);
+    if (!first || !second) return { error: 'SHORT' };
+    if (isParallel(first, second)) return { error: 'PARALLEL' };
+    const d1 = dirOf(first), n2 = wallNormal(second);
+    const t = dot(sub(second.start, first.start), n2) / dot(d1, n2);
+    const rawCross = add(first.start, mul(d1, t));
+    const changes = new Map([[first.id, trimmedEnd(first, firstAt, rawCross)]]);
+    if (!single) changes.set(second.id, trimmedEnd(second, secondAt, rawCross));
+    for (const [id, { after, exactLen }] of changes) {
+        const before = walls.find(w => w.id === id);
+        const oldVec = sub(before.end, before.start), newVec = sub(after.end, after.start);
+        if (dot(newVec, oldVec) <= 0 || exactLen < MIN_LENGTH - 1e-9 || len(newVec) < MIN_LENGTH - 1e-3) return { error: 'SHORT' };
+    }
+    for (const [id, { after }] of changes) {
+        const before = walls.find(w => w.id === id);
+        const shift = dot(sub(after.start, before.start), dirOf(after)), length = len(sub(after.end, after.start));
+        for (const o of before.openings || []) {
+            const dist = round(o.dist - shift), half = o.width / 2;
+            if (dist - half < -1e-6 || dist + half > length + 1e-6) return { error: 'OPENING' };
+        }
+    }
+    return { walls: walls.map(w => keepContents(w, changes.has(w.id) ? changes.get(w.id).after : w)) };
+}
+
+/** Oś nowej ściany równoległej po stronie punktu `toward`, w odstępie w świetle `clear`. */
+export function offsetWall(wall, toward, clear, thickness = wall.thickness) {
+    const n = wallNormal(wall);
+    const side = dot(sub(toward, wall.start), n) < 0 ? -1 : 1;
+    const delta = mul(n, side * (wall.thickness / 2 + clear + thickness / 2));
+    return { start: point(add(wall.start, delta)), end: point(add(wall.end, delta)) };
+}
+
+/** Punkt w odległości `length` od `start` w kierunku `toward` (gdy równe: +X). */
+export function lengthPoint(start, toward, length) {
+    const v = sub(toward, start), l = len(v);
+    const d = l < 1e-9 ? { x: 1, z: 0 } : mul(v, 1 / l);
+    return point(add(start, mul(d, length)));
+}
+
+/** Cztery boki prostokąta o narożnikach `a` i `b` (góra, prawa, dół, lewa) albo `null`, gdy bok < MIN_LENGTH. */
+export function rectangleWalls(a, b) {
+    if (Math.abs(a.x - b.x) < MIN_LENGTH - 1e-9 || Math.abs(a.z - b.z) < MIN_LENGTH - 1e-9) return null;
+    const x0 = round(Math.min(a.x, b.x)), x1 = round(Math.max(a.x, b.x));
+    const z0 = round(Math.min(a.z, b.z)), z1 = round(Math.max(a.z, b.z));
+    if (round(x1 - x0) < MIN_LENGTH || round(z1 - z0) < MIN_LENGTH) return null;
+    return [
+        { start: { x: x0, z: z0 }, end: { x: x1, z: z0 } },
+        { start: { x: x1, z: z0 }, end: { x: x1, z: z1 } },
+        { start: { x: x1, z: z1 }, end: { x: x0, z: z1 } },
+        { start: { x: x0, z: z1 }, end: { x: x0, z: z0 } },
+    ];
+}
+
+/** Przeciwległy narożnik prostokąta `width` × `depth` od `a` w stronę `toward` (gdy równo: dodatnią). */
+export function rectangleCorner(a, toward, width, depth) {
+    const sx = toward.x < a.x ? -1 : 1;
+    const sz = toward.z < a.z ? -1 : 1;
+    return point({ x: a.x + sx * width, z: a.z + sz * depth });
+}
+
+function parseDim(part) {
+    const s = part.trim();
+    if (!/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(s)) return null;
+    const v = Number(s.replace(',', '.'));
+    return v > 0 && v <= 100 ? v : null;
+}
+
+/** Odczytuje długość (`3,5`) albo wymiary prostokąta (`6x4`, `6 * 4`) z przedziału (0, 100]. */
+export function parseSize(text) {
+    if (typeof text !== 'string') return null;
+    const parts = text.split(/[xX*×]/);
+    if (parts.length === 1) {
+        const length = parseDim(parts[0]);
+        return length === null ? null : { length };
+    }
+    if (parts.length === 2) {
+        const width = parseDim(parts[0]), depth = parseDim(parts[1]);
+        return width === null || depth === null ? null : { width, depth };
+    }
+    return null;
+}

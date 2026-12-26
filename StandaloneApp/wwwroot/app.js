@@ -35,7 +35,8 @@ import {
 import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
 import { noteLeader } from './notes.js';
 import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, itemsTransform, mirrorAcross, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
-import { moveWall, moveWallEnd, clearances, clearanceDelta, snapOffset, wallNormal } from './wall-edit.js';
+import { moveWall, moveWallEnd, clearances, clearanceDelta, snapOffset, wallNormal,
+    splitWall, trimWalls, offsetWall, lengthPoint, rectangleWalls, rectangleCorner, parseSize } from './wall-edit.js';
 import { normalsFromHeight, smoothNoise, blurred } from './relief.js';
 import { createLiveRefine } from './live-refine.js';
 import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
@@ -7501,6 +7502,7 @@ canvas.addEventListener('mousedown', e => {
         }
         if (wallChainStart) {
             wallChainStart = null;
+            typedSize = '';
             clearPreviews();
             setTelemetry('Zakończono łańcuch rysowania ścian.');
             return;
@@ -7647,6 +7649,183 @@ canvas.addEventListener('wheel', e => {
     updateCameraTransform();
 }, { passive: false });
 
+// ---- Rysowanie ścian i narzędzia: podział, przycięcie, odsunięcie ----
+const WALL_EDIT_TOOLS = ['SPLIT_WALL', 'TRIM_WALL', 'OFFSET_WALL'];
+const WALL_ERRORS = {
+    SHORT: 'Ściana wyszłaby krótsza niż 20 cm.',
+    OPENING: 'Przeszkadza otwór w ścianie.',
+    PARALLEL: 'Ściany są równoległe, więc nie mają punktu przecięcia.',
+    SAME: 'Wskaż inną ścianę.'
+};
+let typedSize = '';   // długość albo wymiary prostokąta wpisywane w trakcie rysowania
+let trimPick = null;  // pierwsza ściana narzędzia „Przytnij”: { id, at }
+
+const isRectMode = () => document.getElementById('chk-wall-rect').checked;
+const drawnThickness = () => parseFloat(document.getElementById('inp-wall-thickness').value) || 0.24;
+const metres = v => `${v.toFixed(2).replace('.', ',')} m`;
+
+/** Ściana pod kursorem na planie. */
+function wallAt(pt) {
+    let best = null, gap = 0.15;
+    for (const wall of getActiveFloor().walls) {
+        const dx = wall.end.x - wall.start.x, dz = wall.end.z - wall.start.z, l2 = dx * dx + dz * dz || 1;
+        const t = Math.max(0, Math.min(1, ((pt.x - wall.start.x) * dx + (pt.z - wall.start.z) * dz) / l2));
+        const d = Math.hypot(pt.x - wall.start.x - dx * t, pt.z - wall.start.z - dz * t) - wall.thickness / 2;
+        if (d < gap) { gap = d; best = { wall, at: t * Math.sqrt(l2) }; }
+    }
+    return best;
+}
+
+function wallGhost(start, end, thickness, height) {
+    if (dist2D(start, end) < 0.05) return;
+    const dir = normalize2D({ x: end.x - start.x, z: end.z - start.z }), n = { x: -dir.z * thickness / 2, z: dir.x * thickness / 2 };
+    const miter = {
+        startLeft: { x: start.x + n.x, z: start.z + n.z }, startRight: { x: start.x - n.x, z: start.z - n.z },
+        endLeft: { x: end.x + n.x, z: end.z + n.z }, endRight: { x: end.x - n.x, z: end.z - n.z }
+    };
+    const mesh = new THREE.Mesh(buildProceduralWallGeometry({ start, end, thickness, height, openings: [] }, miter), MAT.previewValid);
+    mesh.position.y = getActiveFloor().elevationY;
+    previewGroup.add(mesh);
+}
+
+/** Koniec rysowanego odcinka albo przeciwległy narożnik: z wpisanej wartości, inaczej spod kursora. */
+function drawnEnd(snapped) {
+    const size = typedSize ? parseSize(typedSize) : null;
+    if (!size) return { x: snapped.x, z: snapped.z, snappedNode: snapped.snappedNode };
+    if (isRectMode()) return size.width ? rectangleCorner(wallChainStart, snapped, size.width, size.depth) : null;
+    return size.length ? lengthPoint(wallChainStart, snapped, size.length) : null;
+}
+
+function previewWallDraw(clientX, clientY, shiftHeld) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt || !wallChainStart) return;
+    const rect = isRectMode();
+    const snapped = resolveWallEndpointSnap(pt, rect ? null : wallChainStart, shiftHeld);
+    const end = drawnEnd(snapped) || snapped;
+    const thickness = drawnThickness();
+    const height = parseFloat(document.getElementById('inp-wall-height').value) || getActiveFloor().defaultHeight;
+    const segments = rect ? rectangleWalls(wallChainStart, end) || [] : [{ start: wallChainStart, end }];
+    segments.forEach(s => wallGhost(s.start, s.end, thickness, height));
+    const label = rect ? `${metres(Math.abs(end.x - wallChainStart.x))} × ${metres(Math.abs(end.z - wallChainStart.z))}` : metres(dist2D(wallChainStart, end));
+    showFloatingBadge(clientX, clientY, typedSize ? `${typedSize}▏ (Enter)` : label);
+    setTelemetry(`${rect ? 'Prostokąt' : 'Ściana'}: ${label} | ${(thickness * 100).toFixed(0)} cm | ${rect ? 'wpisz np. 6x4' : 'wpisz długość'} i Enter${snapped.snappedNode ? ' [PRZYCIĄGNIĘTO DO WĘZŁA]' : ''}`);
+}
+
+/** Stawia ścianę (albo cztery ściany prostokąta) do punktu `end`; jeden krok cofania. */
+function commitWall(end) {
+    const rect = isRectMode(), thickness = drawnThickness();
+    const segments = rect ? rectangleWalls(wallChainStart, end) : (dist2D(wallChainStart, end) >= 0.15 ? [{ start: wallChainStart, end: { x: end.x, z: end.z } }] : null);
+    if (!segments) return;
+    const height = parseFloat(document.getElementById('inp-wall-height').value) || getActiveFloor().defaultHeight;
+    const assembly = chosenAssembly(thickness);
+    executeWithUndo(rect ? 'Dodaj prostokąt ścian' : 'Dodaj ścianę', () => {
+        for (const s of segments) {
+            getActiveFloor().walls.push({ id: nextId('w'), start: { ...s.start }, end: { ...s.end }, thickness, height, ...(assembly && { assembly }), openings: [], mep: [] });
+        }
+    });
+    wallChainStart = rect || end.snappedNode ? null : { x: end.x, z: end.z };
+    typedSize = '';
+    clearPreviews();
+}
+
+/** Cyfry w trakcie rysowania ściany. Zwraca true, gdy klawisz został zużyty. */
+function handleSizeKey(e) {
+    if (activeTool !== 'DRAW_WALL' || !wallChainStart || isWalkthroughFPP || e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (/^[0-9.,xX*]$/.test(e.key)) typedSize += e.key.toLowerCase();
+    else if (e.key === 'Backspace' && typedSize) typedSize = typedSize.slice(0, -1);
+    else if (e.key === 'Escape' && typedSize) typedSize = '';
+    else if (e.key === 'Enter' && typedSize) {
+        const pt = hoverPointer && getFloorIntersectionXZ(hoverPointer.x, hoverPointer.y);
+        const end = pt && drawnEnd(resolveWallEndpointSnap(pt, isRectMode() ? null : wallChainStart, false));
+        if (end) commitWall(end);
+        else setTelemetry(isRectMode() ? 'Wpisz wymiary prostokąta, np. 6x4 albo 6,5x4,2.' : 'Wpisz długość w metrach, np. 3,5.', true);
+    } else return false;
+    e.preventDefault();
+    if (hoverPointer) handleToolHoverPreview(hoverPointer.x, hoverPointer.y, false);
+    return true;
+}
+
+/** Wynik narzędzia edycji dla ściany pod kursorem: { walls, ... } albo { error }. */
+function wallEditAt(pt) {
+    const hit = wallAt(pt), walls = getActiveFloor().walls;
+    if (activeTool === 'OFFSET_WALL') {
+        if (!hit) return null;
+        const clear = Math.max(0, parseFloat(document.getElementById('inp-offset-distance').value) || 0);
+        return { wall: hit.wall, line: offsetWall(hit.wall, pt, clear, hit.wall.thickness), clear };
+    }
+    if (activeTool === 'SPLIT_WALL') {
+        if (!hit) return null;
+        const at = Math.round(hit.at * 100) / 100, id = nextId('w');
+        return { wall: hit.wall, at, id, ...splitWall(walls, hit.wall.id, at, id) };
+    }
+    if (!hit) return null;
+    if (!trimPick) return { pick: { id: hit.wall.id, at: { x: pt.x, z: pt.z } }, wall: hit.wall };
+    const single = document.getElementById('chk-trim-single').checked;
+    return { wall: hit.wall, ...trimWalls(walls, trimPick.id, trimPick.at, hit.wall.id, { x: pt.x, z: pt.z }, { single }) };
+}
+
+function previewWallEdit(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    if (!pt) return;
+    const walls = getActiveFloor().walls;
+    const first = trimPick && walls.find(w => w.id === trimPick.id);
+    if (first) wallGhost(first.start, first.end, first.thickness + 0.02, first.height);
+    const result = wallEditAt(pt);
+    if (!result) return;
+    if (result.error) { showFloatingBadge(clientX, clientY, WALL_ERRORS[result.error]); return; }
+    if (activeTool === 'OFFSET_WALL') {
+        wallGhost(result.line.start, result.line.end, result.wall.thickness, result.wall.height);
+        showFloatingBadge(clientX, clientY, `Odstęp ${metres(result.clear)} w świetle`);
+    } else if (activeTool === 'SPLIT_WALL') {
+        const length = dist2D(result.wall.start, result.wall.end), dir = normalize2D({ x: result.wall.end.x - result.wall.start.x, z: result.wall.end.z - result.wall.start.z });
+        const p = { x: result.wall.start.x + dir.x * result.at, z: result.wall.start.z + dir.z * result.at }, h = result.wall.thickness / 2 + 0.25;
+        wallGhost({ x: p.x - dir.z * h, z: p.z + dir.x * h }, { x: p.x + dir.z * h, z: p.z - dir.x * h }, 0.03, result.wall.height);
+        showFloatingBadge(clientX, clientY, `${metres(result.at)} | ${metres(length - result.at)}`);
+    } else if (result.pick) {
+        showFloatingBadge(clientX, clientY, 'Kliknij część, która ma zostać');
+    } else {
+        const changed = document.getElementById('chk-trim-single').checked ? [trimPick.id] : [trimPick.id, result.wall.id];
+        for (const w of result.walls) if (changed.includes(w.id)) wallGhost(w.start, w.end, w.thickness, w.height);
+    }
+}
+
+function commitWallEdit(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY);
+    const result = pt && wallEditAt(pt);
+    if (!result) return;
+    if (result.error) { setTelemetry(WALL_ERRORS[result.error], true); return; }
+    if (result.pick) {
+        trimPick = result.pick;
+        setTelemetry('Przytnij: kliknij drugą ścianę (Esc: od nowa).');
+        previewWallEdit(clientX, clientY);
+        return;
+    }
+    clearPreviews();
+    if (activeTool === 'OFFSET_WALL') {
+        const { id, start, end, openings, mep, finishes, fields, ...type } = result.wall;
+        executeWithUndo('Odsuń ścianę', () => {
+            getActiveFloor().walls.push({ ...structuredClone(type), id: nextId('w'), ...result.line, openings: [], mep: [] });
+        });
+        setTelemetry(`Odsunięta ściana stoi ${metres(result.clear)} od oryginału (w świetle).`);
+    } else if (activeTool === 'SPLIT_WALL') {
+        executeWithUndo('Podziel ścianę', () => {
+            const floor = getActiveFloor();
+            floor.walls = result.walls;
+            const pieces = floor.walls.filter(w => w.id === result.wall.id || w.id === result.id);
+            for (const item of floor.furnitures || []) { // szafki przy ścianie przechodzą na bliższą część
+                if (item.wallId !== result.wall.id) continue;
+                const [a, b] = pieces, dir = normalize2D({ x: a.end.x - a.start.x, z: a.end.z - a.start.z });
+                if ((item.pos.x - b.start.x) * dir.x + (item.pos.z - b.start.z) * dir.z > 0) item.wallId = b.id;
+            }
+        });
+        setTelemetry('Ściana podzielona na dwie części.');
+    } else {
+        executeWithUndo('Przytnij ściany', () => { getActiveFloor().walls = result.walls; });
+        setTelemetry('Przycięte. Kliknij pierwszą ścianę kolejnej pary albo Esc.');
+        trimPick = null;
+    }
+}
+
 function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     clearPreviews();
     if (activeTool === 'MAP_PICK') { previewMapPick(clientX, clientY); return; }
@@ -7654,6 +7833,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     if (activeTool === 'MIRROR_AXIS') { previewMirrorAxis(clientX, clientY, shiftHeld); return; }
     if (activeTool === 'PLACE_NOTE' && noteArrow) { previewNoteArrow(clientX, clientY); return; }
     if (activeTool === 'TILE') { previewTile(clientX, clientY); return; }
+    if (WALL_EDIT_TOOLS.includes(activeTool)) { previewWallEdit(clientX, clientY); return; }
     if (activeTool === 'PLACE_CHIMNEY') { showFloatingBadge(clientX, clientY, 'Kliknij środek komina'); return; }
     if (activeTool === 'LEVEL_PICK') { const pt = getFloorIntersectionXZ(clientX, clientY); if (pt) showFloatingBadge(clientX, clientY, `Teren tutaj: ${levelLabel(terrainAt(pt.x, pt.z))} | kliknij, żeby wpisać rzędną`); return; }
     const floor = getActiveFloor();
@@ -7742,34 +7922,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     }
 
     if (activeTool === 'DRAW_WALL') {
-        const pt = getFloorIntersectionXZ(clientX, clientY);
-        if (!pt) return;
-        const snapped = resolveWallEndpointSnap(pt, wallChainStart, shiftHeld);
-
-        if (wallChainStart) {
-            const len = dist2D(wallChainStart, snapped);
-            const wL = document.getElementById('inp-wall-length');
-            if (wL) wL.value = len.toFixed(2);
-            const thick = parseFloat(document.getElementById('inp-wall-thickness').value) || 0.24;
-            const h = parseFloat(document.getElementById('inp-wall-height').value) || floor.defaultHeight;
-            if (len >= 0.12) {
-                const tempW = { start: wallChainStart, end: snapped, thickness: thick, height: h, openings: [] };
-                const dir = normalize2D({ x: snapped.x - wallChainStart.x, z: snapped.z - wallChainStart.z });
-                const n = { x: -dir.z, z: dir.x };
-                const ht = thick * 0.5;
-                const miter = {
-                    startLeft: { x: wallChainStart.x + n.x * ht, z: wallChainStart.z + n.z * ht },
-                    startRight: { x: wallChainStart.x - n.x * ht, z: wallChainStart.z - n.z * ht },
-                    endLeft: { x: snapped.x + n.x * ht, z: snapped.z + n.z * ht },
-                    endRight: { x: snapped.x - n.x * ht, z: snapped.z - n.z * ht }
-                };
-                const mesh = new THREE.Mesh(buildProceduralWallGeometry(tempW, miter), MAT.previewValid);
-                mesh.position.y = floor.elevationY;
-                previewGroup.add(mesh);
-                showFloatingBadge(clientX, clientY, `${len.toFixed(2)} m (${(len * 100).toFixed(0)} cm)`);
-                setTelemetry(`Rysowanie ściany: Długość = ${len.toFixed(2)} m | Grubość = ${(thick * 100).toFixed(0)} cm${snapped.snappedNode ? ' [PRZYCIĄGNIĘTO DO WĘZŁA]' : ''}`);
-            }
-        }
+        previewWallDraw(clientX, clientY, shiftHeld);
         return;
     }
 
@@ -12478,30 +12631,20 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
     if (activeTool === 'DRAW_WALL') {
         const pt = getFloorIntersectionXZ(clientX, clientY);
         if (!pt) return;
-        const snapped = resolveWallEndpointSnap(pt, wallChainStart, shiftHeld);
+        document.activeElement?.blur(); // cyfry mają iść do rysunku, nie do pola w pasku opcji
+        const snapped = resolveWallEndpointSnap(pt, isRectMode() ? null : wallChainStart, shiftHeld);
         if (!wallChainStart) {
             wallChainStart = { x: snapped.x, z: snapped.z };
-        } else if (dist2D(wallChainStart, snapped) >= 0.15) {
-            const thick = parseFloat(document.getElementById('inp-wall-thickness').value) || 0.24;
-            const h = parseFloat(document.getElementById('inp-wall-height').value) || floor.defaultHeight;
-            const startPt = { ...wallChainStart };
-            const endPt = { x: snapped.x, z: snapped.z };
-            const assembly = chosenAssembly(thick);
-            executeWithUndo('Dodaj ścianę', () => {
-                getActiveFloor().walls.push({
-                    id: nextId('w'),
-                    start: startPt,
-                    end: endPt,
-                    thickness: thick,
-                    height: h,
-                    ...(assembly && { assembly }),
-                    openings: [],
-                    mep: []
-                });
-            });
-            wallChainStart = snapped.snappedNode ? null : endPt;
-            clearPreviews();
+            typedSize = '';
+        } else {
+            typedSize = ''; // kliknięcie wygrywa z niezatwierdzoną liczbą
+            commitWall(snapped);
         }
+        return;
+    }
+
+    if (WALL_EDIT_TOOLS.includes(activeTool)) {
+        commitWallEdit(clientX, clientY);
         return;
     }
 
@@ -13996,7 +14139,12 @@ function updateActiveToolSummary() {
     const isSectionActive = activeTool === 'DRAW_SECTION' || sel?.type === 'SECTION' || (isSectionView() && !sel && activeTool === 'SELECT');
     const isPaintActive = activeTool === 'PAINT';
     const isPavingActive = activeTool === 'DRAW_PAVING' || sel?.type === 'PAVING';
-    const isSelectActive = !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isNoteActive && !isKitchenActive && !isTileActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive;
+    const isWallEditActive = WALL_EDIT_TOOLS.includes(activeTool);
+    document.getElementById('opt-wall-edit').classList.toggle('active', isWallEditActive);
+    document.getElementById('field-offset').style.display = activeTool === 'OFFSET_WALL' ? '' : 'none';
+    document.getElementById('field-trim-single').style.display = activeTool === 'TRIM_WALL' ? '' : 'none';
+    document.getElementById('field-wall-rect').style.display = activeTool === 'DRAW_WALL' ? '' : 'none';
+    const isSelectActive = !isWallEditActive && !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isNoteActive && !isKitchenActive && !isTileActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive;
 
     if (optWall) optWall.classList.toggle('active', isWallActive);
     if (optOpening) optOpening.classList.toggle('active', isOpeningActive);
@@ -14058,6 +14206,15 @@ function updateActiveToolSummary() {
             summaryEl.textContent = `Ściana (${th} cm)`;
             break;
         }
+        case 'SPLIT_WALL':
+            summaryEl.textContent = 'Podział ściany';
+            break;
+        case 'TRIM_WALL':
+            summaryEl.textContent = 'Przytnij / przedłuż';
+            break;
+        case 'OFFSET_WALL':
+            summaryEl.textContent = 'Odsunięcie ściany';
+            break;
         case 'CALIBRATE':
             summaryEl.textContent = 'Kalibracja Rzutu 2D';
             break;
@@ -14382,6 +14539,8 @@ function selectTool(toolName) {
     noteArrow = null;
     if (isSectionView() && !['SELECT', 'MEASURE', 'DRAW_DIMENSION', 'MOVE_OBJECT'].includes(toolName)) ensurePlanView(); // rysuje się na planie
     wallChainStart = null;
+    typedSize = '';
+    trimPick = null;
     slabOpeningStart = null;
     roofStart = null;
     stairStart = null;
@@ -14403,7 +14562,15 @@ function selectTool(toolName) {
     if (toolName === 'SELECT') {
         setTelemetry('Gotowy | Tryb: Wybierz i Nawiguj 3D (Przeciągnij LPM = Obrót kamery, Kliknij LPM = Zaznacz obiekt)');
     } else if (toolName === 'DRAW_WALL') {
-        setTelemetry('Narzędzie: Rysowanie Ścian (LPM: postaw narożnik, PPM/Esc: zakończ łańcuch, Shift: kąt 45°)');
+        setTelemetry('Narzędzie: Rysowanie Ścian (LPM: postaw narożnik, wpisz długość i Enter, PPM/Esc: zakończ łańcuch, Shift: kąt 45°)');
+    } else if (WALL_EDIT_TOOLS.includes(toolName)) {
+        ensurePlanView();
+        if (selectionList().length) { setSelection([]); rebuildEntireScene(); }
+        setTelemetry({
+            SPLIT_WALL: 'Podziel: kliknij ścianę w miejscu podziału.',
+            TRIM_WALL: 'Przytnij: kliknij pierwszą ścianę po stronie, która ma zostać.',
+            OFFSET_WALL: 'Odsuń: kliknij ścianę z tej strony, po której ma stanąć kopia.'
+        }[toolName]);
     } else if (toolName === 'PLACE_ROOF_WINDOW' || toolName === 'PLACE_DORMER') {
         startRoofItemTool(toolName);
     } else if (toolName === 'MEASURE') {
@@ -15230,6 +15397,8 @@ window.addEventListener('keydown', e => {
 
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA') return;
 
+    if (handleSizeKey(e)) return;
+
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && ['c', 'x', 'v', 'd'].includes(e.key.toLowerCase()) && !isWalkthroughFPP) {
         if (['SELECT', 'MOVE_OBJECT'].includes(activeTool) || e.key.toLowerCase() === 'v') {
             e.preventDefault();
@@ -15325,6 +15494,7 @@ window.addEventListener('keydown', e => {
             cancelMovingObject();
             return;
         }
+        if (trimPick) { trimPick = null; clearPreviews(); setTelemetry('Przytnij: kliknij pierwszą ścianę.'); return; }
         wallChainStart = null;
         clearPreviews();
         closeAllDropdownMenus();
