@@ -49,7 +49,7 @@ import {
     sectionLevels, sectionSpan, spreadLabels, straightEnd, toSection
 } from './section.js';
 import {
-    FORMATS, SCALES, buildSheet, chainItems, chainPad, depthMap, fitsSheet, furnitureItems, isPictureSheet, itemBounds, openingItems, outerChains, suggestSheets, visibleEdges, wallLayerPolygons, wallPolygons
+    FORMATS, SCALES, buildSheet, chainItems, chainPad, depthMap, fitsSheet, furnitureItems, isPictureSheet, innerChains, itemBounds, openingItems, outerChains, suggestSheets, visibleEdges, wallLayerPolygons, wallPolygons
 } from './drawing.js';
 import { cornerViews, elevationSides } from './elevation.js';
 import {
@@ -2758,12 +2758,14 @@ let noteSprites = [];      // notatki: tylko widok z góry
 let roomLabels = [];       // nazwy i powierzchnie pokoi: tylko widok z góry
 let showRoomLabels = true;
 let dimensionGroup = null; // linie wymiarowe: plan i przekrój
+let autoDimensionGroup = null;
 let sectionGroup = null;   // wypełnienia i opisy oglądanego przekroju
 let sectionMarks = null;   // linie cięcia: tylko widok z góry
 let sectionOutline = [];   // krawędzie przeciętych brył { u, y }, do których przyciąga miarka
 let viewedSectionId = null;
 let builtSectionId = null; // przekrój, dla którego powstała scena
 let showDimensions = true;
+let showAutoDimensions = false; // automatyczne łańcuchy na rzucie; widok, nie zapisuje się
 let mepSolids = [];        // bryły instalacji: wszędzie poza widokiem z góry
 let mepPlanItems = [];     // { group, layer }: symbole instalacji, tylko widok z góry
 let mepWires = [];         // połączenia włączników z lampami
@@ -2789,6 +2791,7 @@ function updateViewDependentVisibility() {
     show(roofSolidGroup, !isPlan);
     show(roofPlanGroup, isPlan);
     show(dimensionGroup, (isPlan || isSectionView()) && showDimensions);
+    show(autoDimensionGroup, isPlan);
     show(sectionMarks, isPlan);
     // Z boku siatka byłaby kreską przez opisy, a trawa zasłaniałaby piwnicę, gdy się ją projektuje
     const isSpatial = isWalkthroughFPP || !(is2DOrthoMode || isWallElevation2DMode);
@@ -9873,7 +9876,7 @@ function enterSection(id) {
 
 /** Odświeża sam przekrój, bez przebudowy całego domu, np. przy przeciąganiu suwaka. */
 function refreshSection() {
-    const old = [sectionGroup, dimensionGroup].filter(Boolean);
+    const old = [sectionGroup, dimensionGroup, autoDimensionGroup].filter(Boolean);
     selectableObjects = selectableObjects.filter(o => !old.includes(o.parent));
     old.forEach(o => o.removeFromParent());
     retiredObjects.push(...old);
@@ -10338,6 +10341,27 @@ function createDimension(dimension, isActive = false, isLocal = false) {
     return group;
 }
 
+const innerDimensions = floorIdx => innerChains(projectData.floors[floorIdx].walls, getRooms(floorIdx).filter(r => !r.unlisted));
+
+/** Łańcuchy wymiarów rzutu na ekranie: wewnętrzne w pokojach, zewnętrzne jak na wydruku, w rzędach wokół domu. */
+function autoDimensions(floorIdx) {
+    const floor = projectData.floors[floorIdx], edges = floor.walls.length ? storeyOutline(floor).edges : [];
+    if (!edges.length) return [];
+    const openings = floor.walls.flatMap(wall => {
+        const dx = wall.end.x - wall.start.x, dz = wall.end.z - wall.start.z, length = Math.hypot(dx, dz) || 1, dir = { x: dx / length, z: dz / length };
+        return (wall.openings || []).map(o => ({ x: wall.start.x + dir.x * o.dist, z: wall.start.z + dir.z * o.dist, dir, width: o.width, thickness: wall.thickness }));
+    });
+    const xs = edges.flatMap(e => [e.x0, e.x1]), zs = edges.flatMap(e => [e.z0, e.z1]);
+    const box = { x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...zs), y1: Math.max(...zs) };
+    const outer = outerChains(edges, openings, floor.walls).flatMap(({ side, rows }) => rows.flatMap((points, row) => points.slice(1).map((to, i) => {
+        const from = points[i], out = (side === 'N' || side === 'E' ? -1 : 1) * (0.6 + row * 0.45);
+        if (side === 'N' || side === 'S') { const z = side === 'N' ? box.y0 : box.y1; return { a: { x: from, z }, b: { x: to, z }, offset: out }; }
+        const x = side === 'W' ? box.x0 : box.x1;
+        return { a: { x, z: from }, b: { x, z: to }, offset: out };
+    })));
+    return [...outer, ...innerDimensions(floorIdx).map(({ a, b }) => ({ a, b, offset: 0 }))];
+}
+
 /** Przy oddaleniu napis rośnie, żeby dało się go przeczytać, ale nie wychodzi poza swoją linię. */
 function scaleDimensionCaption(caption) {
     const readable = camOrbit.orthoScale / 5.5;
@@ -10347,6 +10371,13 @@ function scaleDimensionCaption(caption) {
 function addDimensions() {
     dimensionGroup = new THREE.Group();
     buildingGroup.add(dimensionGroup);
+    autoDimensionGroup = new THREE.Group();
+    buildingGroup.add(autoDimensionGroup);
+    if (showAutoDimensions && !isSectionView()) {
+        for (const dimension of autoDimensions(projectData.floors.indexOf(getActiveFloor()))) {
+            autoDimensionGroup.add(createDimension({ ...dimension, color: 0x1864ab }));
+        }
+    }
     if (isWalkthroughFPP) return;
     for (const dimension of allDimensions(dimensionOwner())) {
         if (dimension.id === replacedDimension || movingObject?.id === dimension.id) continue;
@@ -10386,7 +10417,7 @@ const PRINT_CUTS = new Map([
     ['WALL', '#8d939c'], ['SLAB', '#a9aeb6'], ['COLUMN', '#5c636e'], ['STAIR', '#cbbfae'], ['ROOF', '#b9968a'], ['OPENING', '#41464e'], ['GLASS', '#9fd0f5'], ['FURNITURE', '#ece6dc'], ['TERRACE', '#c6c2ba']
 ].map(([kind, color]) => [CUT_COLORS[kind], color]));
 
-const printState = { sheets: new Set(), shown: null, scale: 100, format: 'A4', isPortrait: false, furniture: true, chains: true, dimensions: true, marks: true, joinery: true, paving: false, plot: false, footings: false, layers: new Set(Object.keys(MEP_LAYERS)) };
+const printState = { sheets: new Set(), shown: null, scale: 100, format: 'A4', isPortrait: false, furniture: true, chains: true, inner: true, dimensions: true, marks: true, joinery: true, paving: false, plot: false, footings: false, layers: new Set(Object.keys(MEP_LAYERS)) };
 let printSections = new Map(), isPrinting = false;
 
 const rectLine = r => [[r.x0, r.z0], [r.x1, r.z0], [r.x1, r.z1], [r.x0, r.z1]];
@@ -10534,6 +10565,7 @@ function planDrawing(floorIdx) {
     if (printState.joinery) items.push(...joineryMarks(floorIdx));
     const chains = printState.chains && floor.walls.length ? outerChains(storeyOutline(floor).edges, openings, floor.walls) : [];
     items.push(...chainItems(chains, itemBounds(items)));
+    if (printState.inner) items.push(...innerDimensions(floorIdx).map(({ a, b }) => ({ type: 'dimension', a: [a.x, a.z], b: [b.x, b.z], offsetMm: 0 })));
     if (printState.paving && isOnGround) items.unshift(...printedPaving());
     const pad = chainPad(chains, 4), plotItems = printState.plot && isOnGround ? printedPlot() : [];
     if (plotItems.length) { // łańcuchy wymiarów mieszczą się między domem a granicą, więc nie potrzebują miejsca za nią
@@ -13577,7 +13609,7 @@ function updateCameraTransform() {
 
     activeCamera.updateMatrixWorld();
     placeMeasureLabel();
-    for (const group of [dimensionGroup, sectionGroup, plotMarks]) group?.traverse(o => { if (o.userData.maxScale) scaleDimensionCaption(o); });
+    for (const group of [dimensionGroup, autoDimensionGroup, sectionGroup, plotMarks]) group?.traverse(o => { if (o.userData.maxScale) scaleDimensionCaption(o); });
     mepPlanItems.forEach(({ group }) => scaleMepSymbol(group));
     syncHudNavigationUI();
 }
@@ -15024,6 +15056,13 @@ document.getElementById('btn-toggle-dimensions').addEventListener('click', e => 
     showDimensions = !showDimensions;
     e.currentTarget.classList.toggle('active', showDimensions);
     updateViewDependentVisibility();
+});
+document.getElementById('btn-toggle-auto-dimensions').addEventListener('click', e => {
+    showAutoDimensions = !showAutoDimensions;
+    e.currentTarget.classList.toggle('active', showAutoDimensions);
+    if (showAutoDimensions) ensurePlanView();
+    rebuildEntireScene();
+    setTelemetry(showAutoDimensions ? 'Automatyczne wymiary na rzucie: otwory, narożniki, całość i pokoje w świetle. Same nadążają za zmianami.' : 'Automatyczne wymiary ukryte.');
 });
 document.getElementById('btn-toggle-view-toolbar')?.addEventListener('click', () => {
     document.getElementById('view-toolbar')?.classList.toggle('collapsed');

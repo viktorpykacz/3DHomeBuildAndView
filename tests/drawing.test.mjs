@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
     buildSheet, chainItems, chainPad, convexHull, depthMap, fitsSheet, furnitureItems, isPictureSheet, itemBounds, openingItems, outerChains, sheetSize, suggestSheets, visibleEdges, wallPolygons
 } from '../StandaloneApp/wwwroot/drawing.js';
+import { innerChains } from '../StandaloneApp/wwwroot/drawing.js';
+import { enclosedAreas, polygonContains } from '../StandaloneApp/wwwroot/rooms.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) < e, `${a} ≠ ${b}`);
 const pad = { left: 5, right: 5, top: 5, bottom: 5 };
@@ -248,4 +250,122 @@ test('arrow daleko poza rysunkiem powiększa obszar arkusza', () => {
     const wide = buildSheet({ items: [lineOf(3), { type: 'text', x: 1, y: 1, rows: ['Notatka'], arrow: [40, 0] }], title: 'x', pad }, { scale: 100, format: 'A4' });
     assert.equal(small.fits, true);
     assert.equal(wide.fits, false);
+});
+
+const mkWall = (x1, z1, x2, z2, thickness = 0.24) => ({ start: { x: x1, z: z1 }, end: { x: x2, z: z2 }, thickness });
+
+test('innerChains: jeden prostokątny pokój ze ścian 0,24 daje wymiary w świetle poza środkiem', () => {
+    const walls = [mkWall(0, 0, 5, 0), mkWall(5, 0, 5, 4), mkWall(5, 4, 0, 4), mkWall(0, 4, 0, 0)];
+    const rooms = enclosedAreas(walls);
+    const chains = innerChains(walls, rooms);
+    assert.equal(chains.length, 2);
+    const [cx, cz] = chains;
+    assert.equal(cx.axis, 'x');
+    assert.equal(cz.axis, 'z');
+    near(cx.a.x, 0.12);
+    near(cx.b.x, 4.88);
+    near(cx.b.x - cx.a.x, 4.76);
+    assert.equal(cx.a.z, cx.b.z);
+    assert.ok(Math.abs(cx.a.z - 2) > 0.5);
+    near(cz.a.z, 0.12);
+    near(cz.b.z, 3.88);
+    near(cz.b.z - cz.a.z, 3.76);
+    assert.equal(cz.a.x, cz.b.x);
+    assert.ok(Math.abs(cz.a.x - 2.5) > 0.5);
+});
+
+test('innerChains: dwa pokoje obok siebie z działówką 0,12 mają wspólną linię X i osobne Z', () => {
+    const walls = [
+        mkWall(0, 0, 8, 0), mkWall(8, 0, 8, 4), mkWall(8, 4, 0, 4), mkWall(0, 4, 0, 0),
+        mkWall(4, 0, 4, 4, 0.12)
+    ];
+    const rooms = enclosedAreas(walls);
+    const chains = innerChains(walls, rooms);
+    const xs = chains.filter(c => c.axis === 'x'), zs = chains.filter(c => c.axis === 'z');
+    assert.equal(xs.length, 2);
+    assert.equal(xs[0].a.z, xs[1].a.z);
+    assert.deepEqual(xs.map(c => [c.a.x, c.b.x]), [[0.12, 3.94], [4.06, 7.88]]);
+    assert.equal(zs.length, 2);
+    for (const room of rooms) {
+        assert.ok(zs.some(c => polygonContains(room.outline, c.a.x, (c.a.z + c.b.z) / 2)));
+    }
+    assert.deepEqual(zs.map(c => [c.a.z, c.b.z]), [[0.12, 3.88], [0.12, 3.88]]);
+});
+
+test('innerChains: dom w kształcie L nie daje odcinków poza domem i pokrywa każdy pokój w obu osiach', () => {
+    // Dom L: lewe skrzydło x in [0, 4], z in [0, 8]; dolne skrzydło x in [0, 9], z in [4, 8]
+    const walls = [
+        mkWall(0, 0, 4, 0), mkWall(4, 0, 4, 4), mkWall(4, 4, 9, 4),
+        mkWall(9, 4, 9, 8), mkWall(9, 8, 0, 8), mkWall(0, 8, 0, 0),
+        mkWall(0, 3, 4, 3, 0.12), mkWall(6, 4, 6, 8, 0.12)
+    ];
+    const rooms = enclosedAreas(walls);
+    assert.equal(rooms.length, 3);
+    const chains = innerChains(walls, rooms);
+    const xs = chains.filter(c => c.axis === 'x'), zs = chains.filter(c => c.axis === 'z');
+    assert.ok(xs.length > 0 && zs.length > 0);
+    // Kolejność: najpierw wszystkie 'x', potem wszystkie 'z'
+    assert.equal(chains.findIndex(c => c.axis === 'z'), xs.length);
+    for (const c of chains) {
+        assert.ok(c.a[c.axis] < c.b[c.axis]);
+        const mx = (c.a.x + c.b.x) / 2, mz = (c.a.z + c.b.z) / 2;
+        assert.ok(rooms.some(r => polygonContains(r.outline, mx, mz)), `odcinek poza domem: ${JSON.stringify(c)}`);
+    }
+    for (const room of rooms) {
+        assert.ok(xs.some(c => polygonContains(room.outline, (c.a.x + c.b.x) / 2, c.a.z)));
+        assert.ok(zs.some(c => polygonContains(room.outline, c.a.x, (c.a.z + c.b.z) / 2)));
+    }
+});
+
+test('innerChains: pusta lista pokoi lub ścian zwraca pustą tablicę', () => {
+    const walls = [mkWall(0, 0, 4, 0), mkWall(4, 0, 4, 3), mkWall(4, 3, 0, 3), mkWall(0, 3, 0, 0)];
+    const rooms = enclosedAreas(walls);
+    assert.deepEqual(innerChains(walls, []), []);
+    assert.deepEqual(innerChains([], rooms), []);
+    assert.deepEqual(innerChains([], []), []);
+});
+
+test('innerChains: ściana ukośna, pomijanie duplikatów w już pokrytym pokoju i unikanie równoległej ścianki', () => {
+    // Układ T: salon po lewej (z in [0, 6]), po prawej dwa pokoje rozdzielone ścianką na z = 3
+    const tWalls = [
+        mkWall(0, 0, 8, 0), mkWall(8, 0, 8, 6), mkWall(8, 6, 0, 6), mkWall(0, 6, 0, 0),
+        mkWall(4, 0, 4, 6, 0.12), mkWall(4, 3, 8, 3, 0.12)
+    ];
+    const tRooms = enclosedAreas(tWalls);
+    const tXs = innerChains(tWalls, tRooms).filter(c => c.axis === 'x');
+    // Salon dostaje tylko jeden odcinek [0.12, 3.94], mimo że dwie linie X przechodzą przez dom
+    assert.equal(tXs.filter(c => Math.abs(c.a.x - 0.12) < 0.02 && Math.abs(c.b.x - 3.94) < 0.02).length, 1);
+    assert.equal(tXs.length, 3);
+
+    // Półścianka równoległa na poziomie pierwszego kandydata (0.2 rozpiętości Z): kandydat zostaje odrzucony
+    const partZ = 0.12 + 0.2 * (3.88 - 0.12);
+    const pWalls = [
+        mkWall(0, 0, 6, 0), mkWall(6, 0, 6, 4), mkWall(6, 4, 0, 4), mkWall(0, 4, 0, 0),
+        mkWall(0, partZ, 2.5, partZ, 0.12)
+    ];
+    const pChains = innerChains(pWalls, enclosedAreas(pWalls)).filter(c => c.axis === 'x');
+    assert.equal(pChains.length, 1);
+    assert.ok(Math.abs(pChains[0].a.z - partZ) > 0.11);
+    near(pChains[0].b.x - pChains[0].a.x, 5.76);
+
+    // Pokój ze ścianą ukośną 45°: (3, 0) -> (7, 4), gr. 0.2
+    const sWalls = [mkWall(0, 0, 3, 0, 0.2), mkWall(3, 0, 7, 4, 0.2), mkWall(7, 4, 0, 4, 0.2), mkWall(0, 4, 0, 0, 0.2)];
+    const sOutline = [[0.1, 0.1], [2.959, 0.1], [6.759, 3.9], [0.1, 3.9]];
+    const [sx] = innerChains(sWalls, [{ outline: sOutline }]).filter(c => c.axis === 'x');
+    near(sx.a.x, 0.1);
+    near(sx.b.x, 3 + sx.a.z - 0.1 * Math.SQRT2, 0.002);
+
+    // Przerwa węższa niż 0,3 m (np. podwójna ścianka z pustką 0,2 m) nie tworzy odcinka
+    const gapWalls = [
+        mkWall(0, 0, 6, 0), mkWall(6, 0, 6, 4), mkWall(6, 4, 0, 4), mkWall(0, 4, 0, 0),
+        mkWall(2.8, 0, 2.8, 4, 0.12), mkWall(3.12, 0, 3.12, 4, 0.12)
+    ];
+    const gapRooms = [
+        { outline: [[0.12, 0.12], [2.74, 0.12], [2.74, 3.88], [0.12, 3.88]] },
+        { outline: [[2.86, 0.12], [3.06, 0.12], [3.06, 3.88], [2.86, 3.88]] },
+        { outline: [[3.18, 0.12], [5.88, 0.12], [5.88, 3.88], [3.18, 3.88]] }
+    ];
+    const gapXs = innerChains(gapWalls, gapRooms).filter(c => c.axis === 'x');
+    assert.ok(gapXs.every(c => c.b.x - c.a.x >= 0.3));
+    assert.equal(gapXs.length, 2);
 });

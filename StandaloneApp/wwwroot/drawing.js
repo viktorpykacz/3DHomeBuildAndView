@@ -14,6 +14,7 @@
 
 import { facePoint } from './roof.js';
 import { noteLeader } from './notes.js';
+import { polygonContains } from './rooms.js';
 
 export const FORMATS = { A4: [297, 210], A3: [420, 297] };
 export const SCALES = [50, 100, 200];
@@ -423,6 +424,158 @@ export function chainPad(chains, base = 3) {
         return rows ? CHAIN_FIRST + (rows - 1) * CHAIN_STEP + 4 : base;
     };
     return { top: size('N'), bottom: size('S'), left: size('W'), right: size('E') };
+}
+
+const round3 = v => Math.round(v * 1000) / 1000 || 0;
+
+/** Odcinki obrysu pokoju na prostej prostopadłej do `acrossIdx` na poziomie `level`. */
+function outlineSpans(outline, alongIdx, acrossIdx, level) {
+    const hits = [];
+    for (let i = 0; i < outline.length; i++) {
+        const p = outline[i], q = outline[(i + 1) % outline.length];
+        if ((p[acrossIdx] > level) !== (q[acrossIdx] > level)) {
+            hits.push(p[alongIdx] + (level - p[acrossIdx]) * (q[alongIdx] - p[alongIdx]) / (q[acrossIdx] - p[acrossIdx]));
+        }
+    }
+    hits.sort((a, b) => a - b);
+    const spans = [];
+    for (let i = 0; i + 1 < hits.length; i += 2) spans.push([hits[i], hits[i + 1]]);
+    return spans;
+}
+
+/** Przecięcie linii (z = level dla 'x', x = level dla 'z') z prostokątem ściany przedłużonym o pół grubości. */
+function wallLineSpan(wall, axis, level) {
+    const dx = wall.end.x - wall.start.x, dz = wall.end.z - wall.start.z, len = Math.hypot(dx, dz);
+    if (len < 1e-6) return null;
+    const ux = dx / len, uz = dz / len, half = wall.thickness / 2;
+    const px = (axis === 'x' ? 0 : level) - wall.start.x, pz = (axis === 'x' ? level : 0) - wall.start.z;
+    const lx = axis === 'x' ? 1 : 0, lz = axis === 'x' ? 0 : 1;
+    let near = -Infinity, far = Infinity;
+    for (const [pos, dir, lo, hi] of [
+        [px * ux + pz * uz, lx * ux + lz * uz, -half, len + half],
+        [pz * ux - px * uz, lz * ux - lx * uz, -half, half]
+    ]) {
+        if (Math.abs(dir) < 1e-9) {
+            if (pos < lo || pos > hi) return null;
+            continue;
+        }
+        const t0 = (lo - pos) / dir, t1 = (hi - pos) / dir;
+        near = Math.max(near, Math.min(t0, t1));
+        far = Math.min(far, Math.max(t0, t1));
+    }
+    return far - near > 1e-6 ? [near, far] : null;
+}
+
+/**
+ * Łańcuchy wymiarów wewnętrznych pomieszczeń w świetle ścian: [{ axis: 'x' | 'z', a: { x, z }, b: { x, z } }].
+ * Wybiera zachłannie najmniej linii pokrywających każdy pokój w obu kierunkach, z dala od środków pokoi.
+ */
+export function innerChains(walls, rooms) {
+    if (!walls?.length || !rooms?.length) return [];
+    const list = rooms.filter(r => r?.outline?.length >= 3);
+    if (!list.length) return [];
+    const boxes = list.map(({ outline }) => {
+        const xs = outline.map(p => p[0]), zs = outline.map(p => p[1]);
+        const x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+        return { x: [x0, x1], z: [z0, z1], center: { x: (x0 + x1) / 2, z: (z0 + z1) / 2 } };
+    });
+    const out = [];
+
+    for (const axis of ['x', 'z']) {
+        const along = axis, across = axis === 'x' ? 'z' : 'x';
+        const alongIdx = axis === 'x' ? 0 : 1, acrossIdx = axis === 'x' ? 1 : 0;
+        const rawLevels = boxes.flatMap(b => {
+            const [lo, hi] = b[across];
+            return hi > lo ? [0.2, 0.3, 0.7, 0.8].map(f => lo + (hi - lo) * f) : [];
+        }).sort((a, b) => a - b);
+        const levels = rawLevels.filter((v, i) => !i || v - rawLevels[i - 1] > 1e-6);
+
+        const parallelWalls = walls.filter(w => {
+            const dAlong = w.end[along] - w.start[along], dAcross = w.end[across] - w.start[across];
+            const len = Math.hypot(dAlong, dAcross);
+            return len > 1e-6 && Math.abs(dAcross) <= 0.01 * len;
+        });
+
+        const candidates = [];
+        for (const level of levels) {
+            const passed = [];
+            for (let i = 0; i < list.length; i++) {
+                const spans = outlineSpans(list[i].outline, alongIdx, acrossIdx, level);
+                if (spans.length) passed.push({ index: i, spans });
+            }
+            if (!passed.length) continue;
+
+            const blocked = parallelWalls.some(w => {
+                const half = w.thickness / 2, midAcross = (w.start[across] + w.end[across]) / 2;
+                if (Math.abs(level - midAcross) > half + 0.05 + Math.abs(w.end[across] - w.start[across])) return false;
+                const w0 = Math.min(w.start[along], w.end[along]), w1 = Math.max(w.start[along], w.end[along]);
+                const dAlong = w.end[along] - w.start[along], dAcross = w.end[across] - w.start[across];
+                return passed.some(({ index, spans }) => {
+                    const low = outlineSpans(list[index].outline, alongIdx, acrossIdx, midAcross - half - 0.01);
+                    const high = outlineSpans(list[index].outline, alongIdx, acrossIdx, midAcross + half + 0.01);
+                    return [...spans, ...low, ...high].some(([s0, s1]) => {
+                        const ov0 = Math.max(s0, w0), ov1 = Math.min(s1, w1);
+                        if (ov1 - ov0 <= 0.02) return false;
+                        const t = ((ov0 + ov1) / 2 - w.start[along]) / dAlong;
+                        return Math.abs(level - (w.start[across] + t * dAcross)) <= half + 0.05 + 1e-9;
+                    });
+                });
+            });
+            if (blocked) continue;
+
+            const wallSpans = walls.map(w => wallLineSpan(w, axis, level)).filter(Boolean).sort((a, b) => a[0] - b[0]);
+            const merged = [];
+            for (const [from, to] of wallSpans) {
+                const last = merged[merged.length - 1];
+                if (last && from <= last[1] + 1e-6) last[1] = Math.max(last[1], to);
+                else merged.push([from, to]);
+            }
+
+            const segments = [];
+            for (let i = 0; i + 1 < merged.length; i++) {
+                const from = merged[i][1], to = merged[i + 1][0];
+                if (to - from < 0.3 - 1e-6) continue;
+                const mid = (from + to) / 2;
+                const mx = axis === 'x' ? mid : level, mz = axis === 'x' ? level : mid;
+                const room = list.findIndex(r => polygonContains(r.outline, mx, mz));
+                if (room >= 0) segments.push({ from, to, room });
+            }
+            if (!segments.length) continue;
+
+            const covered = [...new Set(segments.map(s => s.room))];
+            const dists = passed.map(p => Math.abs(level - boxes[p.index].center[across]));
+            const minDist = Math.min(...dists), avgDist = dists.reduce((s, d) => s + d, 0) / dists.length;
+            candidates.push({ level, segments, covered, minDist, avgDist });
+        }
+
+        const coveredRooms = new Set(), roomSegments = list.map(() => []);
+        while (coveredRooms.size < list.length) {
+            let best = null, bestGain = 0;
+            for (const cand of candidates) {
+                const gain = cand.covered.filter(r => !coveredRooms.has(r)).length;
+                if (!gain) continue;
+                if (gain > bestGain
+                    || (gain === bestGain && (cand.minDist > best.minDist + 1e-9
+                        || (Math.abs(cand.minDist - best.minDist) <= 1e-9 && cand.avgDist > best.avgDist + 1e-9)))) {
+                    best = cand;
+                    bestGain = gain;
+                }
+            }
+            if (!best) break;
+            for (const seg of best.segments) {
+                const dup = coveredRooms.has(seg.room)
+                    && roomSegments[seg.room].some(([a, b]) => Math.abs(a - seg.from) <= 0.02 && Math.abs(b - seg.to) <= 0.02);
+                if (!dup) {
+                    roomSegments[seg.room].push([seg.from, seg.to]);
+                    out.push(axis === 'x'
+                        ? { axis, a: { x: round3(seg.from), z: round3(best.level) }, b: { x: round3(seg.to), z: round3(best.level) } }
+                        : { axis, a: { x: round3(best.level), z: round3(seg.from) }, b: { x: round3(best.level), z: round3(seg.to) } });
+                }
+            }
+            best.covered.forEach(r => coveredRooms.add(r));
+        }
+    }
+    return out;
 }
 
 // ---- Widok za płaszczyzną przekroju ----
