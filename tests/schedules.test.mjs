@@ -32,3 +32,29 @@ test('drzwi balkonowe i brama osobno, kolejność okna → drzwi → bramy', () 
 test('pusta lista', () => {
     assert.deepEqual(joinerySchedule([]).rows, []);
 });
+
+test('style i kształty stolarki tworzą osobne opisy oraz oznaczenia', async () => {
+    const { joineryKind } = await import('../StandaloneApp/wwwroot/schedules.js');
+    assert.equal(joineryKind(W('a', 1.2, 1.5, 0.9, 'Parter', { style: 'FIXED' })), 'okno stałe');
+    assert.equal(joineryKind(W('a', 1.2, 1.5, 0.9, 'Parter', { style: 'SINGLE' })), 'okno jednoskrzydłowe');
+    assert.equal(joineryKind(W('a', 1.2, 1.5, 0.9, 'Parter', { style: 'DOUBLE' })), 'okno dwuskrzydłowe');
+    assert.equal(joineryKind(W('a', 1.2, 1.5, 0.9, 'Parter', { style: 'TRIPLE' })), 'okno trójdzielne');
+    assert.equal(joineryKind(W('a', 1.2, 1.5, 0.9, 'Parter', { style: 'SLIDING' })), 'okno przesuwne');
+    assert.equal(joineryKind({ ...D('d', 1.6), style: 'DOUBLE' }), 'drzwi dwuskrzydłowe');
+    assert.equal(joineryKind({ ...D('d', 0.9), style: 'SLIDING' }), 'drzwi przesuwne');
+    assert.equal(joineryKind({ ...D('d', 0.9), style: 'GLASS' }), 'drzwi przeszklone');
+    assert.equal(joineryKind(W('a', 1.2, 1.5, 0.9, 'Parter', { shape: 'ARCH' })), 'okno, łukowe');
+    assert.equal(joineryKind(W('a', 1.0, 1.0, 1.0, 'Parter', { shape: 'ROUND' })), 'okno, okrągłe');
+    assert.equal(joineryKind({ ...D('d', 0.9), style: 'GLASS', shape: 'ARCH' }), 'drzwi przeszklone, łukowe');
+    assert.equal(joineryKind(W('b', 0.9, 2.2, 0, 'Parter', { balconyDoor: true, style: 'DOUBLE', shape: 'ARCH' })), 'drzwi balkonowe');
+
+    const { rows } = joinerySchedule([
+        W('w1', 1.2, 1.5, 0.9),
+        W('w2', 1.2, 1.5, 0.9, 'Parter', { style: 'FIXED' }),
+        W('w3', 1.2, 1.5, 0.9, 'Parter', { shape: 'ARCH' }),
+        { ...D('d1', 0.9), style: 'SLIDING' },
+        { ...D('d2', 0.9), style: 'GLASS', shape: 'ARCH' }
+    ]);
+    assert.equal(rows.length, 5);
+    assert.deepEqual(rows.map(r => r.mark), ['O1', 'O2', 'O3', 'D1', 'D2']);
+});

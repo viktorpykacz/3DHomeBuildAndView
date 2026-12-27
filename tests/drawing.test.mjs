@@ -369,3 +369,28 @@ test('innerChains: ściana ukośna, pomijanie duplikatów w już pokrytym pokoju
     assert.ok(gapXs.every(c => c.b.x - c.a.x >= 0.3));
     assert.equal(gapXs.length, 2);
 });
+
+test('drzwi dwuskrzydłowe i przesuwne na rzucie: DOUBLE_DOOR i SLIDE_DOOR', () => {
+    const dbl = openingItems({ x: 2, z: 0, dir: { x: 1, z: 0 }, normal: { x: 0, z: 1 }, width: 1.6, thickness: 0.2, kind: 'DOUBLE_DOOR', swing: -1 });
+    assert.equal(dbl.length, 2);
+    const [arcs, leaves] = [dbl[0].lines, dbl[1].lines];
+    assert.equal(leaves.length, 2);
+    assert.equal(arcs.length, 2);
+    // Lewe i prawe skrzydło o szerokości 0,8 m spotykają się łukami w środku otworu (x = 2, z = -0.1)
+    near(leaves[0][0][0], 1.2); near(leaves[0][0][1], -0.1); near(leaves[0][1][1], -0.9);
+    near(leaves[1][0][0], 2.8); near(leaves[1][0][1], -0.1); near(leaves[1][1][1], -0.9);
+    near(arcs[0].at(-1)[0], 2); near(arcs[0].at(-1)[1], -0.1);
+    near(arcs[1].at(-1)[0], 2); near(arcs[1].at(-1)[1], -0.1);
+
+    const slide = openingItems({ x: 3, z: 0, dir: { x: 1, z: 0 }, normal: { x: 0, z: 1 }, width: 1.0, thickness: 0.24, kind: 'SLIDE_DOOR', hinge: 1, swing: -1 });
+    assert.equal(slide.length, 2);
+    const [jambs, panel] = [slide[0].lines, slide[1].lines];
+    assert.equal(jambs.length, 2);
+    assert.equal(panel.length, 1);
+    // Kreski ościeży na końcach otworu w poprzek ściany
+    near(jambs[0][0][0], 2.5); near(jambs[0][0][1], -0.12); near(jambs[0][1][0], 2.5); near(jambs[0][1][1], 0.12);
+    near(jambs[1][0][0], 3.5); near(jambs[1][0][1], -0.12); near(jambs[1][1][0], 3.5); near(jambs[1][1][1], 0.12);
+    // Skrzydło od środka (u = 0 -> x = 3) poza krawędź po stronie przeciwnej do hinge = 1 (u = -1 -> x = 2) na v = -(0.12 + 0.04)
+    near(panel[0][0][0], 3); near(panel[0][0][1], -0.16);
+    near(panel[0][1][0], 2); near(panel[0][1][1], -0.16);
+});

@@ -300,3 +300,12 @@ test('wymiar płytki i punkt startu po ponownym imporcie', () => {
     near(moved.fields[0].start.u, 2);
     near(moved.fields[0].start.y, 0.1);
 });
+
+test('reimport zachowuje typ i kształt stolarki, których rzut nie podaje', () => {
+    const wall = openings => [{ id: 'w', start: { x: 0, z: 0 }, end: { x: 6, z: 0 }, thickness: 0.24, openings }];
+    const old = { type: 'DOOR', dist: 3, width: 1, height: 2.1, sill: 0, style: 'GLASS', shape: 'ARCH' };
+    const plan = { type: 'DOOR', dist: 3, width: 1, height: 2.1, sill: 0 };
+    carryFinishes(wall([old]), wall([plan]));
+    assert.equal(plan.style, 'GLASS');
+    assert.equal(plan.shape, 'ARCH');
+});

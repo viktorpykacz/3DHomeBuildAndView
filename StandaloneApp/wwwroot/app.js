@@ -37,6 +37,7 @@ import { noteLeader } from './notes.js';
 import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, itemsTransform, mirrorAcross, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { moveWall, moveWallEnd, clearances, clearanceDelta, snapOffset, wallNormal,
     splitWall, trimWalls, offsetWall, lengthPoint, rectangleWalls, rectangleCorner, parseSize } from './wall-edit.js';
+import { STYLES, SHAPES, styleOf, shapeOf, leavesOf, openingOutline, shapeBottom, clipOutline } from './joinery.js';
 import { normalsFromHeight, smoothNoise, blurred } from './relief.js';
 import { createLiveRefine } from './live-refine.js';
 import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
@@ -842,7 +843,10 @@ function computeWallShape(wall, miter, floor, faces = currentRoofFaces, reach = 
         const isRoofed = top.some((s, i) => s.roofed && roofLine[i].u1 > u0 && roofLine[i].u0 < u1);
         const limit = op.lowHeight && op.lowHeight < op.height && !op.toRoof
             ? lowerRoofLine(roofLine, { u0, u1, sill: op.sill, lowHeight: op.lowHeight }) : roofLine;
-        openings.set(op.id, isRoofed ? clipOpeningToRoof({ u0, u1, sill: op.sill, height }, limit) : full);
+        // Kształt zostaje, gdy cały mieści się pod dachem; inaczej otwór przycina połać jak prostokąt
+        const under = p => roofLine.every(s => p.u < s.u0 - 1e-6 || p.u > s.u1 + 1e-6 || p.y <= s.y0 + (s.y1 - s.y0) * (p.u - s.u0) / ((s.u1 - s.u0) || 1) + 1e-6);
+        const shaped = !op.toRoof && openingOutline(op), outline = shaped && (!isRoofed || shaped.every(under)) ? shaped : null;
+        openings.set(op.id, outline || (isRoofed ? clipOpeningToRoof({ u0, u1, sill: op.sill, height }, limit) : full));
     }
     return { length, top, openings };
 }
@@ -926,9 +930,10 @@ function wallPieces(wall, miter, shape, paint = null) {
             if (Math.max(...wallTop.front, ...wallTop.back) > 0.001) addSegment(u0, u1, level(0), wallTop);
             continue;
         }
-        const sill = Math.min(...op.map(p => p.y));
-        if (sill > 0.01) addSegment(u0, u1, level(0), level(sill));
-        // Góra otworu jest w tym przedziale prosta, więc wystarczą dwa punkty z jego wnętrza
+        // Dół i góra otworu są w tym przedziale proste (łuk to łamana), więc wystarczą dwa punkty z jego wnętrza
+        const low0 = shapeBottom(op, u0 + (u1 - u0) / 4), low1 = shapeBottom(op, u1 - (u1 - u0) / 4);
+        const sill = level(low0 - (low1 - low0) / 2, low1 + (low1 - low0) / 2);
+        if (Math.max(...sill.front) > 0.01) addSegment(u0, u1, level(0), sill);
         const a = shapeTop(op, u0 + (u1 - u0) / 4), b = shapeTop(op, u1 - (u1 - u0) / 4);
         const lintel = level(a - (b - a) / 2, b + (b - a) / 2);
         if (Math.max(...wallTop.front.map((y, k) => y - lintel.front[k])) > 0.01) addSegment(u0, u1, lintel, wallTop);
@@ -3113,7 +3118,7 @@ function createColumn3DInstance(col, defaultHeight) {
 }
 
 /** Okno albo drzwi o kształcie przyciętym do dachu: rama, szprosy i szyba lub skrzydło. */
-function addShapedOpening(group, op, shape, depth) {
+function addShapedOpening(group, wall, op, miter, shape, depth) {
     const frame = 0.05, frameMat = frameMaterial(op);
     const local = shape.map(p => ({ u: p.u - op.dist, y: p.y - op.sill }));
     const inner = insetShape(local, frame);
@@ -3124,13 +3129,20 @@ function addShapedOpening(group, op, shape, depth) {
         const mesh = new THREE.Mesh(reuseGeometry(geom), mat);
         mesh.castShadow = mat !== MAT.windowGlass;
         group.add(mesh);
+        return mesh;
     };
     const ring = toShape(local);
     ring.holes.push(new THREE.Path(inner.map(p => new THREE.Vector2(p.u, p.y))));
     addSolid(ring, depth, frameMat);
+    const style = styleOf(op);
+    if (op.type === 'DOOR' && shapeOf(op)) {
+        addShapedDoorLeaves(group, wall, op, miter, local, inner, addSolid, frameMat);
+        return;
+    }
     addSolid(toShape(inner), op.type === 'DOOR' ? 0.042 : 0.016, op.type === 'DOOR' ? finishMaterial(openingFinish(op)) : MAT.windowGlass);
 
-    const panes = op.type === 'DOOR' || op.width < 0.95 ? 1 : Math.max(2, Math.round(op.width / 1.3));
+    const panes = shapeOf(op) === 'ROUND' || style === 'FIXED' || style === 'SINGLE' ? 1
+        : style === 'TRIPLE' ? 3 : style ? 2 : op.type === 'DOOR' || op.width < 0.95 ? 1 : Math.max(2, Math.round(op.width / 1.3));
     const half = frame * 0.4;
     // Wysokie przeszklenie: poprzeczka, a nad nią jedna szyba w szczycie
     const apex = Math.max(...inner.map(p => p.y));
@@ -3180,9 +3192,9 @@ function createOpening3DAssembly(wall, op, miter, shape = null) {
         const top = Math.max(...shape.map(p => p.y));
         const isRectangle = shape.length === 4 && shape.filter(p => Math.abs(p.y - top) < 1e-3).length === 2;
         if (!isRectangle && op.type !== 'GARAGE_DOOR') {
-            addShapedOpening(group, op, shape, depth);
+            addShapedOpening(group, wall, op, miter, shape, depth);
             // Ścięte drzwi nie mają ruchomego skrzydła, ale nie mogą zamykać pokoju
-            if (op.type === 'DOOR' || op.balconyDoor) openPassages.set(op.id, () => [-op.width / 2, op.width / 2]);
+            if ((op.type === 'DOOR' && !shapeOf(op)) || op.balconyDoor) openPassages.set(op.id, () => [-op.width / 2, op.width / 2]);
             return group;
         }
         if (isRectangle && Math.abs(top - op.sill - op.height) > 1e-3) op = { ...op, height: top - op.sill };
@@ -3194,6 +3206,10 @@ function createOpening3DAssembly(wall, op, miter, shape = null) {
     }
     if (isTerraceDoor(wall, op)) {
         addTerraceDoor(group, wall, op, miter, depth, addBox);
+        return group;
+    }
+    if (styleOf(op)) {
+        addStyledOpening(group, wall, op, miter, depth, addBox);
         return group;
     }
 
@@ -3285,6 +3301,119 @@ function createOpening3DAssembly(wall, op, miter, shape = null) {
     return group;
 }
 
+/** Okno albo drzwi o wybranym typie: ościeżnica i skrzydła; drzwi otwierają się w spacerze. */
+function addStyledOpening(group, wall, op, miter, depth, addBox) {
+    const frameMat = frameMaterial(op), f = 0.05, stile = 0.07, style = styleOf(op), isDoor = op.type === 'DOOR';
+    const innerW = op.width - 2 * f, inside = insideOf(wall, op, miter);
+    for (const s of [-1, 1]) addBox(f, op.height, depth, s * (op.width - f) / 2, op.height / 2, 0, frameMat);
+    addBox(op.width, f, depth, 0, op.height - f / 2, 0, frameMat);
+    if (!isDoor) {
+        addBox(op.width, f, depth, 0, f / 2, 0, frameMat);
+        addBox(op.width + 0.06, 0.03, depth + 0.06, 0, -0.015, 0, frameMat); // parapet
+    }
+    const bottom = isDoor ? 0 : f, leafH = op.height - f - bottom;
+    // Skrzydło: rama z szybą albo płyta; x to środek względem `parent`, y liczone od dołu skrzydła
+    const addSash = (parent, x, width, glazed, z = 0) => {
+        if (!glazed) return addBox(width, leafH, 0.042, x, bottom + leafH / 2, z, finishMaterial(openingFinish(op)), parent);
+        for (const s of [-1, 1]) addBox(stile, leafH, 0.055, x + s * (width - stile) / 2, bottom + leafH / 2, z, frameMat, parent);
+        for (const s of [-1, 1]) addBox(width - 2 * stile, stile, 0.055, x, bottom + leafH / 2 + s * (leafH - stile) / 2, z, frameMat, parent);
+        const glass = addBox(width - 2 * stile, leafH - 2 * stile, 0.016, x, bottom + leafH / 2, z, MAT.windowGlass, parent);
+        glass.castShadow = false;
+        return glass;
+    };
+
+    if (style === 'SLIDING' && isDoor) { // skrzydło jeździ po licu ściany od strony wnętrza
+        const sign = op.flip ? 1 : -1, z = inside * (wall.thickness / 2 + 0.035);
+        const leaf = new THREE.Group();
+        group.add(leaf);
+        addBox(op.width + 0.06, leafH, 0.042, 0, leafH / 2, z, finishMaterial(openingFinish(op)), leaf);
+        addBox(0.03, 0.3, 0.09, sign * (op.width / 2 - 0.08), 1.05, z, MAT.inoxMetal, leaf);
+        addBox(op.width * 2, 0.05, 0.05, -sign * op.width / 2, op.height + 0.04, z, MAT.inoxMetal); // prowadnica
+        addMovingPart(wall, op, leaf, 'drzwi przesuwne', [-op.width / 2, op.width / 2], open => { leaf.position.x = -sign * open * op.width; });
+        return;
+    }
+    if (style === 'SLIDING') { // okno: dwie kwatery jedna za drugą
+        const leafW = (innerW + stile) / 2;
+        for (const s of [-1, 1]) addSash(group, s * (innerW - leafW) / 2, leafW, true, s * 0.03);
+        return;
+    }
+
+    const handle = (parent, x, y) => addBox(0.025, 0.12, 0.12, x, y, 0, MAT.inoxMetal, parent);
+    const leaves = leavesOf(op, innerW), glazed = !isDoor || style === 'GLASS';
+    if (!isDoor) {
+        for (const leaf of leaves) {
+            const width = leaf.x1 - leaf.x0, x = (leaf.x0 + leaf.x1) / 2;
+            addSash(group, x, width, true);
+            if (leaf.opens) handle(group, x - leaf.hinge * (width / 2 - stile / 2), Math.min(1.0, op.height / 2));
+        }
+        return;
+    }
+    const swing = [];
+    for (const leaf of leaves) {
+        const width = leaf.x1 - leaf.x0, hinge = new THREE.Group();
+        hinge.position.set(leaf.hinge < 0 ? leaf.x0 : leaf.x1, 0, 0);
+        group.add(hinge);
+        const mesh = addSash(hinge, -leaf.hinge * width / 2, width, glazed);
+        handle(hinge, -leaf.hinge * (width - 0.1), 1.05);
+        swing.push({ hinge, mesh, angle: -leaf.hinge * Math.PI * 0.48 }); // ta sama strona co łuk na rzucie
+    }
+    registerSwingDoor(op, swing);
+}
+
+/** Skrzydła drzwi w otworze z kształtem, np. łukowym: rozwierane albo jedno przesuwne po licu ściany. */
+function addShapedDoorLeaves(group, wall, op, miter, local, inner, addSolid, frameMat) {
+    const style = styleOf(op), woodMat = finishMaterial(openingFinish(op));
+    const toShape = pts => new THREE.Shape(pts.map(p => new THREE.Vector2(p.u, p.y)));
+    // Płyta albo rama z szybą o zadanym obrysie, przeniesiona do `parent`; x to położenie zawiasu
+    const addLeaf = (outline, parent, x, z) => {
+        const put = mesh => { mesh.position.set(-x, 0, z); parent.add(mesh); return mesh; };
+        if (style !== 'GLASS') return put(addSolid(toShape(outline), 0.042, woodMat));
+        const glass = insetShape(outline, 0.07), ring = toShape(outline);
+        ring.holes.push(new THREE.Path(glass.map(p => new THREE.Vector2(p.u, p.y))));
+        put(addSolid(ring, 0.055, frameMat));
+        return put(addSolid(toShape(glass), 0.016, MAT.windowGlass));
+    };
+    const handle = (parent, x, z) => {
+        const mesh = new THREE.Mesh(boxGeometry(0.025, 0.12, 0.12), MAT.inoxMetal);
+        mesh.position.set(x, 1.05, z);
+        parent.add(mesh);
+    };
+    if (style === 'SLIDING') {
+        const sign = op.flip ? 1 : -1, z = insideOf(wall, op, miter) * (wall.thickness / 2 + 0.035), leaf = new THREE.Group();
+        group.add(leaf);
+        addLeaf(local, leaf, 0, z);
+        handle(leaf, sign * (op.width / 2 - 0.08), z);
+        addMovingPart(wall, op, leaf, 'drzwi przesuwne', [-op.width / 2, op.width / 2], open => { leaf.position.x = -sign * open * op.width; });
+        return;
+    }
+    const innerW = op.width - 0.1;
+    const leaves = style ? leavesOf(op, innerW) : [{ x0: -innerW / 2, x1: innerW / 2, hinge: op.flip ? 1 : -1 }];
+    registerSwingDoor(op, leaves.map(leaf => {
+        const hinge = new THREE.Group(), x = leaf.hinge < 0 ? leaf.x0 : leaf.x1;
+        hinge.position.set(x, 0, 0);
+        group.add(hinge);
+        const mesh = addLeaf(clipOutline(inner, leaf.x0, leaf.x1), hinge, x, 0);
+        handle(hinge, -leaf.hinge * (leaf.x1 - leaf.x0 - 0.1), 0);
+        return { hinge, mesh, angle: -leaf.hinge * Math.PI * 0.48 };
+    }));
+}
+
+/** Rozwierane skrzydła jednych drzwi otwierają się razem w spacerze. */
+function registerSwingDoor(op, swing) {
+    const states = swing.map(({ hinge, angle }) => ({ hinge, isOpen: false, targetAngle: 0, maxAngle: angle }));
+    const interactable = {
+        getPrompt: () => states[0].isOpen ? '[LPM / E] Zamknij drzwi' : '[LPM / E] Otwórz drzwi',
+        interact: () => states.forEach(s => { s.isOpen = !s.isOpen; s.targetAngle = s.isOpen ? s.maxAngle : 0; })
+    };
+    states.forEach((state, i) => {
+        state.passage = swing[i].mesh;
+        swing[i].mesh.userData.interactable = interactable;
+        animatedDoors.push(state);
+        walkthroughInteractables.push(swing[i].mesh);
+    });
+    openPassages.set(op.id, () => states[0].isOpen ? [-op.width / 2, op.width / 2] : null);
+}
+
 /** Po której stronie ściany jest wnętrze: 1 w stronę normalnej, -1 przeciwnie. */
 function insideOf(wall, op, miter) {
     const floor = floorOfWall(wall);
@@ -3314,7 +3443,8 @@ const currentPlinth = () => plinth(projectData.floors, groundLevel(projectData),
 const storeyOutline = floor => getFootprint(`${floor.id}:wnętrze`, floor.walls, []);
 
 function isTerraceDoor(wall, op) {
-    const floor = op.type === 'WINDOW' && op.sill <= 0.1 && op.height >= 1.9 && op.width >= 1.2 ? floorOfWall(wall) : null;
+    const fits = op.type === 'WINDOW' && !shapeOf(op) && (!styleOf(op) || styleOf(op) === 'SLIDING');
+    const floor = fits && op.sill <= 0.1 && op.height >= 1.9 && op.width >= 1.2 ? floorOfWall(wall) : null;
     return !!floor && (Math.abs(floor.elevationY - groundLevel(projectData)) <= MAX_STEP || projectData.floors[currentPlinth().index] === floor);
 }
 
@@ -3789,7 +3919,7 @@ function addFacadeDetails(group, wall, op, out, isEntrance = false) {
         for (const s of [-1, 1]) box(0.03, 0.03, d * 0.9, s * (op.width / 2 + 0.2), op.height + CANOPY_GAP - 0.015, face + d * 0.45); // wsporniki
         return;
     }
-    if (op.type !== 'WINDOW' || op.balconyDoor || currentKnees.has(op.id) || isTerraceDoor(wall, op)) return;
+    if (op.type !== 'WINDOW' || op.balconyDoor || shapeOf(op) || currentKnees.has(op.id) || isTerraceDoor(wall, op)) return;
     if (det.sills && op.sill > 0.05) box(op.width + 0.08, 0.025, 0.1, 0, -0.035, face + 0.025); // wystaje 7,5 cm przed lico
     const t = Math.min(0.2, Math.max(0, det.trims || 0));
     if (t > 0) {
@@ -5235,8 +5365,8 @@ function getProjectChecks() {
         // Skrzydła okien otwierane do środka: od 0,95 m dwa (jak w modelu), węższe jedno z zawiasami z lewej albo prawej
         const sashes = floor.walls.filter(w => outer.has(w.id) && miters.has(w.id)).flatMap(w => {
             const d = wallDirection(w), m = miters.get(w.id);
-            return (w.openings || []).filter(o => o.type === 'WINDOW' && !o.knee && !isTerraceDoor(w, o)).flatMap(o => {
-                const s = insideOf(w, o, m), inward = [m.normal.x * s, m.normal.z * s], half = o.width / 2 - 0.05, two = o.width >= 0.95;
+            return (w.openings || []).filter(o => o.type === 'WINDOW' && !o.knee && !isTerraceDoor(w, o) && !['FIXED', 'SLIDING'].includes(styleOf(o))).flatMap(o => {
+                const s = insideOf(w, o, m), inward = [m.normal.x * s, m.normal.z * s], half = o.width / 2 - 0.05, two = styleOf(o) ? styleOf(o) !== 'SINGLE' : o.width >= 0.95;
                 const hinge = k => ({ x: w.start.x + d.x * (o.dist + k * half) + inward[0] * w.thickness / 2, z: w.start.z + d.z * (o.dist + k * half) + inward[1] * w.thickness / 2 });
                 return (two ? [-1, 1] : [-1]).map(k => ({ key: `win:${o.id}`, hinge: hinge(k), along: [-k * d.x, -k * d.z], inward, length: two ? Math.min(half, 1) : 2 * half, sill: o.sill || 0, top: (o.sill || 0) + (o.height || 1.5) }));
             });
@@ -10427,12 +10557,14 @@ const storedDimensions = owner => allDimensions(owner).map(flatDimension).map(({
 function printedOpening(wall, op, miter, floor) {
     const { dir, normal } = miter, hinge = op.flip ? 1 : -1;
     const place = { x: wall.start.x + dir.x * op.dist, z: wall.start.z + dir.z * op.dist, dir, normal, width: op.width, thickness: wall.thickness, hinge };
+    if (op.type === 'DOOR' && styleOf(op) === 'DOUBLE') return { ...place, kind: 'DOUBLE_DOOR', swing: -1 };
+    if (op.type === 'DOOR' && styleOf(op) === 'SLIDING') return { ...place, kind: 'SLIDE_DOOR', swing: insideOf(wall, op, miter) };
     if (op.type !== 'WINDOW') return { ...place, kind: op.type, swing: op.type === 'DOOR' ? -1 : insideOf(wall, op, miter) };
     if (op.balconyDoor && !op.knee) {
         const out = balconyDirection(wall, op, normal, allBalconies(floor)) || 1;
         return { ...place, kind: 'BALCONY', swing: -out, moving: op.width - 0.1 >= 1.2 ? hinge : null };
     }
-    return { ...place, kind: isTerraceDoor(wall, op) ? 'SLIDING' : 'WINDOW' };
+    return { ...place, kind: styleOf(op) === 'SLIDING' || isTerraceDoor(wall, op) ? 'SLIDING' : 'WINDOW' };
 }
 
 function printedFurniture(floor, color) {
@@ -12483,6 +12615,34 @@ document.getElementById('btn-plinth-finish').addEventListener('click', () => doc
 const selectedOpening = () => selectedItem?.type === 'OPENING'
     ? getActiveFloor().walls.find(w => w.id === selectedItem.wallId)?.openings?.find(o => o.id === selectedItem.id) : null;
 
+/** Listy typów i kształtów zależą od tego, czy chodzi o okno, czy o drzwi. */
+function fillJoineryOptions(type) {
+    for (const [id, table, auto] of [['sel-open-style', STYLES, type === 'DOOR' ? 'Jednoskrzydłowe' : 'Automatyczny'], ['sel-open-shape', SHAPES, 'Prostokąt']]) {
+        const select = document.getElementById(id);
+        if (select.dataset.type === type) continue;
+        select.dataset.type = type;
+        select.replaceChildren(...[['', auto], ...Object.entries(table[type])].map(([value, text]) => Object.assign(document.createElement('option'), { value, textContent: text })));
+    }
+}
+
+/** Typ i kształt z paska opcji jako pola otworu; puste nie są zapisywane. */
+function chosenJoinery(type) {
+    const style = document.getElementById('sel-open-style').value, shape = document.getElementById('sel-open-shape').value;
+    return { ...(STYLES[type]?.[style] && { style }), ...(SHAPES[type]?.[shape] && { shape }) };
+}
+
+for (const [id, key] of [['sel-open-style', 'style'], ['sel-open-shape', 'shape']]) {
+    document.getElementById(id).addEventListener('change', e => {
+        e.target.blur();
+        const op = selectedOpening();
+        if (!op || op.type === 'GARAGE_DOOR') return;
+        executeWithUndo(key === 'style' ? 'Zmień typ stolarki' : 'Zmień kształt otworu', () => {
+            const target = selectedOpening();
+            if (e.target.value) target[key] = e.target.value; else delete target[key];
+        });
+    });
+}
+
 function syncOpeningOptions() {
     const op = selectedOpening();
     if (op && op.type !== 'GARAGE_DOOR') {
@@ -12491,10 +12651,15 @@ function syncOpeningOptions() {
         document.getElementById('inp-open-low').value = (op.lowHeight || 0).toFixed(2);
         document.getElementById('chk-open-balcony').checked = !!op.balconyDoor;
         document.getElementById('chk-open-knee').checked = !!op.knee;
+        fillJoineryOptions(op.type);
+        document.getElementById('sel-open-style').value = styleOf(op) || '';
+        document.getElementById('sel-open-shape').value = shapeOf(op) || '';
         if (op.knee) document.getElementById('inp-open-knee').value = op.knee.toFixed(2);
     }
     const isWindow = op ? op.type === 'WINDOW' : activeTool === 'PLACE_WINDOW';
     const knee = document.getElementById('chk-open-knee').checked, balcony = document.getElementById('chk-open-balcony').checked;
+    fillJoineryOptions(isWindow ? 'WINDOW' : 'DOOR');
+    for (const id of ['sel-open-style', 'sel-open-shape']) document.getElementById(id).disabled = isWindow && (knee || balcony);
     document.getElementById('chk-open-knee').disabled = !isWindow || balcony;
     document.getElementById('chk-open-balcony').disabled = !isWindow || knee;
     document.getElementById('chk-open-to-roof').disabled = !isWindow || knee || balcony;
@@ -12872,6 +13037,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         let placed = {
             id: nextId('op'), type: opType, dist: along, width: w, height: h, sill, color: opColor, flip: false,
             ...(toRoof && { toRoof }),
+            ...chosenJoinery(opType),
             ...(opType === 'WINDOW' && document.getElementById('chk-open-balcony').checked && { balconyDoor: true })
         }, absorbed = [];
         if (opType === 'WINDOW' && document.getElementById('chk-open-knee').checked) {

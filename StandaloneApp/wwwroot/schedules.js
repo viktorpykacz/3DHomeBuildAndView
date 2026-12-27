@@ -1,5 +1,7 @@
 // Zestawienia z danych projektu: stolarka (oznaczenia O1, D1, B1 i tabela). Czyste funkcje bez DOM i Three.js (tests/schedules.test.mjs).
 
+import { SHAPES, STYLES, shapeOf, styleOf } from './joinery.js';
+
 const PREFIX = { WINDOW: 'O', DOOR: 'D', GARAGE_DOOR: 'B' };
 const ORDER = ['WINDOW', 'DOOR', 'GARAGE_DOOR'];
 const cm = v => Math.round(v * 100);
@@ -7,10 +9,15 @@ const cm = v => Math.round(v * 100);
 /** Rodzaj stolarki do tabeli. */
 export function joineryKind(o) {
     if (o.type === 'GARAGE_DOOR') return 'brama garażowa';
-    if (o.type === 'DOOR') return 'drzwi';
-    if (o.balconyDoor) return 'drzwi balkonowe';
-    if (o.knee) return 'okno kolankowe';
-    return 'okno';
+    if (o.type !== 'DOOR') {
+        if (o.balconyDoor) return 'drzwi balkonowe';
+        if (o.knee) return 'okno kolankowe';
+    }
+    let kind = o.type === 'DOOR' ? 'drzwi' : 'okno';
+    const style = styleOf(o), shape = shapeOf(o);
+    if (style) kind += ` ${STYLES[o.type][style].toLowerCase()}`;
+    if (shape) kind += `, ${SHAPES[o.type][shape].toLowerCase()}`;
+    return kind;
 }
 
 /**

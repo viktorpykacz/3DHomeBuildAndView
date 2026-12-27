@@ -400,6 +400,8 @@ export function carryFinishes(oldWalls, newWalls) {
             if (op.finish) same.o.finish = op.finish;
             if (op.color) same.o.color = op.color;
             if (op.canopy) same.o.canopy = op.canopy;
+            if (op.style) same.o.style = op.style;
+            if (op.shape) same.o.shape = op.shape;
             same.o.flip = !!op.flip !== isReversed;
             if (op.toRoof) Object.assign(same.o, { toRoof: true, sill: op.sill, height: op.height });
         }

@@ -317,7 +317,7 @@ export function wallLayerPolygons(wall, miter, openings, fractions) {
 
 /**
  * Symbol otworu. Układ lokalny: u wzdłuż ściany, v wzdłuż jej normalnej.
- * kind: WINDOW, DOOR, BALCONY, SLIDING, GARAGE_DOOR, OPEN; swing (1/-1) to strona otwierania, hinge (1/-1) strona zawiasów.
+ * kind: WINDOW, DOOR, DOUBLE_DOOR, SLIDE_DOOR, BALCONY, SLIDING, GARAGE_DOOR, OPEN; swing (1/-1) to strona otwierania, hinge (1/-1) strona zawiasów.
  */
 export function openingItems({ x, z, dir, normal, width, thickness, kind, hinge = -1, swing = -1, moving = null }, color = INK) {
     const at = (u, v) => [x + dir.x * u + normal.x * v, z + dir.z * u + normal.z * v], half = width / 2, t = thickness / 2;
@@ -331,7 +331,14 @@ export function openingItems({ x, z, dir, normal, width, thickness, kind, hinge 
         }));
     };
     if (kind === 'DOOR') leaf(hinge, width);
-    else if (kind === 'GARAGE_DOOR') {
+    else if (kind === 'DOUBLE_DOOR') {
+        leaf(-1, half);
+        leaf(1, half);
+    } else if (kind === 'SLIDE_DOOR') {
+        const v = swing * (t + 0.04);
+        thin.push([at(-half, -t), at(-half, t)], [at(half, -t), at(half, t)]);
+        bold.push([at(0, v), at(-hinge * width, v)]);
+    } else if (kind === 'GARAGE_DOOR') {
         bold.push([at(-half, -swing * t * 0.5), at(half, -swing * t * 0.5)]);
         dashed.push([at(-half, swing * t), at(-half, swing * (t + 2.4)), at(half, swing * (t + 2.4)), at(half, swing * t)]);
     } else if (kind !== 'OPEN') {
