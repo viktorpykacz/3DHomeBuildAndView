@@ -70,6 +70,9 @@ import { CUBE_FACES, equirect } from './panorama.js';
 import { OCCLUSION, OCCLUSION_FRAGMENT, OCCLUSION_VERTEX, hemisphereKernel } from './occlusion.js';
 import { flightPath, orbitPath } from './flythrough.js';
 import { BEARING, FROST_ZONES, foundationLayout, lintelSchedule, readFoundation } from './foundations.js';
+import {
+    LAYER_COLUMNS, MEMBERS, SYSTEMS, TRUSS_COLUMNS, TRUSS_NOTE, formatSection, layerRows, parseSection, readTruss, trussDepth, trussLayout, trussRows, trussSchedule
+} from './truss.js';
 import { ASSEMBLIES, GROUND_FACTOR, LAYERS, RULES as U_RULES, assemblyThickness, readEnvelope, roomHeatLoss, roomTemperature, uValue } from './assemblies.js';
 import { meshesToUsdz } from './usdz.js';
 import { packFor, tileBand, tileEstimate } from './tiles.js';
@@ -2770,6 +2773,8 @@ let sectionOutline = [];   // krawędzie przeciętych brył { u, y }, do któryc
 let viewedSectionId = null;
 let builtSectionId = null; // przekrój, dla którego powstała scena
 let showDimensions = true;
+let showTruss = false;     // więźba zamiast pokrycia dachu; widok, nie zapisuje się
+let isReadingHouse = false; // withWholeHouse: eksport, wydruk i słońce potrzebują dachu z pokryciem
 let showAutoDimensions = false; // automatyczne łańcuchy na rzucie; widok, nie zapisuje się
 let mepSolids = [];        // bryły instalacji: wszędzie poza widokiem z góry
 let mepPlanItems = [];     // { group, layer }: symbole instalacji, tylko widok z góry
@@ -2892,7 +2897,7 @@ function rebuildEntireScene() {
     buildSiteMap();
     buildTerrainMarks();
 
-    const activeIdx = projectData.activeFloorIndex;
+    const activeIdx = projectData.activeFloorIndex, wallRoofFaces = trussWallFaces();
 
     projectData.floors.forEach((floor, fIdx) => {
         // Hide upper floor in CAD Design mode when editing Ground Floor (0) unless showAllFloorsInCad is enabled, and show all in Walkthrough FPP
@@ -2932,7 +2937,7 @@ function rebuildEntireScene() {
             const miter = miters.get(wall.id);
             if (!miter) continue;
 
-            const shape = computeWallShape(wall, miter, floor);
+            const shape = computeWallShape(wall, miter, floor, wallRoofFaces);
             const paint = wallPaint(fIdx, wall);
             const wallMesh = paintedWall(wall, miter, shape, paint);
             if (!isPlainScene || reliefInPlain) addCladding(floorGroup, wall, miter, shape, paint, beltOf(fIdx, wall), isFloorShown(fIdx + 1) ? side => wallBands(fIdx, wall, side).filter(c => !c.face.rank) : undefined);
@@ -4861,6 +4866,178 @@ function foundationDrawing() {
     ] };
 }
 
+// ---- Więźba dachowa (projectData.truss: układ, przekroje, rozstawy; elementy i ilości liczone w truss.js, nie zapisane) ----
+const trussSettings = () => readTruss(projectData.truss);
+const hasTruss = () => (projectData.roofs || []).some(isPitched);
+const isBoardedRoof = roof => MATERIALS[roofFinish(roof).id]?.pattern === 'seam'; // blacha na rąbek leży na deskowaniu
+/** Więźba zamiast pokrycia: tylko w edycji, a przy wstawianiu okna albo lukarny wraca połać, w którą się klika. */
+const isTrussShown = () => showTruss && !isPlainScene && !isReadingHouse && !isWalkthroughFPP && !isSectionView() && !roofItemTypeOfTool();
+
+const getTruss = () => trussLayout({
+    roofs: roofsWithKnees(), chimneys: projectData.chimneys || [], settings: trussSettings(), isBoarded: isBoardedRoof,
+    floorOf: roof => projectData.floors.findLast(f => f.elevationY < roof.eave - 0.5)?.elevationY ?? null
+});
+
+/** Połacie dla ścian: w widoku więźby ściany kończą się pod murłatą, żeby było ją widać. */
+function trussWallFaces() {
+    if (!isTrussShown() || !projectData.showRoofMesh) return currentRoofFaces;
+    const settings = trussSettings();
+    return currentRoofFaces.map(f => isPitched(f.roof) && !f.roof.parent && isRoofShown(f.roof) ? { ...f, vt: Math.max(f.vt, trussDepth(f.roof, settings, isBoardedRoof(f.roof))) } : f);
+}
+
+const trussMaterials = new Map();
+function trussMaterial(color) {
+    if (!trussMaterials.has(color)) {
+        const material = new THREE.MeshStandardMaterial({ color, roughness: 0.85 });
+        material.userData.shared = true;
+        trussMaterials.set(color, material);
+    }
+    return trussMaterials.get(color);
+}
+
+function addTruss(parent) {
+    const truss = getTruss(), shown = new Set((projectData.roofs || []).filter(isRoofShown).map(r => r.id)), byKind = new Map();
+    const dormerOwner = new Map((projectData.roofs || []).flatMap(r => (r.dormers || []).map(d => [d.id, r.id])));
+    for (const m of [...truss.members, ...(trussSettings().showBattens ? truss.battens : [])]) {
+        if (shown.has(dormerOwner.get(m.roofId) || m.roofId)) byKind.set(m.kind, [...(byKind.get(m.kind) || []), m]);
+    }
+    const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), size = new THREE.Vector3(), middle = new THREE.Vector3(), basis = new THREE.Matrix4();
+    const along = new THREE.Vector3(), up = new THREE.Vector3(), side = new THREE.Vector3();
+    for (const [kind, items] of byKind) {
+        const mesh = new THREE.InstancedMesh(claddingBox, trussMaterial(MEMBERS[kind]?.color || '#e3c794'), items.length);
+        items.forEach(({ a, b, w, h, length }, i) => {
+            along.set(b.x - a.x, b.y - a.y, b.z - a.z).normalize();
+            side.set(-along.z, 0, along.x);
+            if (side.lengthSq() < 1e-6) side.set(0, 0, 1); // słup
+            up.crossVectors(side.normalize(), along);
+            turn.setFromRotationMatrix(basis.makeBasis(along, up, side));
+            mesh.setMatrixAt(i, matrix.compose(middle.set((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2), turn, size.set(length, h, w)));
+        });
+        mesh.castShadow = mesh.receiveShadow = true;
+        mesh.userData = { kind: 'TRUSS' };
+        parent.add(mesh);
+    }
+}
+
+const SECTION_FIELDS = { rafter: 'Krokwie', hip: 'Krokwie narożne i koszowe', plate: 'Murłaty', purlin: 'Płatwie', post: 'Słupy', collar: 'Jętki', tie: 'Kleszcze (jedna deska)', batten: 'Łaty', counter: 'Kontrłaty' };
+
+async function editTruss() {
+    if (!hasTruss()) { setTelemetry('Najpierw narysuj dach spadzisty. Dach płaski nie ma więźby.', true); return; }
+    const now = trussSettings(), cm = v => Math.round(v * 1000) / 10;
+    const values = await askValues('Więźba dachowa', [
+        { id: 'system', label: 'Układ', value: now.system, options: Object.entries(SYSTEMS) },
+        { id: 'spacing', label: 'Krokwie co najwyżej co [cm]', value: cm(now.spacing), step: 5, min: 40, max: 150 },
+        ...Object.entries(SECTION_FIELDS).map(([id, label]) => ({ id, label: `${label} [cm]`, value: formatSection(now[id]).replace('×', 'x'), type: 'text' })),
+        { id: 'gauge', label: 'Łaty co [cm], po spadku', value: cm(now.gauge), step: 1, min: 10, max: 60 },
+        { id: 'headroom', label: 'Spód jętek nad podłogą [m]', value: now.headroom, step: 0.05, min: 1.8, max: 5 },
+        { id: 'waste', label: 'Zapas [%]', value: now.waste, step: 1, min: 0, max: 50 },
+        { id: 'showBattens', label: 'Łaty w widoku 3D', value: now.showBattens ? '1' : '0', options: [['0', 'ukryte'], ['1', 'widoczne']] }
+    ]);
+    if (!values) return;
+    const sections = Object.fromEntries(Object.keys(SECTION_FIELDS).map(id => [id, parseSection(values[id])])), wrong = Object.keys(sections).filter(id => !sections[id]);
+    const next = readTruss({
+        ...now, ...Object.fromEntries(Object.entries(sections).filter(([, v]) => v)), system: values.system, spacing: values.spacing / 100, gauge: values.gauge / 100,
+        headroom: values.headroom, waste: values.waste, showBattens: values.showBattens === '1'
+    });
+    executeWithUndo('Więźba dachowa', () => { projectData.truss = next; });
+    if (document.getElementById('cad-stats-dialog').classList.contains('show')) renderStatsDialog();
+    if (wrong.length) setTelemetry(`Nie rozumiem przekroju: ${wrong.map(id => SECTION_FIELDS[id].toLowerCase()).join(', ')}. Wpisz go jak 8x18; zostawiam poprzedni.`, true);
+    else setTelemetry(`Zapisano ustawienia więźby: ${trussSchedule(getTruss(), next).volume.toFixed(2).replace('.', ',')} m³ drewna konstrukcyjnego.`);
+}
+
+function toggleTruss() {
+    if (!showTruss && !hasTruss()) { setTelemetry('Najpierw narysuj dach spadzisty. Dach płaski nie ma więźby.', true); return; }
+    showTruss = !showTruss;
+    document.getElementById('btn-toggle-truss').classList.toggle('active', showTruss);
+    if (showTruss) {
+        projectData.showRoofMesh = showAllFloorsInCad = true;
+        syncAllFloorsButtonUI();
+        if (is2DOrthoMode || isWallElevation2DMode) {
+            is2DOrthoMode = isWallElevation2DMode = false;
+            if (camOrbit.pitch > 1.35) camOrbit.pitch = 0.68;
+            updateCameraTransform();
+        }
+    }
+    rebuildEntireScene();
+    setTelemetry(showTruss ? `Więźba zamiast pokrycia. ${TRUSS_NOTE}` : 'Dach z pokryciem.');
+}
+
+/** Wiersze obu tabel: elementy drewniane oraz warstwy dachu z obróbkami. */
+function trussReport() {
+    const layout = getTruss(), settings = trussSettings(), schedule = trussSchedule(layout, settings), byName = new Map();
+    const pieces = cutChimneys(cutRoofWindows(visibleRoofPieces(expandRoofs(roofsWithKnees()))), projectData.chimneys || []).filter(p => isPitched(p.roof));
+    for (const p of pieces) {
+        const name = finishName(roofFinish(p.roof));
+        byName.set(name, (byName.get(name) || 0) + polygonArea(p.polygon) * Math.hypot(1, p.a, p.b));
+    }
+    const runs = eaveRuns(pieces.filter(p => !p.roof.parent)).filter(r => r.length >= 0.1), pipes = downpipes(runs);
+    return {
+        layout, settings, schedule, rows: trussRows(schedule, settings.waste),
+        layers: layerRows(layout, settings, {
+            coverings: [...byName].map(([name, area]) => ({ name, area })), gutters: runs.reduce((s, r) => s + r.length, 0),
+            pipes: pipes.reduce((s, p) => s + Math.max(0, p.y - terrainAt(p.x, p.z)), 0), pipeCount: pipes.length
+        })
+    };
+}
+
+/** Układ i rzeczywisty rozstaw krokwi w każdym dachu, np. „Jętkowy, krokwie co 87 cm”. */
+const trussSystems = layout => [...new Set(Object.entries(layout.systems).map(([id, system]) => `${SYSTEMS[system].toLowerCase()}, krokwie co ${Math.round((layout.gaps[id] || 0) * 100)} cm`))].join('; ');
+
+function trussSection(el, table) {
+    if (!hasTruss()) return [];
+    const { layout, rows, layers } = trussReport(), button = el('button', 'Zmień więźbę…', 'cad-btn');
+    button.addEventListener('click', editTruss);
+    const thin = layout.thin.map(t => `${Math.round(t.thickness * 100)} cm, a krokiew z łatami i pokryciem potrzebuje ${String(Math.round(t.needed * 1000) / 10).replace('.', ',')} cm`);
+    return [
+        el('h3', 'Więźba i dach'), el('p', `Układ: ${trussSystems(layout)}. ${TRUSS_NOTE}`),
+        table(TRUSS_COLUMNS, rows), table(LAYER_COLUMNS, layers),
+        el('p', 'Długość elementu jest zaokrąglona w górę do 10 cm, a metry i m³ są bez zapasu. Belki dłuższe niż handlowe łączy się z odcinków. Słupy stoją w równych odstępach, bez sprawdzania ścian pod nimi. Bez łączników, ścianek lukarn i dachów płaskich.'),
+        ...(thin.length ? [el('p', `Dach w modelu ma grubość ${[...new Set(thin)].join('; ')}.`)] : []),
+        button
+    ];
+}
+
+function trussTableDrawing() {
+    const { layout, rows, layers } = trussReport();
+    return { title: 'Więźba: zestawienie (szacunek, nie projekt konstrukcyjny)', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, tables: [
+        { title: `Drewno konstrukcyjne (${trussSystems(layout)})`, columns: TRUSS_COLUMNS.map((name, i) => ({ name, width: [2.4, 1.4, 1.3, 0.8, 1.3, 1.4][i] })), rows },
+        { title: 'Warstwy i obróbki dachu', columns: LAYER_COLUMNS.map((name, i) => ({ name, width: [1.8, 3.4, 1.1, 1.2, 1.1][i] })), rows: layers }
+    ] };
+}
+
+/** Rzut więźby w skali: osie belek z góry, obrys domu, okna dachowe i kominy; legenda z przekrojami i liczbą sztuk. */
+function trussPlanDrawing() {
+    const layout = getTruss(), ink = '#1b1f27', floor = projectData.floors.findLast(f => f.walls.length), items = [];
+    const bar = ({ a, b, w }) => {
+        const dx = b.x - a.x, dz = b.z - a.z, l = Math.hypot(dx, dz);
+        if (l < 0.01) return [[a.x - w / 2, a.z - w / 2], [a.x + w / 2, a.z - w / 2], [a.x + w / 2, a.z + w / 2], [a.x - w / 2, a.z + w / 2]];
+        const nx = -dz / l * w / 2, nz = dx / l * w / 2;
+        return [[a.x + nx, a.z + nz], [b.x + nx, b.z + nz], [b.x - nx, b.z - nz], [a.x - nx, a.z - nz]];
+    };
+    const outline = floor ? storeyOutline(floor).edges : [];
+    if (outline.length) items.push({ type: 'lines', lines: outline.map(e => [[e.x0, e.z0], [e.x1, e.z1]]), width: 0.35, color: '#8a919b' });
+    items.push({ type: 'lines', lines: roofLines(visibleRoofPieces(expandRoofs(projectData.roofs || []))).map(l => l.map(p => [p.x, p.z])), width: 0.13, color: '#e8590c' });
+    const groups = new Map();
+    for (const m of layout.members) groups.set(m.kind, [...(groups.get(m.kind) || []), m]);
+    const legend = [], swatch = [[[0, 0], [1, 0], [1, 0.3], [0, 0.3], [0, 0]]], dashed = ['COLLAR', 'TIE'];
+    for (const kind of ['PLATE', 'PURLIN', 'RAFTER', 'TRIMMER', 'HIP', 'VALLEY', 'POST', 'COLLAR', 'TIE'].filter(k => groups.has(k))) { // od dołu do góry
+        const list = groups.get(kind), { color, name } = MEMBERS[kind], isDashed = dashed.includes(kind);
+        if (isDashed) items.push({ type: 'lines', lines: list.map(m => [[m.a.x, m.a.z], [m.b.x, m.b.z]]), width: 0.25, color: '#1971c2', dash: [1.6, 0.9] });
+        else items.push({ type: 'area', polygons: list.map(bar), fill: kind === 'POST' ? ink : color, color: ink, width: 0.1 });
+        legend.push({ lines: isDashed ? [[[0, 0], [1, 0]]] : swatch, color: isDashed ? '#1971c2' : color, rows: [name, `${formatSection([list[0].w, list[0].h])} cm, ${list.length} szt.`] });
+    }
+    const openings = [
+        ...roofsWithKnees().flatMap(r => isPitched(r) ? (r.windows || []).map(w => roofWindowRect(r, w)) : []),
+        ...(projectData.chimneys || []).map(c => ({ x0: c.x - c.width / 2, x1: c.x + c.width / 2, z0: c.z - c.depth / 2, z1: c.z + c.depth / 2 }))
+    ].map(rectLine);
+    if (openings.length) items.push({ type: 'lines', lines: openings, closed: true, width: 0.2, color: '#c92a2a' });
+    if (openings.length) legend.push({ lines: swatch, color: '#c92a2a', rows: ['Okna dachowe i kominy', `${openings.length} szt.`] });
+    legend.push({ lines: [[[0, 0], [1, 0]]], color: '#e8590c', rows: ['Krawędzie połaci', `krokwie co ${[...new Set(Object.values(layout.gaps).map(g => Math.round(g * 100)))].join(' i ')} cm`] });
+    const chains = floor ? outerChains(outline, [], floor.walls) : [];
+    items.push(...chainItems(chains, itemBounds(items)));
+    return { title: 'Rzut więźby (szacunek, nie projekt konstrukcyjny)', items, pad: chainPad(chains, 4), legend, isPlan: true };
+}
+
 /** Obrys ław na rzucie najniższej kondygnacji, kreską przerywaną. */
 function printedFootings() {
     const f = getFoundations();
@@ -5266,7 +5443,8 @@ function renderStatsDialog() {
         el('p', 'Powierzchnie bez otworów, a dach razem z oknami. Ściany przy schodach należą do pokoju, z którego się na nie wchodzi. Glify okien i wierzchy ścian nie są liczone. Nawierzchnie zachodzące na siebie liczą się raz, bez miejsca pod domem.'),
         el('h3', 'Instalacje'), ...mepSections,
         ...envelopeSection(el, table),
-        ...foundationSection(el, table)
+        ...foundationSection(el, table),
+        ...trussSection(el, table)
     );
     return stats;
 }
@@ -5691,12 +5869,13 @@ function buildRoofs() {
         if (!isWalkthroughFPP) selectableObjects.push(object);
     };
 
+    const isBare = isTrussShown();
     for (const roof of roofs) {
-        const own = pieces.filter(p => p.roof === roof);
+        const own = pieces.filter(p => p.roof === roof), isOpen = isBare && isPitched(roof); // zamiast pokrycia widać więźbę
         if (!isRoofShown(roof.parent || roof) || (!own.length && !roof.parent)) continue;
         const isSelected = selectedItem?.id === roof.id;
         const mesh = new THREE.Mesh(buildRoofGeometry(own), [isSelected ? MAT.roofSelected : finishMaterial(roofFinish(roof)), finishMaterial(houseFinish('trim'))]);
-        const ceiling = roofCeiling(roof, own);
+        const ceiling = isOpen ? null : roofCeiling(roof, own);
         if (ceiling) roofSolidGroup.add(ceiling);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -5704,7 +5883,7 @@ function buildRoofs() {
         if (roof.parent) {
             const group = createDormerWalls(roof, currentRoofFaces);
             mesh.userData = { isRoof: true };
-            group.add(mesh);
+            if (!isOpen) group.add(mesh);
             const info = { kind: 'DORMER', roofItem: roof.dormer, roof: roof.parent };
             add(group, roofSolidGroup, info);
             // Na rzucie pas przy licu zostaje wolny, żeby dało się zaznaczyć ścianę i okna pod lukarną
@@ -5718,7 +5897,7 @@ function buildRoofs() {
             continue;
         }
 
-        add(mesh, roofSolidGroup, { kind: 'ROOF', roof });
+        if (!isOpen) add(mesh, roofSolidGroup, { kind: 'ROOF', roof });
         for (const win of (roof.windows || [])) {
             const isWinSelected = selectedItem?.id === win.id || (selectedItem?.type === 'OPENING' && win.id === `${selectedItem.id}:skos`);
             const knee = win.knee && [...currentKnees.values()].find(k => k.window === win);
@@ -5731,8 +5910,11 @@ function buildRoofs() {
         }
     }
 
-    addGutters(pieces.filter(p => !p.roof.parent), roofSolidGroup);
-    addSoffits(pieces.filter(p => !p.roof.parent), roofSolidGroup);
+    if (isBare) addTruss(roofSolidGroup);
+    else {
+        addGutters(pieces.filter(p => !p.roof.parent), roofSolidGroup);
+        addSoffits(pieces.filter(p => !p.roof.parent), roofSolidGroup);
+    }
     addGableFrames(roofSolidGroup);
     const points = roofLines(pieces).flatMap(([p, q]) => [p, q]).map(p => new THREE.Vector3(p.x, 20, p.z));
     const lines = new THREE.LineSegments(
@@ -9494,7 +9676,7 @@ function collectSunModel() {
 function withWholeHouse(read, isPlain = false, isOutside = false) {
     const { showRoofMesh } = projectData, wereAllFloorsShown = showAllFloorsInCad, modes = [is2DOrthoMode, isWallElevation2DMode, isWalkthroughFPP], selected = selectedItem;
     projectData.showRoofMesh = true;
-    showAllFloorsInCad = true;
+    showAllFloorsInCad = isReadingHouse = true;
     isPlainScene = isPlain;
     if (isOutside) {
         is2DOrthoMode = isWallElevation2DMode = isWalkthroughFPP = false;
@@ -9508,7 +9690,7 @@ function withWholeHouse(read, isPlain = false, isOutside = false) {
     } finally {
         projectData.showRoofMesh = showRoofMesh;
         showAllFloorsInCad = wereAllFloorsShown;
-        isPlainScene = false;
+        isPlainScene = isReadingHouse = false;
         if (isOutside) {
             [is2DOrthoMode, isWallElevation2DMode, isWalkthroughFPP] = modes;
             selectedItem = selected;
@@ -11872,6 +12054,10 @@ const printChoices = () => [
     ] : []),
     ...(allJoinery().length ? [{ id: 'joinery', name: 'Zestawienie stolarki', file: 'zestawienie stolarki', make: joineryDrawing }] : []),
     ...(projectData.floors.some(f => f.walls.length) ? [{ id: 'foundations', name: 'Fundamenty i nadproża', file: 'fundamenty i nadproża', make: foundationDrawing }] : []),
+    ...(hasTruss() ? [
+        { id: 'truss-plan', name: 'Rzut więźby', file: 'rzut więźby', make: trussPlanDrawing },
+        { id: 'truss', name: 'Więźba: zestawienie', file: 'więźba zestawienie', make: trussTableDrawing }
+    ] : []),
     ...(projectData.floors.some((f, i) => getRooms(i).length) ? [{ id: 'finishes', name: 'Karta wykończeń', file: 'karta wykończeń', make: finishesDrawing }] : []),
     ...kitchenWalls().map(g => ({ id: g.key, name: `Ściana kuchni ${g.number}: ${g.floor.name}`, file: `ściana kuchni ${g.number}`, make: () => kitchenWallDrawing(g) }))
 ];
@@ -14590,6 +14776,8 @@ function syncRoofUI() {
         btn.disabled = !(projectData.roofs || []).length;
         btn.classList.toggle('active', !!projectData.showRoofMesh && !btn.disabled);
     }
+    if (showTruss && !hasTruss()) showTruss = false; // dach usunięty, cofnięty albo z poprzedniego projektu
+    document.getElementById('btn-toggle-truss').classList.toggle('active', showTruss);
 }
 
 function editSelectedRoof(description, change) {
@@ -14633,6 +14821,9 @@ document.getElementById('btn-toggle-roof')?.addEventListener('click', () => {
     rebuildEntireScene();
     updateActiveToolSummary();
 });
+
+document.getElementById('btn-toggle-truss').addEventListener('click', toggleTruss);
+document.getElementById('btn-truss-settings').addEventListener('click', () => { closeAllDropdownMenus(); editTruss(); });
 
 const selectedStair = () => selectedItem?.type === 'STAIR' ? (getActiveFloor().stairs || []).find(s => s.id === selectedItem.id) : null;
 
@@ -14729,7 +14920,9 @@ function selectTool(toolName) {
         pavingOverride = null;
         rebuildEntireScene();
     }
+    const hadRoofTool = !!roofItemTypeOfTool();
     activeTool = toolName;
+    if (showTruss && hadRoofTool !== !!roofItemTypeOfTool()) rebuildEntireScene(); // okno i lukarnę wstawia się w połać, a nie w więźbę
     pavingDraft = [];
     if (toolName === 'PLACE_NOTE') ensurePlanView(); // notatki widać tylko na planie
     kitchenStart = null;
@@ -14993,8 +15186,9 @@ document.getElementById('btn-stats').addEventListener('click', () => {
     document.getElementById('cad-stats-dialog').classList.remove('show');
 }));
 document.getElementById('btn-export-stats').addEventListener('click', () => {
-    const name = projectData.name || 'Nowy projekt';
-    postToHost({ type: 'EXPORT_CSV', name, content: statsToCsv(getBuildingStats(), name, getMepReport(), getMaterialReport()) });
+    const name = projectData.name || 'Nowy projekt', truss = hasTruss() && trussReport();
+    const tables = truss ? [[TRUSS_COLUMNS, ...truss.rows, [TRUSS_NOTE]], [LAYER_COLUMNS, ...truss.layers]] : [];
+    postToHost({ type: 'EXPORT_CSV', name, content: statsToCsv(getBuildingStats(), name, getMepReport(), getMaterialReport(), tables) });
 });
 document.getElementById('btn-rooms').addEventListener('click', () => {
     closeAllDropdownMenus();

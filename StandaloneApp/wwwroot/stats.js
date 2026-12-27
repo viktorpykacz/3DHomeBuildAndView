@@ -201,8 +201,8 @@ export const materialCells = (report, names) => report.flatMap(({ place, rows, t
     return [...rows.map((r, i) => [i ? '' : names[place], r.name, amount(r.amount), unit]), ...(rows.length > 1 ? [['', 'Razem', amount(total), unit]] : [])];
 });
 
-/** Plik dla polskiego Excela: średniki i przecinki dziesiętne. */
-export function statsToCsv(stats, projectName, mep = null, materials = []) {
+/** Plik dla polskiego Excela: średniki i przecinki dziesiętne. tables: dodatkowe tabele [[nagłówki], [wiersz], ...] na końcu. */
+export function statsToCsv(stats, projectName, mep = null, materials = [], tables = []) {
     // Numer 1.10 bez ="…" Excel zamieniłby na liczbę albo datę
     const cell = v => /[";\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
     const asText = v => v && `"=""${v.replace(/"/g, '""""')}"""`;
@@ -230,6 +230,7 @@ export function statsToCsv(stats, projectName, mep = null, materials = []) {
         ...(mep?.cables?.length ? [
             line(['Kabel lub rura na zewnątrz', 'Do ściany domu (m)', 'Z zapasem (m)', 'Wychodzi przez']),
             ...mep.cables.map(c => line([c.name, formatAmount(c.distance, 'm'), formatAmount(c.length, 'm'), c.side])), ''
-        ] : [])
+        ] : []),
+        ...tables.flatMap(t => [...t.map(line), ''])
     ].join('\r\n');
 }

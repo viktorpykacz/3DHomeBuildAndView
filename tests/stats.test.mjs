@@ -82,7 +82,8 @@ test('CSV: zestawienie materiałów z sumą dla miejsca, które ma ich kilka', (
         { place: 'facade', finish: { id: 'plaster', color: '#34383d' }, amount: 96.25, unit: 'm²' }, { place: 'facade', finish: { id: 'boards', color: '#b9793f', size: '10' }, amount: 10.3, unit: 'm²' },
         { place: 'doors', finish: { id: 'veneer', color: '#9c6b3b' }, amount: 19, unit: 'szt.' }
     ]);
-    const csv = statsToCsv(buildingStats({ floors: [level('Parter', 0)] }), 'Dom', null, materials);
+    const csv = statsToCsv(buildingStats({ floors: [level('Parter', 0)] }), 'Dom', null, materials, [[['Element', 'Szt.'], ['Krokiew', '22']]]);
+    assert.ok(csv.includes('Element;Szt.\r\nKrokiew;22'));
     assert.match(csv, /Miejsce;Materiał;Ilość;Jednostka\r\nElewacja;Tynk, antracyt;96,25;m²\r\nElewacja;Deska[^;]*;10,30;m²\r\nElewacja;Razem;106,55;m²\r\n/);
     assert.match(csv, /\r\nSkrzydła drzwi;Okleina drewniana[^;]*;19;szt\.\r\n/);
 });
