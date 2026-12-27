@@ -81,6 +81,7 @@ import { toDxf } from './dxf.js';
 import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkPassages, checkRooms, checkSashes, checkSwings, checkWindows } from './checks.js';
 import { JOURNAL_KINDS, formatDate, isValidDate, journalSummary, photoSize, sortedEntries } from './journal.js';
 import { browserTree, filterTree } from './browser-tree.js';
+import { closeTab, pruneTabs, rememberTab, tabCamera } from './view-tabs.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
 import { FIXTURES, KELVINS, LED_LENGTH, applyScene, fixtureParts, kelvinColor, lampPower, readLamp } from './luminaires.js';
@@ -356,8 +357,17 @@ function layoutView() {
     view = viewRect(window.innerWidth, window.innerHeight, width);
     document.documentElement.style.setProperty('--side-width', `${width}px`);
     document.getElementById('side-panel').hidden = !width;
+    document.getElementById('view-tabs').hidden = isSideAway;
 }
 layoutView();
+
+let viewTabs = [], viewTabsKey = '', areTabsQueued = false; // karty otwartych widoków (view-tabs.js)
+/** Karty czytają stan widoku dopiero po całej operacji, więc nie widzą stanów pośrednich (np. rzutu poprzedniej kondygnacji). */
+function queueViewTabs() {
+    if (areTabsQueued) return;
+    areTabsQueued = true;
+    queueMicrotask(() => { areTabsQueued = false; syncViewTabs(); });
+}
 
 let browserTimer = 0;
 /** Drzewo odświeża się chwilę po zmianie, żeby seria przebudów (przeciąganie) liczyła je raz. */
@@ -3098,6 +3108,7 @@ function rebuildEntireScene() {
     renderSavedViews();
     renderVariants();
     scheduleBrowser();
+    queueViewTabs();
     // Pasek opcji pokazuje stan z projektu także po cofnięciu
     const roof = selectedRoof(), stair = selectedStair();
     if (roof) loadRoofOptions(roof); else syncRoofUI();
@@ -11678,7 +11689,7 @@ function ensurePlanView() {
     isWallElevation2DMode = false;
     is2DOrthoMode = true;
     updateCameraTransform();
-    if (wasSection) resetCameraCenterFit(); // środek przekroju może leżeć daleko od środka planu
+    if (wasSection && !restoreCamera(tabCamera(viewTabs, viewKey()))) resetCameraCenterFit(); // środek przekroju może leżeć daleko od środka planu
     return false;
 }
 
@@ -15403,6 +15414,7 @@ function deleteSelectedItem() {
 // 8. CAMERA MODES (3D Orbit, 2D Ortho, 2D Wall Elevation & Walkthrough FPP)
 // ============================================================================
 function updateCameraTransform() {
+    queueViewTabs();
     updateViewDependentVisibility();
     if (isWalkthroughFPP) return;
     queueMicrotask(scalePavingHandles); // po ustawieniu kamery
@@ -15484,6 +15496,106 @@ function syncHudNavigationUI() {
     document.getElementById('qs-view-wall')?.classList.toggle('active', isWallElevation2DMode && !isSectionView());
     document.getElementById('qs-view-section').classList.toggle('active', isSectionView());
     document.getElementById('qs-view-iso')?.classList.toggle('active', !is2DOrthoMode && !isWallElevation2DMode);
+}
+
+// ---- Karty widoków: każda pamięta kamerę, którą przywraca openView; narzędzia przechodzące na rzut zostają w tym samym miejscu ----
+const viewKey = () => isWalkthroughFPP ? null : isSectionView() ? `section:${viewedSectionId}` : isWallElevation2DMode ? 'wall' : is2DOrthoMode ? planKey() : 'model';
+const planKey = () => `plan:${getActiveFloor().id}`;
+
+function viewName(key) {
+    const id = key.slice(key.indexOf(':') + 1);
+    if (key.startsWith('plan:')) return projectData.floors.find(f => f.id === id)?.name;
+    if (key.startsWith('section:')) { const section = allSections().find(s => s.id === id); return section && `Przekrój ${section.name}–${section.name}`; }
+    if (key === 'wall') return findWallById(tabCamera(viewTabs, key)?.wallId) && 'Ściana';
+    return '3D';
+}
+
+function findWallById(id) {
+    for (const [floorIdx, floor] of projectData.floors.entries()) {
+        const wall = floor.walls.find(w => w.id === id);
+        if (wall) return { wall, floorIdx };
+    }
+    return null;
+}
+
+function syncViewTabs() {
+    const active = viewKey();
+    viewTabs = pruneTabs(viewTabs, key => key === active || !!viewName(key));
+    if (active) viewTabs = rememberTab(viewTabs, active, {
+        target: camOrbit.target.toArray(), distance: camOrbit.distance, yaw: camOrbit.yaw, pitch: camOrbit.pitch, orthoScale: camOrbit.orthoScale,
+        level: getActiveFloor().elevationY, ...(active === 'wall' && { wallId: elevationWall?.id, normal: elevationNormal.toArray() })
+    });
+    const tabs = viewTabs.map(t => [t.key, viewName(t.key) || 'Ściana', t.key === active]), drawn = JSON.stringify(tabs);
+    if (drawn === viewTabsKey) return; // kamera zmienia się w każdej klatce obracania, karty nie
+    viewTabsKey = drawn;
+    document.getElementById('view-tabs').replaceChildren(...tabs.map(([key, name, isActive]) => {
+        const tab = Object.assign(document.createElement('div'), { className: `view-tab${isActive ? ' active' : ''}` });
+        const open = Object.assign(document.createElement('button'), { type: 'button', textContent: name, title: name });
+        open.setAttribute('role', 'tab');
+        open.setAttribute('aria-selected', isActive);
+        open.addEventListener('click', () => openView(key));
+        tab.append(open);
+        if (tabs.length > 1) {
+            const close = Object.assign(document.createElement('button'), { type: 'button', className: 'view-tab-close', textContent: '×', title: `Zamknij: ${name}` });
+            close.addEventListener('click', () => closeView(key));
+            tab.append(close);
+        }
+        tab.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); }); // bez przewijania środkowym przyciskiem
+        tab.addEventListener('auxclick', e => { if (e.button === 1) closeView(key); });
+        return tab;
+    }));
+}
+
+function restoreCamera(camera) {
+    if (!camera) return false;
+    const { target, distance, yaw, pitch, orthoScale, level } = camera;
+    camOrbit.target.fromArray(target);
+    Object.assign(camOrbit, { distance, yaw, pitch, orthoScale });
+    // W 3D zostaje kondygnacja, na której się pracuje, więc kamera przechodzi na jej poziom
+    if (viewKey() === 'model' && !showAllFloorsInCad) camOrbit.target.y += getActiveFloor().elevationY - level;
+    updateCameraTransform();
+    return true;
+}
+
+/** Przechodzi do widoku i wraca do miejsca, w którym się go zostawiło. */
+function openView(key) {
+    if (key === viewKey()) return;
+    const camera = tabCamera(viewTabs, key), id = key.slice(key.indexOf(':') + 1), wasSection = isSectionView();
+    if (key.startsWith('section:')) enterSection(id);
+    else {
+        const found = key === 'wall' ? findWallById(camera?.wallId) : null;
+        if (key === 'wall' && !found) return;
+        const floorIdx = found ? found.floorIdx : key.startsWith('plan:') ? projectData.floors.findIndex(f => f.id === id) : projectData.activeFloorIndex;
+        if (floorIdx < 0) return;
+        isWallElevation2DMode = !!found;
+        is2DOrthoMode = key.startsWith('plan:');
+        if (found) {
+            viewedSectionId = null;
+            elevationWall = found.wall;
+            elevationNormal.fromArray(camera.normal);
+        }
+        if (floorIdx !== projectData.activeFloorIndex) switchFloor(floorIdx);
+        if (key === 'model' && !camera && camOrbit.pitch > 1.35) camOrbit.pitch = 0.68;
+        updateCameraTransform();
+        if (!camera && wasSection) resetCameraCenterFit();
+    }
+    restoreCamera(camera);
+    updateActiveToolSummary();
+    setTelemetry(`Widok: ${viewName(key)}`);
+}
+
+function closeView(key) {
+    const { tabs, active } = closeTab(viewTabs, key, viewKey());
+    if (active !== viewKey()) openView(active);
+    if (viewKey() !== key) viewTabs = tabs;
+    queueViewTabs();
+}
+
+/** Nowy albo wczytany projekt zaczyna od karty 3D. */
+function resetViewTabs() {
+    viewTabs = [];
+    is2DOrthoMode = isWallElevation2DMode = false;
+    if (camOrbit.pitch > 1.35) camOrbit.pitch = 0.68;
 }
 
 function enterWallElevation2D() {
@@ -16701,7 +16813,9 @@ function addFloorFromDialog() {
 }
 
 document.getElementById('sel-active-floor')?.addEventListener('change', e => {
-    switchFloor(parseInt(e.target.value, 10));
+    const idx = parseInt(e.target.value, 10);
+    if (is2DOrthoMode && projectData.floors[idx]) openView(`plan:${projectData.floors[idx].id}`);
+    else switchFloor(idx);
     e.target.blur(); // skróty klawiszowe nie działają, gdy fokus jest na liście
 });
 document.getElementById('btn-manage-floors')?.addEventListener('click', () => {
@@ -16763,13 +16877,7 @@ document.getElementById('btn-toggle-all-floors')?.addEventListener('click', () =
 });
 
 document.getElementById('btn-toggle-cam').addEventListener('click', () => {
-    if (isWallElevation2DMode) {
-        isWallElevation2DMode = false;
-        is2DOrthoMode = false;
-    } else {
-        is2DOrthoMode = !is2DOrthoMode;
-    }
-    updateCameraTransform();
+    openView(viewKey() === 'model' ? planKey() : 'model');
 });
 
 // ============================================================================
@@ -16852,7 +16960,7 @@ function resetCameraCenterFit() {
     updateCameraTransform();
 
     // Część połowy ekranu wolna od wstążki (góra) i pasków (dół)
-    const ribbonHeight = document.getElementById('cad-ribbon-container')?.offsetHeight || 0;
+    const ribbonHeight = (document.getElementById('cad-ribbon-container')?.offsetHeight || 0) + document.getElementById('view-tabs').offsetHeight;
     const freeTop = Math.max(0.2, 1 - (2 * ribbonHeight) / window.innerHeight) * 0.94;
     const freeBottom = Math.max(0.2, 1 - (2 * 90) / window.innerHeight) * 0.94;
     const freeSide = 0.92;
@@ -16896,17 +17004,7 @@ document.querySelectorAll('[data-compass-dir]').forEach(btn => {
 // Compass Center Button (2D / 3D Toggle)
 document.getElementById('compass-center-btn')?.addEventListener('click', e => {
     e.stopPropagation();
-    if (isWallElevation2DMode || is2DOrthoMode) {
-        isWallElevation2DMode = false;
-        is2DOrthoMode = false;
-        if (camOrbit.pitch > 1.35) camOrbit.pitch = 0.68;
-        setTelemetry('Widok: 3D Orbit (Perspektywa)');
-    } else {
-        is2DOrthoMode = true;
-        isWallElevation2DMode = false;
-        setTelemetry('Widok: 2D Rzut z góry (Ortogonalny CAD)');
-    }
-    updateCameraTransform();
+    openView(viewKey() === 'model' ? planKey() : 'model');
 });
 
 // Orbit & Pitch Step Buttons around Compass
@@ -16973,6 +17071,7 @@ document.getElementById('btn-toggle-view-toolbar')?.addEventListener('click', ()
     document.getElementById('view-toolbar')?.classList.toggle('collapsed');
 });
 document.getElementById('qs-view-iso')?.addEventListener('click', () => {
+    if (viewKey() !== 'model' && tabCamera(viewTabs, 'model')) { openView('model'); return; } // drugi klik ustawia izometrię
     is2DOrthoMode = false;
     isWallElevation2DMode = false;
     camOrbit.yaw = Math.PI * 0.25;
@@ -16981,10 +17080,7 @@ document.getElementById('qs-view-iso')?.addEventListener('click', () => {
     setTelemetry('Widok: Izometria 3D (Domyślny kąt kamery)');
 });
 document.getElementById('qs-view-top')?.addEventListener('click', () => {
-    isWallElevation2DMode = false;
-    is2DOrthoMode = !is2DOrthoMode;
-    updateCameraTransform();
-    setTelemetry(is2DOrthoMode ? 'Widok: 2D Rzut z góry (Ortogonalny)' : 'Widok: 3D Orbit');
+    openView(is2DOrthoMode ? 'model' : planKey());
 });
 document.getElementById('qs-view-wall')?.addEventListener('click', enterWallElevation2D);
 document.getElementById('qs-full-house')?.addEventListener('click', () => {
@@ -17568,22 +17664,12 @@ function renderBrowser() {
 }
 
 function openBrowserItem({ kind, id, name }) {
-    if (kind === 'floor') {
-        ensurePlanView();
-        switchFloor(projectData.floors.findIndex(f => f.id === id));
-    } else if (kind === 'model') {
-        const wasSection = isSectionView();
-        if (is2DOrthoMode || isWallElevation2DMode) {
-            is2DOrthoMode = false;
-            isWallElevation2DMode = false;
-            updateCameraTransform();
-            if (wasSection) resetCameraCenterFit();
-        }
-        setTelemetry('Widok: 3D');
-    } else if (kind === 'view') {
+    if (kind === 'floor') openView(`plan:${id}`);
+    else if (kind === 'model') openView('model');
+    else if (kind === 'view') {
         const saved = (projectData.views || []).find(v => v.id === id);
         if (saved) { showView(saved); setTelemetry(`Widok: ${saved.name}`); }
-    } else if (kind === 'section') enterSection(id);
+    } else if (kind === 'section') openView(`section:${id}`);
     else if (kind === 'report') document.getElementById(`btn-${id}`).click();
     else if (kind === 'sheet') {
         openPrintDialog();
@@ -17776,8 +17862,10 @@ function replaceProject(loaded, name, unsaved) {
     highlightedRoom = null;
     markClean();
     if (unsaved) markDirty();
+    resetViewTabs();
     rebuildEntireScene();
     selectTool('SELECT'); // narzędzie i zaznaczenie mogły dotyczyć poprzedniego projektu
+    if (!isWalkthroughFPP) resetCameraCenterFit();
 }
 
 /** Pytanie po awarii. Escape zostawia autozapis do następnego uruchomienia. */
@@ -18675,6 +18763,7 @@ function createNewProject(template, projectName, wallHeight, numFloors) {
         floors: floors
     };
     markClean();
+    resetViewTabs();
 
     resetCameraCenterFit();
     rebuildEntireScene();

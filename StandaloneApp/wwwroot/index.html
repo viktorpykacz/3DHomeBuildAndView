@@ -950,6 +950,17 @@
             user-select: none;
         }
         #side-panel[hidden] { display: none; }
+        /* Karty otwartych widoków nad rysunkiem */
+        #view-tabs { position: absolute; top: var(--ribbon-height, 150px); left: var(--side-width, 0px); right: 0; height: 28px; z-index: 19; display: flex; background: var(--ui-bg-deep); border-bottom: 1px solid #111; user-select: none; }
+        #view-tabs[hidden] { display: none; }
+        .view-tab { display: flex; align-items: center; flex: 0 1 auto; min-width: 54px; max-width: 220px; border-right: 1px solid #111; border-top: 2px solid transparent; color: var(--ui-muted); }
+        .view-tab.active { background: var(--ui-bg-raised); border-top-color: var(--ui-accent); color: #fff; }
+        .view-tab:hover:not(.active) { background: var(--ui-hover); }
+        .view-tab button { height: 100%; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+        .view-tab button[role="tab"] { flex: 1; min-width: 0; padding: 0 4px 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .view-tab .view-tab-close { flex: none; width: 24px; padding: 0; color: var(--ui-muted); }
+        .view-tab .view-tab-close:hover { color: #fff; }
+        .view-tab button:focus-visible { outline: 1px solid var(--ui-accent); outline-offset: -2px; }
         .side-card { color-scheme: dark; flex: 1; min-height: 0; overflow: auto; border-bottom: 1px solid #111; }
         .side-card h2 { margin: 0; padding: 6px 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; background: var(--ui-bg-raised); }
                 .side-properties { display: flex; flex-direction: column; }
@@ -2716,6 +2727,8 @@
             </div>
         </div>
     </aside>
+
+    <div id="view-tabs" role="tablist" aria-label="Otwarte widoki"></div>
 
     <aside id="side-panel" aria-label="Panele projektu" hidden>
         <section class="side-card side-properties"><h2>Właściwości</h2><div id="properties-body"></div></section>
