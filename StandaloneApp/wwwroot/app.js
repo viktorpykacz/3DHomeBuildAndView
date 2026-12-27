@@ -13,6 +13,7 @@ import { PIPE_KINDS } from './pipes.js';
 import { PIPE_SYSTEMS, SEWAGE_RULES, pipeRows, planPiping, wallSleeves } from './piping.js';
 import { axonometrySvg, planSupply, readMeterBox, supplyChecks } from './supply.js';
 import { VENT_RULES, ductSize, ventChecks, ventFittings, ventSchemeSvg } from './ventilation.js';
+import { AUDIO_RULES, CHANNELS, LAYOUTS, audioChecks, audioFittings, audioSchemeSvg, cinemaSectionSvg, recommendedDiagonal } from './audio.js';
 import { AC_RULES, acChecks, acFittings, acSchemeSvg } from './aircon.js';
 import { developmentSvg, plumbingChecks, plumbingFittings, readTank } from './plumbing.js';
 import { schematicSvg } from './diagram.js';
@@ -5599,7 +5600,7 @@ function getProjectChecks() {
     return located;
 }
 
-const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni', GAS: 'Instalacja gazowa', POWER: 'Zasilanie domu', WATER: 'Woda', SEWAGE: 'Kanalizacja', VENT: 'Wentylacja', AIRCON: 'Klimatyzacja' };
+const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni', GAS: 'Instalacja gazowa', POWER: 'Zasilanie domu', WATER: 'Woda', SEWAGE: 'Kanalizacja', VENT: 'Wentylacja', AIRCON: 'Klimatyzacja', AUDIO: 'Kino i dźwięk' };
 
 function renderChecksDialog() {
     const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -9362,6 +9363,15 @@ function deviceFields(mep) {
     }
     if (mep.category === 'DHW_TANK') return [{ id: 'circulation', label: 'Cyrkulacja ciepłej wody', value: readTank(mep).circulation ? '1' : '0', options: YES_NO }];
     if (mep.category === 'AC_WALL' || mep.category === 'AC_CASSETTE') return [{ id: 'cooling', label: 'Moc chłodnicza [kW]', value: String(Number(mep.cooling) || 0), options: [['0', 'dobierz z pokoju'], ...AC_RULES.indoor.map(kw => [String(kw), `${String(kw).replace('.', ',')} kW`])] }];
+    if (mep.category === 'AV_SEAT') return [{ id: 'layout', label: 'Układ głośników', value: mep.layout || '5.1', options: Object.keys(LAYOUTS).map(k => [k, k]) }];
+    if (mep.category === 'AV_SCREEN') return [
+        { id: 'screen', label: 'Rodzaj', value: mep.screen || 'TV', options: [['TV', 'telewizor'], ['PROJECTOR', 'ekran projekcyjny']] },
+        { id: 'diagonal', label: 'Przekątna [cale]', value: Number(mep.diagonal) || 75, step: 5, min: 30, max: 200 }
+    ];
+    if (mep.category === 'SPEAKER' || mep.category === 'SPEAKER_CEILING') return [
+        { id: 'channel', label: 'Kanał kina', value: mep.channel || '', options: [['', 'nagłośnienie pokoju (nie kino)'], ...Object.entries(CHANNELS).filter(([k]) => k !== 'SUB')] },
+        { id: 'cable', label: 'Przewód OFC [mm²]', value: String(mep.cable || '2.5'), options: Object.keys(AUDIO_RULES.maxCable).sort().map(k => [k, `2×${k.replace('.', ',')}`]) }
+    ];
     if (mep.category === 'AC_OUTDOOR') return [
         { id: 'maxLength', label: 'Maks. długość rur na jednostkę z karty [m]', value: Number(mep.maxLength) || AC_RULES.maxLength, step: 1, min: 3, max: 100 },
         { id: 'maxRise', label: 'Maks. przewyższenie z karty [m]', value: Number(mep.maxRise) || AC_RULES.maxRise, step: 1, min: 1, max: 50 }
@@ -9391,6 +9401,9 @@ function deviceSettings(category, values) {
     }
     if (category === 'METER_BOX') return readMeterBox(values);
     if (category === 'AC_WALL' || category === 'AC_CASSETTE') return { cooling: Number(values.cooling) };
+    if (category === 'AV_SEAT') return { layout: values.layout };
+    if (category === 'AV_SCREEN') return { screen: values.screen, diagonal: values.diagonal };
+    if (category === 'SPEAKER' || category === 'SPEAKER_CEILING') return { channel: values.channel, cable: values.cable };
     if (category === 'AC_OUTDOOR') return { maxLength: values.maxLength, maxRise: values.maxRise };
     if (category === 'RECUPERATOR') return { capacity: values.capacity > 0 ? values.capacity : 0 };
     if (category === 'DHW_TANK') return { circulation: String(values.circulation) };
@@ -9749,7 +9762,7 @@ function computeMepSnap(clientX, clientY) {
             point.angle = Math.round(Math.atan2(back.normal.x, back.normal.z) * 180 / Math.PI);
         }
         const slope = undersideAt(currentRoofFaces, x, z);
-        const elev = mount === 'FLOOR' ? 0 : Math.max(0.5, Math.min(floor.defaultHeight, slope ? slope.y - floor.elevationY : Infinity) - 0.02);
+        const elev = mount === 'FLOOR' ? typeOf(activeMepCategory).stand || 0 : Math.max(0.5, Math.min(floor.defaultHeight, slope ? slope.y - floor.elevationY : Infinity) - 0.02);
         Object.assign(point, { elev, worldPos: { x, y: elev, z }, normal: { x: 0, y: mount === 'FLOOR' ? 1 : -1, z: 0 } });
         snap.label = MOUNTS[mount];
         return snap;
@@ -10079,6 +10092,12 @@ function buildMepRibbon() {
             item.addEventListener('click', () => { closeAllDropdownMenus(); openVentDialog(); });
             menu.append(item);
         }
+        if (layer === 'AUDIO') {
+            const item = Object.assign(document.createElement('button'), { className: 'mep-menu-item', innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-x-speaker"/></svg><span>Kino domowe…</span><small>układ i kąty</small>' });
+            item.setAttribute('role', 'menuitem');
+            item.addEventListener('click', () => { closeAllDropdownMenus(); openCinemaDialog(); });
+            menu.append(item);
+        }
         menu.addEventListener('click', e => e.stopPropagation());
         button.addEventListener('click', e => {
             e.stopPropagation();
@@ -10259,7 +10278,7 @@ let showPipes = false;    // wszystkie rury w 3D i na planie; widok, nie zapisuj
 let pipingCache = null;   // do następnej przebudowy
 let pipeViaId = null;     // punkt, którego trasie narzędzie PIPE_VIA dodaje punkty
 // Przesunięcie rodzaju na ukos, żeby rury biegnące razem (np. zasilanie i powrót) nie leżały w jednym miejscu
-const PIPE_OFFSETS = { REFRIGERANT_GAS: 0.05, AC_CABLE: -0.05, DUCT_MAIN_EXHAUST: 0.15, DUCT_INTAKE: -0.15, DUCT_OUTLET: 0.25, GAS: -0.15, WATER_CIRC: 0.1, WATER_HOT: 0.05, HEATING_SUPPLY: -0.05, HEATING_RETURN: -0.1, DUCT_EXHAUST: 0.1 };
+const PIPE_OFFSETS = { SUB_CABLE: 0.04, HDMI: -0.08, AUDIO_LAN: 0.08, SPEAKER_40: -0.04, REFRIGERANT_GAS: 0.05, AC_CABLE: -0.05, DUCT_MAIN_EXHAUST: 0.15, DUCT_INTAKE: -0.15, DUCT_OUTLET: 0.25, GAS: -0.15, WATER_CIRC: 0.1, WATER_HOT: 0.05, HEATING_SUPPLY: -0.05, HEATING_RETURN: -0.1, DUCT_EXHAUST: 0.1 };
 const PIPE_NOTE = 'To pomoc przy planowaniu, nie projekt instalacji. Średnice, spadki i trasy potwierdź z instalatorem.';
 const pipeGeometry = new THREE.CylinderGeometry(1, 1, 1, 8), pipeMaterials = new Map();
 pipeGeometry.userData.shared = true;
@@ -10269,7 +10288,7 @@ function getPiping() {
     const floors = projectData.floors.map(floor => ({
         elevation: floor.elevationY, height: floor.defaultHeight, walls: floor.walls,
         points: [
-            ...floorPoints(floor).map(({ mep, wall }) => ({ id: mep.id, category: mep.category, mount: mep.mount, x: mep.worldPos.x, y: mep.worldPos.y, z: mep.worldPos.z, wallId: wall?.id, power: mep.power, section: mep.section, circulation: mep.circulation, capacity: mep.capacity, cooling: mep.cooling, maxLength: mep.maxLength, maxRise: mep.maxRise })),
+            ...floorPoints(floor).map(({ mep, wall }) => ({ id: mep.id, category: mep.category, mount: mep.mount, x: mep.worldPos.x, y: mep.worldPos.y, z: mep.worldPos.z, wallId: wall?.id, power: mep.power, section: mep.section, circulation: mep.circulation, capacity: mep.capacity, cooling: mep.cooling, maxLength: mep.maxLength, maxRise: mep.maxRise, layout: mep.layout, diagonal: mep.diagonal, screen: mep.screen, channel: mep.channel, cable: mep.cable, angle: mep.angle })),
             // Płyta gazowa jest meblem; przyłącze ma pod blatem, w głębi szafki
             ...(floor.furnitures || []).filter(f => f.assetId === 'kitchen_gas_hob').map(f => ({ id: f.id, category: 'GAS_HOB', mount: 'FURNITURE', x: f.pos.x + Math.sin(f.rotY || 0) * 0.1, y: 0.7, z: f.pos.z + Math.cos(f.rotY || 0) * 0.1 }))
         ]
@@ -10297,13 +10316,13 @@ function pipeMaterialName(kind) {
     return `kabel YKY 5×${String(readMeterBox(meter).section).replace('.', ',')}`;
 }
 const runDiameter = run => run.diameter || PIPE_KINDS[run.kind].diameter;
-const CABLE_RUNS = ['POWER_BURIED', 'AC_CABLE']; // kable nie mają średnicy rury w opisach
+const CABLE_RUNS = ['POWER_BURIED', 'AC_CABLE', 'SPEAKER_15', 'SPEAKER_25', 'SPEAKER_40', 'SUB_CABLE', 'HDMI', 'AUDIO_LAN']; // kable nie mają średnicy rury w opisach
 
 /** Kontrole gazu, zasilania, wody i kanalizacji z pomieszczeniami ze statystyk. */
 function getSupplyIssues() {
     const { supply, floors, ground, edges } = getPiping(), stats = getBuildingStats();
     const rooms = stats.floors.flatMap((f, floor) => (f?.rooms || []).filter(r => r.outline).map(r => ({ floor, name: r.name, outline: r.outline, area: r.area, height: floors[floor].height })));
-    return [...supplyChecks({ floors, ground, edges, plan: supply, rooms, groundAt: terrainAt }), ...plumbingChecks({ floors, ground, plan: getPiping(), groundAt: terrainAt }), ...ventChecks({ floors, plan: getPiping().vent, groundAt: terrainAt }), ...acChecks({ floors, plan: getPiping().aircon, edges })];
+    return [...supplyChecks({ floors, ground, edges, plan: supply, rooms, groundAt: terrainAt }), ...plumbingChecks({ floors, ground, plan: getPiping(), groundAt: terrainAt }), ...ventChecks({ floors, plan: getPiping().vent, groundAt: terrainAt }), ...acChecks({ floors, plan: getPiping().aircon, edges }), ...audioChecks({ floors, plan: getPiping().audio })];
 }
 
 const pipeVia = id => projectData.pipes?.via?.[id] || [];
@@ -11882,6 +11901,7 @@ const PIPE_SHEETS = {
     HEATING: { name: 'Ogrzewanie', file: 'ogrzewanie', systems: ['HEATING'] },
     VENT: { name: 'Wentylacja', file: 'wentylacja', systems: ['VENT'] },
     AIRCON: { name: 'Klimatyzacja', file: 'klimatyzacja', systems: ['AIRCON'] },
+    AUDIO: { name: 'Kino i dźwięk', file: 'kino', systems: ['AUDIO'] },
     GAS: { name: 'Gaz', file: 'gaz', systems: ['GAS'] },
     POWER: { name: 'Zasilanie domu', file: 'zasilanie', systems: ['POWER'] }
 };
@@ -11920,13 +11940,26 @@ function pipeItems(floorIdx, system) {
         const at = getPiping().floors[u.floor].points.find(p => p.id === u.id);
         return { type: 'text', x: at.x, y: at.z + 0.006 * printState.scale, rows: [`${String(u.size).replace('.', ',')} kW`], size: 2, color: '#0b7285' };
     }) : [];
-    return { items: [...lines, ...sleeves, ...flows, ...powers], legend };
+    // Rzut kina: promienie od widza do głośników i ekranu z kątami od osi
+    const cinema = system === 'AUDIO' ? getPiping().audio.cinema : null, angles = [];
+    if (cinema?.floor === floorIdx) {
+        const { seat, screen } = cinema, from = [seat.x, seat.z];
+        angles.push({ type: 'lines', lines: [[from, [screen.x, screen.z]], ...cinema.speakers.map(s => [from, [s.x, s.z]])], width: 0.1, color: '#868e96', dash: [1.5, 1] });
+        for (const s of cinema.speakers) {
+            const text = s.channel.startsWith('T') ? `${s.channel} ${s.elevation}° w górę` : s.channel === 'SUB' ? 'SUB' : `${s.channel} ${Math.abs(s.azimuth)}°`;
+            angles.push({ type: 'text', x: seat.x + (s.x - seat.x) * 0.7, y: seat.z + (s.z - seat.z) * 0.7, rows: [text], size: 2, color: '#a61e4d' });
+        }
+        // Odległość obok osi, żeby nie przykryła opisu kolumny centralnej
+        const off = 0.35 / cinema.distance, aside = { x: -(screen.z - seat.z) * off, z: (screen.x - seat.x) * off };
+        angles.push({ type: 'text', x: (seat.x + screen.x) / 2 + aside.x, y: (seat.z + screen.z) / 2 + aside.z, rows: [`${String(cinema.distance.toFixed(2)).replace('.', ',')} m, ekran ${String(cinema.viewAngle).replace('.', ',')}°`], size: 2, color: '#495057' });
+    }
+    return { items: [...angles, ...lines, ...sleeves, ...flows, ...powers], legend };
 }
 
 function pipeTableDrawing() {
     const rows = pipeRows(getPiping()).map(r => [r.name, pipeMaterialName(r.kind), CABLE_RUNS.includes(r.kind) ? '-' : String(r.diameter).replace('.', ','), formatAmount(r.length, 'm'), String(r.elbows), String(r.tees), String(r.sleeves)]);
     const head = ['Przewód', 'Materiał', 'Średnica (mm)', 'Długość (m)', 'Kolana', 'Trójniki', 'Przejścia'];
-    const fittings = [...plumbingFittings({ floors: getPiping().floors, plan: getPiping() }), ...ventFittings({ floors: getPiping().floors, plan: getPiping().vent }), ...acFittings({ plan: getPiping().aircon })].map(f => [f.name, String(f.count)]);
+    const fittings = [...plumbingFittings({ floors: getPiping().floors, plan: getPiping() }), ...ventFittings({ floors: getPiping().floors, plan: getPiping().vent }), ...acFittings({ plan: getPiping().aircon }), ...audioFittings({ plan: getPiping().audio })].map(f => [f.name, String(f.count)]);
     return {
         title: 'Rury i kanały: zestawienie', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 },
         tables: [{ title: 'Długości z zapasem 10% (pomoc przy planowaniu, nie projekt)', rows, columns: head.map((name, i) => ({ name, width: Math.max(8, name.length, ...rows.map(r => r[i].length)) })) },
@@ -11992,6 +12025,50 @@ function addVentTerminals() {
 }
 document.getElementById('btn-vent-terminals').addEventListener('click', addVentTerminals);
 ['btn-close-vent-dialog', 'btn-done-vent-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('cad-vent-dialog').classList.remove('show')));
+
+function renderCinemaDialog() {
+    const { cinema: c, proposals } = getPiping().audio, box = document.getElementById('box-cinema');
+    const button = document.getElementById('btn-cinema-speakers');
+    button.disabled = !proposals.length;
+    const note = text => Object.assign(document.createElement('p'), { textContent: text });
+    if (!c) {
+        box.replaceChildren(note('Wstaw na tej samej kondygnacji „Miejsce widza” i „Ekran / telewizor” (menu Kino i dźwięk). Układ głośników wybiera się w ustawieniach miejsca widza.'));
+        return;
+    }
+    const format = v => String(Math.round(v * 100) / 100).replace('.', ',');
+    const [low, high, best] = AUDIO_RULES.view[c.screen.screen === 'PROJECTOR' ? 'PROJECTOR' : 'TV'];
+    const table = document.createElement('table');
+    const rows = [['Kolumna', 'Kąt', 'Wysokość'], ...LAYOUTS[c.layout].map(channel => {
+        const s = c.speakers.find(q => q.channel === channel);
+        return [CHANNELS[channel], !s ? 'brak' : channel.startsWith('T') ? `${s.elevation}° w górę` : `${s.azimuth}° od osi`, s ? `${format(s.y)} m` : ''];
+    })];
+    for (const [i, row] of rows.entries()) {
+        const line = table.insertRow();
+        for (const value of row) line.append(Object.assign(document.createElement(i ? 'td' : 'th'), { textContent: value }));
+    }
+    box.replaceChildren(note(`${c.room || 'Poza pomieszczeniami'}, układ ${c.layout}. Widz ${format(c.distance)} m od ekranu, ekran ${format(c.screen.w)} × ${format(c.screen.h)} m, kąt widzenia ${format(c.viewAngle)}° (zalecane ${low}–${high}°). Z tej odległości pasuje przekątna ok. ${recommendedDiagonal(c.distance, best)} cali.`), table);
+}
+
+function openCinemaDialog() {
+    renderCinemaDialog();
+    document.getElementById('cad-cinema-dialog').classList.add('show');
+}
+
+function addCinemaSpeakers() {
+    const { proposals } = getPiping().audio;
+    if (!proposals.length) return;
+    executeWithUndo('Dodaj głośniki', () => {
+        for (const p of proposals) {
+            const floor = projectData.floors[p.floor], y = p.mount === 'CEILING' ? floor.defaultHeight : p.y;
+            (floor.mepPoints ||= []).push({ id: nextId('mep'), mount: p.mount, category: p.category, channel: p.channel, ...(p.mount === 'FLOOR' && { angle: p.angle }),
+                worldPos: { x: p.x, y, z: p.z }, normal: { x: 0, y: p.mount === 'FLOOR' ? 1 : -1, z: 0 }, elev: y });
+        }
+    });
+    setTelemetry(`Dodano głośniki: ${proposals.length}. Możesz je przesuwać jak inne punkty.`);
+    renderCinemaDialog();
+}
+document.getElementById('btn-cinema-speakers').addEventListener('click', addCinemaSpeakers);
+['btn-close-cinema-dialog', 'btn-done-cinema-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('cad-cinema-dialog').classList.remove('show')));
 
 /** Rozwinięcie wody albo kanalizacji w domu (bez przyłączy w ziemi). */
 function developmentDrawing(system, title) {
@@ -13140,6 +13217,10 @@ const printChoices = () => [
     ...(getPiping().runs.some(r => r.system === 'GAS') ? [{ id: 'gas-iso', name: 'Gaz: aksonometria', file: 'gaz aksonometria', make: gasIsoDrawing }] : []),
     ...[['WATER', 'Woda'], ['SEWAGE', 'Kanalizacja']].filter(([system]) => getPiping().runs.some(r => r.system === system))
         .map(([system, name]) => ({ id: `development:${system}`, name: `${name}: rozwinięcie`, file: `${name} rozwinięcie`, make: () => developmentDrawing(system, `${name}: rozwinięcie`) })),
+    ...(getPiping().audio.runs.length ? [{ id: 'audio-scheme', name: 'Kino i dźwięk: schemat połączeń', file: 'kino schemat',
+        make: () => ({ title: 'Kino i dźwięk: schemat połączeń', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, figure: area => audioSchemeSvg(area, getPiping().audio) }) }] : []),
+    ...(getPiping().audio.cinema ? [{ id: 'cinema-section', name: 'Kino: przekrój przez widownię', file: 'kino przekroj',
+        make: () => ({ title: 'Kino: przekrój przez widownię', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, figure: area => cinemaSectionSvg(area, getPiping().audio) }) }] : []),
     ...(getPiping().runs.some(r => r.system === 'AIRCON') ? [{ id: 'ac-scheme', name: 'Klimatyzacja: schemat połączeń', file: 'klimatyzacja schemat',
         make: () => ({ title: 'Klimatyzacja: schemat połączeń', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, figure: area => acSchemeSvg(area, getPiping().aircon) }) }] : []),
     ...(getPiping().runs.some(r => r.system === 'VENT') ? [{ id: 'vent-scheme', name: 'Rekuperacja: schemat', file: 'rekuperacja schemat', make: ventSchemeDrawing },

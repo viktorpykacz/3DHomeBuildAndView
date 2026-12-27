@@ -25,6 +25,12 @@ export const PIPE_KINDS = {
     DUCT_INTAKE:        { name: 'Kanał z czerpni',           material: 'spiro izolowany', diameter: 160, color: 0x1971c2, dash: [],         system: 'VENT' },
     DUCT_OUTLET:        { name: 'Kanał do wyrzutni',         material: 'spiro izolowany', diameter: 160, color: 0x495057, dash: [],         system: 'VENT' },
     AC_CABLE:           { name: 'Przewód komunikacyjny klimatyzacji', material: 'kabel 4×1,5', diameter: 8, color: 0x495057, dash: [0.6, 0.6], system: 'AIRCON' },
+    SPEAKER_15:         { name: 'Przewód głośnikowy 2×1,5',   material: 'OFC 2×1,5',     diameter: 6,  color: 0xc92a6d, dash: [],         system: 'AUDIO' },
+    SPEAKER_25:         { name: 'Przewód głośnikowy 2×2,5',   material: 'OFC 2×2,5',     diameter: 7,  color: 0xa61e4d, dash: [],         system: 'AUDIO' },
+    SPEAKER_40:         { name: 'Przewód głośnikowy 2×4',     material: 'OFC 2×4',       diameter: 9,  color: 0x862e9c, dash: [],         system: 'AUDIO' },
+    SUB_CABLE:          { name: 'Przewód do subwoofera',      material: 'koncentryczny RG-6', diameter: 7, color: 0x5f3dc4, dash: [2, 1],  system: 'AUDIO' },
+    HDMI:               { name: 'HDMI w peszlu Ø40',          material: 'HDMI + peszel 40', diameter: 40, color: 0x212529, dash: [3, 1],   system: 'AUDIO' },
+    AUDIO_LAN:          { name: 'Sieć do sprzętu audio',      material: 'U/UTP kat. 6',   diameter: 6,  color: 0x1864ab, dash: [0.8, 0.8], system: 'AUDIO' },
     REFRIGERANT_LIQUID: { name: 'Chłodnicza cieczowa',      material: 'miedź',          diameter: 6.35, color: 0x15aabf, dash: [],         system: 'AIRCON' },
     REFRIGERANT_GAS:    { name: 'Chłodnicza gazowa',        material: 'miedź',          diameter: 9.52, color: 0x1098ad, dash: [2.5, 1],   system: 'AIRCON' }
 };

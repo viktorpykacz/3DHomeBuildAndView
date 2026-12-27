@@ -39,6 +39,12 @@ test('PIPE_KINDS zawiera wszystkie wymagane rodzaje przewodów, systemy i średn
         ['DUCT_INTAKE', 'VENT', 'spiro izolowany', 160],
         ['DUCT_OUTLET', 'VENT', 'spiro izolowany', 160],
         ['AC_CABLE', 'AIRCON', 'kabel 4×1,5', 8],
+        ['SPEAKER_15', 'AUDIO', 'OFC 2×1,5', 6],
+        ['SPEAKER_25', 'AUDIO', 'OFC 2×2,5', 7],
+        ['SPEAKER_40', 'AUDIO', 'OFC 2×4', 9],
+        ['SUB_CABLE', 'AUDIO', 'koncentryczny RG-6', 7],
+        ['HDMI', 'AUDIO', 'HDMI + peszel 40', 40],
+        ['AUDIO_LAN', 'AUDIO', 'U/UTP kat. 6', 6],
         ['REFRIGERANT_LIQUID', 'AIRCON', 'miedź', 6.35],
         ['REFRIGERANT_GAS', 'AIRCON', 'miedź', 9.52]
     ];

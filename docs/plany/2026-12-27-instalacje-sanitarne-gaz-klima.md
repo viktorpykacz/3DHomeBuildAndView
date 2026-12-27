@@ -59,8 +59,8 @@ Jednostki wewnętrzne (ścienne, kasetonowe) i zewnętrzna (split i multi), dob�
 **Okablowanie:** przewody głośnikowe OFC (domyślnie 2×2,5 mm², do zmiany), koncentryczny do subwoofera, HDMI do projektora w peszlu z możliwością wymiany, LAN, obwód 230 V dla sprzętu, odstęp od przewodów zasilających, trasy w strefach jak w elektryce.
 **Kontrole:** kąty i wysokości głośników względem miejsca widza, kąt widzenia ekranu, długość przewodu a przekrój, wypełnienie peszli, wiązka projektora bez przeszkód.
 **Arkusze:** rzut kina z kątami, przekrój przez widownię i ekran, schemat połączeń, tabela przewodów i peszli.
-- [ ] S5a Gemini: `audio.js` (układy, kąty, przewody, kontrole) + testy
-- [ ] S5b Claude: głośniki, ekran i projektor w 3D, narzędzia, trasy, arkusze
+- [x] S5a `audio.js` (układy, kąty, przewody, kontrole) + testy (napisał Claude, limit Gemini na wyczerpaniu)
+- [x] S5b Claude: głośniki, ekran i projektor w 3D, narzędzia, trasy, arkusze
 
 ### S6. Koordynacja i komplet dokumentacji
 Kolizje tras (rury, kanały, przewody) i odstępy w ziemi, zestawienie przepustów przez fundament, ściany i stropy, wydruk kompletu instalacji jednym plikiem, CSV materiałów.
@@ -86,6 +86,7 @@ Pętle ogrzewania podłogowego, obliczenia hydrauliczne i cieplne na poziomie pr
 - S2: trasa zostaje w obrysie domu, o ile źródło i cel stoją w domu (rozdzielacz postawiony na zewnątrz wyciąga rury za ścianę i nic o tym nie ostrzega).
 - S3: strumienie wynikają z nazw pomieszczeń i nie da się ich poprawić ręcznie; tłumiki i syfon są tylko w zestawieniu; kanały do jednego anemostatu leżą na rzucie i w 3D jeden na drugim; brak obliczeń oporów i sprawdzenia kolizji z innymi rurami; liczy się tylko pierwsza centrala.
 - S4: moc pokoju to przybliżenie (80 W na m² podłogi i 150 W na m² szyb, bez stron świata i rolet); rury wchodzą przez ścianę naprzeciw jednostki zewnętrznej i nie omijają okien; każda jednostka wewnętrzna łączy się z najbliższą zewnętrzną; syfon jest tylko w zestawieniu.
+- S5: liczy się jedno kino (pierwsze miejsce widza i najbliższy ekran); trasy przewodów to proste łamane w posadzce albo suficie, bez stref instalacyjnych i bez sprawdzania odstępu od przewodów zasilających; wypełnienie peszli nie jest liczone; głośniki zawsze mają przewód od amplitunera (kino) albo z racka (pokoje); nagłośnienie nie wchodzi do bilansu energii.
 
 ## Do potwierdzenia przed budową
 - Warunki przyłączenia prądu i gazu (miejsce skrzynek, przekrój kabla, moc).

@@ -269,6 +269,8 @@ function cameraParts(sx, sy, sz, mount) {
  * Na ścianie size.h to wysokość, a na podłodze i suficie size.d to wysokość.
  */
 export function equipmentParts(category, size, options = {}) {
+    // Urządzenia kina i dźwięku mają rodzaje tylko w mep.js i zawsze przychodzą z rozmiarem
+    if (AUDIO_PARTS[category]) return size?.w > 0 ? AUDIO_PARTS[category](size.w, options?.mount === 'WALL' ? size.h : size.d, options?.mount === 'WALL' ? size.d : size.h) : null;
     const isSwitchboard = category === 'SWITCHBOARD';
     if (!isSwitchboard && !Object.hasOwn(EQUIPMENT_TYPES, category)) return null;
     const defaultMount = isSwitchboard ? 'WALL' : EQUIPMENT_TYPES[category].mounts[0];
@@ -286,6 +288,20 @@ export function equipmentParts(category, size, options = {}) {
     if (category === 'CAMERA') return cameraParts(sx, sy, sz, mount);
     return null;
 }
+
+// Kino i dźwięk: [shape, mat, x, y, z, w, h, d] w częściach obrysu (x, z od środka, y od spodu)
+const scaled = list => (sx, sy, sz) => list.map(([shape, mat, x, y, z, w, h, d]) => ({ shape, mat, x: x * sx, y: y * sy, z: z * sz, w: w * sx, h: h * sy, d: d * sz }));
+const cabinetParts = scaled([['box', 'dark', 0, 0, 0, 1, 1, 0.96], ['box', 'metal', 0, 0.12, 0.485, 0.6, 0.36, 0.03], ['box', 'metal', 0, 0.62, 0.485, 0.3, 0.18, 0.03]]);
+const AUDIO_PARTS = {
+    SPEAKER: cabinetParts,
+    SUBWOOFER: cabinetParts,
+    SPEAKER_CEILING: scaled([['tube', 'white', 0, 0, 0, 1, 1, 1], ['tube', 'dark', 0, -0.05, 0, 0.6, 0.1, 0.6]]),
+    AV_RECEIVER: scaled([['box', 'dark', 0, 0, 0, 1, 1, 0.96], ['box', 'glow', 0, 0.55, 0.49, 0.4, 0.18, 0.02]]),
+    AV_SCREEN: scaled([['box', 'dark', 0, 0, 0, 1, 1, 0.8], ['box', 'glass', 0, 0.02, 0.42, 0.98, 0.96, 0.04]]),
+    AV_PROJECTOR: scaled([['box', 'white', 0, 0, 0, 1, 0.8, 1], ['box', 'metal', 0, 0.8, 0, 0.12, 0.2, 0.12], ['box', 'dark', 0, 0.2, 0.51, 0.25, 0.4, 0.02]]),
+    AV_SEAT: scaled([['box', 'body', 0, 0, 0.05, 1, 0.9, 0.85], ['box', 'body', 0, 0, -0.4, 1, 2, 0.15]]),
+    AUDIO_PANEL: scaled([['box', 'white', 0, 0, 0, 1, 1, 0.8], ['box', 'dark', 0, 0.2, 0.42, 0.7, 0.6, 0.04]])
+};
 
 // ---- Symbole na plan ----
 

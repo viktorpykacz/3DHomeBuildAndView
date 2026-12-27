@@ -10,7 +10,8 @@ export const MEP_LAYERS = {
     HEATING: { name: 'Ogrzewanie', color: 0xc2255c, icon: 'thermometer' },
     VENT: { name: 'Wentylacja', color: 0x0c8599, icon: 'x-fan' },
     GAS: { name: 'Gaz', color: 0xb08900, icon: 'flame' },
-    AIRCON: { name: 'Klimatyzacja', color: 0x1098ad, icon: 'x-frost' }
+    AIRCON: { name: 'Klimatyzacja', color: 0x1098ad, icon: 'x-frost' },
+    AUDIO: { name: 'Kino i dźwięk', color: 0xa61e4d, icon: 'x-speaker' }
 };
 
 export const MOUNTS = { WALL: 'ściana', CEILING: 'sufit', FLOOR: 'podłoga', GROUND: 'teren' };
@@ -63,6 +64,14 @@ export const MEP_TYPES = {
     VENT_OUTLET: { name: 'Wyrzutnia powietrza', layer: 'VENT', mounts: ['WALL'], elev: 2.4, size: { w: 0.25, h: 0.25, d: 0.06 } },
     AC_WALL: { name: 'Klimatyzator ścienny', layer: 'AIRCON', mounts: ['WALL'], elev: 2.3, size: { w: 0.85, h: 0.3, d: 0.22 }, resizable: true },
     AC_CASSETTE: { name: 'Klimatyzator kasetonowy', layer: 'AIRCON', mounts: ['CEILING'], elev: 2.5, size: { w: 0.6, h: 0.6, d: 0.06 } },
+    AV_SEAT: { name: 'Miejsce widza', layer: 'AUDIO', mounts: ['FLOOR'], size: { w: 0.6, h: 0.6, d: 0.45 } },
+    AV_SCREEN: { name: 'Ekran / telewizor', layer: 'AUDIO', mounts: ['WALL'], elev: 1.2, size: { w: 1.66, h: 0.93, d: 0.05 } },
+    AV_PROJECTOR: { name: 'Projektor', layer: 'AUDIO', mounts: ['CEILING'], size: { w: 0.35, h: 0.3, d: 0.15 } },
+    AV_RECEIVER: { name: 'Amplituner / wzmacniacz', layer: 'AUDIO', mounts: ['FLOOR', 'WALL'], stand: 0.4, elev: 0.5, size: { w: 0.44, h: 0.35, d: 0.17 }, wallSize: { w: 0.44, h: 0.17, d: 0.35 } },
+    SPEAKER: { name: 'Głośnik', layer: 'AUDIO', mounts: ['FLOOR', 'WALL'], stand: 0.94, elev: 1.1, size: { w: 0.2, h: 0.22, d: 0.32 }, wallSize: { w: 0.2, h: 0.32, d: 0.22 } },
+    SPEAKER_CEILING: { name: 'Głośnik sufitowy', layer: 'AUDIO', mounts: ['CEILING'], size: { w: 0.22, h: 0.22, d: 0.02 }, round: true },
+    SUBWOOFER: { name: 'Subwoofer', layer: 'AUDIO', mounts: ['FLOOR'], size: { w: 0.38, h: 0.4, d: 0.42 } },
+    AUDIO_PANEL: { name: 'Panel nagłośnienia', layer: 'AUDIO', mounts: ['WALL'], elev: 1.1, size: { w: 0.12, h: 0.09, d: 0.02 } },
     GAS_BOILER: { name: 'Kocioł gazowy (zamknięta komora)', layer: 'GAS', mounts: ['WALL', 'FLOOR'], elev: 1.1, fromBottom: true, size: { w: 0.45, h: 0.75, d: 0.35 }, resizable: true },
     GAS_DETECTOR: { name: 'Czujnik gazu', layer: 'GAS', mounts: ['WALL', 'CEILING'], elev: 2.3, size: { w: 0.1, h: 0.1, d: 0.04 } },
     GARDEN_LIGHT: { name: 'Lampa ogrodowa', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.15, h: 0.15, d: 0.6 }, isLamp: true, outdoor: true },
@@ -91,11 +100,11 @@ export const defaultSize = (category, mount) => {
 // ---- Ustawienia urządzeń ----
 
 /** Pola punktu inne niż położenie. Zostają przy nim po przesunięciu. */
-export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation', 'capacity', 'cooling', 'maxLength', 'maxRise'];
+export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation', 'capacity', 'cooling', 'maxLength', 'maxRise', 'layout', 'diagonal', 'screen', 'channel', 'cable'];
 export const pointSettings = mep => Object.fromEntries(POINT_SETTINGS.filter(k => mep?.[k] !== undefined).map(k => [k, mep[k]]));
 export const BOARDS = ['SWITCHBOARD', 'SUBBOARD'];
 /** Rodzaje z oknem ustawień w pasku opcji. */
-export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA', 'METER_BOX', 'DHW_TANK', 'RECUPERATOR', 'AC_WALL', 'AC_CASSETTE', 'AC_OUTDOOR'];
+export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA', 'METER_BOX', 'DHW_TANK', 'RECUPERATOR', 'AC_WALL', 'AC_CASSETTE', 'AC_OUTDOOR', 'AV_SEAT', 'AV_SCREEN', 'SPEAKER', 'SPEAKER_CEILING'];
 
 const RACK_U = 0.04445, RACK_FRAME = 0.133;
 
@@ -115,6 +124,10 @@ export function readCamera(mep = {}) {
 /** Wymiary punktu: u magazynu energii wynikają z liczby modułów, u szafy rack z wysokości w U. */
 export function pointSize(mep) {
     if (mep.category === 'BATTERY') return batteryLayout(mep.modules).size;
+    if (mep.category === 'AV_SCREEN') {
+        const inch = (Number(mep.diagonal) || 75) * 0.0254 / Math.hypot(16, 9); // ekran 16:9 z przekątnej w calach
+        return { w: Math.round(16 * inch * 100) / 100, h: Math.round(9 * inch * 100) / 100, d: 0.05 };
+    }
     if (mep.category === 'RACK') {
         const height = Math.round((readRack(mep).units * RACK_U + RACK_FRAME) * 100) / 100, base = defaultSize('RACK', mep.mount);
         return mep.mount === 'WALL' ? { ...base, h: height } : { ...base, d: height };
@@ -123,7 +136,7 @@ export function pointSize(mep) {
 }
 
 /** Czy punkt można obrócić (klawisz R): kamera zawsze, magazyn i szafa rack, gdy stoją na podłodze. */
-export const canRotatePoint = (category, mount) => category === 'CAMERA' || ((category === 'BATTERY' || category === 'RACK') && mount === 'FLOOR');
+export const canRotatePoint = (category, mount) => category === 'CAMERA' || (['SPEAKER', 'SUBWOOFER', 'AV_RECEIVER', 'AV_SEAT'].includes(category) && mount === 'FLOOR') || ((category === 'BATTERY' || category === 'RACK') && mount === 'FLOOR');
 
 /** Kierunek przodu punktu na planie { x, z } albo null, gdy rodzaj go nie ma. `angle` w stopniach jak rotation.y. */
 export function facingOf(mep) {
@@ -284,6 +297,14 @@ const SYMBOLS = {
     VENT_INTAKE: () => [box(-0.13, 0, 0.13, 0.08), ...arrow(0, 0.3, 0, -0.18)],
     VENT_OUTLET: () => [box(-0.13, 0, 0.13, 0.08), ...arrow(0, 0.12, 0, 0.18)],
     AC_WALL: ({ w }) => [box(-w / 2, 0, w / 2, 0.22), [[-w / 2 + 0.06, 0.16], [w / 2 - 0.06, 0.16]]],
+    AV_SEAT: () => [box(-0.25, -0.25, 0.25, 0.25), [[-0.25, -0.17], [0.25, -0.17]]],
+    AV_SCREEN: ({ w }) => [box(-w / 2, 0, w / 2, 0.08)],
+    AV_PROJECTOR: () => [box(-0.17, -0.15, 0.17, 0.15), arc(0, 0.05, 0.05)],
+    AV_RECEIVER: ({ w, h }) => [box(-w / 2, 0, w / 2, h), arc(w / 4, h / 2, 0.04)],
+    SPEAKER: ({ w, h }) => [box(-w / 2, 0, w / 2, h), arc(0, h / 2, 0.05)],
+    SPEAKER_CEILING: () => [arc(0, 0, 0.11), arc(0, 0, 0.04)],
+    SUBWOOFER: () => [box(-0.19, 0, 0.19, 0.38), arc(0, 0.19, 0.12)],
+    AUDIO_PANEL: () => [box(-0.07, 0, 0.07, 0.1), arc(0, 0.05, 0.025)],
     AC_CASSETTE: () => [box(-0.3, -0.3, 0.3, 0.3), box(-0.18, -0.18, 0.18, 0.18), [[-0.3, -0.3], [-0.18, -0.18]], [[0.3, 0.3], [0.18, 0.18]], [[-0.3, 0.3], [-0.18, 0.18]], [[0.3, -0.3], [0.18, -0.18]]],
     AC_OUTDOOR: () => [box(-0.2, -0.1, 0.2, 0.1), arc(-0.05, 0, 0.08), ...cross(-0.05, 0, 0.055)],
     RECUPERATOR: ({ w, h }) => [box(-w / 2, -h / 2, w / 2, h / 2), [[-w / 2, -h / 2], [w / 2, h / 2]], [[-w / 2, h / 2], [w / 2, -h / 2]]],
@@ -296,7 +317,7 @@ const SYMBOLS = {
     GATE_SUPPLY: () => [box(-0.16, -0.12, 0.16, 0.12), [[-0.05, 0.08], [-0.11, 0.01], [-0.04, 0.01], [-0.1, -0.08]], ...[-0.035, 0.035].map(y => [[0.02, y], [0.12, y]])],
     EV_CHARGER: () => [box(-0.13, -0.14, 0.13, 0.14), [[-0.03, 0.05], [-0.03, 0.1]], [[0.03, 0.05], [0.03, 0.1]], [[-0.06, 0.05], [0.06, 0.05]], [[0, 0.05], [0, -0.03], [0.06, -0.09], [-0.05, -0.09]]]
 };
-const CENTRED = ['METER_BOX', 'GAS_BOX', 'WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST', 'VENT_BOX_SUPPLY', 'VENT_BOX_EXHAUST', 'AC_CASSETTE', 'AC_OUTDOOR', 'GARDEN_TAP', 'EV_CHARGER'];
+const CENTRED = ['METER_BOX', 'GAS_BOX', 'WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST', 'VENT_BOX_SUPPLY', 'VENT_BOX_EXHAUST', 'AC_CASSETTE', 'AC_OUTDOOR', 'AV_SEAT', 'AV_PROJECTOR', 'SPEAKER_CEILING', 'GARDEN_TAP', 'EV_CHARGER'];
 
 /**
  * Symbol jako łamane [[u, v], ...] w metrach: u wzdłuż ściany, v od niej w głąb pokoju.
