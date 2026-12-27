@@ -6,7 +6,10 @@ export const PIPE_SYSTEMS = {
     WATER: { name: 'Woda', layer: 'WATER', missing: 'Wstaw rozdzielacz wody, aby poprowadzić rury do punktów poboru.' },
     SEWAGE: { name: 'Kanalizacja', layer: 'SEWAGE', missing: 'Wstaw pion kanalizacyjny, aby poprowadzić podejścia.' },
     HEATING: { name: 'Ogrzewanie', layer: 'HEATING', missing: 'Wstaw rozdzielacz albo źródło ciepła, aby poprowadzić rury do grzejników.' },
-    VENT: { name: 'Wentylacja', layer: 'VENT', missing: 'Wstaw rekuperator, aby poprowadzić kanały.' }
+    VENT: { name: 'Wentylacja', layer: 'VENT', missing: 'Wstaw rekuperator, aby poprowadzić kanały.' },
+    // Przyłącza liczy supply.js; tu są ich nazwy, warstwy i podpowiedzi
+    GAS: { name: 'Gaz', layer: 'GAS', missing: 'Wstaw skrzynkę gazową, aby poprowadzić gaz do kotła i płyty.' },
+    POWER: { name: 'Zasilanie domu', layer: 'POWER', missing: 'Wstaw rozdzielnicę elektryczną, aby poprowadzić kabel od złącza.' }
 };
 
 export const SEWAGE_RULES = {
@@ -18,8 +21,8 @@ export const SEWAGE_RULES = {
 const STARS = [
     { system: 'WATER', sources: ['WATER_MANIFOLD'], targets: ['WATER_COLD', 'GARDEN_TAP'], kinds: ['WATER_COLD'], via: 'FLOOR' },
     { system: 'WATER', sources: ['WATER_MANIFOLD'], targets: ['WATER_HOT'], kinds: ['WATER_HOT'], via: 'FLOOR' },
-    { system: 'HEATING', sources: ['MANIFOLD', 'HEAT_SOURCE'], targets: ['RADIATOR'], kinds: ['HEATING_SUPPLY', 'HEATING_RETURN'], via: 'FLOOR' },
-    { system: 'HEATING', sources: ['HEAT_SOURCE'], targets: ['MANIFOLD'], kinds: ['HEATING_SUPPLY', 'HEATING_RETURN'], via: 'FLOOR' },
+    { system: 'HEATING', sources: ['MANIFOLD', 'HEAT_SOURCE', 'GAS_BOILER'], targets: ['RADIATOR'], kinds: ['HEATING_SUPPLY', 'HEATING_RETURN'], via: 'FLOOR' },
+    { system: 'HEATING', sources: ['HEAT_SOURCE', 'GAS_BOILER'], targets: ['MANIFOLD'], kinds: ['HEATING_SUPPLY', 'HEATING_RETURN'], via: 'FLOOR' },
     { system: 'VENT', sources: ['RECUPERATOR'], targets: ['VENT_SUPPLY'], kinds: ['DUCT_SUPPLY'], via: 'CEILING' },
     { system: 'VENT', sources: ['RECUPERATOR'], targets: ['VENT_EXHAUST'], kinds: ['DUCT_EXHAUST'], via: 'CEILING' }
 ];
@@ -119,21 +122,25 @@ export function planPiping({ floors = [], via = {} } = {}) {
         ...STARS.flatMap(rule => starRuns(floors, rule, via, missing)),
         ...sewageRuns(floors, via, missing, tees, steep)
     ];
-    const sleeves = runs.flatMap(run => penetrations(run.path, floors[run.floor].walls, floors[run.floor].height)
-        .filter(p => p.kind === 'WALL').map(p => ({ ...p, floor: run.floor, kind: run.kind, system: run.system })));
+    const sleeves = wallSleeves(runs, floors);
     return { runs, tees, steep, sleeves, missing: Object.keys(PIPE_SYSTEMS).filter(s => missing.has(s)) };
 }
 
+/** Przejścia rur przez ściany. */
+export const wallSleeves = (runs, floors) => runs.flatMap(run => penetrations(run.path, floors[run.floor].walls, floors[run.floor].height)
+    .filter(p => p.kind === 'WALL').map(p => ({ ...p, floor: run.floor, kind: run.kind, system: run.system })));
+
 /** Zestawienie rur: rodzaj, średnica, długość z zapasem, kolana, trójniki i przejścia przez ściany. */
 export function pipeRows({ runs, tees = [], sleeves = [] }) {
-    const items = Object.keys(PIPE_KINDS).map(kind => {
-        const own = runs.filter(r => r.kind === kind);
+    const sizes = Object.keys(PIPE_KINDS).flatMap(kind => [...new Set(runs.filter(r => r.kind === kind).map(r => r.diameter))].map(diameter => ({ kind, diameter })));
+    const items = sizes.map(({ kind, diameter }) => {
+        const own = runs.filter(r => r.kind === kind && r.diameter === diameter);
         // Trójniki są tylko w drzewie kanalizacji; liczone raz, przy większej z użytych średnic
         const isTrunk = kind === (runs.some(r => r.kind === 'SEWAGE_110') ? 'SEWAGE_110' : 'SEWAGE_50');
-        return { kind, runs: own, tees: isTrunk && own.length ? tees.length : 0 };
-    }).filter(item => item.runs.length);
-    return pipeSchedule(items).map(row => ({
+        return { kind, diameter, runs: own, tees: isTrunk ? tees.length : 0 };
+    });
+    return pipeSchedule(items).map((row, i, rows) => ({
         kind: row.kind, system: PIPE_KINDS[row.kind].system, name: row.name, material: row.material, diameter: row.diameter,
-        length: row.length, elbows: row.elbows, tees: row.tees, sleeves: sleeves.filter(s => s.kind === row.kind).length
+        length: row.length, elbows: row.elbows, tees: row.tees, sleeves: rows.findIndex(r => r.kind === row.kind) === i ? sleeves.filter(s => s.kind === row.kind).length : 0
     }));
 }

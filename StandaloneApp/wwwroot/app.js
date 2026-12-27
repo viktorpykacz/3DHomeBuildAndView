@@ -10,7 +10,8 @@ import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade }
 import { groundParts, lightHeight } from './mep.js';
 import { DEVICE_KINDS, planElectrical, readWiring, spreadRoutes } from './electrical.js';
 import { PIPE_KINDS } from './pipes.js';
-import { PIPE_SYSTEMS, SEWAGE_RULES, pipeRows, planPiping } from './piping.js';
+import { PIPE_SYSTEMS, SEWAGE_RULES, pipeRows, planPiping, wallSleeves } from './piping.js';
+import { axonometrySvg, planSupply, readMeterBox, supplyChecks } from './supply.js';
 import { schematicSvg } from './diagram.js';
 import { APPLIANCES, production, consumption, balance, checkInverter, readEnergy, energyDemand, energyRows, energyChart } from './energy.js';
 import { readPv, layoutPanels, pvTotals, pieceAt, houseLayouts, panelAt, togglePanel, panelSolid } from './pv.js';
@@ -5519,7 +5520,7 @@ function getProjectChecks() {
             return { key: `wall:${w.id}`, rect: { cx: (w.start.x + w.end.x) / 2, cz: (w.start.z + w.end.z) / 2, w: Math.hypot(dx, dz) + w.thickness, d: w.thickness, angle: Math.atan2(-dz, dx) } };
         });
         const standing = pieces.filter(p => !SOFT.test(p.assetId) && p.y0 < 0.5 && p.y1 - p.y0 >= 0.3);
-        const NO_FRONT = /^(kitchen_(hood|wall|sink|hob|countertop|filler|upstand)|bar_stool|cabinet_wall_60|wc_frame|wall_niche|shower_walkin)$/;
+        const NO_FRONT = /^(kitchen_(hood|wall|sink|hob|countertop|gas_hob|filler|upstand)|bar_stool|cabinet_wall_60|wc_frame|wall_niche|shower_walkin)$/;
         const fronts = standing.filter(p => ['STORAGE', 'KITCHEN', 'BATH'].includes(p.group) && !NO_FRONT.test(p.assetId));
         const tight = new Set();
         for (const issue of checkFronts(fronts, [...standing, ...wallRects])) { tight.add(issue.key); located.push({ ...issue, place: places.get(issue.key) }); }
@@ -5577,7 +5578,7 @@ function getProjectChecks() {
 
         // Trójkąt roboczy: zlew, płyta i lodówka w jednym pomieszczeniu, punkty przed ich frontami
         const frontPoint = p => ({ x: p.rect.cx + Math.sin(p.rect.angle) * (p.rect.d / 2 + 0.3), z: p.rect.cz + Math.cos(p.rect.angle) * (p.rect.d / 2 + 0.3) });
-        const ROLE = { sink: /^(kitchen_sink|cabinet_sink_80)$/, hob: /^kitchen_hob$/, fridge: /^(kitchen_fridge|appliance_fridge_60)$/ };
+        const ROLE = { sink: /^(kitchen_sink|cabinet_sink_80)$/, hob: /^kitchen_(gas_)?hob$/, fridge: /^(kitchen_fridge|appliance_fridge_60)$/ };
         const kitchens = rooms.flatMap((room, r) => {
             const inside = pieces.filter(p => polygonContains(room.outline, p.rect.cx, p.rect.cz)), pick = re => inside.find(p => re.test(p.assetId));
             const sink = pick(ROLE.sink), hob = pick(ROLE.hob), fridge = pick(ROLE.fridge);
@@ -5588,10 +5589,14 @@ function getProjectChecks() {
         });
         for (const issue of checkKitchens(kitchens)) located.push({ ...issue, place: places.get(issue.key) });
     });
+    for (const issue of getSupplyIssues()) {
+        const floor = getPiping().floors[issue.floor], point = floor.points.find(p => p.id === issue.id) || floor.points.find(p => p.category === 'GAS_BOX');
+        located.push({ kind: issue.system, message: issue.text, place: { floorIdx: issue.floor, x: point?.x || 0, z: point?.z || 0 } });
+    }
     return located;
 }
 
-const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni' };
+const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni', GAS: 'Instalacja gazowa', POWER: 'Zasilanie domu' };
 
 function renderChecksDialog() {
     const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -9352,6 +9357,13 @@ function deviceFields(mep) {
             ...Object.entries(RACK_ITEMS).map(([id, item]) => ({ id, label: `${item.name} (${item.height}U), sztuk`, value: items.filter(x => x === id).length, step: 1, min: 0, max: 8 }))
         ];
     }
+    if (mep.category === 'METER_BOX') {
+        const { power, section } = readMeterBox(mep);
+        return [
+            { id: 'power', label: 'Moc przyłączeniowa [kW]', value: power, step: 1, min: 1, max: 200 },
+            { id: 'section', label: 'Przekrój żył kabla zasilającego', value: String(section), options: [6, 10, 16, 25, 35, 50].map(s => [String(s), `${s} mm²`]) }
+        ];
+    }
     const camera = readCamera(mep);
     return [
         { id: 'angle', label: 'Obrót [°], dodatni w lewo patrząc z góry', value: camera.angle, step: 15, min: -180, max: 360 },
@@ -9367,6 +9379,7 @@ function deviceSettings(category, values) {
         const count = id => Math.max(0, Math.min(8, Math.round(values[id] || 0)));
         return { units: readRack({ units: values.units }).units, items: Object.keys(RACK_ITEMS).flatMap(id => Array(count(id)).fill(id)) };
     }
+    if (category === 'METER_BOX') return readMeterBox(values);
     return readCamera(values);
 }
 
@@ -10027,7 +10040,7 @@ const MEP_PRESETS = { SOCKET_230: [{ name: 'Gniazdo 230 V nad blatem', elev: 1.1
 
 function buildMepRibbon() {
     const bar = document.getElementById('mep-type-menus'), toggles = document.getElementById('mep-layer-toggles');
-    const columns = [0, 1, 2].map(() => Object.assign(document.createElement('div'), { className: 'ribbon-btn-column' }));
+    const columns = Array.from({ length: Math.ceil(Object.keys(MEP_LAYERS).length / 2) }, (_, i) => i).map(() => Object.assign(document.createElement('div'), { className: 'ribbon-btn-column' }));
     Object.entries(MEP_LAYERS).forEach(([layer, { name, color, icon }], i) => {
         const button = document.createElement('button'), menu = document.createElement('div');
         button.className = 'ribbon-tool-btn lg mep-menu-btn';
@@ -10226,7 +10239,7 @@ let showPipes = false;    // wszystkie rury w 3D i na planie; widok, nie zapisuj
 let pipingCache = null;   // do następnej przebudowy
 let pipeViaId = null;     // punkt, którego trasie narzędzie PIPE_VIA dodaje punkty
 // Przesunięcie rodzaju na ukos, żeby rury biegnące razem (np. zasilanie i powrót) nie leżały w jednym miejscu
-const PIPE_OFFSETS = { WATER_HOT: 0.05, HEATING_SUPPLY: -0.05, HEATING_RETURN: -0.1, DUCT_EXHAUST: 0.1 };
+const PIPE_OFFSETS = { GAS: -0.15, WATER_HOT: 0.05, HEATING_SUPPLY: -0.05, HEATING_RETURN: -0.1, DUCT_EXHAUST: 0.1 };
 const PIPE_NOTE = 'To pomoc przy planowaniu, nie projekt instalacji. Średnice, spadki i trasy potwierdź z instalatorem.';
 const pipeGeometry = new THREE.CylinderGeometry(1, 1, 1, 8), pipeMaterials = new Map();
 pipeGeometry.userData.shared = true;
@@ -10235,9 +10248,35 @@ function getPiping() {
     if (pipingCache) return pipingCache;
     const floors = projectData.floors.map(floor => ({
         elevation: floor.elevationY, height: floor.defaultHeight, walls: floor.walls,
-        points: floorPoints(floor).map(({ mep, wall }) => ({ id: mep.id, category: mep.category, mount: mep.mount, x: mep.worldPos.x, y: mep.worldPos.y, z: mep.worldPos.z, wallId: wall?.id }))
+        points: [
+            ...floorPoints(floor).map(({ mep, wall }) => ({ id: mep.id, category: mep.category, mount: mep.mount, x: mep.worldPos.x, y: mep.worldPos.y, z: mep.worldPos.z, wallId: wall?.id, power: mep.power, section: mep.section })),
+            // Płyta gazowa jest meblem; przyłącze ma pod blatem, w głębi szafki
+            ...(floor.furnitures || []).filter(f => f.assetId === 'kitchen_gas_hob').map(f => ({ id: f.id, category: 'GAS_HOB', mount: 'FURNITURE', x: f.pos.x + Math.sin(f.rotY || 0) * 0.1, y: 0.7, z: f.pos.z + Math.cos(f.rotY || 0) * 0.1 }))
+        ]
     }));
-    return pipingCache = planPiping({ floors, via: projectData.pipes?.via || {} });
+    const via = projectData.pipes?.via || {}, ground = Math.max(0, currentPlinth().index);
+    const edges = floors[ground]?.walls.length ? storeyOutline(projectData.floors[ground]).edges : [];
+    const piping = planPiping({ floors, via }), supply = planSupply({ floors, ground, edges, via, groundAt: terrainAt });
+    const missing = new Set([...piping.missing, ...supply.missing]);
+    return pipingCache = {
+        ...piping, runs: [...piping.runs, ...supply.runs], sleeves: [...piping.sleeves, ...wallSleeves(supply.runs, floors)],
+        missing: Object.keys(PIPE_SYSTEMS).filter(s => missing.has(s)), supply, floors, ground, edges
+    };
+}
+
+/** Przekrój kabla zasilającego jest ustawieniem złącza, więc materiał w opisach bierze się z niego. */
+function pipeMaterialName(kind) {
+    if (kind !== 'POWER_BURIED') return PIPE_KINDS[kind].material;
+    const meter = getPiping().floors[getPiping().ground]?.points.find(p => p.category === 'METER_BOX');
+    return `kabel YKY 5×${String(readMeterBox(meter).section).replace('.', ',')}`;
+}
+const runDiameter = run => run.diameter || PIPE_KINDS[run.kind].diameter;
+
+/** Kontrole gazu i zasilania z pomieszczeniami ze statystyk. */
+function getSupplyIssues() {
+    const { supply, floors, ground, edges } = getPiping(), stats = getBuildingStats();
+    const rooms = stats.floors.flatMap((f, floor) => (f?.rooms || []).filter(r => r.outline).map(r => ({ floor, name: r.name, outline: r.outline, area: r.area, height: floors[floor].height })));
+    return supplyChecks({ floors, ground, edges, plan: supply, rooms, groundAt: terrainAt });
 }
 
 const pipeVia = id => projectData.pipes?.via?.[id] || [];
@@ -10276,7 +10315,7 @@ function addPipes() {
         const spec = PIPE_KINDS[run.kind], layer = PIPE_SYSTEMS[run.system].layer, base = projectData.floors[run.floor].elevationY;
         if (isFloorShown(run.floor)) {
             if (!solids.has(run.kind)) solids.set(run.kind, new THREE.Group());
-            const points = offsetPath(run).map(([x, y, z]) => new THREE.Vector3(x, base + y, z)), radius = Math.max(spec.diameter / 2000, 0.012);
+            const points = offsetPath(run).map(([x, y, z]) => new THREE.Vector3(x, base + y, z)), radius = Math.max(runDiameter(run) / 2000, 0.012);
             for (let i = 1; i < points.length; i++) {
                 const along = points[i].clone().sub(points[i - 1]), length = along.length();
                 if (length < 1e-4) continue;
@@ -10318,6 +10357,7 @@ function pipeNotes() {
     return [
         ...missing.map(system => PIPE_SYSTEMS[system].missing),
         steep.length && `Zbyt długie podejścia kanalizacji: ${steep.length}. Przy spadku ${SEWAGE_RULES.slope * 100}% rura wychodzi nad posadzkę; dodaj pion bliżej.`,
+        ...getSupplyIssues().map(i => i.text),
         runs.length && PIPE_NOTE
     ].filter(Boolean);
 }
@@ -10338,7 +10378,7 @@ function syncPipeFields(isEditing) {
     const runs = id ? getPiping().runs.filter(r => r.id === id && !r.riser) : [];
     document.getElementById('btn-pipe-via').style.display = runs.length && activeTool !== 'PIPE_VIA' ? '' : 'none';
     document.getElementById('btn-pipe-straight').style.display = runs.length && pipeVia(id).length ? '' : 'none';
-    document.getElementById('lbl-pipe-info').textContent = runs.map(r => `${PIPE_KINDS[r.kind].name}: ${formatAmount(r.length, 'm')} m, Ø${PIPE_KINDS[r.kind].diameter}`).join(' | ');
+    document.getElementById('lbl-pipe-info').textContent = runs.map(r => `${PIPE_KINDS[r.kind].name}: ${formatAmount(r.length, 'm')} m, ${r.kind === 'POWER_BURIED' ? pipeMaterialName(r.kind) : `Ø${runDiameter(r)}`}`).join(' | ');
 }
 
 function startPipeVia() {
@@ -10391,7 +10431,7 @@ function outdoorCables() {
         const deg = (Math.atan2(nx, -nz) * 180 / Math.PI - sunNorth() + 720) % 360; // kąt od północy zgodnie z zegarem
         return `ściana ${COMPASS[Math.round(deg / 45) % 8]}`;
     };
-    const cables = floorPoints(floor).filter(({ mep }) => mep.mount === 'GROUND').map(({ mep }) => {
+    const cables = floorPoints(floor).filter(({ mep }) => mep.mount === 'GROUND' && !typeOf(mep.category).supply).map(({ mep }) => {
         const p = [mep.worldPos.x, mep.worldPos.z];
         let best = null;
         for (const e of outline.edges) {
@@ -11708,7 +11748,7 @@ function printedTerrain() {
 }
 
 /** Czy jest co pokazać na arkuszu otoczenia: działka, nawierzchnie, płot albo ogród. */
-const hasSite = () => pavingAreas().length > 0 || !!terrain() || (projectData.floors[Math.max(0, currentPlinth().index)]?.furnitures || []).some(f => isGardenAsset(f.assetId));
+const hasSite = () => getPiping().runs.some(r => r.kind.endsWith('_BURIED')) || pavingAreas().length > 0 || !!terrain() || (projectData.floors[Math.max(0, currentPlinth().index)]?.furnitures || []).some(f => isGardenAsset(f.assetId));
 
 /** Arkusz „Otoczenie domu”: obrys domu, nawierzchnie, taras, ogród, płot, granice i legenda z bilansem powierzchni. */
 function siteDrawing() {
@@ -11724,6 +11764,14 @@ function siteDrawing() {
         items.push({ type: 'text', x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...zs) + Math.max(...zs)) / 2, rows: ['Budynek'], size: 2.6, color: ink });
     }
     items.push(...printedPlot(), ...printedTerrain());
+    // Przyłącza w ziemi: kabel i rura od skrzynek do domu
+    const supply = getPiping().runs.filter(r => r.kind.endsWith('_BURIED') && r.floor === getPiping().ground && getPiping().supply.runs.includes(r) && r.path.some(p => p[1] < -0.3));
+    for (const run of supply) {
+        const spec = PIPE_KINDS[run.kind], [x, , z] = run.path[0];
+        items.push({ type: 'lines', lines: [run.path.map(p => [p[0], p[2]])], width: 0.35, color: hexColor(spec.color), dash: spec.dash },
+            { type: 'area', polygons: [[[x - 0.3, z - 0.15], [x + 0.3, z - 0.15], [x + 0.3, z + 0.15], [x - 0.3, z + 0.15]]], fill: hexColor(spec.color), color: hexColor(spec.color), width: 0.18 },
+            { type: 'text', x, y: z - 0.6, rows: [run.system === 'GAS' ? 'Gaz' : 'ZK-P'], size: 2.4, color: ink });
+    }
 
     const swatch = [[[0, 0], [1, 0], [1, 0.6], [0, 0.6], [0, 0]]], legend = [], share = v => `${v.toFixed(1).replace('.', ',')}%`;
     const { house: stats } = getBuildingStats(), balance = stats.plot;
@@ -11736,6 +11784,7 @@ function siteDrawing() {
     const fences = fenceReport(pavingAreas().filter(isFence));
     if (fences.length) legend.push({ lines: [[[0, 0.3], [1, 0.3]], [[0.1, 0.15], [0.1, 0.45]], [[0.9, 0.15], [0.9, 0.45]]], color: ink, rows: ['Ogrodzenie', [meters(fences.length), fences.gates && `bram ${fences.gates}`, fences.wickets && `furtek ${fences.wickets}`].filter(Boolean).join(', ')] });
     if (terrain()) legend.push({ lines: [[[0, 0.5], [0.3, 0.35], [0.7, 0.4], [1, 0.2]], [[0.5, 0], [0.5, 0.2]], [[0.4, 0.1], [0.6, 0.1]]], color: '#7f5539', rows: ['Warstwice i rzędne terenu', `co ${String(contourStep(terrain().range)).replace('.', ',')} m, od ${levelLabel(terrain().range[0])} do ${levelLabel(terrain().range[1])}`] });
+    for (const run of supply) legend.push({ lines: [[[0, 0.3], [1, 0.3]]], color: hexColor(PIPE_KINDS[run.kind].color), rows: [PIPE_KINDS[run.kind].name, `${pipeMaterialName(run.kind)}, ${formatAmount(run.length, 'm')} m w trasie`] });
     if (plants.length) legend.push({ lines: [Array.from({ length: 13 }, (_, i) => [0.5 + 0.4 * Math.cos(i * Math.PI / 6), 0.3 + 0.4 * Math.sin(i * Math.PI / 6)])], color: green, rows: ['Rośliny', `${plants.length} szt., wielkość po ${yearsLabel(gardenAge())}`] });
     return { title: `Otoczenie domu`, items, pad: { left: 6, right: 6, top: 6, bottom: 6 }, legend, isPlan: true };
 }
@@ -11803,9 +11852,19 @@ const PIPE_SHEETS = {
     WATER: { name: 'Woda', file: 'woda', systems: ['WATER'] },
     SEWAGE: { name: 'Kanalizacja', file: 'kanalizacja', systems: ['SEWAGE'] },
     HEATING: { name: 'Ogrzewanie', file: 'ogrzewanie', systems: ['HEATING'] },
-    VENT: { name: 'Wentylacja', file: 'wentylacja', systems: ['VENT'] }
+    VENT: { name: 'Wentylacja', file: 'wentylacja', systems: ['VENT'] },
+    GAS: { name: 'Gaz', file: 'gaz', systems: ['GAS'] },
+    POWER: { name: 'Zasilanie domu', file: 'zasilanie', systems: ['POWER'] }
 };
-const pipeLabel = kind => `Ø${String(PIPE_KINDS[kind].diameter).replace('.', ',')}`;
+const pipeLabel = runs => [...new Set(runs.map(runDiameter))].sort((a, b) => a - b).map(d => `Ø${String(d).replace('.', ',')}`).join(' i ');
+
+function gasIsoDrawing() {
+    const { runs, floors, ground } = getPiping(), own = runs.filter(r => r.system === 'GAS');
+    const NAMES = { GAS_BOX: 'Skrzynka gazowa', GAS_BOILER: 'Kocioł', GAS_HOB: 'Płyta gazowa' };
+    const names = Object.fromEntries(floors.flatMap(f => f.points).filter(p => NAMES[p.category]).map(p => [p.id, NAMES[p.category]]));
+    const levels = projectData.floors.map(f => f.elevationY - projectData.floors[ground].elevationY);
+    return { title: 'Gaz: aksonometria', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, figure: area => axonometrySvg(area, own, names, levels) };
+}
 
 /** Rury arkusza rozsunięte o 0,7 mm kartki, przejścia przez ściany i legenda z długościami na tej kondygnacji. */
 function pipeItems(floorIdx, system) {
@@ -11821,14 +11880,14 @@ function pipeItems(floorIdx, system) {
         ({ type: 'lines', width: 0.18, color: '#1b1f27', closed: true, lines: [Array.from({ length: 16 }, (_, i) => [x + r * Math.cos(i * Math.PI / 8), z + r * Math.sin(i * Math.PI / 8)])] }));
     const legend = kinds.map(kind => ({
         lines: [[[0, 0], [1, 0]]], color: hexColor(PIPE_KINDS[kind].color),
-        rows: [PIPE_KINDS[kind].name, `${PIPE_KINDS[kind].material} ${pipeLabel(kind)}, ${formatAmount(own.filter(r => r.kind === kind).reduce((s, r) => s + r.length, 0), 'm')} m`]
+        rows: [PIPE_KINDS[kind].name, `${pipeMaterialName(kind)}${kind === 'POWER_BURIED' ? '' : ` ${pipeLabel(own.filter(r => r.kind === kind))}`}, ${formatAmount(own.filter(r => r.kind === kind).reduce((s, r) => s + r.length, 0), 'm')} m`]
     }));
     if (sleeves.length) legend.push({ lines: [[[0.5, 0], [0.8, 0.3], [0.5, 0.6], [0.2, 0.3], [0.5, 0]]], color: '#1b1f27', rows: ['Przejście przez ścianę', `${sleeves.length} szt.`] });
     return { items: [...lines, ...sleeves], legend };
 }
 
 function pipeTableDrawing() {
-    const rows = pipeRows(getPiping()).map(r => [r.name, r.material, String(r.diameter).replace('.', ','), formatAmount(r.length, 'm'), String(r.elbows), String(r.tees), String(r.sleeves)]);
+    const rows = pipeRows(getPiping()).map(r => [r.name, pipeMaterialName(r.kind), r.kind === 'POWER_BURIED' ? '-' : String(r.diameter).replace('.', ','), formatAmount(r.length, 'm'), String(r.elbows), String(r.tees), String(r.sleeves)]);
     const head = ['Przewód', 'Materiał', 'Średnica (mm)', 'Długość (m)', 'Kolana', 'Trójniki', 'Przejścia'];
     return {
         title: 'Rury i kanały: zestawienie', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 },
@@ -12969,6 +13028,7 @@ const printChoices = () => [
     ...Object.entries(PIPE_SHEETS).flatMap(([system, sheet]) => projectData.floors.map((f, i) => ({ i, f }))
         .filter(({ i }) => getPiping().runs.some(r => r.system === system && r.floor === i))
         .map(({ f, i }) => ({ id: `pipes:${system}:${f.id}`, name: `${sheet.name}: ${f.name}`, file: `${f.name} ${sheet.file}`, make: () => mepDrawing(i, null, system) }))),
+    ...(getPiping().runs.some(r => r.system === 'GAS') ? [{ id: 'gas-iso', name: 'Gaz: aksonometria', file: 'gaz aksonometria', make: gasIsoDrawing }] : []),
     ...(getPiping().runs.length ? [{ id: 'pipe-table', name: 'Rury i kanały: zestawienie', file: 'rury zestawienie', make: pipeTableDrawing }] : []),
     ...(getElectrical().circuits.length ? [{ id: 'board', name: 'Schemat rozdzielnicy', file: 'schemat rozdzielnicy', make: boardDrawing }] : []),
     ...(getElectrical().circuits.length || getElectrical().low.length ? [{ id: 'wiring', name: 'Obwody i kable', file: 'obwody i kable', make: wiringDrawing }] : []),

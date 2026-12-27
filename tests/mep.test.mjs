@@ -102,7 +102,7 @@ test('zestawienie: pokoje, pustka, sumy i kolejność', () => {
     assert.equal(water.place, 'podłoga, 100 cm i 50 cm od ścian');
 });
 
-const GROUND_TYPES = ['GARDEN_LIGHT', 'DRIVE_LIGHT', 'SOCKET_POST', 'GARDEN_TAP', 'HOT_TUB_SUPPLY', 'SAUNA_SUPPLY', 'GATE_SUPPLY', 'EV_CHARGER'];
+const GROUND_TYPES = ['GARDEN_LIGHT', 'DRIVE_LIGHT', 'SOCKET_POST', 'GARDEN_TAP', 'HOT_TUB_SUPPLY', 'SAUNA_SUPPLY', 'GATE_SUPPLY', 'EV_CHARGER', 'METER_BOX', 'GAS_BOX'];
 
 test('rodzaje zewnętrzne na terenie mają outdoor, GROUND i symbole w kwadracie ±0.21', () => {
     assert.equal(MOUNTS.GROUND, 'teren');

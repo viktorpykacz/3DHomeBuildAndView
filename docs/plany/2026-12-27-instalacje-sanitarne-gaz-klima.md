@@ -31,8 +31,8 @@ Rodzaje przewodów (materiał, średnica, kolor, linia na rzucie), trasa od źr�
 **Kontrole:** skrzynka min. 0,5 m od okien, drzwi i terenu; pomieszczenie z płytą min. 8 m³, z kotłem min. 6,5 m³, wysokość min. 2,2 m; wywiew w kuchni z płytą gazową 70 m³/h; odstępy kabel–gaz w ziemi.
 
 **Arkusze:** przyłącza na planie działki, rzut instalacji gazowej, aksonometria gazu.
-- [ ] S1a Gemini: `gas.js` (bryły skrzynek, kotła, czujnika, dobór średnic, kontrole) + testy
-- [ ] S1b Claude: złącze, kabel, płyta gazowa (bez zasilania 400 V), kocioł, narzędzia i arkusze
+- [x] S1a: `supply.js` + testy (zrobione przez Claude: moduł mały, a limit Gemini na wyczerpaniu)
+- [x] S1b Claude: złącze, kabel, płyta gazowa (bez zasilania 400 V), kocioł, narzędzia i arkusze
 
 ### S2. Woda, ciepła woda i kanalizacja
 **Woda:** przyłącze i wodomierz, rozdzielacze zimnej i ciepłej na kondygnacjach, osobne rury do punktów, zasobnik c.w.u., cyrkulacja, średnice podejść, rury od kotła do rozdzielaczy ogrzewania i grzejników.
@@ -71,6 +71,8 @@ Kolizje tras (rury, kanały, przewody) i odstępy w ziemi, zestawienie przepust�
 - S0a: `applySlope` nie sprawdza, czy spadek nie podnosi przewodu ponad przybór; kontrola należy do `plumbing.js` (S2a).
 - S0b: automatyczna trasa to prosta łamana pod kątem prostym i może wyjść poza obrys domu (np. przez ganek); na razie poprawia się ją punktami trasy. Do poprawy przy S2: trasy trzymające się obrysu.
 - S0a: punkt pośredni w `routeTree` może poprowadzić gałąź wzdłuż istniejącego przewodu; sprawdzić przy S2b.
+
+- S1: kocioł nie ma przewodu powietrzno-spalinowego w 3D ani obwodu 230 V; średnice gazu są stałe (kocioł 22, płyta 18), bez obliczeń przepływu.
 
 ## Poza zakresem
 Pętle ogrzewania podłogowego, obliczenia hydrauliczne i cieplne na poziomie projektu, instalacja odgromowa, deszczówka, fotowoltaika (już zrobiona).

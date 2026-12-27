@@ -27,6 +27,7 @@ export const FURNITURE = {
     kitchen_wall: item('KITCHEN', 'Szafki wiszące', 1.20, 0.70, 0.35, { mountY: 1.45 }),
     kitchen_sink: item('KITCHEN', 'Zlew w blacie', 0.80, 0.30, 0.50, { mountY: 0.90 }),
     kitchen_hob: item('KITCHEN', 'Płyta grzewcza', 0.60, 0.02, 0.52, { mountY: 0.90 }),
+    kitchen_gas_hob: item('KITCHEN', 'Płyta gazowa', 0.60, 0.06, 0.52, { mountY: 0.90 }),
     bar_stool: item('KITCHEN', 'Hoker', 0.42, 0.95, 0.42, free),
 
     dining_table: item('LIVING', 'Stół', 1.80, 0.76, 0.90, free),
@@ -133,6 +134,14 @@ const MODELS = {
     kitchen_hob: (w, h, d) => [
         box('dark', 0, 0, d / 2, w, h * 0.7, d),
         ...[[-1, 0.28, 0.16], [1, 0.28, 0.12], [-1, 0.72, 0.12], [1, 0.72, 0.16]].map(([s, z, r]) => tube('metal', s * w * 0.23, h * 0.7, d * z, w * r, h * 0.3))
+    ],
+    kitchen_gas_hob: (w, h, d) => [
+        box('inox', 0, 0, d / 2, w, h * 0.2, d),
+        // Cztery palniki, a nad nimi żeliwne ruszty z dwóch skrzyżowanych prętów
+        ...[[-1, 0.28, 0.1], [1, 0.28, 0.07], [-1, 0.72, 0.07], [1, 0.72, 0.1]].flatMap(([s, z, r]) => [
+            tube('metal', s * w * 0.23, h * 0.2, d * z, w * r, h * 0.35), tube('dark', s * w * 0.23, h * 0.55, d * z, w * r * 0.6, h * 0.2),
+            box('dark', s * w * 0.23, h * 0.75, d * z, w * 0.36, h * 0.25, 0.012), box('dark', s * w * 0.23, h * 0.75, d * z, 0.012, h * 0.25, d * 0.36)
+        ])
     ],
     bar_stool: (w, h, d) => [
         tube('metal', 0, 0, d / 2, w * 0.42, 0.02), tube('metal', 0, 0.02, d / 2, 0.025, h * 0.72), tube('fabric', 0, h * 0.72, d / 2, w / 2, 0.06, d / 2),

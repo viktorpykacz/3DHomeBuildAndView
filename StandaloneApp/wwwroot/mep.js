@@ -8,7 +8,8 @@ export const MEP_LAYERS = {
     WATER: { name: 'Woda', color: 0x1c7ed6, icon: 'droplet' },
     SEWAGE: { name: 'Kanalizacja', color: 0x7f5539, icon: 'arrow-down-to-line' },
     HEATING: { name: 'Ogrzewanie', color: 0xc2255c, icon: 'thermometer' },
-    VENT: { name: 'Wentylacja', color: 0x0c8599, icon: 'x-fan' }
+    VENT: { name: 'Wentylacja', color: 0x0c8599, icon: 'x-fan' },
+    GAS: { name: 'Gaz', color: 0xb08900, icon: 'flame' }
 };
 
 export const MOUNTS = { WALL: 'ściana', CEILING: 'sufit', FLOOR: 'podłoga', GROUND: 'teren' };
@@ -53,6 +54,8 @@ export const MEP_TYPES = {
     VENT_SUPPLY: { name: 'Nawiew', layer: 'VENT', mounts: ['CEILING', 'WALL', 'FLOOR'], elev: 2.4, size: { w: 0.16, h: 0.16, d: 0.03 }, round: true },
     VENT_EXHAUST: { name: 'Wywiew', layer: 'VENT', mounts: ['CEILING', 'WALL'], elev: 2.4, size: { w: 0.16, h: 0.16, d: 0.03 }, round: true },
     RECUPERATOR: { name: 'Rekuperator', layer: 'VENT', mounts: ['WALL', 'FLOOR', 'CEILING'], elev: 1.3, fromBottom: true, size: { w: 0.75, h: 0.85, d: 0.55 }, resizable: true },
+    GAS_BOILER: { name: 'Kocioł gazowy (zamknięta komora)', layer: 'GAS', mounts: ['WALL', 'FLOOR'], elev: 1.1, fromBottom: true, size: { w: 0.45, h: 0.75, d: 0.35 }, resizable: true },
+    GAS_DETECTOR: { name: 'Czujnik gazu', layer: 'GAS', mounts: ['WALL', 'CEILING'], elev: 2.3, size: { w: 0.1, h: 0.1, d: 0.04 } },
     GARDEN_LIGHT: { name: 'Lampa ogrodowa', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.15, h: 0.15, d: 0.6 }, isLamp: true, outdoor: true },
     DRIVE_LIGHT: { name: 'Oprawa najazdowa', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.12, h: 0.12, d: 0.02 }, isLamp: true, outdoor: true },
     SOCKET_POST: { name: 'Słupek z gniazdem', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.12, h: 0.12, d: 0.5 }, outdoor: true },
@@ -60,7 +63,10 @@ export const MEP_TYPES = {
     HOT_TUB_SUPPLY: { name: 'Zasilanie jacuzzi', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.2, h: 0.12, d: 0.4 }, color: 0xe03131, outdoor: true },
     SAUNA_SUPPLY: { name: 'Zasilanie sauny 400 V', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.2, h: 0.12, d: 0.4 }, color: 0xe03131, outdoor: true },
     GATE_SUPPLY: { name: 'Zasilanie napędu bramy', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.2, h: 0.12, d: 0.4 }, outdoor: true },
-    EV_CHARGER: { name: 'Ładowarka samochodu', layer: 'POWER', mounts: ['WALL', 'GROUND'], elev: 1.0, fromBottom: true, size: { w: 0.3, h: 0.4, d: 0.15 }, groundSize: { w: 0.3, h: 0.25, d: 1.4 }, outdoor: true }
+    EV_CHARGER: { name: 'Ładowarka samochodu', layer: 'POWER', mounts: ['WALL', 'GROUND'], elev: 1.0, fromBottom: true, size: { w: 0.3, h: 0.4, d: 0.15 }, groundSize: { w: 0.3, h: 0.25, d: 1.4 }, outdoor: true },
+    // Skrzynki przyłączy przy ogrodzeniu albo na ścianie; `supply` to źródło, nie odbiornik z kablem od domu
+    METER_BOX: { name: 'Złącze kablowo-pomiarowe (ZK-P)', layer: 'POWER', mounts: ['GROUND', 'WALL'], elev: 1.0, fromBottom: true, size: { w: 0.4, h: 0.6, d: 0.22 }, groundSize: { w: 0.4, h: 0.25, d: 1.2 }, outdoor: true, supply: true },
+    GAS_BOX: { name: 'Skrzynka gazowa', layer: 'GAS', mounts: ['GROUND', 'WALL'], elev: 0.6, fromBottom: true, size: { w: 0.6, h: 0.6, d: 0.25 }, groundSize: { w: 0.6, h: 0.25, d: 1.1 }, color: 0xb08900, outdoor: true, supply: true }
 };
 
 export const typeOf = category => MEP_TYPES[category] || { name: category, layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: small };
@@ -73,11 +79,11 @@ export const defaultSize = (category, mount) => {
 // ---- Ustawienia urządzeń ----
 
 /** Pola punktu inne niż położenie. Zostają przy nim po przesunięciu. */
-export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit'];
+export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section'];
 export const pointSettings = mep => Object.fromEntries(POINT_SETTINGS.filter(k => mep?.[k] !== undefined).map(k => [k, mep[k]]));
 export const BOARDS = ['SWITCHBOARD', 'SUBBOARD'];
 /** Rodzaje z oknem ustawień w pasku opcji. */
-export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA'];
+export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA', 'METER_BOX'];
 
 const RACK_U = 0.04445, RACK_FRAME = 0.133;
 
@@ -243,6 +249,10 @@ const SYMBOLS = {
     WATER_COLD: () => [arc(0, 0, 0.07), [[-0.07, 0], [0.07, 0]]],
     WATER_HOT: () => [arc(0, 0, 0.07), [[-0.07, 0], [0.07, 0]], [[0, -0.07], [0, 0.07]]],
     WATER_MANIFOLD: ({ w }) => [box(-w / 2, 0, w / 2, 0.14), [[-w / 2 + 0.05, 0.05], [w / 2 - 0.05, 0.05]], [[-w / 2 + 0.05, 0.1], [w / 2 - 0.05, 0.1]]],
+    GAS_BOILER: ({ w }) => [box(-w / 2, 0, w / 2, 0.3), arc(0, 0.15, 0.09), [[-0.04, 0.12], [0, 0.22], [0.04, 0.12], [-0.04, 0.12]]],
+    GAS_DETECTOR: () => [stem, box(-0.08, 0.06, 0.08, 0.22), arc(0, 0.14, 0.03)],
+    METER_BOX: () => [box(-0.2, -0.12, 0.2, 0.12), [[-0.2, -0.12], [0.2, 0.12]], [[-0.2, 0.12], [0.2, -0.12]]],
+    GAS_BOX: () => [box(-0.2, -0.12, 0.2, 0.12), [[-0.05, -0.06], [0, 0.08], [0.05, -0.06], [-0.05, -0.06]]],
     SEWAGE_50: () => [arc(0, 0, 0.07), ...arrow(0, 0.04, 0, -0.08)],
     SEWAGE_110: () => [arc(0, 0, 0.11), ...arrow(0, 0.07, 0, -0.14)],
     FLOOR_DRAIN: () => [box(-0.12, -0.12, 0.12, 0.12), arc(0, 0, 0.07), ...cross(0, 0, 0.07)],
@@ -263,7 +273,7 @@ const SYMBOLS = {
     GATE_SUPPLY: () => [box(-0.16, -0.12, 0.16, 0.12), [[-0.05, 0.08], [-0.11, 0.01], [-0.04, 0.01], [-0.1, -0.08]], ...[-0.035, 0.035].map(y => [[0.02, y], [0.12, y]])],
     EV_CHARGER: () => [box(-0.13, -0.14, 0.13, 0.14), [[-0.03, 0.05], [-0.03, 0.1]], [[0.03, 0.05], [0.03, 0.1]], [[-0.06, 0.05], [0.06, 0.05]], [[0, 0.05], [0, -0.03], [0.06, -0.09], [-0.05, -0.09]]]
 };
-const CENTRED = ['WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST', 'GARDEN_TAP', 'EV_CHARGER'];
+const CENTRED = ['METER_BOX', 'GAS_BOX', 'WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST', 'GARDEN_TAP', 'EV_CHARGER'];
 
 /**
  * Symbol jako łamane [[u, v], ...] w metrach: u wzdłuż ściany, v od niej w głąb pokoju.
@@ -316,7 +326,17 @@ const supplyParts = (sx, sy, sz, labelMat) => [
     partBox(labelMat, 0, sy * 0.52, sz * 0.43, sx * 0.42, sy * 0.24, sz * 0.04)
 ];
 
+// Szafka na słupku: cokół w ziemi, korpus, daszek i drzwiczki z tabliczką
+const boxParts = (sx, sy, sz, body, label) => [
+    partBox('metal', 0, 0, 0, sx * 0.7, sy * 0.4, sz * 0.7),
+    partBox(body, 0, sy * 0.4, 0, sx * 0.96, sy * 0.56, sz * 0.9),
+    partBox('metal', 0, sy * 0.96, 0, sx, sy * 0.04, sz),
+    partBox(label, 0, sy * 0.66, sz * 0.46, sx * 0.3, sy * 0.1, sz * 0.04)
+];
+
 const GROUND_MODELS = {
+    METER_BOX: (sx, sy, sz) => boxParts(sx, sy, sz, 'white', 'red'),
+    GAS_BOX: (sx, sy, sz) => boxParts(sx, sy, sz, 'body', 'glow'),
     GARDEN_LIGHT: (sx, sy, sz) => [
         partTube('body', 0, 0, 0, sx, sy * 0.04, sz),
         partTube('body', 0, sy * 0.04, 0, sx * 0.55, sy * 0.72, sz * 0.55),
