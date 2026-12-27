@@ -10,6 +10,7 @@ import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade }
 import { groundParts, lightHeight } from './mep.js';
 import { DEVICE_KINDS, planElectrical, readWiring, spreadRoutes } from './electrical.js';
 import { schematicSvg } from './diagram.js';
+import { APPLIANCES, production, consumption, balance, checkInverter, readEnergy, energyDemand, energyRows, energyChart } from './energy.js';
 import { readPv, layoutPanels, pvTotals, pieceAt, houseLayouts, panelAt, togglePanel, panelSolid } from './pv.js';
 import { CIRCUIT_COLUMNS, circuitCells } from './circuits.js';
 import { BOARDS, CONFIGURABLE, cameraCone, canRotatePoint, facingOf, pointSettings, pointSize, readCamera, readRack } from './mep.js';
@@ -6343,6 +6344,141 @@ function pvPlanDrawing() {
     return { title: `Dach: panele fotowoltaiczne, ${pvKwp(total.kwp)}`, items, pad: chainPad(chains, 4), legend, isPlan: true };
 }
 
+// ---- Bilans energii (energy.js): ustawienia w projectData.energy, wyniki nie są zapisane ----
+let shadeCache = null;
+
+/** Zacienienie połaci: funkcja (indeks, kierunek słońca, miesiąc 0–11) → udział zasłoniętych modułów. */
+function panelShading(layouts) {
+    const { floors, roofs } = projectData;
+    const model = JSON.stringify([roofs, projectData.pv, projectData.chimneys, floors.map(({ blueprint, dimensions, mepPoints, ...rest }) => rest), groundLevel(projectData), pavingAreas(), projectData.north, projectData.place, gardenAge()]);
+    if (shadeCache?.model !== model) shadeCache = { model, blockers: collectSunModel().blockers, hits: new Map() };
+    const samples = layouts.map(l => l.panels.filter(p => !p.off).map(p => {
+        const top = panelSolid(p.corners, 0.14, 0).slice(4);
+        return new THREE.Vector3(...['x', 'y', 'z'].map(k => top.reduce((s, c) => s + c[k], 0) / 4));
+    }));
+    const ray = new THREE.Raycaster(), found = [], direction = new THREE.Vector3();
+    ray.near = 0.02;
+    ray.far = 80;
+    return (index, dir, month) => {
+        const key = `${index}:${month}:${dir.x.toFixed(3)}:${dir.y.toFixed(3)}`;
+        if (!shadeCache.hits.has(key)) {
+            const isLeafless = month >= 10 || month <= 2, blockers = isLeafless ? shadeCache.blockers.filter(b => !b.userData.leafless) : shadeCache.blockers;
+            direction.set(dir.x, dir.y, dir.z);
+            const shaded = samples[index].filter(point => {
+                ray.set(point, direction);
+                return blockers.some(b => { found.length = 0; ray.intersectObject(b, false, found); return found.length > 0; });
+            }).length;
+            shadeCache.hits.set(key, samples[index].length ? shaded / samples[index].length : 0);
+        }
+        return shadeCache.hits.get(key);
+    };
+}
+
+const projectBatteryKwh = () => projectData.floors.flatMap(f => floorPoints(f)).filter(m => m.category === 'BATTERY')
+    .reduce((s, m) => s + batteryLayout(m.modules).kwh, 0);
+
+function getEnergy() {
+    const settings = readEnergy(projectData.energy), layouts = getPvLayouts().filter(l => l.count), loss = getHeatLoss();
+    const kwp = pvTotals(layouts).kwp, batteryKwh = settings.batteryKwh ?? projectBatteryKwh();
+    const input = { arrays: layouts.map(l => ({ kwp: l.kwp, tilt: l.tilt, azimuth: l.azimuth })), place: sunPlace(), north: sunNorth() };
+    const produced = production({ ...input, isShaded: layouts.length ? panelShading(layouts) : undefined });
+    const clear = production(input).total, shadeLoss = clear > 0 ? 1 - produced.total / clear : 0;
+    const used = consumption(energyDemand(settings, { lossW: loss.total, outside: loss.env.outside }));
+    const plain = balance({ production: produced, consumption: used });
+    const stored = balance({ production: produced, consumption: used, battery: { kwh: batteryKwh } });
+    const result = { settings, kwp, batteryKwh, lossW: loss.total, produced, used, plain, stored, shadeLoss };
+    result.rows = energyRows(result);
+    result.months = (batteryKwh > 0 ? stored : plain).months;
+    result.warnings = checkInverter({ kwp, inverterKw: settings.inverterKw ?? 0, connectionKw: settings.connectionKw });
+    return result;
+}
+
+const ENERGY_NOTE = 'Szacunek dla typowego roku w środkowej Polsce, nie projekt instalacji ani obietnica producenta.';
+
+/** Pola okna: [klucz, podpis, krok]; puste pole znaczy wartość domyślną. */
+const ENERGY_FIELDS = [
+    ['persons', 'Osoby (ciepła woda)', 1], ['scop', 'SCOP pompy ciepła', 0.1], ['carKm', 'Auto elektryczne [km/rok]', 1000], ['carPer100', 'Auto [kWh/100 km]', 1],
+    ['batteryKwh', 'Magazyn energii [kWh]', 0.5], ['inverterKw', 'Moc falownika [kW]', 0.5], ['connectionKw', 'Moc przyłączeniowa [kW]', 1]
+];
+
+function changeEnergy(change) {
+    executeWithUndo('Bilans energii', () => {
+        const next = { ...projectData.energy, appliances: { ...projectData.energy?.appliances } };
+        change(next);
+        projectData.energy = next;
+    });
+    renderEnergyDialog();
+}
+
+function renderEnergyDialog() {
+    const data = getEnergy(), { settings } = data, el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
+    const field = (label, control) => {
+        const row = el('label', '', 'energy-field');
+        row.append(el('span', label), control);
+        return row;
+    };
+    const numberInput = (value, step, onChange, placeholder = '') => {
+        const input = Object.assign(document.createElement('input'), { type: 'number', step, min: 0, value: value ?? '', placeholder, className: 'dark-input' });
+        input.addEventListener('change', () => onChange(input.value === '' ? undefined : Number(input.value)));
+        return input;
+    };
+    const select = (value, options, onChange) => {
+        const input = el('select', '', 'ribbon-select');
+        options.forEach(([v, text]) => input.add(new Option(text, v)));
+        input.value = value;
+        input.addEventListener('change', () => onChange(input.value));
+        return input;
+    };
+    const set = key => value => changeEnergy(next => { if (value === undefined) delete next[key]; else next[key] = value; });
+    const placeholders = { batteryKwh: `z projektu: ${projectBatteryKwh().toFixed(1)}`, inverterKw: 'wpisz', connectionKw: 'wpisz' };
+    document.getElementById('box-energy-inputs').replaceChildren(
+        el('h3', 'Dom i instalacja'),
+        field('Ogrzewanie pompą ciepła', select(settings.heatPump ? 'YES' : 'NO', [['YES', `tak (straty ${(data.lossW / 1000).toFixed(1).replace('.', ',')} kW)`], ['NO', 'nie']], v => set('heatPump')(v === 'YES'))),
+        ...ENERGY_FIELDS.map(([key, label, step]) => field(label, numberInput(settings[key], step, set(key), placeholders[key]))),
+        field('Ładowanie auta', select(settings.carCharge, [['NIGHT', 'w nocy'], ['DAY', 'w dzień']], set('carCharge'))),
+        el('h3', 'Odbiorniki [kWh/rok]'),
+        ...APPLIANCES.map(a => field(a.name, numberInput(settings.appliances[a.id], 10, value => changeEnergy(next => {
+            if (value === undefined) delete next.appliances[a.id];
+            else next.appliances[a.id] = value;
+        }))))
+    );
+
+    const chart = el('div');
+    chart.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 110" width="100%" style="background:#fff;border-radius:6px" role="img" aria-label="Produkcja i zużycie po miesiącach">${energyChart(data.months, { x: 4, y: 4, w: 192, h: 104 })}</svg>`;
+    const table = el('table'), body = el('tbody');
+    body.append(...data.rows.map(([name, value]) => {
+        const row = el('tr');
+        row.append(el('td', name), el('td', value));
+        return row;
+    }));
+    table.append(body);
+    document.getElementById('box-energy-results').replaceChildren(
+        ...(data.kwp ? [] : [el('p', 'Na dachu nie ma paneli: wstawisz je przyciskiem „Fotowoltaika” w grupie „Dach”.', 'energy-warning')]),
+        chart, table,
+        ...data.warnings.map(w => el('p', w, 'energy-warning')),
+        el('p', ENERGY_NOTE)
+    );
+}
+
+function openEnergyDialog() {
+    closeAllDropdownMenus();
+    renderEnergyDialog();
+    document.getElementById('cad-energy-dialog').classList.add('show');
+}
+
+/** Arkusz „Bilans energii”: wykres i tabela wyników. */
+function energyDrawing() {
+    const data = getEnergy();
+    const figure = ({ x, y, w, h }) => {
+        const line = 5, chartH = h - data.rows.length * line - data.warnings.length * line - 10;
+        const text = (tx, ty, value, anchor = 'start') => `<text x="${tx}" y="${ty}" font-size="3" fill="#1b1f27" text-anchor="${anchor}">${value}</text>`;
+        const rows = data.rows.map(([name, value], i) => text(x + 6, y + chartH + 6 + i * line, name) + text(x + 120, y + chartH + 6 + i * line, value, 'end'));
+        const notes = data.warnings.map((value, i) => text(x + 6, y + chartH + 6 + (data.rows.length + i) * line, value));
+        return energyChart(data.months, { x: x + 6, y: y + 6, w: w - 12, h: chartH - 8 }) + rows.join('') + notes.join('');
+    };
+    return { title: 'Bilans energii elektrycznej (szacunek roczny)', figure };
+}
+
 function buildChimneys() {
     const chimneys = projectData.chimneys || [];
     if (!chimneys.length || !roofSolidGroup || !(projectData.roofs || []).some(isRoofShown)) return;
@@ -12628,6 +12764,7 @@ const printChoices = () => [
     ...(allJoinery().length ? [{ id: 'joinery', name: 'Zestawienie stolarki', file: 'zestawienie stolarki', make: joineryDrawing }] : []),
     ...(projectData.floors.some(f => f.walls.length) ? [{ id: 'foundations', name: 'Fundamenty i nadproża', file: 'fundamenty i nadproża', make: foundationDrawing }] : []),
     ...((projectData.roofs || []).some(r => r.pv) ? [{ id: 'pv', name: 'Dach: fotowoltaika', file: 'fotowoltaika', make: pvPlanDrawing }] : []),
+    ...((projectData.roofs || []).some(r => r.pv) ? [{ id: 'energy', name: 'Bilans energii', file: 'bilans energii', make: energyDrawing }] : []),
     ...(hasTruss() ? [
         { id: 'truss-plan', name: 'Rzut więźby', file: 'rzut więźby', make: trussPlanDrawing },
         { id: 'truss', name: 'Więźba: zestawienie', file: 'więźba zestawienie', make: trussTableDrawing }
@@ -15765,6 +15902,10 @@ document.getElementById('btn-manage-floors')?.addEventListener('click', () => {
     document.getElementById('cad-floors-dialog')?.classList.add('show');
 });
 document.getElementById('btn-add-floor')?.addEventListener('click', addFloorFromDialog);
+document.getElementById('btn-energy').addEventListener('click', openEnergyDialog);
+['btn-close-energy-dialog', 'btn-done-energy-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => {
+    document.getElementById('cad-energy-dialog').classList.remove('show');
+}));
 document.getElementById('btn-stats').addEventListener('click', () => {
     closeAllDropdownMenus();
     renderStatsDialog();

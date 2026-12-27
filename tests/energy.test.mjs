@@ -12,6 +12,7 @@ import {
     consumption,
     production
 } from '../StandaloneApp/wwwroot/energy.js';
+import { readEnergy, energyDemand, energyRows, energyChart } from '../StandaloneApp/wwwroot/energy.js';
 
 const near = (a, b, e = 1e-9, what = '') => assert.ok(Math.abs(a - b) <= e, `${what} ${a} ≠ ${b} ± ${e}`);
 
@@ -259,4 +260,27 @@ test('funkcje nie zmieniają przekazanych argumentów', () => {
     assert.deepEqual(consArgs, consSnap);
     assert.deepEqual(balArgs, balSnap);
     assert.deepEqual(invArgs, invSnap);
+});
+
+test('readEnergy uzupełnia domyślne, a energyDemand przekłada je na zużycie', () => {
+    const settings = readEnergy({ appliances: { fridge: 0 }, carKm: '10000', heatPump: false, batteryKwh: '' });
+    assert.equal(settings.appliances.fridge, 0);
+    assert.equal(settings.appliances.hob, 700);
+    assert.equal(settings.carKm, 10000);
+    assert.equal(settings.batteryKwh, null);
+    const demand = energyDemand(settings, { lossW: 8000 });
+    assert.equal(demand.heating, null);
+    assert.equal(consumption(demand).parts.some(p => p.id === 'fridge'), false);
+    assert.equal(energyDemand(readEnergy(), { lossW: 8000 }).heating.lossW, 8000);
+});
+
+test('wiersze i wykres bilansu', () => {
+    const produced = production({ arrays: [{ kwp: 5, tilt: 35, azimuth: 180 }] }), used = consumption(energyDemand(readEnergy(), {}));
+    const plain = balance({ production: produced, consumption: used }), stored = balance({ production: produced, consumption: used, battery: { kwh: 10 } });
+    const names = energyRows({ kwp: 5, produced, used, plain, stored, batteryKwh: 10 }).map(r => r[0]);
+    assert.ok(names.includes('Pokrycie zużycia z magazynem'));
+    assert.ok(!energyRows({ kwp: 5, produced, used, plain, stored }).some(r => r[0].includes('z magazynem')));
+    const svg = energyChart(stored.months, { x: 0, y: 0, w: 200, h: 100 });
+    assert.equal(svg.match(/<rect/g).length, 39);
+    assert.ok(!svg.includes('NaN'));
 });

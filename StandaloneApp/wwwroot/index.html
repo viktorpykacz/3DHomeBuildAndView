@@ -1280,6 +1280,16 @@
         #box-stats dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin: 0; }
         #box-stats dl div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid #2f3846; }
         #box-stats dd { margin: 0; color: #fff; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        #box-energy { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
+        #box-energy h3 { margin: 6px 0; font-size: 13px; }
+        .energy-field { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 0; }
+        .energy-field input { width: 110px; }
+        .energy-field select { width: 140px; }
+        #box-energy-results { position: sticky; top: 0; }
+        #box-energy-results table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        #box-energy-results td { padding: 3px 6px; border-top: 1px solid #2f3846; }
+        #box-energy-results td:last-child { text-align: right; white-space: nowrap; }
+        .energy-warning { color: #ffc078; }
         #box-stats table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
         #box-stats th { padding: 5px 6px; font-weight: 400; color: #adb5bd; text-align: right; vertical-align: bottom; }
         #box-stats td { padding: 4px 6px; border-top: 1px solid #2f3846; text-align: right; white-space: nowrap; }
@@ -1858,6 +1868,7 @@
                         <button id="btn-print" class="ribbon-tool-btn lg" title="Rzut piętra, instalacje i przekrój w skali, zapisane do pliku PDF"><svg class="ico" aria-hidden="true"><use href="#i-printer"/></svg><span class="ribbon-label">Wydruk PDF</span></button>
                         <button id="btn-backups" class="ribbon-tool-btn lg" title="Poprzednie wersje zapisanych projektów (10 ostatnich dla każdego)"><svg class="ico" aria-hidden="true"><use href="#i-history"/></svg><span class="ribbon-label">Kopie</span></button>
                         <button id="btn-stats" class="ribbon-tool-btn lg" title="Powierzchnie, ściany, okna i drzwi: cały dom, piętra i pomieszczenia"><svg class="ico" aria-hidden="true"><use href="#i-chart-column"/></svg><span class="ribbon-label">Statystyki</span></button>
+                        <button id="btn-energy" class="ribbon-tool-btn lg" title="Bilans energii: produkcja z paneli i zużycie domu po miesiącach, magazyn i falownik"><svg class="ico" aria-hidden="true"><use href="#i-x-pv"/></svg><span class="ribbon-label">Energia</span></button>
                         <button id="btn-checks" class="ribbon-tool-btn lg" title="Kontrola projektu: doświetlenie pokoi, wysokość, szerokość drzwi, meble w polu otwierania drzwi"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span class="ribbon-label">Kontrola</span></button>
                         <button id="btn-journal" class="ribbon-tool-btn lg" title="Dziennik budowy: wpisy z datą i zdjęciami przypięte do pomieszczeń"><svg class="ico" aria-hidden="true"><use href="#i-x-camera"/></svg><span class="ribbon-label">Dziennik</span></button>
                         <div class="ribbon-info-box">
@@ -2903,6 +2914,20 @@
                 <span id="lbl-stats-status" role="status"></span>
                 <button id="btn-export-stats" class="cad-btn" style="padding: 5px 16px;">Eksportuj do CSV</button>
                 <button id="btn-done-stats-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Bilans energii -->
+    <div id="cad-energy-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="energy-dialog-title">
+        <div class="cad-modal-box" style="width: min(1000px, 96vw); max-width: none;">
+            <div class="cad-modal-header">
+                <div id="energy-dialog-title" class="cad-modal-title">Bilans energii</div>
+                <button id="btn-close-energy-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+            </div>
+            <div class="cad-modal-body"><div id="box-energy"><div id="box-energy-inputs"></div><div id="box-energy-results"></div></div></div>
+            <div class="cad-modal-footer">
+                <button id="btn-done-energy-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>

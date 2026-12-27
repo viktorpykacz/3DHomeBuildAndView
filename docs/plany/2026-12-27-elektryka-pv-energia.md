@@ -37,7 +37,7 @@ Klik w połać wypełnia ją modułami (domyślnie 450 Wp, 1,13 × 1,76 m, do zm
 ### E5. Bilans energii
 Produkcja po miesiącach: nasłonecznienie typowe dla Polski (tabela w programie, bez internetu), kierunek i nachylenie połaci, zacienienie liczone promieniami jak godziny słońca w pokojach. Zużycie: lista odbiorników z domyślnymi wartościami do zmiany, pompa ciepła z orientacyjnych strat ciepła, ciepła woda, samochód (km rocznie). Wynik: wykres 12 miesięcy, autokonsumpcja z magazynem i bez, sprawdzenie mocy falownika i przyłącza.
 - [x] E5a Gemini: `energy.js`, testy
-- [ ] E5b Claude: okno kalkulatora, zacienienie, arkusz wydruku
+- [x] E5b Claude: okno kalkulatora, zacienienie, arkusz wydruku
 
 Każdy etap kończy się sprawdzeniem w działającej aplikacji i wpisem w `CLAUDE.md`.
 

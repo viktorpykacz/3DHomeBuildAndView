@@ -323,3 +323,86 @@ export function checkInverter({ kwp = 0, inverterKw = 0, connectionKw } = {}) {
 
     return warnings;
 }
+
+// ---- Ustawienia z projectData.energy, wiersze wyników i wykres 12 miesięcy ----
+
+const number = (v, min, max, fallback) => {
+    const n = v === null || v === undefined || v === '' ? NaN : Number(v);
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+};
+
+/** Uzupełnia ustawienia bilansu. batteryKwh null = z magazynów w projekcie, inverterKw i connectionKw null = nie podano. */
+export function readEnergy(raw = {}) {
+    const own = raw && typeof raw === 'object' ? raw : {};
+    return {
+        appliances: Object.fromEntries(APPLIANCES.map(a => [a.id, number(own.appliances?.[a.id], 0, 100000, a.kwh)])),
+        persons: number(own.persons, 0, 30, 4),
+        heatPump: own.heatPump !== false,
+        scop: number(own.scop, 1, 8, 3.2),
+        carKm: number(own.carKm, 0, 200000, 0),
+        carPer100: number(own.carPer100, 5, 50, 18),
+        carCharge: own.carCharge === 'DAY' ? 'DAY' : 'NIGHT',
+        batteryKwh: number(own.batteryKwh, 0, 200, null),
+        inverterKw: number(own.inverterKw, 0, 200, null),
+        connectionKw: number(own.connectionKw, 0, 500, null)
+    };
+}
+
+/** Argumenty consumption() z ustawień i strat ciepła domu (W przy temperaturze obliczeniowej `outside`). */
+export function energyDemand(settings, { lossW = 0, outside = -20 } = {}) {
+    return {
+        appliances: Object.entries(settings.appliances).map(([id, kwh]) => ({ id, kwh })),
+        heating: settings.heatPump ? { lossW, outside, scop: settings.scop } : null,
+        hotWater: { persons: settings.persons },
+        car: { km: settings.carKm, per100: settings.carPer100, charge: settings.carCharge }
+    };
+}
+
+const kwhText = v => `${Math.round(v).toLocaleString('pl-PL')} kWh`;
+const percent = v => `${Math.round(v * 100)}%`;
+
+/** Wiersze wyniku [nazwa, wartość]; `stored` i `plain` to balance() z magazynem i bez. */
+export function energyRows({ kwp = 0, produced, used, stored, plain, batteryKwh = 0, shadeLoss = 0 }) {
+    const rows = [
+        ['Moc instalacji PV', `${fmt(kwp)} kWp`],
+        ['Produkcja roczna', kwhText(produced.total)],
+        ['Zacienienie odbiera', percent(shadeLoss)],
+        ['Zużycie roczne', kwhText(used.total)],
+        ['Autokonsumpcja bez magazynu', percent(plain.selfShare)],
+        ['Pokrycie zużycia bez magazynu', percent(plain.coverage)]
+    ];
+    if (batteryKwh > 0) rows.push([`Autokonsumpcja z magazynem ${fmt(batteryKwh, 1)} kWh`, percent(stored.selfShare)], ['Pokrycie zużycia z magazynem', percent(stored.coverage)]);
+    const final = batteryKwh > 0 ? stored : plain;
+    rows.push(['Pobór z sieci', kwhText(final.totals.imported)], ['Oddane do sieci', kwhText(final.totals.exported)]);
+    return rows;
+}
+
+/** Wykres 12 miesięcy w prostokącie { x, y, w, h }: produkcja, zużycie i jego część z własnych paneli. */
+export function energyChart(months, { x, y, w, h }, { font = 3, color = '#1b1f27' } = {}) {
+    const top = Math.max(1, ...months.map(m => Math.max(m.production, m.consumption)));
+    const raw = top / 4, power = 10 ** Math.floor(Math.log10(raw));
+    const step = power * [1, 2, 2.5, 5, 10].find(f => f * power >= raw);
+    const max = step * Math.ceil(top / step);
+    const left = x + font * 4.5, bottom = y + h - font * 1.8, head = y + font * 2.2;
+    const scale = (bottom - head) / max, slot = (x + w - left) / 12;
+    const n = v => Math.round(v * 100) / 100;
+    const text = (tx, ty, value, anchor = 'start') => `<text x="${n(tx)}" y="${n(ty)}" font-size="${font}" fill="${color}" text-anchor="${anchor}">${value}</text>`;
+    const bar = (bx, value, fill, width) => `<rect x="${n(bx)}" y="${n(bottom - value * scale)}" width="${n(width)}" height="${n(value * scale)}" fill="${fill}"/>`;
+    const out = [];
+    for (let v = 0; v <= max + EPS; v += step) {
+        const gy = bottom - v * scale;
+        out.push(`<line x1="${n(left)}" y1="${n(gy)}" x2="${n(x + w)}" y2="${n(gy)}" stroke="#c8cdd5" stroke-width="${n(font / 20)}"/>`, text(left - font / 2, gy + font / 3, Math.round(v), 'end'));
+    }
+    const width = slot * 0.36;
+    months.forEach((m, i) => {
+        const at = left + i * slot + slot * 0.12;
+        out.push(bar(at, m.production, '#f59f00', width), bar(at + width, m.consumption, '#74c0fc', width), bar(at + width, Math.min(m.self, m.consumption), '#1971c2', width));
+        out.push(text(left + (i + 0.5) * slot, bottom + font * 1.3, MONTH_NAMES[i], 'middle'));
+    });
+    [['#f59f00', 'produkcja'], ['#74c0fc', 'zużycie'], ['#1971c2', 'zużycie z własnych paneli']].forEach(([fill, name], i) => {
+        const lx = left + i * font * 8;
+        out.push(`<rect x="${n(lx)}" y="${n(y)}" width="${n(font)}" height="${n(font)}" fill="${fill}"/>`, text(lx + font * 1.4, y + font * 0.9, name));
+    });
+    out.push(text(x, head - font, 'kWh'));
+    return out.join('');
+}
