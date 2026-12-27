@@ -15,12 +15,12 @@ Kolejność: E1 → E2 → E3 → E4 → E5. E4 i E5 nie zależą od E2 i E3, wi
 
 ### E1. Urządzenia
 Falownik 3-fazowy, modułowy magazyn energii (liczba modułów), rozdzielnica główna i podrozdzielnice (dziś `SWITCHBOARD` to tylko skrzynka: dojdą moduły i nazwa), szafa rack (wysokość w U, w niej rejestrator, switch PoE, mały komputer), kamery IP (kąt i zasięg widzenia rysowane na planie). Nowe typy w `mep.js`, bryły w widoku 3D, zestawienie.
-- [~] E1a Gemini (gałąź `agy/e1a`): `equipment.js` (bryły i symbole), testy
+- [x] E1a Gemini: `equipment.js` (bryły i symbole), testy
 - [ ] E1b Claude: `mep.js`, `app.js`, ikony, menu
 
 ### E2. Obwody i trasy
 Każdy punkt należy do obwodu (przydział automatyczny, do zmiany ręcznie): światło 3×1,5 B10, gniazda 3×2,5 B16, osobne obwody dla płyty, piekarnika, zmywarki, pralki, pompy ciepła, ładowarki, 400 V. Internet, TV i kamery: osobny przewód z każdego punktu do racka. Trasy w wariancie A, długości kabli z zapasem, przejścia między kondygnacjami jednym pionem, kable na zewnątrz zamiast dzisiejszej prostej linii.
-- [~] E2a Gemini (gałąź `agy/e2a`): `circuits.js` (przydział, przekroje, zabezpieczenia, liczba modułów), testy
+- [x] E2a Gemini: `circuits.js` (przydział, przekroje, zabezpieczenia, liczba modułów), testy (testy dopisał Claude)
 - [ ] E2b Gemini: `wiring.js` (trasy po ścianach wokół otworów), testy; jeśli po jednej poprawce nie przejdzie, przejmuje Claude
 - [ ] E2c Claude: podłączenie, edycja obwodu w pasku opcji, podgląd tras w 3D i na planie
 
@@ -31,12 +31,12 @@ Arkusze: gniazda i siła, oświetlenie (z powiązaniem włączników), niskoprą
 
 ### E4. Fotowoltaika na dachu
 Klik w połać wypełnia ją modułami (domyślnie 450 Wp, 1,13 × 1,76 m, do zmiany) z marginesami, omija okna dachowe, lukarny i komin; pojedynczy moduł można wyłączyć. Widać je w 3D i na elewacjach; moc instalacji w statystykach.
-- [~] E4a Gemini (gałąź `agy/e4a`): `pv.js` (rozkład na połaci), testy
+- [x] E4a Gemini: `pv.js` (rozkład na połaci), testy
 - [ ] E4b Claude: narzędzie, bryły, zapis, wydruk
 
 ### E5. Bilans energii
 Produkcja po miesiącach: nasłonecznienie typowe dla Polski (tabela w programie, bez internetu), kierunek i nachylenie połaci, zacienienie liczone promieniami jak godziny słońca w pokojach. Zużycie: lista odbiorników z domyślnymi wartościami do zmiany, pompa ciepła z orientacyjnych strat ciepła, ciepła woda, samochód (km rocznie). Wynik: wykres 12 miesięcy, autokonsumpcja z magazynem i bez, sprawdzenie mocy falownika i przyłącza.
-- [~] E5a Gemini (gałąź `agy/e5a`): `energy.js`, testy
+- [x] E5a Gemini: `energy.js`, testy
 - [ ] E5b Claude: okno kalkulatora, zacienienie, arkusz wydruku
 
 Każdy etap kończy się sprawdzeniem w działającej aplikacji i wpisem w `CLAUDE.md`.
@@ -45,3 +45,9 @@ Każdy etap kończy się sprawdzeniem w działającej aplikacji i wpisem w `CLAU
 - Stan 2026-12-27: Gemini zużyte 26%, Claude 62% (okno do 13:30).
 - Przed 13:30: tylko opisy zleceń i uruchomienie Gemini dla E1a, E2a, E4a, E5a (różne pliki, mogą iść naraz). Potrzebny commit z tym planem i opisami, bo Gemini widzi tylko zatwierdzone pliki.
 - Po 13:30: odbiór zleceń i praca w `app.js`, jeden etap na nową rozmowę.
+
+## Uwagi z odbioru (2026-12-27)
+- E1b: `RACK` na ścianie ma symbol wyśrodkowany, więc `symbolLines` musi go odsunąć o połowę głębokości; `BATTERY` i `RACK` na podłodze mają `size` `{ w, h: głębokość, d: wysokość }`.
+- E2c: `circuits.js` bierze punkty `{ id, category, floor, room, circuit? }` i urządzenia z mebli jako `devices`.
+- E4b: `layoutPanels` rozkłada jedną stronę połaci; na dachu `POLY` współpłaszczyznowe części mają osobne strony. Panele leżą w płaszczyźnie wierzchu dachu, przy rysowaniu trzeba je unieść.
+- E5b: `production` przyjmuje `isShaded(indeks połaci, kierunek, miesiąc)`.
