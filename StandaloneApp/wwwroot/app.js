@@ -8,6 +8,8 @@ import { averageColor, findPhotoRect, parseProductText, textureSize } from './ma
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
 import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade } from './plants.js';
 import { groundParts, lightHeight } from './mep.js';
+import { DEVICE_KINDS, planElectrical, readWiring } from './electrical.js';
+import { CIRCUIT_COLUMNS, circuitCells } from './circuits.js';
 import { BOARDS, CONFIGURABLE, cameraCone, canRotatePoint, facingOf, pointSettings, pointSize, readCamera, readRack } from './mep.js';
 import { RACK_ITEMS, batteryLayout, equipmentParts } from './equipment.js';
 import { FENCE_TYPES, GATE_TYPES, fenceLayout, fenceParts, gateLeaves, fenceSymbol, fenceReport } from './fence.js';
@@ -2874,6 +2876,7 @@ function rebuildEntireScene() {
     mepSolids = [];
     mepPlanItems = [];
     mepWires = [];
+    electricalCache = null;
     raisedBlueprintMesh = groundBlueprintMesh = null;
     roofSolidGroup = null;
     roofPlanGroup = null;
@@ -3040,6 +3043,7 @@ function rebuildEntireScene() {
     buildRoofs();
     buildChimneys();
     addMepPlan();
+    addCables();
     addSectionMarks();
     buildSection();
     addDimensions();
@@ -5448,6 +5452,7 @@ function renderStatsDialog() {
         el('h3', 'Materiały'), Object.assign(table(MATERIAL_COLUMNS, materialCells(getMaterialReport(), REPORT_NAMES)), { className: 'materials-table' }),
         el('p', 'Powierzchnie bez otworów, a dach razem z oknami. Ściany przy schodach należą do pokoju, z którego się na nie wchodzi. Glify okien i wierzchy ścian nie są liczone. Nawierzchnie zachodzące na siebie liczą się raz, bez miejsca pod domem.'),
         el('h3', 'Instalacje'), ...mepSections,
+        ...wiringSection(el, table),
         ...envelopeSection(el, table),
         ...foundationSection(el, table),
         ...trussSection(el, table)
@@ -9608,6 +9613,7 @@ function syncMepOptions() {
     show('fld-mep-height', isPoint && !!type.resizable && activeMepCategory !== 'RACK');
     show('btn-mep-config', isPoint && CONFIGURABLE.includes(activeMepCategory) && (isEditing || activeTool === 'PLACE_MEP'));
     show('btn-mep-lamp', isEditing && !!type.isLamp && mountSelect.value !== 'GROUND');
+    syncCircuitFields(isEditing && isPoint);
     document.getElementById('lbl-mep-height').textContent = mountSelect.value === 'WALL' ? 'Wysokość elementu:' : 'Głębokość:';
     document.getElementById('lbl-mep-elevation').textContent = type.fromBottom ? 'Dół nad podłogą:' : 'Nad podłogą:';
     document.getElementById('opt-mep-type-label').textContent = isLinking ? 'Włącznik i lampa' : isField ? typeOf('FLOOR_HEATING').name : type.name;
@@ -9624,6 +9630,21 @@ function toGroundStorey() {
     if (mountSelect.value === 'GROUND' && projectData.activeFloorIndex !== index) switchFloor(index);
 }
 
+document.getElementById('sel-mep-circuit').addEventListener('change', e => {
+    const { id } = selectedItem, value = e.target.value;
+    executeWithUndo('Zmień obwód punktu', () => {
+        const stored = storedPoint(getActiveFloor(), id);
+        if (value) stored.circuit = value; else delete stored.circuit;
+    });
+    syncMepOptions();
+    e.target.blur();
+});
+document.getElementById('sel-mep-via').addEventListener('change', e => {
+    const via = e.target.value;
+    executeWithUndo('Zmień prowadzenie przewodów', () => { projectData.wiring = { via }; });
+    syncMepOptions();
+    e.target.blur();
+});
 mountSelect.addEventListener('change', () => {
     toGroundStorey();
     const size = defaultSize(activeMepCategory, mountSelect.value);
@@ -9739,6 +9760,131 @@ function getMepReport() {
         fields: (floor.floorHeating || []).map(f => heatingOf(i, f))
     })));
     return { ...report, ...outdoorCables() };
+}
+
+// ---- Obwody i trasy przewodów (electrical.js): liczone z punktów i ścian, zapisane są tylko point.circuit i projectData.wiring ----
+let showCables = false; // wszystkie trasy w 3D i na planie; widok, nie zapisuje się
+let electricalCache = null; // do następnej przebudowy
+const DEVICE_HEIGHTS = { HOB: 0.6, DISHWASHER: 0.6, FRIDGE: 0.6, HOOD: 2.0, WASHER: 1.1 }; // wysokość podłączenia mebla
+const CIRCUIT_PALETTE = [0xe8590c, 0x1c7ed6, 0x2f9e44, 0xc2255c, 0x7048e8, 0xf59f00, 0x0c8599, 0x862e9c];
+const LOW_COLOR = 0x0ca678;
+const WIRING_NOTE = 'To pomoc przy planowaniu, nie projekt elektryczny. Strefy, przekroje i zabezpieczenia potwierdź z elektrykiem.';
+
+function getElectrical() {
+    if (electricalCache) return electricalCache;
+    const ground = Math.max(0, currentPlinth().index), outside = new Map(outdoorCables().cables.map(c => [c.mep.id, c]));
+    const floors = projectData.floors.map((floor, i) => {
+        const rooms = getRooms(i), roomAt = (x, z) => rooms.find(r => polygonContains(r.outline, x, z))?.name || '';
+        const points = floorPoints(floor).map(({ mep, wall }) => {
+            const { x, y, z } = mep.worldPos, n = wall ? mep.normal : { x: 0, z: 0 }, out = i === ground ? outside.get(mep.id) : null;
+            return {
+                id: mep.id, category: mep.category, x, y, z, wallId: wall?.id, circuit: mep.circuit,
+                room: roomAt(x + n.x * 0.1, z + n.z * 0.1),
+                exit: out && { x: out.to[0], z: out.to[1], length: out.distance }
+            };
+        });
+        const devices = (floor.furnitures || []).filter(f => DEVICE_KINDS[f.assetId]).map(f => {
+            const kind = DEVICE_KINDS[f.assetId], turn = f.rotY || 0;
+            return { id: f.id, kind, x: f.pos.x, y: DEVICE_HEIGHTS[kind], z: f.pos.z, wallId: f.wallId || undefined,
+                room: roomAt(f.pos.x + Math.sin(turn) * 0.2, f.pos.z + Math.cos(turn) * 0.2) };
+        });
+        return { elevation: floor.elevationY, height: floor.defaultHeight, walls: floor.walls, links: floor.mepLinks || [], points, devices };
+    });
+    return electricalCache = planElectrical({ floors, ...readWiring(projectData.wiring) });
+}
+
+/** Obwody i przewody niskoprądowe w jednej liście, do rysowania i wskazywania po punkcie. */
+const wiringItems = ({ circuits, low }) => [
+    ...circuits.map((c, i) => ({ ...c, color: CIRCUIT_PALETTE[i % CIRCUIT_PALETTE.length], layer: 'POWER' })),
+    ...low.map(l => ({ ...l, points: [l.pointId], color: LOW_COLOR, layer: 'DATA' }))
+];
+
+/** Trasy w 3D i na planie: wszystkie po włączeniu w pasku widoku, a przy wskazanym punkcie zawsze jego obwód. */
+function addCables() {
+    if (isWalkthroughFPP || isSectionView() || isPlainScene || isReadingHouse) return;
+    const picked = selectedItem?.id;
+    if (!showCables && !picked) return;
+    const items = wiringItems(getElectrical()), chosen = items.find(c => c.points.includes(picked));
+    for (const item of showCables ? items : chosen ? [chosen] : []) {
+        const material = new THREE.LineBasicMaterial({ color: item.color, transparent: true, opacity: !chosen || item === chosen ? 1 : 0.2, depthTest: false });
+        const lines = (paths, level) => {
+            const vertices = paths.flatMap(p => p.path.slice(1).flatMap((b, i) => [p.path[i], b].map(q => new THREE.Vector3(q[0], level(p, q), q[2]))));
+            const mesh = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(vertices), material);
+            mesh.renderOrder = 20;
+            buildingGroup.add(mesh);
+            return mesh;
+        };
+        const shown = item.paths.filter(p => isFloorShown(p.floor)), here = item.paths.filter(p => p.floor === projectData.activeFloorIndex);
+        if (shown.length) mepSolids.push(lines(shown, (p, q) => projectData.floors[p.floor].elevationY + q[1]));
+        if (here.length) mepPlanItems.push({ group: lines(here, () => MEP_PLAN_Y - 0.05), layer: item.layer });
+    }
+}
+
+/** Obwód i długość przewodu wskazanego punktu oraz wybór obwodu i sposobu prowadzenia w pasku opcji. */
+function syncCircuitFields(isEditing) {
+    const stored = isEditing && storedPoint(getActiveFloor(), selectedItem.id);
+    const plan = stored ? getElectrical() : null;
+    const circuit = plan?.circuits.find(c => c.points.includes(selectedItem.id)), low = plan?.low.find(l => l.pointId === selectedItem.id);
+    document.getElementById('fld-mep-circuit').style.display = circuit ? '' : 'none';
+    document.getElementById('fld-mep-via').style.display = low || (circuit && circuit.kind !== 'LIGHT') ? '' : 'none';
+    const info = document.getElementById('lbl-mep-circuit');
+    info.textContent = '';
+    if (!circuit && !low) return;
+    document.getElementById('sel-mep-via').value = readWiring(projectData.wiring).via;
+    const item = circuit || low;
+    if (item.cableLength) info.textContent = `${item.id}: ${formatAmount(item.cableLength, 'm')} m przewodu ${item.cable}`;
+    else info.textContent = low ? 'Wstaw szafę rack, aby policzyć trasę' : plan.missing.board ? 'Wstaw rozdzielnicę, aby policzyć trasę' : `${item.id}: brak drogi po ścianach`;
+    if (!circuit) return;
+    const prefix = circuit.kind === 'LIGHT' ? 'O' : circuit.kind === 'SOCKET' ? 'G' : 'U';
+    let n = 1;
+    while (plan.circuits.some(c => c.id === prefix + n)) n++;
+    const select = document.getElementById('sel-mep-circuit');
+    select.replaceChildren(
+        new Option(stored.circuit ? 'automatyczny' : `automatyczny (${circuit.id})`, ''),
+        ...plan.circuits.map(c => new Option(`${c.id} ${c.name}`, c.id)),
+        new Option(`nowy obwód (${prefix}${n})`, prefix + n)
+    );
+    select.value = stored.circuit || '';
+}
+
+function toggleCables() {
+    showCables = !showCables;
+    document.getElementById('btn-toggle-cables').classList.toggle('active', showCables);
+    rebuildEntireScene();
+    if (!showCables) return setTelemetry('Trasy przewodów ukryte.');
+    const { circuits, low, missing } = getElectrical();
+    if (!circuits.length && !low.length) setTelemetry('Nie ma jeszcze punktów elektrycznych. Wstawisz je na karcie „Instalacje”.', true);
+    else if (missing.board) setTelemetry('Wstaw rozdzielnicę, aby poprowadzić trasy obwodów.', true);
+    else setTelemetry(missing.rack ? 'Trasy obwodów. Wstaw szafę rack, aby poprowadzić internet, TV i kamery.' : `Trasy przewodów: ${circuits.length} obwodów. ${WIRING_NOTE}`);
+}
+
+/** Tabele obwodów, przewodów niskoprądowych i rozdzielnicy: [nagłówki, ...wiersze] dla okna statystyk i CSV. */
+function wiringTables() {
+    const { circuits, low, board, totals } = getElectrical();
+    if (!circuits.length && !low.length) return [];
+    const length = item => item.cableLength ? formatAmount(item.cableLength, 'm') : '–';
+    return [
+        [[...CIRCUIT_COLUMNS, 'Kabel (m)'], ...circuits.map(c => [...circuitCells(c), length(c)])],
+        low.length && [['Przewód niskoprądowy', 'Punkt', 'Rodzaj', 'Kabel (m)'], ...low.map(l => [l.id, l.name, l.cable, length(l)])],
+        totals.length && [['Kabel razem', 'Długość (m)'], ...totals.map(t => [t.cable, formatAmount(t.length, 'm')])],
+        circuits.length && [['Aparat w rozdzielnicy', 'Modułów na sztukę', 'Sztuk'], ...board.items.map(i => [i.name, String(i.modules), String(i.count)]), ['Razem modułów (rzędów)', `${board.modules} (${board.rows})`, '']]
+    ].filter(Boolean);
+}
+
+function wiringNotes() {
+    const { circuits, low, unassigned, missing } = getElectrical(), lost = [...circuits, ...low].reduce((sum, c) => sum + c.unrouted.length, 0);
+    return [
+        missing.board && 'Bez rozdzielnicy trasy obwodów nie są policzone. Wstawisz ją na karcie „Instalacje”.',
+        missing.rack && 'Bez szafy rack przewody internetu, TV i kamer nie są policzone.',
+        lost && `Punkty bez drogi po ścianach: ${lost}. Sprawdź, czy ściany się łączą i czy otwór nie sięga stropu.`,
+        unassigned.length && `Punkty bez obwodu: ${unassigned.length}.`,
+        `Długości mają zapas na każdym końcu. ${WIRING_NOTE}`
+    ].filter(Boolean);
+}
+
+function wiringSection(el, table) {
+    const tables = wiringTables();
+    return tables.length ? [el('h3', 'Obwody i przewody'), ...tables.map(([head, ...rows]) => table(head, rows)), ...wiringNotes().map(n => el('p', n))] : [];
 }
 
 const CABLE_RESERVE = 1;      // m zapasu na podejście w ścianie i podłączenie
@@ -14997,6 +15143,7 @@ document.getElementById('btn-toggle-roof')?.addEventListener('click', () => {
 });
 
 document.getElementById('btn-toggle-truss').addEventListener('click', toggleTruss);
+document.getElementById('btn-toggle-cables').addEventListener('click', toggleCables);
 document.getElementById('btn-truss-settings').addEventListener('click', () => { closeAllDropdownMenus(); editTruss(); });
 
 const selectedStair = () => selectedItem?.type === 'STAIR' ? (getActiveFloor().stairs || []).find(s => s.id === selectedItem.id) : null;
@@ -15362,6 +15509,8 @@ document.getElementById('btn-stats').addEventListener('click', () => {
 document.getElementById('btn-export-stats').addEventListener('click', () => {
     const name = projectData.name || 'Nowy projekt', truss = hasTruss() && trussReport();
     const tables = truss ? [[TRUSS_COLUMNS, ...truss.rows, [TRUSS_NOTE]], [LAYER_COLUMNS, ...truss.layers]] : [];
+    const wiring = wiringTables();
+    if (wiring.length) tables.push(...wiring, wiringNotes().map(n => [n]));
     postToHost({ type: 'EXPORT_CSV', name, content: statsToCsv(getBuildingStats(), name, getMepReport(), getMaterialReport(), tables) });
 });
 document.getElementById('btn-rooms').addEventListener('click', () => {

@@ -72,7 +72,7 @@ export const defaultSize = (category, mount) => {
 // ---- Ustawienia urządzeń ----
 
 /** Pola punktu inne niż położenie. Zostają przy nim po przesunięciu. */
-export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn'];
+export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit'];
 export const pointSettings = mep => Object.fromEntries(POINT_SETTINGS.filter(k => mep?.[k] !== undefined).map(k => [k, mep[k]]));
 export const BOARDS = ['SWITCHBOARD', 'SUBBOARD'];
 /** Rodzaje z oknem ustawień w pasku opcji. */
