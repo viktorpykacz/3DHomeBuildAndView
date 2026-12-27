@@ -1,4 +1,4 @@
-# Gaz, przyłącza, woda i kanalizacja, rekuperacja, klimatyzacja
+# Gaz, przyłącza, woda i kanalizacja, rekuperacja, klimatyzacja, kino i nagłośnienie
 
 > Zaakceptowane 2026-12-27 (trasy w wariancie A). Stan zadań: `[ ]` do zrobienia, `[~]` w trakcie, `[?]` czeka na odbiór, `[x]` na `main`.
 
@@ -16,11 +16,11 @@ Rysunki i zestawienia instalacji czytelne dla projektanta i wykonawcy: urządzen
 - **C: ręczne rysowanie.** Pełna kontrola, dużo klikania, trasy nie idą za ścianami.
 
 ## Etapy
-Kolejność: S0 → S1 → S2 → S3 → S4 → S5. Każdy etap kończy się sprawdzeniem w aplikacji, obejrzeniem PDF i wpisem w `CLAUDE.md`.
+Kolejność: S0 → S1 → S2 → S3 → S4 → S5 → S6. Każdy etap kończy się sprawdzeniem w aplikacji, obejrzeniem PDF i wpisem w `CLAUDE.md`.
 
 ### S0. Wspólna baza rur i tras
 Rodzaje przewodów (materiał, średnica, kolor, linia na rzucie), trasa od źródła do punktów (gwiazda z rozdzielacza, drzewo z pionu), trasy w ziemi z głębokością i taśmą ostrzegawczą, przejścia przez ściany i stropy, długości z zapasem i kształtki, warstwy w 3D i na rzucie, arkusz z legendą i tabelą.
-- [~] S0a Gemini: `pipes.js` + testy (`agy/s0a`)
+- [x] S0a Gemini: `pipes.js` + testy
 - [ ] S0b Claude: punkty pośrednie, rysowanie w 3D i na planie, arkusze
 
 ### S1. Przyłącza: prąd i gaz
@@ -53,17 +53,30 @@ Jednostki wewnętrzne (ścienne, kasetonowe) i zewnętrzna (split i multi), dob�
 - [ ] S4a Gemini: `aircon.js` + testy
 - [ ] S4b Claude: urządzenia, trasy, obwód, arkusze
 
-### S5. Koordynacja i komplet dokumentacji
+### S5. Kino domowe i nagłośnienie
+**Kino:** wybór pokoju i miejsca widza, układ 5.1, 7.1 lub 5.1.4 (kolumny przednie, centralna, boczne, tylne, sufitowe, subwoofer), amplituner, telewizor albo projektor z ekranem (rzut i rozmiar ekranu z odległości widza), szafka sprzętu lub rack.
+**Nagłośnienie pomieszczeń:** głośniki sufitowe w strefach, wzmacniacz w racku, regulatory lub panele w pokojach.
+**Okablowanie:** przewody głośnikowe OFC (domyślnie 2×2,5 mm², do zmiany), koncentryczny do subwoofera, HDMI do projektora w peszlu z możliwością wymiany, LAN, obwód 230 V dla sprzętu, odstęp od przewodów zasilających, trasy w strefach jak w elektryce.
+**Kontrole:** kąty i wysokości głośników względem miejsca widza, kąt widzenia ekranu, długość przewodu a przekrój, wypełnienie peszli, wiązka projektora bez przeszkód.
+**Arkusze:** rzut kina z kątami, przekrój przez widownię i ekran, schemat połączeń, tabela przewodów i peszli.
+- [ ] S5a Gemini: `audio.js` (układy, kąty, przewody, kontrole) + testy
+- [ ] S5b Claude: głośniki, ekran i projektor w 3D, narzędzia, trasy, arkusze
+
+### S6. Koordynacja i komplet dokumentacji
 Kolizje tras (rury, kanały, przewody) i odstępy w ziemi, zestawienie przepustów przez fundament, ściany i stropy, wydruk kompletu instalacji jednym plikiem, CSV materiałów.
-- [ ] S5a Gemini: `clashes.js` + testy
-- [ ] S5b Claude: znaczniki w aplikacji, komplet PDF, CSV
+- [ ] S6a Gemini: `clashes.js` + testy
+- [ ] S6b Claude: znaczniki w aplikacji, komplet PDF, CSV
+
+## Uwagi z odbioru
+- S0a: `applySlope` nie sprawdza, czy spadek nie podnosi przewodu ponad przybór; kontrola należy do `plumbing.js` (S2a).
+- S0a: punkt pośredni w `routeTree` może poprowadzić gałąź wzdłuż istniejącego przewodu; sprawdzić przy S2b.
 
 ## Poza zakresem
 Pętle ogrzewania podłogowego, obliczenia hydrauliczne i cieplne na poziomie projektu, instalacja odgromowa, deszczówka, fotowoltaika (już zrobiona).
 
 ## Orkiestracja
-- Gemini dostaje czyste moduły z testami (S0a–S5a); `app.js`, `index.html`, C# i odbiór robi Claude według `docs/orkiestracja.md`. Scala tylko Claude.
-- Przed zleceniem commit: Gemini widzi tylko zatwierdzone pliki. S0a idzie pierwsze, bo reszta korzysta z jego interfejsu; po odbiorze S0 moduły S1a–S4a mogą powstawać równolegle.
+- Gemini dostaje czyste moduły z testami (S0a–S6a); `app.js`, `index.html`, C# i odbiór robi Claude według `docs/orkiestracja.md`. Scala tylko Claude.
+- Przed zleceniem commit: Gemini widzi tylko zatwierdzone pliki. S0a idzie pierwsze, bo reszta korzysta z jego interfejsu; po odbiorze S0 moduły S1a–S5a mogą powstawać równolegle.
 - Limit Gemini: skrypt odmawia, gdy zużycie tygodniowe albo pięciogodzinne przekroczy 95% (stan 2026-12-27: tygodniowe 85%, odnowienie 2026-12-29 ok. 9:14).
 - Jeden etap na jedną nową rozmowę.
 
@@ -73,6 +86,7 @@ Pętle ogrzewania podłogowego, obliczenia hydrauliczne i cieplne na poziomie pr
 - Aktualne brzmienie warunków technicznych: liczby powyżej pochodzą z wyszukiwarki i ogólnej praktyki, a przepisy zmieniały się w 2026 r.
 
 ## Źródła
+- Układy głośników: https://dolby.com/us/en/guide/speaker-setup-guides/5.1.4-hybrid-atmos-overhead-speaker-setup-guide.html i instrukcje amplitunerów (np. https://manuals.denon.com/AVCX4700H/EU/PL/DRDZSYpvilxnds.php)
 - Warunki techniczne, instalacja gazowa: https://lexlege.pl/tech-war-budynkow/rozdzial-7-instalacja-gazowa-na-paliwa-gazowe/3070/ i https://lexlege.pl/tech-war-budynkow/paragraf-172
 - Czerpnie i wyrzutnie: https://arslege.pl/czerpnie-powietrza/k218/a23299/
 - Złącza pomiarowe (przykładowy operator): https://www.operator.enea.pl/sites/operator/files/2025-06/Szafy%20kablowe%20oraz%20z%C5%82%C4%85cza%20kablowe%20nn%20z%20uk%C5%82adem%20pomiarowo%20-%20rozliczeniowym%20energii%20elektrycznej%20-%20obowi%C4%85zuje%20od%2001.02.2024.pdf
