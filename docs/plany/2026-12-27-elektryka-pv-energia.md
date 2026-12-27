@@ -21,7 +21,7 @@ Falownik 3-fazowy, modułowy magazyn energii (liczba modułów), rozdzielnica g�
 ### E2. Obwody i trasy
 Każdy punkt należy do obwodu (przydział automatyczny, do zmiany ręcznie): światło 3×1,5 B10, gniazda 3×2,5 B16, osobne obwody dla płyty, piekarnika, zmywarki, pralki, pompy ciepła, ładowarki, 400 V. Internet, TV i kamery: osobny przewód z każdego punktu do racka. Trasy w wariancie A, długości kabli z zapasem, przejścia między kondygnacjami jednym pionem, kable na zewnątrz zamiast dzisiejszej prostej linii.
 - [x] E2a Gemini: `circuits.js` (przydział, przekroje, zabezpieczenia, liczba modułów), testy (testy dopisał Claude)
-- [~] E2b Gemini (`agy/e2b`): `wiring.js` (trasy po ścianach wokół otworów), testy; jeśli po jednej poprawce nie przejdzie, przejmuje Claude
+- [ ] E2b Gemini: `wiring.js` (trasy po ścianach wokół otworów), testy; jeśli po jednej poprawce nie przejdzie, przejmuje Claude
 - [ ] E2c Claude: podłączenie, edycja obwodu w pasku opcji, podgląd tras w 3D i na planie
 
 ### E3. Wydruki PDF
