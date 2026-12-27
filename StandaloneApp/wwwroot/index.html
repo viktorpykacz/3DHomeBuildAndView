@@ -2183,6 +2183,9 @@
                 <label id="fld-mep-circuit" class="opt-field" style="display:none">Obwód: <select id="sel-mep-circuit"></select></label>
                 <label id="fld-mep-via" class="opt-field" style="display:none" title="Gniazda, urządzenia, internet i kamery w całym domu">Przewody gniazd: <select id="sel-mep-via"><option value="WALL">w ścianach</option><option value="FLOOR">w posadzce</option><option value="CEILING">w stropie</option></select></label>
                 <span id="lbl-mep-circuit" class="opt-text"></span>
+                <button id="btn-pipe-via" class="cad-btn" style="display:none" title="Poprowadź rurę tego punktu przez wskazane miejsce na planie">Punkt trasy</button>
+                <button id="btn-pipe-straight" class="cad-btn" style="display:none" title="Usuń punkty pośrednie tej trasy">Trasa automatyczna</button>
+                <span id="lbl-pipe-info" class="opt-text"></span>
                 <span id="lbl-mep-hint" class="opt-hint"></span>
             </div>
 
@@ -2621,6 +2624,7 @@
         <button id="btn-toggle-auto-dimensions" class="view-btn" title="Automatyczne wymiary na rzucie: otwory, całość i pokoje w świetle" aria-label="Automatyczne wymiary na rzucie"><svg class="ico" aria-hidden="true"><use href="#i-x-auto-dimension"/></svg></button>
         <button id="btn-toggle-roof" class="view-btn" title="Pokaż / ukryj dach" aria-label="Pokaż / ukryj dach"><svg class="ico" aria-hidden="true"><use href="#i-x-roof"/></svg></button>
         <button id="btn-toggle-truss" class="view-btn" title="Więźba: drewno zamiast pokrycia dachu" aria-label="Więźba zamiast pokrycia dachu"><svg class="ico" aria-hidden="true"><use href="#i-x-truss"/></svg></button>
+        <button id="btn-toggle-pipes" class="view-btn" title="Rury i kanały: woda, kanalizacja, ogrzewanie, wentylacja" aria-label="Rury i kanały"><svg class="ico" aria-hidden="true"><use href="#i-droplet"/></svg></button>
         <button id="btn-toggle-cables" class="view-btn" title="Trasy przewodów: obwody, internet i kamery" aria-label="Trasy przewodów"><svg class="ico" aria-hidden="true"><use href="#i-cable"/></svg></button>
         <button id="qs-full-house" class="view-btn" title="Pokaż wszystkie kondygnacje" aria-label="Pokaż wszystkie kondygnacje"><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg></button>
         <span class="view-divider"></span>

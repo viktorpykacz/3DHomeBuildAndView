@@ -9,6 +9,8 @@ import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from '.
 import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade } from './plants.js';
 import { groundParts, lightHeight } from './mep.js';
 import { DEVICE_KINDS, planElectrical, readWiring, spreadRoutes } from './electrical.js';
+import { PIPE_KINDS } from './pipes.js';
+import { PIPE_SYSTEMS, SEWAGE_RULES, pipeRows, planPiping } from './piping.js';
 import { schematicSvg } from './diagram.js';
 import { APPLIANCES, production, consumption, balance, checkInverter, readEnergy, energyDemand, energyRows, energyChart } from './energy.js';
 import { readPv, layoutPanels, pvTotals, pieceAt, houseLayouts, panelAt, togglePanel, panelSolid } from './pv.js';
@@ -2881,6 +2883,7 @@ function rebuildEntireScene() {
     mepPlanItems = [];
     mepWires = [];
     electricalCache = null;
+    pipingCache = null;
     raisedBlueprintMesh = groundBlueprintMesh = null;
     roofSolidGroup = null;
     roofPlanGroup = null;
@@ -3048,6 +3051,7 @@ function rebuildEntireScene() {
     buildChimneys();
     addMepPlan();
     addCables();
+    addPipes();
     addSectionMarks();
     buildSection();
     addDimensions();
@@ -9215,7 +9219,7 @@ function createMepFixture(mep, floorIdx, isSelected = false) {
         else if (category === 'TV') for (const x of [-0.014, 0.014]) add(mepCylinder(0.007, 0.006), dark, x, 0, front);
         else if (type.layer === 'VENT' && type.round) add(mepCylinder(w * 0.3, 0.012), MAT.mepSewage, 0, 0, d + 0.006);
         else if (category === 'RADIATOR') add(boxGeometry(w - 0.04, 0.004, d - 0.04), MAT.mepSewage, 0, h / 2 + 0.002, d / 2);
-        else if (['SWITCHBOARD', 'MANIFOLD', 'RECUPERATOR'].includes(category)) add(boxGeometry(w - 0.06, h - 0.06, 0.003), MAT.mepSewage, 0, 0, front);
+        else if (['SWITCHBOARD', 'MANIFOLD', 'WATER_MANIFOLD', 'RECUPERATOR'].includes(category)) add(boxGeometry(w - 0.06, h - 0.06, 0.003), MAT.mepSewage, 0, 0, front);
         else if (category === 'HEAT_SOURCE') {
             if (mount === 'WALL') add(boxGeometry(w * 0.5, h * 0.12, 0.003), dark, 0, -h * 0.3, front);
             else add(boxGeometry(w * 0.5, 0.003, d * 0.08), dark, 0, -h / 2 - 0.0015, d * 0.75);
@@ -9934,7 +9938,7 @@ function setMepType(category, mep = null, elev = null) {
 function syncMepOptions() {
     const type = typeOf(activeMepCategory), isField = !!type.isField || selectedItem?.type === 'HEATING_FIELD', isLinking = activeTool === 'LINK_MEP';
     const isEditing = isMepItem(selectedItem) && activeTool === 'SELECT', show = (id, isOn) => { document.getElementById(id).style.display = isOn ? '' : 'none'; };
-    const isPoint = !isField && !isLinking;
+    const isRouting = activeTool === 'PIPE_VIA', isPoint = !isField && !isLinking && !isRouting;
     show('fld-mep-mount', isPoint && !isEditing && type.mounts.length > 1);
     show('fld-mep-elevation', isPoint && mountSelect.value === 'WALL');
     show('fld-mep-width', isPoint && !!type.resizable && activeMepCategory !== 'RACK');
@@ -9942,11 +9946,13 @@ function syncMepOptions() {
     show('btn-mep-config', isPoint && CONFIGURABLE.includes(activeMepCategory) && (isEditing || activeTool === 'PLACE_MEP'));
     show('btn-mep-lamp', isEditing && !!type.isLamp && mountSelect.value !== 'GROUND');
     syncCircuitFields(isEditing && isPoint);
+    syncPipeFields(isEditing && isPoint);
     document.getElementById('lbl-mep-height').textContent = mountSelect.value === 'WALL' ? 'Wysokość elementu:' : 'Głębokość:';
     document.getElementById('lbl-mep-elevation').textContent = type.fromBottom ? 'Dół nad podłogą:' : 'Nad podłogą:';
-    document.getElementById('opt-mep-type-label').textContent = isLinking ? 'Włącznik i lampa' : isField ? typeOf('FLOOR_HEATING').name : type.name;
+    document.getElementById('opt-mep-type-label').textContent = isRouting ? 'Punkty trasy rury' : isLinking ? 'Włącznik i lampa' : isField ? typeOf('FLOOR_HEATING').name : type.name;
     const hint = document.getElementById('lbl-mep-hint');
-    if (isLinking) hint.textContent = 'Wskaż włącznik, potem lampy. Ponowne wskazanie lampy ją rozłącza';
+    if (isRouting) hint.textContent = 'Kliknij punkt trasy, od źródła w stronę punktu. Klik w kwadracik go usuwa. Esc: koniec';
+    else if (isLinking) hint.textContent = 'Wskaż włącznik, potem lampy. Ponowne wskazanie lampy ją rozłącza';
     else if (isField) hint.textContent = isEditing || selectedItem ? 'Klawisz M: przesuń | Del: usuń' : 'Wskaż dwa przeciwległe narożniki. Pole samo kończy się na ścianach pokoju';
     else hint.textContent = isEditing ? 'Klawisz M: przesuń | Del: usuń' : `Wskaż miejsce: ${MOUNTS[mountSelect.value]} | ${canRotatePoint(activeMepCategory, mountSelect.value) ? 'Klawisz R: obróć' : 'Klawisz V: widok 2D ściany'}`;
     if (isEditing && canRotatePoint(activeMepCategory, mountSelect.value)) hint.textContent += ' | R: obróć';
@@ -10214,6 +10220,161 @@ function wiringSection(el, table) {
     const tables = wiringTables();
     return tables.length ? [el('h3', 'Obwody i przewody'), ...tables.map(([head, ...rows]) => table(head, rows)), ...wiringNotes().map(n => el('p', n))] : [];
 }
+
+// ---- Rury i kanały (piping.js): liczone z punktów instalacji, zapisane są tylko punkty pośrednie tras ----
+let showPipes = false;    // wszystkie rury w 3D i na planie; widok, nie zapisuje się
+let pipingCache = null;   // do następnej przebudowy
+let pipeViaId = null;     // punkt, którego trasie narzędzie PIPE_VIA dodaje punkty
+// Przesunięcie rodzaju na ukos, żeby rury biegnące razem (np. zasilanie i powrót) nie leżały w jednym miejscu
+const PIPE_OFFSETS = { WATER_HOT: 0.05, HEATING_SUPPLY: -0.05, HEATING_RETURN: -0.1, DUCT_EXHAUST: 0.1 };
+const PIPE_NOTE = 'To pomoc przy planowaniu, nie projekt instalacji. Średnice, spadki i trasy potwierdź z instalatorem.';
+const pipeGeometry = new THREE.CylinderGeometry(1, 1, 1, 8), pipeMaterials = new Map();
+pipeGeometry.userData.shared = true;
+
+function getPiping() {
+    if (pipingCache) return pipingCache;
+    const floors = projectData.floors.map(floor => ({
+        elevation: floor.elevationY, height: floor.defaultHeight, walls: floor.walls,
+        points: floorPoints(floor).map(({ mep, wall }) => ({ id: mep.id, category: mep.category, mount: mep.mount, x: mep.worldPos.x, y: mep.worldPos.y, z: mep.worldPos.z, wallId: wall?.id }))
+    }));
+    return pipingCache = planPiping({ floors, via: projectData.pipes?.via || {} });
+}
+
+const pipeVia = id => projectData.pipes?.via?.[id] || [];
+/** Rury prowadzące do punktu albo, gdy sam jest źródłem, wychodzące z niego. */
+function runsOfPoint(id) {
+    const { runs } = getPiping(), own = runs.filter(r => r.id === id && !r.riser);
+    return own.length ? own : runs.filter(r => r.from === id);
+}
+const offsetPath = (run, extra = 0) => {
+    const d = PIPE_OFFSETS[run.kind] || 0;
+    return run.path.map(([x, y, z]) => [x + d, y + extra, z + d]);
+};
+const pipeMaterial = (kind, make) => {
+    const key = `${kind}|${make.name}`;
+    if (!pipeMaterials.has(key)) {
+        const material = make(PIPE_KINDS[kind]);
+        material.userData.shared = true;
+        pipeMaterials.set(key, material);
+    }
+    return pipeMaterials.get(key);
+};
+const pipeSolidMaterial = spec => new THREE.MeshBasicMaterial({ color: spec.color, transparent: true, opacity: 0.9, depthTest: false });
+const pipeLineMaterial = spec => spec.dash.length
+    ? new THREE.LineDashedMaterial({ color: spec.color, depthTest: false, transparent: true, dashSize: spec.dash[0] * 0.07, gapSize: spec.dash[1] * 0.07 })
+    : new THREE.LineBasicMaterial({ color: spec.color, depthTest: false, transparent: true });
+
+/** Rury w 3D jako walce o prawdziwej średnicy, na planie jako linie; wszystkie albo tylko wskazanego punktu. */
+function addPipes() {
+    if (isWalkthroughFPP || isSectionView() || isPlainScene || isReadingHouse) return;
+    const picked = pipeViaId || selectedItem?.id;
+    if (!showPipes && !picked) return;
+    const runs = showPipes ? getPiping().runs : runsOfPoint(picked);
+    if (!runs.length) return;
+    const up = new THREE.Vector3(0, 1, 0), solids = new Map(), plans = new Map();
+    for (const run of runs) {
+        const spec = PIPE_KINDS[run.kind], layer = PIPE_SYSTEMS[run.system].layer, base = projectData.floors[run.floor].elevationY;
+        if (isFloorShown(run.floor)) {
+            if (!solids.has(run.kind)) solids.set(run.kind, new THREE.Group());
+            const points = offsetPath(run).map(([x, y, z]) => new THREE.Vector3(x, base + y, z)), radius = Math.max(spec.diameter / 2000, 0.012);
+            for (let i = 1; i < points.length; i++) {
+                const along = points[i].clone().sub(points[i - 1]), length = along.length();
+                if (length < 1e-4) continue;
+                const mesh = new THREE.Mesh(pipeGeometry, pipeMaterial(run.kind, pipeSolidMaterial));
+                mesh.position.copy(points[i - 1]).addScaledVector(along, 0.5);
+                mesh.quaternion.setFromUnitVectors(up, along.divideScalar(length));
+                mesh.scale.set(radius, length, radius);
+                mesh.renderOrder = 20;
+                solids.get(run.kind).add(mesh);
+            }
+        }
+        if (run.floor === projectData.activeFloorIndex) {
+            if (!plans.has(layer)) plans.set(layer, new THREE.Group());
+            const points = offsetPath(run).map(([x, , z]) => new THREE.Vector3(x, MEP_PLAN_Y - 0.06, z));
+            const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(points), pipeMaterial(run.kind, pipeLineMaterial));
+            line.computeLineDistances();
+            line.renderOrder = 20;
+            plans.get(layer).add(line);
+        }
+    }
+    for (const group of solids.values()) { buildingGroup.add(group); mepSolids.push(group); }
+    for (const [layer, group] of plans) {
+        // Punkty pośrednie wskazanej trasy jako kwadraciki
+        for (const run of runs.filter(r => r.id === picked && PIPE_SYSTEMS[r.system].layer === layer).slice(0, 1)) {
+            for (const { x, z } of pipeVia(run.id)) {
+                const mark = new THREE.Mesh(boxGeometry(0.14, 0.01, 0.14), pipeMaterial(run.kind, pipeSolidMaterial));
+                mark.position.set(x, MEP_PLAN_Y - 0.06, z);
+                mark.renderOrder = 21;
+                group.add(mark);
+            }
+        }
+        buildingGroup.add(group);
+        mepPlanItems.push({ group, layer });
+    }
+}
+
+function pipeNotes() {
+    const { missing, steep, runs } = getPiping();
+    return [
+        ...missing.map(system => PIPE_SYSTEMS[system].missing),
+        steep.length && `Zbyt długie podejścia kanalizacji: ${steep.length}. Przy spadku ${SEWAGE_RULES.slope * 100}% rura wychodzi nad posadzkę; dodaj pion bliżej.`,
+        runs.length && PIPE_NOTE
+    ].filter(Boolean);
+}
+
+function togglePipes() {
+    showPipes = !showPipes;
+    document.getElementById('btn-toggle-pipes').classList.toggle('active', showPipes);
+    rebuildEntireScene();
+    if (!showPipes) return setTelemetry('Rury i kanały ukryte.');
+    const { runs, missing } = getPiping();
+    if (!runs.length && !missing.length) return setTelemetry('Nie ma jeszcze punktów, do których można poprowadzić rury. Wstawisz je na karcie „Instalacje”.', true);
+    setTelemetry(pipeNotes().join(' '), !runs.length);
+}
+
+/** Przyciski i długość rury wskazanego punktu w pasku opcji. */
+function syncPipeFields(isEditing) {
+    const id = activeTool === 'PIPE_VIA' ? pipeViaId : isEditing ? selectedItem.id : null;
+    const runs = id ? getPiping().runs.filter(r => r.id === id && !r.riser) : [];
+    document.getElementById('btn-pipe-via').style.display = runs.length && activeTool !== 'PIPE_VIA' ? '' : 'none';
+    document.getElementById('btn-pipe-straight').style.display = runs.length && pipeVia(id).length ? '' : 'none';
+    document.getElementById('lbl-pipe-info').textContent = runs.map(r => `${PIPE_KINDS[r.kind].name}: ${formatAmount(r.length, 'm')} m, Ø${PIPE_KINDS[r.kind].diameter}`).join(' | ');
+}
+
+function startPipeVia() {
+    const id = selectedItem.id;
+    ensurePlanView();
+    selectTool('PIPE_VIA');
+    pipeViaId = id;
+    rebuildEntireScene();
+    syncMepOptions();
+    updateActiveToolSummary();
+    setTelemetry('Klikaj na planie punkty trasy, od źródła w stronę punktu. Klik w kwadracik usuwa go, Esc kończy.');
+}
+
+/** Dodaje punkt pośredni trasy albo usuwa ten, w który kliknięto. */
+function commitPipeVia(clientX, clientY) {
+    const pt = getFloorIntersectionXZ(clientX, clientY), id = pipeViaId;
+    if (!pt || !id) return;
+    const via = pipeVia(id), near = via.findIndex(p => Math.hypot(p.x - pt.x, p.z - pt.z) < 0.25);
+    const next = near >= 0 ? via.filter((_, i) => i !== near) : [...via, { x: Math.round(pt.x / 0.05) * 0.05, z: Math.round(pt.z / 0.05) * 0.05 }];
+    executeWithUndo(near >= 0 ? 'Usuń punkt trasy' : 'Dodaj punkt trasy', () => setPipeVia(id, next));
+    syncMepOptions();
+}
+
+function setPipeVia(id, points) {
+    const via = { ...projectData.pipes?.via };
+    if (points.length) via[id] = points; else delete via[id];
+    projectData.pipes = { via };
+}
+
+document.getElementById('btn-toggle-pipes').addEventListener('click', togglePipes);
+document.getElementById('btn-pipe-via').addEventListener('click', startPipeVia);
+document.getElementById('btn-pipe-straight').addEventListener('click', () => {
+    const id = activeTool === 'PIPE_VIA' ? pipeViaId : selectedItem?.id;
+    executeWithUndo('Trasa automatyczna', () => setPipeVia(id, []));
+    syncMepOptions();
+});
 
 const CABLE_RESERVE = 1;      // m zapasu na podejście w ścianie i podłączenie
 const COMPASS = ['północna', 'północno-wschodnia', 'wschodnia', 'południowo-wschodnia', 'południowa', 'południowo-zachodnia', 'zachodnia', 'północno-zachodnia'];
@@ -11638,9 +11799,46 @@ const boardDrawing = () => ({
     figure: area => schematicSvg({ circuits: getElectrical().circuits }, area)
 });
 
-function mepDrawing(floorIdx, electric = null) {
+const PIPE_SHEETS = {
+    WATER: { name: 'Woda', file: 'woda', systems: ['WATER'] },
+    SEWAGE: { name: 'Kanalizacja', file: 'kanalizacja', systems: ['SEWAGE'] },
+    HEATING: { name: 'Ogrzewanie', file: 'ogrzewanie', systems: ['HEATING'] },
+    VENT: { name: 'Wentylacja', file: 'wentylacja', systems: ['VENT'] }
+};
+const pipeLabel = kind => `Ø${String(PIPE_KINDS[kind].diameter).replace('.', ',')}`;
+
+/** Rury arkusza rozsunięte o 0,7 mm kartki, przejścia przez ściany i legenda z długościami na tej kondygnacji. */
+function pipeItems(floorIdx, system) {
+    const own = getPiping().runs.filter(r => r.system === system && r.floor === floorIdx);
+    const kinds = Object.keys(PIPE_KINDS).filter(kind => own.some(r => r.kind === kind));
+    const flat = kinds.map(kind => ({ id: kind, paths: own.filter(r => r.kind === kind).map(r => r.path.map(q => [q[0], q[2]])) }));
+    const lines = spreadRoutes(flat, 0.0007 * printState.scale).map(item => ({
+        type: 'lines', lines: item.paths, width: 0.35, color: hexColor(PIPE_KINDS[item.id].color),
+        ...(PIPE_KINDS[item.id].dash.length && { dash: PIPE_KINDS[item.id].dash })
+    }));
+    const r = 0.0009 * printState.scale;
+    const sleeves = getPiping().sleeves.filter(s => s.floor === floorIdx && s.system === system).map(({ at: [x, , z] }) =>
+        ({ type: 'lines', width: 0.18, color: '#1b1f27', closed: true, lines: [Array.from({ length: 16 }, (_, i) => [x + r * Math.cos(i * Math.PI / 8), z + r * Math.sin(i * Math.PI / 8)])] }));
+    const legend = kinds.map(kind => ({
+        lines: [[[0, 0], [1, 0]]], color: hexColor(PIPE_KINDS[kind].color),
+        rows: [PIPE_KINDS[kind].name, `${PIPE_KINDS[kind].material} ${pipeLabel(kind)}, ${formatAmount(own.filter(r => r.kind === kind).reduce((s, r) => s + r.length, 0), 'm')} m`]
+    }));
+    if (sleeves.length) legend.push({ lines: [[[0.5, 0], [0.8, 0.3], [0.5, 0.6], [0.2, 0.3], [0.5, 0]]], color: '#1b1f27', rows: ['Przejście przez ścianę', `${sleeves.length} szt.`] });
+    return { items: [...lines, ...sleeves], legend };
+}
+
+function pipeTableDrawing() {
+    const rows = pipeRows(getPiping()).map(r => [r.name, r.material, String(r.diameter).replace('.', ','), formatAmount(r.length, 'm'), String(r.elbows), String(r.tees), String(r.sleeves)]);
+    const head = ['Przewód', 'Materiał', 'Średnica (mm)', 'Długość (m)', 'Kolana', 'Trójniki', 'Przejścia'];
+    return {
+        title: 'Rury i kanały: zestawienie', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 },
+        tables: [{ title: 'Długości z zapasem 10% (pomoc przy planowaniu, nie projekt)', rows, columns: head.map((name, i) => ({ name, width: Math.max(8, name.length, ...rows.map(r => r[i].length)) })) }]
+    };
+}
+
+function mepDrawing(floorIdx, electric = null, pipes = null) {
     const floor = projectData.floors[floorIdx], { items } = printedFloor(floorIdx, true), { scale } = printState, legend = [];
-    const sheet = electric && electricSheet(electric), layers = electric ? new Set() : printState.layers;
+    const sheet = electric && electricSheet(electric), layers = electric ? new Set() : pipes ? new Set(PIPE_SHEETS[pipes].systems.map(s => PIPE_SYSTEMS[s].layer)) : printState.layers;
     items.push(...printedRooms(floorIdx, '#8a919b'));
     const fields = layers.has('HEATING') ? (floor.floorHeating || []).map(f => heatingOf(floorIdx, f)) : [], heat = hexColor(colorOf('FLOOR_HEATING'));
     if (fields.length) {
@@ -11675,6 +11873,8 @@ function mepDrawing(floorIdx, electric = null) {
 
     const wiring = sheet && electricItems(floorIdx, sheet.items, points);
     if (wiring) items.push(...wiring.lines);
+    const piping = pipes && pipeItems(floorIdx, pipes);
+    if (piping) items.push(...piping.items);
 
     const shifts = symbolShifts(points.map(m => ({ x: m.worldPos.x, z: m.worldPos.z, normal: m.mount === 'WALL' ? m.normal : null, box: symbolBox(symbolLines(m.category, m.mount, m.size)) })));
     points.forEach((m, i) => {
@@ -11698,7 +11898,8 @@ function mepDrawing(floorIdx, electric = null) {
         items.push(...wiring.labels);
         legend.push(...wiring.legend);
     }
-    const title = electric ? `Elektryka, ${ELECTRIC_SHEETS[electric].name.toLowerCase()}` : 'Instalacje';
+    if (piping) legend.push(...piping.legend);
+    const title = electric ? `Elektryka, ${ELECTRIC_SHEETS[electric].name.toLowerCase()}` : pipes ? PIPE_SHEETS[pipes].name : 'Instalacje';
     return { title: `${title}: ${floor.name} (${formatLevel(floor.elevationY)})`, items, pad: { left: 4, right: 4, top: 4, bottom: 4 }, legend, isPlan: true };
 }
 
@@ -12765,6 +12966,10 @@ const printChoices = () => [
     ...Object.entries(ELECTRIC_SHEETS).flatMap(([kind, sheet]) => projectData.floors.map((f, i) => ({ i, f }))
         .filter(({ i }) => hasElectricSheet(i, kind))
         .map(({ f, i }) => ({ id: `el:${kind}:${f.id}`, name: `${sheet.name}: ${f.name}`, file: `${f.name} ${sheet.file}`, make: () => mepDrawing(i, kind) }))),
+    ...Object.entries(PIPE_SHEETS).flatMap(([system, sheet]) => projectData.floors.map((f, i) => ({ i, f }))
+        .filter(({ i }) => getPiping().runs.some(r => r.system === system && r.floor === i))
+        .map(({ f, i }) => ({ id: `pipes:${system}:${f.id}`, name: `${sheet.name}: ${f.name}`, file: `${f.name} ${sheet.file}`, make: () => mepDrawing(i, null, system) }))),
+    ...(getPiping().runs.length ? [{ id: 'pipe-table', name: 'Rury i kanały: zestawienie', file: 'rury zestawienie', make: pipeTableDrawing }] : []),
     ...(getElectrical().circuits.length ? [{ id: 'board', name: 'Schemat rozdzielnicy', file: 'schemat rozdzielnicy', make: boardDrawing }] : []),
     ...(getElectrical().circuits.length || getElectrical().low.length ? [{ id: 'wiring', name: 'Obwody i kable', file: 'obwody i kable', make: wiringDrawing }] : []),
     ...allSections().map(s => ({ id: `section:${s.id}`, name: `Przekrój ${s.name}–${s.name}`, file: `przekrój ${s.name}`, make: () => sectionDrawing(s) })),
@@ -14007,6 +14212,11 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         return;
     }
 
+    if (activeTool === 'PIPE_VIA') {
+        commitPipeVia(clientX, clientY);
+        return;
+    }
+
     if (activeTool === 'LINK_MEP') {
         linkMep(clientX, clientY);
         return;
@@ -15234,7 +15444,7 @@ function updateActiveToolSummary() {
     const isOpeningActive = (activeTool === 'PLACE_WINDOW' || activeTool === 'PLACE_DOOR' || sel?.type === 'OPENING') && !isGarageDoorActive;
     const isColumnActive = activeTool === 'PLACE_COLUMN' || sel?.type === 'COLUMN';
     const isFurnitureActive = sel?.type === 'FURNITURE';
-    const isMepActive = ['PLACE_MEP', 'LINK_MEP', 'DRAW_HEATING'].includes(activeTool) || isMepItem(sel) || sel?.type === 'HEATING_FIELD';
+    const isMepActive = ['PLACE_MEP', 'LINK_MEP', 'DRAW_HEATING', 'PIPE_VIA'].includes(activeTool) || isMepItem(sel) || sel?.type === 'HEATING_FIELD';
     const isCalibrateActive = activeTool === 'CALIBRATE';
     const isRoofActive = activeTool === 'DRAW_ROOF' || sel?.type === 'ROOF';
     const isStairActive = activeTool === 'DRAW_STAIRS' || sel?.type === 'STAIR';
@@ -15375,6 +15585,9 @@ function updateActiveToolSummary() {
         }
         case 'DRAW_HEATING':
             summaryEl.textContent = 'Ogrzewanie podłogowe';
+            break;
+        case 'PIPE_VIA':
+            summaryEl.textContent = 'Punkty trasy rury';
             break;
         case 'LINK_MEP':
             summaryEl.textContent = 'Łączenie Włącznik → Lampa';
@@ -15667,6 +15880,7 @@ function selectTool(toolName) {
     }
     const hadRoofTool = !!roofItemTypeOfTool() || activeTool === 'PLACE_PV', wasLinking = activeTool === 'LINK_MEP';
     activeTool = toolName;
+    if (pipeViaId && toolName !== 'PIPE_VIA') { pipeViaId = null; rebuildEntireScene(); }
     if (wasLinking !== (toolName === 'LINK_MEP')) rebuildEntireScene(); // połączenia włączników z lampami
     if (showTruss && hadRoofTool !== (!!roofItemTypeOfTool() || toolName === 'PLACE_PV')) rebuildEntireScene(); // okno i lukarnę wstawia się w połać, a nie w więźbę
     pavingDraft = [];

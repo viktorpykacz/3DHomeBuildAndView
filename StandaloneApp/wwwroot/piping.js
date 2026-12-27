@@ -1,0 +1,139 @@
+// Rury i kanały domu z punktów instalacji: kto kogo zasila, piony, spadki kanalizacji i zestawienie.
+// Trasy liczy pipes.js. Czyste funkcje bez DOM i Three.js (testy: tests/piping.test.mjs).
+import { PIPE_KINDS, applySlope, penetrations, pipeSchedule, routeStar, routeTree } from './pipes.js';
+
+export const PIPE_SYSTEMS = {
+    WATER: { name: 'Woda', layer: 'WATER', missing: 'Wstaw rozdzielacz wody, aby poprowadzić rury do punktów poboru.' },
+    SEWAGE: { name: 'Kanalizacja', layer: 'SEWAGE', missing: 'Wstaw pion kanalizacyjny, aby poprowadzić podejścia.' },
+    HEATING: { name: 'Ogrzewanie', layer: 'HEATING', missing: 'Wstaw rozdzielacz albo źródło ciepła, aby poprowadzić rury do grzejników.' },
+    VENT: { name: 'Wentylacja', layer: 'VENT', missing: 'Wstaw rekuperator, aby poprowadzić kanały.' }
+};
+
+export const SEWAGE_RULES = {
+    slope: 0.02,      // spadek przewodu, m na m
+    outlet: -0.35     // rzędna przy pionie względem posadzki
+};
+
+// Gwiazdy: źródło (pierwszy z rodzajów, jaki jest w domu) → punkty z `targets`, po jednej rurze każdego rodzaju z `kinds`
+const STARS = [
+    { system: 'WATER', sources: ['WATER_MANIFOLD'], targets: ['WATER_COLD', 'GARDEN_TAP'], kinds: ['WATER_COLD'], via: 'FLOOR' },
+    { system: 'WATER', sources: ['WATER_MANIFOLD'], targets: ['WATER_HOT'], kinds: ['WATER_HOT'], via: 'FLOOR' },
+    { system: 'HEATING', sources: ['MANIFOLD', 'HEAT_SOURCE'], targets: ['RADIATOR'], kinds: ['HEATING_SUPPLY', 'HEATING_RETURN'], via: 'FLOOR' },
+    { system: 'HEATING', sources: ['HEAT_SOURCE'], targets: ['MANIFOLD'], kinds: ['HEATING_SUPPLY', 'HEATING_RETURN'], via: 'FLOOR' },
+    { system: 'VENT', sources: ['RECUPERATOR'], targets: ['VENT_SUPPLY'], kinds: ['DUCT_SUPPLY'], via: 'CEILING' },
+    { system: 'VENT', sources: ['RECUPERATOR'], targets: ['VENT_EXHAUST'], kinds: ['DUCT_EXHAUST'], via: 'CEILING' }
+];
+const DRAINS = ['SEWAGE_50', 'SEWAGE_110', 'FLOOR_DRAIN'];
+
+const round = v => Math.round(v * 1000) / 1000 + 0;
+
+/** Rury od źródła do punktów; kondygnacje bez źródła zasila pion w tym samym miejscu rzutu. */
+function starRuns(floors, rule, via, missing) {
+    const points = floors.map(f => f.points.filter(p => p.mount !== 'GROUND'));
+    const targets = points.map(list => list.filter(p => rule.targets.includes(p.category)));
+    if (!targets.some(t => t.length)) return [];
+    let home = -1, source = null;
+    for (const category of rule.sources) {
+        home = points.findIndex(list => list.some(p => p.category === category));
+        if (home >= 0) { source = points[home].find(p => p.category === category); break; }
+    }
+    if (!source) { missing.add(rule.system); return []; }
+
+    const runs = [];
+    floors.forEach((floor, index) => {
+        if (!targets[index].length) return;
+        const level = rule.via === 'CEILING' ? floor.height : 0;
+        const from = index === home ? source : { ...source, y: level, wallId: undefined };
+        const routed = routeStar({ walls: floor.walls, height: floor.height, source: from, targets: targets[index], via: rule.via, waypoints: via });
+        for (const run of routed.runs) for (const kind of rule.kinds) {
+            runs.push({ id: run.to, kind, system: rule.system, floor: index, from: source.id, path: run.path, length: run.length });
+        }
+    });
+
+    // Pion: od kondygnacji ze źródłem do najdalszej zasilanej, po jednym odcinku na kondygnację
+    const served = targets.map((t, i) => t.length ? i : -1).filter(i => i >= 0);
+    const low = Math.min(home, ...served), high = Math.max(home, ...served);
+    for (let i = low; i < high; i++) {
+        const rise = round(floors[i + 1].elevation - floors[i].elevation);
+        for (const kind of rule.kinds) {
+            runs.push({
+                id: source.id, kind, system: rule.system, floor: i, from: source.id, riser: true,
+                path: [[round(source.x), 0, round(source.z)], [round(source.x), rise, round(source.z)]], length: rise
+            });
+        }
+    }
+    return runs;
+}
+
+/** Podejścia kanalizacyjne kondygnacji: drzewo do najbliższego pionu, ze spadkiem. */
+function sewageRuns(floors, via, missing, tees, steep) {
+    const runs = [], all = floors.flatMap((floor, index) => floor.points.filter(p => p.category === 'STACK').map(p => ({ ...p, floor: index })));
+    const used = new Map(); // pion → kondygnacje, które z niego korzystają
+    floors.forEach((floor, index) => {
+        const drains = floor.points.filter(p => DRAINS.includes(p.category));
+        if (!drains.length) return;
+        // Piętro bez własnego pionu korzysta z pionu innej kondygnacji: pion biegnie przez cały dom
+        const own = all.filter(p => p.floor === index), stacks = own.length ? own : all;
+        if (!stacks.length) { missing.add('SEWAGE'); return; }
+        const gap = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.z - b.z);
+        for (const stack of stacks) {
+            const mine = drains.filter(d => stacks.reduce((best, s) => gap(d, s) < gap(d, best) ? s : best) === stack);
+            if (!mine.length) continue;
+            if (stack.floor !== index) used.set(stack, [...(used.get(stack) || []), index]);
+            const tree = routeTree({ outlet: stack, targets: mine, level: SEWAGE_RULES.outlet, waypoints: via });
+            const sloped = applySlope(tree.runs, { slope: SEWAGE_RULES.slope, outletY: SEWAGE_RULES.outlet });
+            // Przewód, do którego dołącza podejście 110, sam musi mieć 110
+            const wide = new Set(mine.filter(d => d.category === 'SEWAGE_110').map(d => d.id));
+            for (let pass = 0; pass < sloped.length; pass++) for (const r of sloped) if (wide.has(r.from)) wide.add(r.to);
+            for (const run of sloped) {
+                // Pion przy przyborze jest pierwszym odcinkiem; reszta ma leżeć pod posadzką
+                if (run.path.slice(1).some(p => p[1] > 1e-6)) steep.push(run.from);
+                runs.push({
+                    id: run.from, kind: wide.has(run.from) ? 'SEWAGE_110' : 'SEWAGE_50', system: 'SEWAGE', floor: index, from: stack.id,
+                    path: run.path, length: run.length
+                });
+            }
+            tees.push(...tree.tees.map(at => ({ floor: index, at })));
+        }
+    });
+    for (const [stack, served] of used) {
+        for (let i = Math.min(stack.floor, ...served); i < Math.max(stack.floor, ...served); i++) {
+            const rise = round(floors[i + 1].elevation - floors[i].elevation);
+            runs.push({
+                id: stack.id, kind: 'SEWAGE_110', system: 'SEWAGE', floor: i, from: stack.id, riser: true,
+                path: [[round(stack.x), 0, round(stack.z)], [round(stack.x), rise, round(stack.z)]], length: rise
+            });
+        }
+    }
+    return runs;
+}
+
+/**
+ * floors: [{ elevation, height, walls, points: [{ id, category, mount, x, y, z, wallId? }] }] od dołu; y nad podłogą.
+ * via: { idPunktu: [{ x, z }] } punkty pośrednie trasy.
+ * Wynik: { runs: [{ id, kind, system, floor, from, path, length, riser? }], tees, steep: [id], missing: [system], sleeves: [...] }.
+ */
+export function planPiping({ floors = [], via = {} } = {}) {
+    const missing = new Set(), tees = [], steep = [];
+    const runs = [
+        ...STARS.flatMap(rule => starRuns(floors, rule, via, missing)),
+        ...sewageRuns(floors, via, missing, tees, steep)
+    ];
+    const sleeves = runs.flatMap(run => penetrations(run.path, floors[run.floor].walls, floors[run.floor].height)
+        .filter(p => p.kind === 'WALL').map(p => ({ ...p, floor: run.floor, kind: run.kind, system: run.system })));
+    return { runs, tees, steep, sleeves, missing: Object.keys(PIPE_SYSTEMS).filter(s => missing.has(s)) };
+}
+
+/** Zestawienie rur: rodzaj, średnica, długość z zapasem, kolana, trójniki i przejścia przez ściany. */
+export function pipeRows({ runs, tees = [], sleeves = [] }) {
+    const items = Object.keys(PIPE_KINDS).map(kind => {
+        const own = runs.filter(r => r.kind === kind);
+        // Trójniki są tylko w drzewie kanalizacji; liczone raz, przy większej z użytych średnic
+        const isTrunk = kind === (runs.some(r => r.kind === 'SEWAGE_110') ? 'SEWAGE_110' : 'SEWAGE_50');
+        return { kind, runs: own, tees: isTrunk && own.length ? tees.length : 0 };
+    }).filter(item => item.runs.length);
+    return pipeSchedule(items).map(row => ({
+        kind: row.kind, system: PIPE_KINDS[row.kind].system, name: row.name, material: row.material, diameter: row.diameter,
+        length: row.length, elbows: row.elbows, tees: row.tees, sleeves: sleeves.filter(s => s.kind === row.kind).length
+    }));
+}

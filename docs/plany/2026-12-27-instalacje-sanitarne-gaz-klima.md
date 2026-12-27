@@ -21,7 +21,7 @@ Kolejność: S0 → S1 → S2 → S3 → S4 → S5 → S6. Każdy etap kończy s
 ### S0. Wspólna baza rur i tras
 Rodzaje przewodów (materiał, średnica, kolor, linia na rzucie), trasa od źródła do punktów (gwiazda z rozdzielacza, drzewo z pionu), trasy w ziemi z głębokością i taśmą ostrzegawczą, przejścia przez ściany i stropy, długości z zapasem i kształtki, warstwy w 3D i na rzucie, arkusz z legendą i tabelą.
 - [x] S0a Gemini: `pipes.js` + testy
-- [ ] S0b Claude: punkty pośrednie, rysowanie w 3D i na planie, arkusze
+- [x] S0b Claude: punkty pośrednie, rysowanie w 3D i na planie, arkusze
 
 ### S1. Przyłącza: prąd i gaz
 **Prąd:** złącze kablowo-pomiarowe (ZK-P) przy ogrodzeniu lub na ścianie, kabel ziemny do rozdzielnicy głównej. Domyślnie **YKY 5×10 mm²** (miedź); przekrój do zmiany, program liczy spadek napięcia. O kablu i układzie żył (4 czy 5) decydują warunki przyłączenia operatora i elektryk.
@@ -69,6 +69,7 @@ Kolizje tras (rury, kanały, przewody) i odstępy w ziemi, zestawienie przepust�
 
 ## Uwagi z odbioru
 - S0a: `applySlope` nie sprawdza, czy spadek nie podnosi przewodu ponad przybór; kontrola należy do `plumbing.js` (S2a).
+- S0b: automatyczna trasa to prosta łamana pod kątem prostym i może wyjść poza obrys domu (np. przez ganek); na razie poprawia się ją punktami trasy. Do poprawy przy S2: trasy trzymające się obrysu.
 - S0a: punkt pośredni w `routeTree` może poprowadzić gałąź wzdłuż istniejącego przewodu; sprawdzić przy S2b.
 
 ## Poza zakresem
