@@ -950,9 +950,39 @@
             user-select: none;
         }
         #side-panel[hidden] { display: none; }
-        .side-card { flex: 1; min-height: 0; overflow: auto; border-bottom: 1px solid #111; }
+        .side-card { color-scheme: dark; flex: 1; min-height: 0; overflow: auto; border-bottom: 1px solid #111; }
         .side-card h2 { margin: 0; padding: 6px 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; background: var(--ui-bg-raised); }
         .side-card p { margin: 10px; font-size: 12px; color: #8b96ab; }
+        .side-properties { display: flex; flex-direction: column; }
+        .side-browser { flex: none; }
+        #properties-body { flex: 1; min-height: 0; overflow-y: auto; font-size: 11.5px; }
+        /* Grupa paska opcji ułożona pionowo: nazwa, lista typów, pola, przyciski */
+        #properties-body .cad-opt-group { flex-direction: column; align-items: stretch; gap: 9px; padding: 10px; }
+        #properties-body .cad-opt-group:not(.active) { display: none; }
+        #properties-body .opt-badge { order: -2; padding-bottom: 6px; border-bottom: 1px solid var(--ui-line); white-space: normal; }
+        #properties-body .type-field { order: -1; }
+        #properties-body .type-field select { flex: 1 1 100%; max-width: 100%; padding: 4px 5px; }
+        #properties-body .opt-field { flex-wrap: wrap; justify-content: flex-end; white-space: normal; }
+        #properties-body .opt-field > label:not(:only-child) { margin-right: auto; }
+        #properties-body label.opt-field { justify-content: flex-start; }
+        #properties-body .opt-field select { min-width: 0; max-width: 100%; }
+        #properties-body .opt-field input[type="number"] { width: 70px; }
+        #properties-body .opt-unit { min-width: 16px; }
+        #properties-body .opt-text { white-space: normal; }
+        #properties-body .opt-hint { display: none; }
+        #properties-body .cad-btn { justify-content: center; }
+        #properties-body .finish-controls { flex-wrap: wrap; justify-content: flex-end; }
+        #cad-options-bar[hidden] { display: none; }
+        #opt-tool { display: flex; align-items: center; gap: 14px; margin-right: 14px; }
+        .sel-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+        #view-properties { display: none; }
+        #properties-body #view-properties { display: flex; flex-direction: column; gap: 6px; }
+        #view-properties h3 { margin: 6px 0 0; font-size: 11px; font-weight: 600; color: var(--ui-muted); text-transform: uppercase; }
+        #view-properties label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+        #view-properties dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; margin: 0; }
+        #view-properties dd { margin: 0; text-align: right; }
+        #history-status { min-width: 0; margin-left: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #telemetry-text { white-space: nowrap; }
         #side-resizer { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; cursor: ew-resize; touch-action: none; }
         #side-resizer:hover { background: var(--ui-accent-soft); }
 
@@ -2085,7 +2115,7 @@
                     <input id="inp-wall-thickness" type="number" step="0.02" min="0.06" max="0.80" value="0.24" />
                     <span class="opt-unit">m</span>
                 </div>
-                <div class="opt-field">
+                <div class="opt-field type-field">
                     <label for="sel-wall-assembly">Przegroda:</label>
                     <select id="sel-wall-assembly" title="Typ przegrody z warstwami: ustawia grubość ściany, U ściany zewnętrznej w stratach ciepła i warstwy na rzucie w skali 1:50"><option value="">dowolna grubość (bez typu)</option></select>
                 </div>
@@ -2157,7 +2187,7 @@
                     <input id="inp-open-sill" type="number" step="0.05" min="0.00" max="2.20" value="0.85" />
                     <span class="opt-unit">m</span>
                 </div>
-                <div class="opt-field" title="Podział i sposób otwierania">
+                <div class="opt-field type-field" title="Podział i sposób otwierania">
                     <label for="sel-open-style">Typ:</label>
                     <select id="sel-open-style"></select>
                 </div>
@@ -2271,7 +2301,7 @@
             <!-- Stairs Options -->
             <div id="opt-stairs" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-stairs"/></svg>SCHODY</span>
-                <div class="opt-field">
+                <div class="opt-field type-field">
                     <label for="sel-stair-shape">Rodzaj:</label>
                     <select id="sel-stair-shape"><option value="WINDERS">Dwubiegowe zabiegowe</option><option value="LANDING">Dwubiegowe ze spocznikiem</option><option value="STRAIGHT">Proste</option><option value="L_WINDERS">L zabiegowe</option><option value="L_LANDING">L ze spocznikiem</option><option value="SPIRAL">Kręcone</option></select>
                 </div>
@@ -2437,7 +2467,7 @@
                     <input id="inp-cover-height" type="number" min="1.8" max="6" step="0.10" value="2.50" />
                     <span class="opt-unit">m</span>
                 </div>
-                <div id="fld-fence-type" class="opt-field">
+                <div id="fld-fence-type" class="opt-field type-field">
                     <label for="sel-fence-type">Rodzaj:</label>
                     <select id="sel-fence-type"><option value="PANEL">Panele</option><option value="PICKET">Sztachety</option><option value="MESH">Siatka</option><option value="WALL">Mur</option></select>
                 </div>
@@ -2462,7 +2492,7 @@
 
             <div id="opt-gate" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-fence"/></svg>BRAMA / FURTKA</span>
-                <div class="opt-field">
+                <div class="opt-field type-field">
                     <label for="sel-gate-kind">Rodzaj:</label>
                     <select id="sel-gate-kind"><option value="SWING">Brama skrzydłowa</option><option value="SLIDING">Brama przesuwna</option><option value="WICKET">Furtka</option></select>
                 </div>
@@ -2538,7 +2568,7 @@
             <!-- Dormer Options -->
             <div id="opt-dormer" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-dormer"/></svg>LUKARNA</span>
-                <div class="opt-field">
+                <div class="opt-field type-field">
                     <label for="sel-dormer-type">Daszek:</label>
                     <select id="sel-dormer-type"><option value="FLAT">Płaski</option><option value="GABLE">Dwuspadowy</option></select>
                 </div>
@@ -2568,7 +2598,7 @@
             <!-- Roof Options -->
             <div id="opt-roof" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-roof"/></svg>DACH</span>
-                <div class="opt-field">
+                <div class="opt-field type-field">
                     <label for="sel-roof-type">Rodzaj:</label>
                     <select id="sel-roof-type"><option value="GABLE">Dwuspadowy</option><option value="HIP">Kopertowy</option><option value="HALF_HIP">Naczółkowy</option><option value="POLY">Wielospadowy z obrysu ścian (1 klik)</option><option value="FLAT">Płaski</option></select>
                 </div>
@@ -2604,6 +2634,7 @@
             <div id="opt-select" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-mouse-pointer-2"/></svg>WYBIERZ I MODYFIKUJ</span>
                 <span id="opt-selection-info" class="opt-text">Brak zaznaczenia</span>
+                <div id="view-properties"></div>
                 <span class="opt-hint">LPM: zaznacz | Ctrl/Shift+LPM: dodaj lub ujmij | Ctrl+A: wszystko | Shift+drag (rzut): prostokąt | LPM drag: obrót | ŚPM: pan | R: obrót mebla | Del: usuń | Esc: odznacz | Tab: Spacer FPP</span>
             </div>
         </div>
@@ -2670,8 +2701,8 @@
     </aside>
 
     <aside id="side-panel" aria-label="Panele projektu" hidden>
-        <section class="side-card"><h2>Właściwości</h2><p>Pojawią się tutaj w następnym kroku.</p></section>
-        <section class="side-card"><h2>Przeglądarka projektu</h2><p>Pojawi się tutaj po Właściwościach.</p></section>
+        <section class="side-card side-properties"><h2>Właściwości</h2><div id="properties-body"></div></section>
+        <section class="side-card side-browser"><h2>Przeglądarka projektu</h2><p>Pojawi się tutaj w następnym kroku.</p></section>
         <div id="side-resizer" title="Przeciągnij, żeby zmienić szerokość"></div>
     </aside>
 

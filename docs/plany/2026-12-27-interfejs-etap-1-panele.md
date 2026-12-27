@@ -1,6 +1,6 @@
 # Interfejs z dokowanymi panelami, etap 1: Właściwości i Przeglądarka projektu
 
-Stan: projekt zaakceptowany 2026-12-27. Krok 1 (rysunek w prostokącie, pusta kolumna) zrobiony; zostały Właściwości i Przeglądarka.
+Stan: projekt zaakceptowany 2026-12-27. Kroki 1 (rysunek w prostokącie) i 2 (Właściwości) zrobione; została Przeglądarka. Nagłówki grup pól („Wymiary” itp.) z makiety pominięte.
 
 ## Po co
 

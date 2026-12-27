@@ -358,6 +358,57 @@ function layoutView() {
 }
 layoutView();
 
+// ---- Właściwości: grupy paska opcji przenoszą się do kolumny; po jej schowaniu wracają na pasek ----
+const optionGroups = [...document.querySelectorAll('#cad-options-bar > .cad-opt-group')];
+// To, co dotyczy samego sposobu rysowania, zostaje na pasku
+const toolOptions = ['field-offset', 'field-trim-single', 'field-wall-rect'].map(id => document.getElementById(id));
+const optionsBar = document.getElementById('cad-options-bar');
+const toolBar = optionsBar.appendChild(Object.assign(document.createElement('div'), { id: 'opt-tool' }));
+toolBar.append(...toolOptions);
+
+function syncOptionsBar() {
+    optionsBar.hidden = !sidePanel.hidden && toolOptions.every(o => o.style.display === 'none');
+}
+
+function placeOptionGroups() {
+    (sidePanel.hidden ? optionsBar : document.getElementById('properties-body')).append(...optionGroups);
+    syncOptionsBar();
+}
+placeOptionGroups();
+
+// Podpowiedź aktywnej grupy pokazuje pasek stanu; gdy jej nie ma, wraca opis nawigacji
+const statusHint = document.getElementById('history-status'), navigationHint = statusHint.textContent;
+function syncStatusHint() {
+    const hint = sidePanel.hidden ? null : document.querySelector('#properties-body .cad-opt-group.active .opt-hint');
+    const text = hint?.textContent.trim() || navigationHint;
+    if (statusHint.textContent !== text) statusHint.textContent = statusHint.title = text;
+}
+new MutationObserver(syncStatusHint).observe(document.getElementById('properties-body'),
+    { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['class'] });
+
+// Właściwości widoku, gdy nic nie jest zaznaczone: kondygnacja i te same przełączniki co na pasku widoku
+const VIEW_TOGGLES = [['btn-toggle-grid', 'Siatka'], ['btn-toggle-rooms', 'Nazwy pomieszczeń'], ['btn-toggle-dimensions', 'Linie wymiarowe'],
+    ['btn-toggle-auto-dimensions', 'Wymiary automatyczne'], ['btn-toggle-roof', 'Dach'], ['btn-toggle-truss', 'Więźba'],
+    ['btn-toggle-pipes', 'Rury i kanały'], ['btn-toggle-cables', 'Trasy przewodów'], ['qs-full-house', 'Wszystkie kondygnacje']];
+const viewProperties = document.getElementById('view-properties');
+viewProperties.innerHTML = `<h3>Kondygnacja</h3><dl></dl><button type="button" class="cad-btn">Edytuj kondygnacje…</button><h3>Widoczność</h3>`;
+viewProperties.querySelector('button').addEventListener('click', e => { e.stopPropagation(); document.getElementById('btn-manage-floors').click(); });
+const viewChecks = VIEW_TOGGLES.map(([id, name]) => {
+    const button = document.getElementById(id), label = viewProperties.appendChild(document.createElement('label'));
+    const box = label.appendChild(Object.assign(document.createElement('input'), { type: 'checkbox' }));
+    label.append(name);
+    box.addEventListener('change', () => { button.click(); syncViewChecks(); });
+    return { button, box };
+});
+function syncViewChecks() {
+    for (const { button, box } of viewChecks) {
+        box.checked = button.classList.contains('active');
+        box.disabled = button.disabled;
+    }
+}
+new MutationObserver(syncViewChecks).observe(document.getElementById('view-toolbar'), { subtree: true, attributes: true, attributeFilter: ['class', 'disabled'] });
+syncViewChecks();
+
 /** Rozmiar obrazu z okna, gęstości pikseli bieżącego ekranu i jakości. W ruchu może być mniejszy. */
 function applyRenderSize(inMotion = false) {
     const ratio = maxRatio(renderQuality, window.devicePixelRatio) * (inMotion && renderQuality === 'AUTO' ? motionScale.scale : 1);
@@ -16006,17 +16057,22 @@ function updateActiveToolSummary() {
             if (list.length > 1) {
                 selInfo.innerHTML = '';
                 selInfo.append(selectionSummary(list, SELECTION_NAMES) + ' ');
-                countByType(list).forEach(({ type }) => {
-                    const chip = document.createElement('button');
-                    chip.className = 'sel-chip';
-                    chip.textContent = `${(SELECTION_NAMES[type] || [type, type, type])[2]} ✕`;
-                    chip.title = 'Ujmij ten rodzaj z zaznaczenia';
-                    chip.addEventListener('click', () => { setSelection(list.filter(i => i.type !== type)); rebuildEntireScene(); updateActiveToolSummary(); });
-                    selInfo.append(chip);
+                const keep = items => { setSelection(items); rebuildEntireScene(); updateActiveToolSummary(); };
+                const chip = (text, title, click) => {
+                    const button = Object.assign(document.createElement('button'), { className: 'sel-chip', textContent: text, title });
+                    button.addEventListener('click', click);
+                    return button;
+                };
+                countByType(list).forEach(({ type, count }) => {
+                    const row = selInfo.appendChild(Object.assign(document.createElement('span'), { className: 'sel-row' }));
+                    row.append(chip(`${(SELECTION_NAMES[type] || [type, type, type])[1]}: ${count}`, 'Zostaw zaznaczone tylko ten rodzaj', () => keep(list.filter(i => i.type === type))),
+                        chip('✕', 'Ujmij ten rodzaj z zaznaczenia', () => keep(list.filter(i => i.type !== type))));
                 });
             } else selInfo.textContent = selectedItem ? `Zaznaczono: ${(selectedPaving() ? pavingName(selectedPaving()).toLowerCase() : SELECTION_LABELS[selectedItem.type]) || selectedItem.type} [${selectedItem.id.slice(0, 8)}]` : 'Brak zaznaczenia';
         }
     }
+
+    syncOptionsBar();
 
     if (isWalkthroughFPP) {
         summaryEl.textContent = 'Spacer 3D FPP';
@@ -16516,6 +16572,9 @@ let floorUiKey = '';
 
 /** Lista pięter na wstążce i w oknie „Kondygnacje” odwzorowuje projectData (także po cofnięciu i wczytaniu). */
 function syncFloorUI() {
+    const storey = getActiveFloor();
+    viewProperties.querySelector('dl').replaceChildren(...[['Nazwa', storey.name], ['Poziom', formatElevation(storey.elevationY)], ['Wysokość', `${storey.defaultHeight.toFixed(2)} m`]]
+        .flatMap(([term, value]) => [Object.assign(document.createElement('dt'), { textContent: term }), Object.assign(document.createElement('dd'), { textContent: value })]));
     const { floors } = projectData;
     if (!floors[projectData.activeFloorIndex]) projectData.activeFloorIndex = 0;
     const key = JSON.stringify([projectData.activeFloorIndex, floors.map(f => [f.id, f.name, f.elevationY, f.defaultHeight, f.walls.length])]);
@@ -17419,8 +17478,10 @@ function fitDrawing() {
 }
 
 function changeSidePanel(change) {
+    const wasHidden = sidePanel.hidden;
     Object.assign(sidePanel, change);
     localStorage.setItem(SIDE_KEY, JSON.stringify(sidePanel));
+    if (sidePanel.hidden !== wasHidden) { placeOptionGroups(); syncStatusHint(); }
     motionScale.reset();
     fitDrawing();
     updateCameraTransform();
