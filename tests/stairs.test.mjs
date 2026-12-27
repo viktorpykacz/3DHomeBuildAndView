@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultRisers, defaultWinders, recognizeStairs, stairFromCorners, stairLayout, stairTreads, treadHeightAt } from '../StandaloneApp/wwwroot/stairs.js';
+import { defaultRisers, defaultWinders, recognizeStairs, stairFromCorners, stairLayout, stairTreads, treadHeightAt, underStairs, wallCutsUnderStairs } from '../StandaloneApp/wwwroot/stairs.js';
 
 const near = (a, b, eps = 0.01) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const area = p => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a.x * b.z - b.x * a.z; }, 0)) / 2;
@@ -141,4 +141,42 @@ test('balustrada nie zagradza wyjścia ze schodów', async () => {
     assert.equal(straight.length, 30);
     const l = stairRailPosts({ x0: 0, z0: 0, x1: 3, z1: 3, entry: 'S', shape: 'L', winders: 3, turn: 'LEFT', risers: 16 }, 2.8);
     assert.ok(!l.some(p => p.side === 'W'));
+});
+
+const wallAt = (x, z0, z1) => ({ start: { x, z: z0 }, end: { x, z: z1 } });
+
+test('ściana pod drugim biegiem kończy się schodkowo od spodu stopni', () => {
+    const cuts = wallCutsUnderStairs([U], 3.24, wallAt(0.9, 0.05, 1.6));
+    near(cuts[0].from, 0);
+    near(cuts[0].top, 2.70);
+    near(cuts.at(-1).to, 1.55);
+    near(cuts.at(-1).top, 1.80);
+    assert.equal(cuts.length, 6);
+});
+
+test('pod pierwszymi stopniami ściana schodzi do podłogi', () => {
+    near(wallCutsUnderStairs([U], 3.24, wallAt(1.8, 0.05, 0.2))[0].top, 0);
+});
+
+test('ściana obok schodów, także licująca z ich brzegiem, zostaje cała', () => {
+    assert.deepEqual(wallCutsUnderStairs([U], 3.24, wallAt(-0.12, 0, 2.7)), []);
+    assert.deepEqual(wallCutsUnderStairs([U], 3.24, wallAt(0, 0, 2.7)), []);
+});
+
+test('ściana między biegami sięga pod wyższy z nich', () => {
+    near(wallCutsUnderStairs([U], 3.24, wallAt(1.15, 0.05, 0.2))[0].top, 2.70);
+});
+
+test('schody ażurowe obcinają ścianę tuż pod stopniem', () => {
+    near(wallCutsUnderStairs([{ ...U, open: true }], 3.24, wallAt(0.9, 0.05, 0.2))[0].top, 3.01);
+});
+
+test('wierzch ściany obniża się tylko pod schodami, także w wystającym narożniku', () => {
+    const top = [{ t0: -0.02, t1: 1, front: [2.75, 2.75], back: [2.75, 2.75], roofed: false }];
+    const out = underStairs(top, [{ from: 0, to: 1, top: 1.8 }], 4);
+    assert.equal(out.length, 2);
+    near(out[0].t0, -0.02);
+    near(out[0].t1, 0.25);
+    assert.deepEqual([out[0].front, out[0].back, out[0].roofed], [[1.8, 1.8], [1.8, 1.8], true]);
+    assert.deepEqual([out[1].front, out[1].roofed], [[2.75, 2.75], false]);
 });

@@ -350,14 +350,14 @@ export const findFurnitureLayer = layers => layers.find(l => FURNITURE_LAYER.tes
  * Zwraca [{ kind, x, z, width, depth, height, mountY, nx, nz, label, uncertain, box }], gdzie kind to klucz katalogu mebli
  * albo 'UNKNOWN', (x, z) to środek tylnej krawędzi, a (nx, nz) kierunek przodu.
  */
-export function recognizeFurniture({ layer, scale, cx, cy, walls = [] }) {
+export function recognizeFurniture({ layer, scale, cx, cy, walls = [], turned = 0 }) {
     if (!layer) return [];
     // Litery bywają wstawione po kilka razy w to samo miejsce, stąd odsiew powtórzeń
     const seen = new Set(), raw = readSegments(layer, scale, cx, cy).filter(s => {
         const key = `${s.x1.toFixed(4)},${s.y1.toFixed(4)},${s.x2.toFixed(4)},${s.y2.toFixed(4)}`;
         return !seen.has(key) && seen.add(key);
     });
-    const rows = drawnRows(raw);
+    const rows = drawnRows(raw, turned);
     const labels = rows.filter(r => r.glyphs.length >= 3 && r.h < 0.3)
         .map(r => ({ word: findDrawnWord(r, Object.keys(WORDS)), x: r.x, z: -r.y })).filter(l => l.word);
     const wallBoxes = walls.map(wallBox);

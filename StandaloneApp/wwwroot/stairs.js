@@ -302,3 +302,75 @@ export function stairExit(s, height) {
     const along = side === 'N' || side === 'S' ? last.map(p => p.x) : last.map(p => p.z);
     return { side, from: Math.min(...along), to: Math.max(...along) };
 }
+
+/** Spód stopnia nad podłogą: pod ażurowym i kręconym sama deska, pod pełnym płyta biegu. y to wierzch, rise to podniesienie. */
+export const treadBottom = (stair, y, rise) => stair.open || stair.shape === 'SPIRAL' ? y - 0.05 : Math.max(0, y - rise - 0.18);
+
+const EDGE = 0.01; // m, ściana licująca z brzegiem schodów nie stoi pod nimi
+
+function nearSegment(p, q, x, z) {
+    const dx = q.x - p.x, dz = q.z - p.z, t = Math.max(0, Math.min(1, ((x - p.x) * dx + (z - p.z) * dz) / (dx * dx + dz * dz || 1)));
+    return Math.hypot(x - p.x - dx * t, z - p.z - dz * t) < 0.001;
+}
+
+const covers = (polygon, x, z) => contains(polygon, x, z) || polygon.some((p, i) => nearSegment(p, polygon[(i + 1) % polygon.length], x, z));
+
+/**
+ * Odcinki ściany stojące pod schodami: [{ from, to, top }] w metrach od jej początku, top to spód stopni nad podłogą.
+ * Liczy się oś ściany; na styku dwóch biegów ściana sięga pod wyższy.
+ */
+export function wallCutsUnderStairs(stairs, height, { start, end }) {
+    const dx = end.x - start.x, dz = end.z - start.z, length = Math.hypot(dx, dz);
+    if (length < 1e-6 || !stairs?.length) return [];
+    const under = stairs.map(stair => {
+        const treads = stairTreads(stair, height), rise = height / (treads.length + 1);
+        const x0 = Math.min(stair.x0, stair.x1) + EDGE, x1 = Math.max(stair.x0, stair.x1) - EDGE;
+        const z0 = Math.min(stair.z0, stair.z1) + EDGE, z1 = Math.max(stair.z0, stair.z1) - EDGE;
+        return { treads: treads.map(t => ({ polygon: t.polygon, bottom: treadBottom(stair, t.y, rise) })), inside: (x, z) => x > x0 && x < x1 && z > z0 && z < z1,
+            lines: [[{ x: x0, z: z0 }, { x: x1, z: z0 }], [{ x: x1, z: z0 }, { x: x1, z: z1 }], [{ x: x1, z: z1 }, { x: x0, z: z1 }], [{ x: x0, z: z1 }, { x: x0, z: z0 }]] };
+    });
+    // Podział osi w miejscach, gdzie przecina krawędzie stopni i brzeg schodów
+    const cuts = [0, length];
+    for (const { treads, lines } of under) {
+        for (const [p, q] of [...lines, ...treads.flatMap(t => t.polygon.map((p, i) => [p, t.polygon[(i + 1) % t.polygon.length]]))]) {
+            const ex = q.x - p.x, ez = q.z - p.z, det = dx * ez - dz * ex;
+            if (Math.abs(det) < 1e-9) continue;
+            const t = ((p.x - start.x) * ez - (p.z - start.z) * ex) / det, s = ((p.x - start.x) * dz - (p.z - start.z) * dx) / det;
+            if (t > 0 && t < 1 && s > -1e-6 && s < 1 + 1e-6) cuts.push(t * length);
+        }
+    }
+    cuts.sort((a, b) => a - b);
+    const out = [];
+    let from = 0;
+    for (const to of cuts) {
+        if (to - from < 1e-4) continue;
+        const x = start.x + dx * (from + to) / 2 / length, z = start.z + dz * (from + to) / 2 / length;
+        const bottoms = under.flatMap(u => u.inside(x, z) ? u.treads.filter(t => covers(t.polygon, x, z)).map(t => t.bottom) : []);
+        if (bottoms.length) {
+            const top = Math.max(...bottoms), last = out.at(-1);
+            if (last && Math.abs(last.to - from) < 1e-4 && Math.abs(last.top - top) < 1e-4) last.to = to;
+            else out.push({ from, to, top });
+        }
+        from = to;
+    }
+    // Ściana zaczynająca się tuż przy brzegu schodów nie zostawia tam centymetrowego słupka
+    for (const cut of out) { if (cut.from < EDGE + 1e-4) cut.from = 0; if (cut.to > length - EDGE - 1e-4) cut.to = length; }
+    return out;
+}
+
+/** Wierzch ściany (odcinki wallTopProfile, t 0..1) obniżony pod schodami; obcięte odcinki liczą się jak pod dachem, więc przycinają też otwory. */
+export function underStairs(top, cuts, length) {
+    if (!cuts.length) return top;
+    const spans = cuts.map(c => ({ t0: c.from < 1e-6 ? -Infinity : c.from / length, t1: c.to > length - 1e-6 ? Infinity : c.to / length, top: c.top }));
+    return top.flatMap(part => {
+        const ts = [...new Set([part.t0, part.t1, ...spans.flatMap(c => [c.t0, c.t1]).filter(t => t > part.t0 + 1e-6 && t < part.t1 - 1e-6)])].sort((a, b) => a - b);
+        const at = (line, t) => line[0] + (line[1] - line[0]) * (t - part.t0) / (part.t1 - part.t0);
+        return ts.slice(1).map((t1, i) => {
+            const t0 = ts[i], cut = spans.find(c => c.t0 < (t0 + t1) / 2 && c.t1 > (t0 + t1) / 2);
+            const line = l => [at(l, t0), at(l, t1)].map(y => cut ? Math.min(y, cut.top) : y);
+            const front = line(part.front), back = line(part.back);
+            const lowered = cut && (cut.top < at(part.front, t0) - 1e-6 || cut.top < at(part.back, t1) - 1e-6);
+            return { t0, t1, front, back, roofed: part.roofed || !!lowered };
+        });
+    });
+}

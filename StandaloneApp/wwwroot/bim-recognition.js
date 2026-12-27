@@ -6,6 +6,7 @@
 //
 // Wewnątrz modułu obowiązują metry i oś Y w górę; wynik używa układu aplikacji (z = -y).
 // Kod jest wspólny dla obu kierunków ścian: `u` biegnie wzdłuż ściany, `v` w poprzek.
+import { rotatePoint } from './plan-rotate.js';
 
 const LINE_TOL = 0.015;        // linie bliższe niż 1,5 cm to jedna linia
 const FACE_TOL = 0.03;         // zgodność lic dwóch fragmentów tej samej ściany
@@ -515,7 +516,20 @@ export function findDrawnWord({ glyphs, h }, words) {
 }
 
 /** Wiersze znaków narysowanych konturami, czytane poziomo i po obrocie o 90 stopni w obie strony. */
-export function drawnRows(segs) {
+export function drawnRows(segs, turned = 0) {
+    // Rzut obrócony przy imporcie: czytamy go w pierwotnym położeniu, a miejsca napisów obracamy z powrotem
+    if (turned) {
+        const back = segs.map(s => {
+            const [x1, y1] = rotatePoint(s.x1, s.y1, -turned), [x2, y2] = rotatePoint(s.x2, s.y2, -turned);
+            return { x1, y1, x2, y2 };
+        });
+        return drawnRows(back).map(row => {
+            const [x, y] = rotatePoint(row.x, row.y, turned);
+            const a = rotatePoint(row.box.x1, row.box.y1, turned), b = rotatePoint(row.box.x2, row.box.y2, turned);
+            const box = { x1: Math.min(a[0], b[0]), y1: Math.min(a[1], b[1]), x2: Math.max(a[0], b[0]), y2: Math.max(a[1], b[1]) };
+            return { ...row, x, y, box };
+        });
+    }
     const contours = glyphContours(segs);
     const turns = [
         [([x, y]) => [x, y], (a, b) => ({ x: a, y: b })],
@@ -556,8 +570,8 @@ export function drawnRows(segs) {
  * Opisy liczbowe narysowane konturami: cyfry, "x" i nawiasy.
  * Zwraca [{ text, x, y }]; znak, którego nie da się odczytać, to "?".
  */
-function readDrawnTexts(segs) {
-    return drawnRows(segs).filter(r => r.glyphs.length <= 12).map(({ glyphs: row, h, base, x, y }) => ({
+function readDrawnTexts(segs, turned) {
+    return drawnRows(segs, turned).filter(r => r.glyphs.length <= 12).map(({ glyphs: row, h, base, x, y }) => ({
         x, y, text: row.map((g, i) => {
             const isOnLine = Math.abs(g.y1 - base) < h * 0.15;
             if (isOnLine && Math.abs(g.h - h) < h * 0.15) return g.x2 - g.x1 < h * 0.95 ? readDigit(g.bits) ?? '?' : '?';
@@ -581,7 +595,7 @@ function parseSize(text) {
  * Szuka obok otworu opisu "szerokość / wysokość" w centymetrach. Szerokość musi zgadzać się
  * z pomiarem, więc przypadkowe liczby z rysunku nie przejdą. `used` to opisy okien dachowych.
  */
-function readLabel(opening, center, texts, labelLayers, used) {
+function readLabel(opening, center, texts, labelLayers, used, turned) {
     const measured = opening.width * 100;
     const isDoor = opening.type === 'DOOR';
     // Opis drzwi podaje światło przejścia, węższe od otworu o ościeżnicę
@@ -607,7 +621,7 @@ function readLabel(opening, center, texts, labelLayers, used) {
     if (fromText) return fromText;
     for (const segs of labelLayers()) {
         const near = segs.filter(s => Math.abs(s.x1 - center.x) < reach && Math.abs(s.y1 - center.y) < reach);
-        const found = near.length ? pick(readDrawnTexts(near)) : null;
+        const found = near.length ? pick(readDrawnTexts(near, turned)) : null;
         if (found) return found;
     }
     return null;
@@ -683,13 +697,14 @@ const round = (n, digits) => Math.round(n * 10 ** digits) / 10 ** digits;
  * @param {number} p.scale          metry na jednostkę rysunku
  * @param {number} p.cx             środek budynku (X) w jednostkach rysunku
  * @param {number} p.cy             środek budynku (Y) w jednostkach rysunku
+ * @param {number} [p.turned]       ćwiartki, o które obrócono rzut przy imporcie (napisy kreskami czyta się w pierwotnym położeniu)
  * @param {number} [p.wallHeight]   wysokość ścian w metrach
  * @param {string|number} [p.forcedThickness] 'auto' albo grubość w metrach
  * @returns {{walls: Array, columns: Array, roofWindows: Array, warnings: string[]}} `dist` otworu jest liczony do jego ŚRODKA,
  *          okno dachowe to prostokąt z rysunku, a along to oś, wzdłuż której ma swoją szerokość
  */
 export function recognizePlan({
-    layers = [], wallLayer, windowLayer, doorLayer, scale, cx, cy, wallHeight = 2.75, forcedThickness = 'auto'
+    layers = [], wallLayer, windowLayer, doorLayer, scale, cx, cy, wallHeight = 2.75, forcedThickness = 'auto', turned = 0
 }) {
     const read = layer => readSegments(layer, scale, cx, cy);
     const wallSegs = read(wallLayer);
@@ -713,7 +728,7 @@ export function recognizePlan({
     const ownTexts = layers.flatMap(l => (l.textItems || l.TextItems || []).map(t => ({
         text: t.text ?? t.Text, x: ((t.x ?? t.X) - cx) * scale, y: ((t.y ?? t.Y) - cy) * scale
     })));
-    const roofWindows = findRoofWindows(winSegs, ownTexts.concat(readDrawnTexts(winSegs)));
+    const roofWindows = findRoofWindows(winSegs, ownTexts.concat(readDrawnTexts(winSegs, turned)));
     const usedLabels = roofWindows.map(w => w.label);
 
     // Najpierw warstwy stolarki, a pozostałe (bywają duże) dopiero wtedy, gdy tam nie ma opisu
@@ -729,7 +744,7 @@ export function recognizePlan({
     const describeOpening = (o, w, dir) => {
         const mid = (o.a + o.b) / 2, axis = (w.f1 + w.f2) / 2;
         const op = { id: `op_${openingNo++}`, type: o.type, dist: round(mid - w.a, 3), width: round(o.b - o.a, 2) };
-        const label = readLabel(op, dir === 'H' ? { x: mid, y: axis } : { x: axis, y: mid }, ownTexts, labelLayers, usedLabels);
+        const label = readLabel(op, dir === 'H' ? { x: mid, y: axis } : { x: axis, y: mid }, ownTexts, labelLayers, usedLabels, turned);
         const typical = { WINDOW: 1.50, DOOR: 2.05, GARAGE_DOOR: 2.25 }[o.type];
         op.height = round(Math.min(label ? label.height / 100 : typical, wallHeight - 0.05), 2);
         op.sill = o.type === 'WINDOW' && op.height < 2.0

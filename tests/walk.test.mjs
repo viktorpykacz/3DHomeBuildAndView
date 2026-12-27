@@ -94,3 +94,11 @@ test('start na zewnątrz: przed pierwszym wejściem z wolnym miejscem, twarzą d
     assert.equal(outsidePlace([door], closed, () => -Infinity), null);
     assert.equal(outsidePlace([], closed, ground), null);
 });
+
+test('ściana przycięta pod schodami przepuszcza tego, kto stoi nad nią', () => {
+    const wall = { start: { x: 0, z: 0 }, end: { x: 4, z: 0 }, thickness: 0.12, height: 2.75 };
+    const solids = wallSolids([wall], 0, () => null, () => [{ from: 0, to: 2, top: 1.8 }]);
+    near(movePerson(solids, { x: 1, y: 1.6, z: -1 }, 0, 2).z, 1);
+    assert.ok(movePerson(solids, { x: 1, y: 0, z: -1 }, 0, 2).z < 0);
+    assert.ok(movePerson(solids, { x: 3, y: 1.6, z: -1 }, 0, 2).z < 0);
+});

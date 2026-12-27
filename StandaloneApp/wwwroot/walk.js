@@ -12,8 +12,9 @@ const solid = (cx, cz, ux, uz, along, across, y0, y1) => ({ cx, cz, ux, uz, alon
 /**
  * Ściany jednego piętra jako przeszkody. passageOf(opening) zwraca [od, do] w metrach od środka otworu
  * wzdłuż ściany, gdy otworem da się przejść, albo null, gdy jest zamknięty.
+ * cutsOf(wall) zwraca odcinki [{ from, to, top }], w których ściana jest niższa (pod schodami).
  */
-export function wallSolids(walls, elevation, passageOf = () => null) {
+export function wallSolids(walls, elevation, passageOf = () => null, cutsOf = () => []) {
     const solids = [];
     for (const w of walls) {
         const dx = w.end.x - w.start.x, dz = w.end.z - w.start.z, length = Math.hypot(dx, dz);
@@ -21,10 +22,22 @@ export function wallSolids(walls, elevation, passageOf = () => null) {
         const ux = dx / length, uz = dz / length;
         const gaps = (w.openings || []).map(op => ({ op, gap: passageOf(op) })).filter(p => p.gap)
             .map(({ op, gap }) => [op.dist + Math.min(...gap), op.dist + Math.max(...gap)]).sort((a, b) => a[0] - b[0]);
-        const add = (from, to) => {
+        const cuts = cutsOf(w);
+        const piece = (from, to, height) => {
             if (to - from < 1e-6) return;
             const mid = (from + to) / 2;
-            solids.push(solid(w.start.x + ux * mid, w.start.z + uz * mid, ux, uz, (to - from) / 2, w.thickness / 2, elevation, elevation + w.height));
+            solids.push(solid(w.start.x + ux * mid, w.start.z + uz * mid, ux, uz, (to - from) / 2, w.thickness / 2, elevation, elevation + height));
+        };
+        const add = (from, to) => {
+            let done = from;
+            for (const c of cuts) {
+                const a = Math.max(done, c.from), b = Math.min(to, c.to);
+                if (b <= a) continue;
+                piece(done, a, w.height);
+                piece(a, b, Math.min(w.height, c.top));
+                done = b;
+            }
+            piece(done, to, w.height);
         };
         let at = 0;
         for (const [from, to] of gaps) { add(at, Math.min(from, length)); at = Math.max(at, to); }

@@ -35,8 +35,9 @@ import {
 } from './roof.js';
 import { frameSolid, readFrame } from './gable-frame.js';
 import {
-    defaultRisers, defaultWinders, recognizeStairs, spiralLayout, stairFromCorners, stairLayout, stairExit, stairRailPosts, stairTreads, treadHeightAt
+    defaultRisers, defaultWinders, recognizeStairs, spiralLayout, stairFromCorners, stairLayout, stairExit, stairRailPosts, stairTreads, treadHeightAt, treadBottom, underStairs, wallCutsUnderStairs
 } from './stairs.js';
+import { rotatePlan, rotateUnderlay } from './plan-rotate.js';
 import { floorRooms, keepRenamed, labelPlace, polygonContains, recognizeRooms } from './rooms.js';
 import { clearSpan, dimensionDrawing, dimensionOffset, formatLength, insideWall, lockToAxis, measureBetween, measureText, snapToGeometry, wallCorners } from './measure.js';
 import { MATERIAL_COLUMNS, ROOM_COLUMNS, buildingStats, floorRows, houseRows, materialCells, roomCells, statsToCsv } from './stats.js';
@@ -834,10 +835,13 @@ let currentRoofFaces = []; // połacie całego budynku, odświeżane w rebuildEn
 /** Na ostatnim piętrze ściany dochodzą do dachu, niskie (balustrady) zostają jakie są. */
 const isTopFloorWall = (wall, floor) => !!floor && floor === projectData.floors[projectData.floors.length - 1] && wall.height >= 1.8;
 
+/** Odcinki ściany piętra floorIdx stojące pod jego schodami. */
+const stairCuts = (floorIdx, wall) => floorIdx < 0 ? [] : wallCutsUnderStairs(projectData.floors[floorIdx].stairs, stairHeight(floorIdx), wall);
+
 /** Wierzch ściany i kształty jej otworów pod dachem. Otwór o kształcie null w całości wystaje ponad dach. */
 function computeWallShape(wall, miter, floor, faces = currentRoofFaces, reach = isTopFloorWall(wall, floor)) {
     const length = dist2D(wall.start, wall.end);
-    const top = wallTopProfile(faces, {
+    const profile = wallTopProfile(faces, {
         front: [miter.startLeft, miter.endLeft],
         back: [miter.startRight, miter.endRight],
         axis: [wall.start, wall.end],
@@ -845,6 +849,7 @@ function computeWallShape(wall, miter, floor, faces = currentRoofFaces, reach = 
         base: floor ? floor.elevationY : 0,
         reach
     });
+    const top = underStairs(profile, stairCuts(projectData.floors.indexOf(floor), wall), length);
     const roofLine = top.map(s => ({
         u0: s.t0 * length, y0: Math.min(s.front[0], s.back[0]) - 0.06,
         u1: s.t1 * length, y1: Math.min(s.front[1], s.back[1]) - 0.06
@@ -4671,7 +4676,7 @@ function createStair3D(stair, height, material = null, floor = null) {
     const wood = isSelected ? MAT.wallSelected : MAT.doorWood;
     treads.forEach(({ polygon, y }) => {
         addPrism(polygon, y, y - 0.05, wood);
-        if (!stair.open && stair.shape !== 'SPIRAL') addPrism(polygon, y - 0.05, Math.max(0, y - rise - 0.18), isSelected ? MAT.wallSelected : MAT.concreteColumn);
+        if (!stair.open && stair.shape !== 'SPIRAL') addPrism(polygon, y - 0.05, treadBottom(stair, y, rise), isSelected ? MAT.wallSelected : MAT.concreteColumn);
     });
     const metal = isSelected ? MAT.wallSelected : finishMaterial(houseFinish('frames'));
     if (stair.shape === 'SPIRAL') {
@@ -15441,8 +15446,8 @@ function groundHeightAt(x, z, y) {
 
 /** Przeszkody całego budynku: ściany, słupy i zamknięte otwory. Meble nie zatrzymują. */
 function getWalkSolids() {
-    walkSolids ??= [...frameSolids(), ...outdoorSolids(), ...fenceSolids(), ...gardenSolids(), ...railSolids(), ...projectData.floors.flatMap(floor => [
-        ...wallSolids(floor.walls, floor.elevationY, op => openPassages.get(op.id)?.() || null),
+    walkSolids ??= [...frameSolids(), ...outdoorSolids(), ...fenceSolids(), ...gardenSolids(), ...railSolids(), ...projectData.floors.flatMap((floor, i) => [
+        ...wallSolids(floor.walls, floor.elevationY, op => openPassages.get(op.id)?.() || null, wall => stairCuts(i, wall)),
         ...(floor.columns || []).map(c => boxSolid(c.pos.x, c.pos.z, c.width || 0.3, c.depth || c.width || 0.3, floor.elevationY, floor.elevationY + (c.height || 2.75), THREE.MathUtils.degToRad(c.rotY || 0)))
     ])];
     return walkSolids;
@@ -18534,6 +18539,19 @@ function initAutoBimModal() {
         bimPreviewState.panY = 0;
         updateBimPreview();
     });
+    // Arkusz zapisany w PDF bokiem względem pozostałych pięter; obrót ma skutek dla ścian, schodów, mebli i podkładu
+    document.getElementById('btn-bim-rotate')?.addEventListener('click', () => {
+        if (!currentPdfCadData) return;
+        currentPdfCadData = rotatePlan(currentPdfCadData, 1);
+        currentPdfSvgDataUrl = rotateUnderlay(currentPdfSvgDataUrl, 1);
+        // Poprawki otworów i mebli są przypięte do miejsc na rzucie
+        bimOpeningEdits.clear();
+        bimFurnitureEdits.clear();
+        Object.assign(bimPreviewState, { zoom: 1, panX: 0, panY: 0 });
+        recomputeBuildingBoundsFromWallLayer();
+        refreshBimDimensionsPreview();
+        updateBimPreview();
+    });
     document.getElementById('btn-bim-fit-all')?.addEventListener('click', () => {
         bimPreviewState.fitMode = 'all';
         bimPreviewState.zoom = 1.0;
@@ -18993,11 +19011,11 @@ function updateBimPreview() {
 
     const bimData = getBimRecognition({
         layers, wallLayer, windowLayer: winLayer, doorLayer,
-        scale: sFactor, cx: cxBldg, cy: cyBldg, wallHeight, forcedThickness: forcedThick
+        scale: sFactor, cx: cxBldg, cy: cyBldg, wallHeight, forcedThickness: forcedThick, turned: currentPdfCadData.Turns || 0
     }, [selWallTag, selWinTag, selDoorTag]);
     const furnitureTag = document.getElementById('sel-bim-furniture-layer').value;
     currentBimFurniture = getBimFurniture({
-        layer: layers.find(l => furnitureTag && (l.tag || l.Tag) === furnitureTag), scale: sFactor, cx: cxBldg, cy: cyBldg, walls: bimData.walls || []
+        layer: layers.find(l => furnitureTag && (l.tag || l.Tag) === furnitureTag), scale: sFactor, cx: cxBldg, cy: cyBldg, walls: bimData.walls || [], turned: currentPdfCadData.Turns || 0
     }, furnitureTag);
     currentGeneratedBimWalls = bimData.walls || [];
     currentGeneratedBimColumns = bimData.columns || [];
