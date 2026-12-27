@@ -4724,7 +4724,7 @@ function voidRailEdges(floorIdx) {
 /** Balustrada 1,1 m wokół otworów w stropie i nad schodami z piętra niżej; przy schodach kręconych także płyta dookoła okrągłego otworu. */
 function addVoidRails(floorIdx, floorGroup) {
     const metal = finishMaterial(houseFinish('frames')), HEIGHT = 1.1, size = 0.04;
-    const box = (w, h, d, x, y, z) => { const mesh = new THREE.Mesh(boxGeometry(w, h, d), metal); mesh.position.set(x, y, z); mesh.castShadow = true; floorGroup.add(mesh); };
+    const box = (w, h, d, x, y, z) => { const mesh = new THREE.Mesh(boxGeometry(w, h, d), metal); mesh.position.set(x, y, z); mesh.castShadow = true; mesh.userData.isRail = true; floorGroup.add(mesh); };
     for (const { isX, line, from, to } of voidRailEdges(floorIdx)) {
         const length = to - from, mid = (from + to) / 2;
         const bar = (len, bh, d, along, y) => isX ? box(len, bh, d, along, y, line) : box(d, bh, len, line, y, along);
@@ -10571,8 +10571,9 @@ function collectSunModel() {
             if (mesh.material === MAT.windowGlass && ['OPENING', 'ROOF', 'ROOF_WINDOW', 'DORMER'].includes(kind)) {
                 const pane = glassPane(mesh, owner.userData);
                 if (pane) panes.push(pane);
-            } else if (mesh.castShadow && !mesh.userData.isRail && !mesh.userData.letsSunThrough && (!['OPENING', 'ROOF_WINDOW', 'FURNITURE', 'STAIR', 'MEP', 'CEILING_LIGHT'].includes(kind) || GARDEN[owner.userData.furn?.assetId]?.solid || PLANTS[owner.userData.furn?.assetId])) {
-                const blocker = new THREE.Mesh(mesh.geometry, solid), plant = PLANTS[owner.userData.furn?.assetId] ? owner.userData.furn.assetId : null;
+            } else if (mesh.castShadow && !mesh.userData.isRail && !mesh.userData.letsSunThrough && (!['OPENING', 'ROOF_WINDOW', 'FURNITURE', 'STAIR', 'MEP', 'CEILING_LIGHT'].includes(kind) || GARDEN[owner?.userData.furn?.assetId]?.solid || PLANTS[owner?.userData.furn?.assetId])) {
+                // Części bez rodzaju (np. narożniki stropu przy schodach kręconych) nie mają właściciela
+                const blocker = new THREE.Mesh(mesh.geometry, solid), plant = PLANTS[owner?.userData.furn?.assetId] ? owner.userData.furn.assetId : null;
                 blocker.matrixWorld.copy(mesh.matrixWorld);
                 blocker.userData.leafless = !!plant && winterShade(plant) < 0.5; // liściaste zimą przepuszczają większość światła
                 blockers.push(blocker);
