@@ -9288,7 +9288,8 @@ function equipmentFixture(mep, group, solid, isSelected) {
 /** Punkt na terenie: słupek, skrzynka albo lampa stojąca pionowo, z bryłami z mep.js. */
 function groundFixture(mep, floorIdx, group, solid, isSelected) {
     const { category, size } = mep, type = typeOf(category);
-    group.rotation.set(0, 0, 0);
+    const facing = facingOf(mep); // skrzynki obraca się klawiszem R, reszta stoi na wprost
+    group.rotation.set(0, facing ? Math.atan2(facing.x, facing.z) : 0, 0);
     const bulbMat = type.isLamp ? MAT.mepEmissiveOn.clone() : null;
     if (bulbMat) bulbMat.userData = {}; // własny materiał lampy, zwalniany razem z nią
     const materials = { body: FURNITURE_MATERIALS.dark, metal: FURNITURE_MATERIALS.inox, white: MAT.mepWhite, red: MAT.mepRed400, glow: bulbMat || MAT.mepWhite };
