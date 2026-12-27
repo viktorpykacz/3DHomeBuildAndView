@@ -5172,8 +5172,9 @@ function buildFloorSlabAndStats(floor, floorGroup, floorIdx) {
         if (isWalkthroughFPP && !isUnderSlopes) {
             const holesAbove = slabHoles(floorIdx + 1);
             const ceiling = getFootprint(`${floor.id}:sufit`, floor.walls, holesAbove);
-            // 5 mm poniżej spodu stropu, żeby płaszczyzny się nie pokrywały
-            const ceilMesh = buildSlabMesh(ceiling, floor.defaultHeight + 0.145, 0.15, MAT.wallFront, MAT.wallFront);
+            // 5 mm poniżej spodu stropu i 5 mm w głąb od jego krawędzi na elewacji: pokrywające się płaszczyzny migają
+            const tucked = ceiling.edges.map(e => !isOuterEdge(e) ? e : { ...e, x0: e.x0 - e.nx * 0.005, x1: e.x1 - e.nx * 0.005, z0: e.z0 - e.nz * 0.005, z1: e.z1 - e.nz * 0.005 });
+            const ceilMesh = buildSlabMesh({ ...ceiling, edges: tucked }, floor.defaultHeight + 0.145, 0.15, MAT.wallFront, MAT.wallFront);
             ceilMesh.castShadow = true;
             floorGroup.add(ceilMesh);
         }
@@ -15630,7 +15631,8 @@ let isResting = false;
 // ---- Wygładzanie po zatrzymaniu (live-refine.js) ----
 const liveRefine = createLiveRefine(THREE, renderer, scene, sunLight, occlusionPass);
 const STILL_TICKS = 15; // ok. ćwierć sekundy bez zmian
-let refinedKey = '', stillTicks = 0, isCapturing = false;
+const REFINE_IDLE_MS = 3000; // zaczyna dopiero po takiej przerwie w obsłudze (także sam ruch myszy), żeby nie przeszkadzać w pracy
+let refinedKey = '', stillTicks = 0, isRefining = false, isCapturing = false;
 
 /** Wszystko, co decyduje o wyglądzie klatki. */
 const refineKey = () => [
@@ -15648,10 +15650,14 @@ function refineFrame() {
     if (!isStill || key !== refinedKey) {
         refinedKey = key;
         stillTicks = 0;
+        isRefining = false;
         liveRefine.reset();
         return false;
     }
     if (++stillTicks < STILL_TICKS) return false;
+    // Rozpoczętego ani gotowego wygładzania sam ruch myszy nie przerywa
+    if (!isRefining && performance.now() - (awakeUntil - AWAKE_MS) < REFINE_IDLE_MS) return false;
+    isRefining = true;
     if (!liveRefine.isDone) {
         applyRenderSize();
         liveRefine.step(activeCamera);

@@ -965,6 +965,14 @@
             color: var(--ui-muted);
         }
 
+        #hud-body-content.collapsed {
+            display: none;
+        }
+        .hud-card:has(> #hud-body-content.collapsed) .hud-card-header {
+            gap: 12px;
+            margin-bottom: 0;
+        }
+
         /* Compass + Pan/Zoom Row */
         .nav-controls-row {
             display: flex;
