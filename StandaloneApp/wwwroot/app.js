@@ -8,7 +8,8 @@ import { averageColor, findPhotoRect, parseProductText, textureSize } from './ma
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
 import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade } from './plants.js';
 import { groundParts, lightHeight } from './mep.js';
-import { DEVICE_KINDS, planElectrical, readWiring } from './electrical.js';
+import { DEVICE_KINDS, planElectrical, readWiring, spreadRoutes } from './electrical.js';
+import { schematicSvg } from './diagram.js';
 import { CIRCUIT_COLUMNS, circuitCells } from './circuits.js';
 import { BOARDS, CONFIGURABLE, cameraCone, canRotatePoint, facingOf, pointSettings, pointSize, readCamera, readRack } from './mep.js';
 import { RACK_ITEMS, batteryLayout, equipmentParts } from './equipment.js';
@@ -11252,14 +11253,73 @@ function siteDrawing() {
 }
 
 /** Punkty instalacji na jaśniejszym rzucie. W legendzie jest liczba punktów i ich najczęstsza wysokość, inne są dopisane przy symbolach. */
-function mepDrawing(floorIdx) {
-    const floor = projectData.floors[floorIdx], { items } = printedFloor(floorIdx, true), { layers, scale } = printState, legend = [];
+// ---- Arkusze elektryki: instalacja z trasami obwodów, tabela kabli i schemat rozdzielnicy ----
+const ELECTRIC_SHEETS = {
+    POWER: { name: 'Gniazda i siła', file: 'gniazda i siła' },
+    LIGHT: { name: 'Oświetlenie', file: 'oświetlenie' },
+    DATA: { name: 'Internet i monitoring', file: 'internet i monitoring' }
+};
+const sheetOfItem = item => item.layer === 'DATA' ? 'DATA' : item.kind === 'LIGHT' ? 'LIGHT' : 'POWER';
+const short = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` : text;
+
+/** Obwody należące do arkusza i sprawdzian, czy punkt na nim stoi. Rozdzielnice są na gniazdach i na oświetleniu. */
+function electricSheet(kind) {
+    const all = wiringItems(getElectrical()), sheetById = new Map(all.flatMap(item => item.points.map(id => [id, sheetOfItem(item)])));
+    const shows = m => {
+        const { layer, isLamp } = typeOf(m.category);
+        if (BOARDS.includes(m.category)) return kind !== 'DATA';
+        if (m.category === 'RACK' && kind === 'DATA') return true; // z szafy wychodzą przewody, choć zasila ją obwód z gniazd
+        if (sheetById.has(m.id)) return sheetById.get(m.id) === kind;
+        if (layer === 'DATA') return kind === 'DATA';
+        return layer === 'POWER' && kind === (isLamp || m.category.includes('SWITCH') ? 'LIGHT' : 'POWER');
+    };
+    return { items: all.filter(item => sheetOfItem(item) === kind), shows };
+}
+
+const hasElectricSheet = (floorIdx, kind) => {
+    const { items, shows } = electricSheet(kind);
+    return floorPoints(projectData.floors[floorIdx]).some(p => shows(p.mep) && !BOARDS.includes(p.mep.category)) || items.some(item => item.paths.some(p => p.floor === floorIdx));
+};
+
+/** Przewody arkusza rozsunięte o 0,7 mm kartki, numery obwodów przy punktach i pozycje legendy. */
+function electricItems(floorIdx, cables, points) {
+    const flat = cables.map(item => ({ id: item.id, color: hexColor(item.color), paths: item.paths.filter(p => p.floor === floorIdx).map(p => p.path.map(q => [q[0], q[2]])) }));
+    const lines = spreadRoutes(flat, 0.0007 * printState.scale).filter(item => item.paths.length).map(item => ({ type: 'lines', lines: item.paths, width: 0.25, color: item.color }));
+    const places = new Map([...points.map(m => [m.id, m.worldPos]), ...(projectData.floors[floorIdx].furnitures || []).filter(f => DEVICE_KINDS[f.assetId]).map(f => [f.id, f.pos])]);
+    const labels = cables.flatMap(item => item.points.filter(id => places.has(id)).map(id => {
+        const { x, z } = places.get(id);
+        return { type: 'text', x: x + 0.0028 * printState.scale, y: z - 0.0016 * printState.scale, rows: [item.id], size: 1.6, bold: true, color: hexColor(item.color) };
+    }));
+    const legend = cables.map(item => ({
+        lines: [[[0, 0], [1, 0]]], color: hexColor(item.color),
+        rows: [short(`${item.id} ${item.name}`, 30), [item.cable, item.breaker, item.cableLength ? `${formatAmount(item.cableLength, 'm')} m` : 'bez trasy'].filter(Boolean).join(', ')]
+    }));
+    return { lines, labels, legend };
+}
+
+function wiringDrawing() {
+    const tables = wiringTables().map(([head, ...rows]) => ({
+        title: '', rows,
+        columns: head.map((name, i) => ({ name, width: Math.max(6, Math.min(34, Math.max(name.length, ...rows.map(r => String(r[i] ?? '').length)))) }))
+    }));
+    if (tables.length) tables[0].title = 'Obwody i kable (pomoc przy planowaniu, nie projekt elektryczny)';
+    return { title: 'Elektryka: obwody i kable', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, tables };
+}
+
+const boardDrawing = () => ({
+    title: 'Schemat jednokreskowy rozdzielnicy', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 },
+    figure: area => schematicSvg({ circuits: getElectrical().circuits }, area)
+});
+
+function mepDrawing(floorIdx, electric = null) {
+    const floor = projectData.floors[floorIdx], { items } = printedFloor(floorIdx, true), { scale } = printState, legend = [];
+    const sheet = electric && electricSheet(electric), layers = electric ? new Set() : printState.layers;
     items.push(...printedRooms(floorIdx, '#8a919b'));
     const fields = layers.has('HEATING') ? (floor.floorHeating || []).map(f => heatingOf(floorIdx, f)) : [], heat = hexColor(colorOf('FLOOR_HEATING'));
     if (fields.length) {
         items.push({ type: 'lines', lines: fields.flatMap(f => hatch(f.outline)), width: 0.1, color: heat }, { type: 'lines', lines: fields.map(f => f.outline), closed: true, width: 0.2, color: heat });
     }
-    const points = floorPoints(floor).filter(p => layers.has(typeOf(p.mep.category).layer)).map(p => p.mep), byId = new Map(points.map(m => [m.id, m]));
+    const points = floorPoints(floor).filter(p => sheet ? sheet.shows(p.mep) : layers.has(typeOf(p.mep.category).layer)).map(p => p.mep), byId = new Map(points.map(m => [m.id, m]));
     const wires = (floor.mepLinks || []).map(l => [byId.get(l.switchId), byId.get(l.lightId)]).filter(([a, b]) => a && b).map(ends => ends.map(m => [m.worldPos.x, m.worldPos.z]));
     items.push({ type: 'lines', lines: wires, width: 0.13, color: '#e8a33d', dash: [1.2, 0.8] });
     if (floorIdx === Math.max(0, currentPlinth().index)) for (const c of outdoorCables().cables.filter(c => layers.has(c.layer))) {
@@ -11286,6 +11346,9 @@ function mepDrawing(floorIdx) {
     }
     if (fields.length) legend.push({ lines: [[[0, 0], [1, 0], [1, 0.6], [0, 0.6], [0, 0]], [[0, 0.2], [1, 0.2]], [[0, 0.4], [1, 0.4]]], color: heat, rows: ['Ogrzewanie podłogowe', formatArea(fields.reduce((s, f) => s + f.area, 0))] });
 
+    const wiring = sheet && electricItems(floorIdx, sheet.items, points);
+    if (wiring) items.push(...wiring.lines);
+
     const shifts = symbolShifts(points.map(m => ({ x: m.worldPos.x, z: m.worldPos.z, normal: m.mount === 'WALL' ? m.normal : null, box: symbolBox(symbolLines(m.category, m.mount, m.size)) })));
     points.forEach((m, i) => {
         const lines = symbolLines(m.category, m.mount, m.size), b = symbolBox(lines), shift = shifts[i], color = hexColor(colorOf(m.category));
@@ -11304,7 +11367,12 @@ function mepDrawing(floorIdx) {
             items.push({ type: 'text', x, y, rows: [m.name], size: 1.7, color });
         }
     });
-    return { title: `Instalacje: ${floor.name} (${formatLevel(floor.elevationY)})`, items, pad: { left: 4, right: 4, top: 4, bottom: 4 }, legend, isPlan: true };
+    if (wiring) {
+        items.push(...wiring.labels);
+        legend.push(...wiring.legend);
+    }
+    const title = electric ? `Elektryka, ${ELECTRIC_SHEETS[electric].name.toLowerCase()}` : 'Instalacje';
+    return { title: `${title}: ${floor.name} (${formatLevel(floor.elevationY)})`, items, pad: { left: 4, right: 4, top: 4, bottom: 4 }, legend, isPlan: true };
 }
 
 /** Przecięcie i krawędzie widoczne za nim, policzone z całego domu na scenie. Nie zależą od skali, więc wystarczy raz na otwarcie okna. */
@@ -12367,6 +12435,11 @@ const printChoices = () => [
     ...(hasSite() ? [{ id: 'site', name: 'Otoczenie domu', file: 'otoczenie', make: siteDrawing }] : []),
     ...projectData.floors.map((f, i) => ({ id: `plan:${f.id}`, name: `Rzut: ${f.name}`, file: f.name, make: () => planDrawing(i) })),
     ...projectData.floors.map((f, i) => ({ id: `mep:${f.id}`, name: `Instalacje: ${f.name}`, file: `${f.name} instalacje`, hasPoints: floorPoints(f).length + (f.floorHeating || []).length > 0, make: () => mepDrawing(i) })).filter(c => c.hasPoints),
+    ...Object.entries(ELECTRIC_SHEETS).flatMap(([kind, sheet]) => projectData.floors.map((f, i) => ({ i, f }))
+        .filter(({ i }) => hasElectricSheet(i, kind))
+        .map(({ f, i }) => ({ id: `el:${kind}:${f.id}`, name: `${sheet.name}: ${f.name}`, file: `${f.name} ${sheet.file}`, make: () => mepDrawing(i, kind) }))),
+    ...(getElectrical().circuits.length ? [{ id: 'board', name: 'Schemat rozdzielnicy', file: 'schemat rozdzielnicy', make: boardDrawing }] : []),
+    ...(getElectrical().circuits.length || getElectrical().low.length ? [{ id: 'wiring', name: 'Obwody i kable', file: 'obwody i kable', make: wiringDrawing }] : []),
     ...allSections().map(s => ({ id: `section:${s.id}`, name: `Przekrój ${s.name}–${s.name}`, file: `przekrój ${s.name}`, make: () => sectionDrawing(s) })),
     ...(houseBox() ? [
         ...elevationSides(houseBox(), projectData.north ?? null, elevationOffset()).map(side => ({ id: `elevation:${side.id}`, name: side.title, file: side.file, make: () => elevationDrawing(side) })),

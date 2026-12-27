@@ -83,20 +83,20 @@ export function suggestSheets(drawings, { scale, format, isPortrait = false }) {
 }
 
 /** Arkusz bez skali: obrazy albo tabele. */
-export const isPictureSheet = drawing => (Array.isArray(drawing.pictures) && drawing.pictures.length > 0) || Array.isArray(drawing.tables);
+export const isPictureSheet = drawing => (Array.isArray(drawing.pictures) && drawing.pictures.length > 0) || Array.isArray(drawing.tables) || typeof drawing.figure === 'function';
 
 /**
- * Arkusz SVG. drawing: { items, title, pad, legend: [{ lines, color, rows }] } albo { pictures: [{ href, aspect, caption }], title }.
+ * Arkusz SVG. drawing: { items, title, pad, legend: [{ lines, color, rows }] } albo { pictures: [{ href, aspect, caption }], title }, { tables } lub { figure: pole => svg }.
  * Jednostką rysunku jest milimetr, więc 5 m w skali 1:100 ma dokładnie 50 jednostek.
  */
 export function buildSheet(drawing, { scale, format, isPortrait = false, project = '', date = '', north = null, id = 'arkusz', sheet = '' }) {
     if (isPictureSheet(drawing)) {
-        const { pictures, tables, title = '' } = drawing, { width, height, area } = sheetSize(format, isPortrait, false);
+        const { pictures, tables, figure, title = '' } = drawing, { width, height, area } = sheetSize(format, isPortrait, false);
         const svg = [
             `<svg xmlns="http://www.w3.org/2000/svg" width="${width}mm" height="${height}mm" viewBox="0 0 ${width} ${height}" font-family="'Segoe UI', Arial, sans-serif">`,
             `<rect width="${width}" height="${height}" fill="#fff"/>`,
             `<clipPath id="${id}-pole"><rect x="${area.x}" y="${area.y}" width="${area.w}" height="${area.h}"/></clipPath>`,
-            `<g clip-path="url(#${id}-pole)">${tables ? drawTables(tables, area) : drawPictures(pictures, area, isPortrait)}</g>`,
+            `<g clip-path="url(#${id}-pole)">${figure ? figure(area) : tables ? drawTables(tables, area) : drawPictures(pictures, area, isPortrait)}</g>`,
             titleStrip({ width, height, title, project, scale: null, format, date, north, sheet }),
             '</svg>'
         ].join('');

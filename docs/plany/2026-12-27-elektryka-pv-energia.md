@@ -26,8 +26,8 @@ Każdy punkt należy do obwodu (przydział automatyczny, do zmiany ręcznie): ś
 
 ### E3. Wydruki PDF
 Arkusze: gniazda i siła, oświetlenie (z powiązaniem włączników), niskoprądowa i monitoring, schemat jednokreskowy rozdzielnicy, tabela obwodów i kabli. Równoległe przewody obok siebie, numery obwodów, legenda, tabliczka.
-- [ ] E3a Gemini: `diagram.js` (schemat jednokreskowy i tabele jako elementy arkusza), testy
-- [ ] E3b Claude: arkusze w `mepDrawing` i oknie wydruku, ocena na podglądzie PDF
+- [x] E3a Gemini: `diagram.js` (schemat jednokreskowy i tabele jako elementy arkusza), testy
+- [x] E3b Claude: arkusze w `mepDrawing` i oknie wydruku, ocena na podglądzie PDF
 
 ### E4. Fotowoltaika na dachu
 Klik w połać wypełnia ją modułami (domyślnie 450 Wp, 1,13 × 1,76 m, do zmiany) z marginesami, omija okna dachowe, lukarny i komin; pojedynczy moduł można wyłączyć. Widać je w 3D i na elewacjach; moc instalacji w statystykach.

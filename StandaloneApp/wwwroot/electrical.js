@@ -101,3 +101,65 @@ export function planElectrical({ floors = [], via = 'WALL' } = {}) {
         missing: { board: !panel, rack: !rack && low.length > 0 }
     };
 }
+
+/**
+ * Rozsuwa w rzucie przewody różnych obwodów biegnące tym samym odcinkiem, o `gap` metrów jeden od drugiego.
+ * items: [{ id, paths: [[[x, z], …]] }]; wynik ma te same pola z przesuniętymi łamanymi.
+ */
+export function spreadRoutes(items, gap) {
+    const lines = new Map(); // prosta w rzucie → odcinki na niej
+    const shaped = items.map((item, index) => ({
+        item,
+        paths: item.paths.map(path => {
+            const points = path.filter((p, i) => !i || Math.hypot(p[0] - path[i - 1][0], p[1] - path[i - 1][1]) > 1e-6);
+            return { points, segments: points.slice(1).map((b, i) => {
+                const a = points[i], length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+                let x = (b[0] - a[0]) / length, z = (b[1] - a[1]) / length;
+                if (x < -1e-6 || (Math.abs(x) <= 1e-6 && z < 0)) { x = -x; z = -z; } // kierunek prostej bez zwrotu
+                const u = [a[0] * x + a[1] * z, b[0] * x + b[1] * z].sort((p, q) => p - q);
+                const key = `${Math.round(x * 1000)} ${Math.round(z * 1000)} ${Math.round((a[1] * x - a[0] * z) * 100)}`;
+                const segment = { index, from: u[0], to: u[1], normal: [-z, x], shift: 0 };
+                if (!lines.has(key)) lines.set(key, []);
+                lines.get(key).push(segment);
+                return segment;
+            }) };
+        })
+    }));
+
+    // Na każdej prostej obwody dostają pasy; ten sam pas tylko dla obwodów, których odcinki się nie pokrywają
+    for (const segments of lines.values()) {
+        const owners = [...new Set(segments.map(s => s.index))].sort((a, b) => a - b), lane = new Map();
+        const overlaps = (a, b) => segments.some(s => s.index === a && segments.some(t => t.index === b && Math.min(s.to, t.to) - Math.max(s.from, t.from) > 1e-6));
+        const crowd = new Map(owners.map(o => [o, owners.filter(p => p !== o && overlaps(o, p))]));
+        for (const owner of owners) {
+            let n = 0;
+            while (crowd.get(owner).some(p => lane.get(p) === n)) n++;
+            lane.set(owner, n);
+        }
+        for (const s of segments) {
+            const near = crowd.get(s.index);
+            if (!near.length) continue;
+            const count = 1 + Math.max(lane.get(s.index), ...near.map(p => lane.get(p)));
+            s.shift = (lane.get(s.index) - (count - 1) / 2) * gap;
+        }
+    }
+
+    return shaped.map(({ item, paths }) => ({
+        ...item,
+        paths: paths.map(({ points, segments }) => {
+            const moved = (p, s) => [p[0] + s.normal[0] * s.shift, p[1] + s.normal[1] * s.shift];
+            const out = segments.length ? [moved(points[0], segments[0])] : [...points];
+            for (let i = 1; i < segments.length; i++) {
+                const a = moved(points[i], segments[i - 1]), b = moved(points[i], segments[i]);
+                const m = segments[i - 1].normal, n = segments[i].normal, cross = m[0] * n[1] - m[1] * n[0];
+                if (Math.abs(cross) < 1e-6) { out.push(a, b); continue; } // ta sama linia: skok między pasami
+                // przecięcie przesuniętych prostych: punkt o rzutach na obie normalne równych przesunięciom
+                const c = m[0] * points[i][0] + m[1] * points[i][1] + segments[i - 1].shift * (m[0] * m[0] + m[1] * m[1]);
+                const d = n[0] * points[i][0] + n[1] * points[i][1] + segments[i].shift;
+                out.push([(c * n[1] - d * m[1]) / cross, (m[0] * d - n[0] * c) / cross]);
+            }
+            if (segments.length) out.push(moved(points.at(-1), segments.at(-1)));
+            return out.map(p => p.map(round)).filter((p, i, all) => !i || p[0] !== all[i - 1][0] || p[1] !== all[i - 1][1]);
+        })
+    }));
+}

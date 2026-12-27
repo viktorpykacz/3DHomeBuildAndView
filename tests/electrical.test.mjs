@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEVICE_KINDS, planElectrical, readWiring } from '../StandaloneApp/wwwroot/electrical.js';
+import { DEVICE_KINDS, planElectrical, readWiring, spreadRoutes } from '../StandaloneApp/wwwroot/electrical.js';
 
 const wall = { id: 'a', start: { x: 0, z: 0 }, end: { x: 6, z: 0 }, thickness: 0.2, openings: [] };
 const onWall = (id, category, x, y = 0.3, extra = {}) => ({ id, category, x, y, z: 0.105, wallId: 'a', room: 'Salon', ...extra });
@@ -69,4 +69,23 @@ test('ustawienie przewodów: domyślnie w ścianie, w stropie dłużej; światł
     assert.ok(planElectrical({ floors, via: 'CEILING' }).circuits[0].length > planElectrical({ floors }).circuits[0].length);
     const light = planElectrical({ floors: [storey(0, [board, onWall('k', 'WALL_LIGHT', 3, 1.8)])] });
     assert.ok(light.circuits[0].paths[0].path.some(p => p[1] === 2.4));
+});
+
+test('równoległe przewody stoją obok siebie, pojedynczy zostaje na miejscu', () => {
+    const a = { id: 'G1', paths: [[[0, 0], [4, 0], [4, 2]]] }, b = { id: 'G2', paths: [[[1, 0], [3, 0]]] };
+    const [one, two] = spreadRoutes([a, b], 0.1);
+    assert.deepEqual(one.paths[0], [[0, -0.05], [4, -0.05], [4, 2]]);
+    assert.deepEqual(two.paths[0], [[1, 0.05], [3, 0.05]]);
+    assert.deepEqual(spreadRoutes([a], 0.1)[0].paths, a.paths);
+    assert.deepEqual(a.paths[0][0], [0, 0]);
+});
+
+test('przewody w jednej linii, ale rozłączne, nie są rozsuwane; skok łączy różne pasy', () => {
+    const [one, two] = spreadRoutes([{ id: 'a', paths: [[[0, 0], [1, 0]]] }, { id: 'b', paths: [[[2, 0], [3, 0]]] }], 0.1);
+    assert.deepEqual(one.paths, [[[0, 0], [1, 0]]]);
+    assert.deepEqual(two.paths, [[[2, 0], [3, 0]]]);
+    // druga część tej samej linii ma sąsiada, pierwsza też należy do tego pasa
+    const spread = spreadRoutes([{ id: 'a', paths: [[[0, 0], [0, 0], [2, 0]]] }, { id: 'b', paths: [[[2, 0], [0, 0]]] }], 0.1);
+    assert.deepEqual(spread[0].paths, [[[0, -0.05], [2, -0.05]]]);
+    assert.deepEqual(spread[1].paths, [[[2, 0.05], [0, 0.05]]]);
 });
