@@ -9627,7 +9627,9 @@ function addMepFixtures(floor, floorIdx, floorGroup) {
         if (!switchLightMap.has(link.switchId)) switchLightMap.set(link.switchId, []);
         switchLightMap.get(link.switchId).push({ key: link.key || 0, ref });
         const from = floorPoints(floor).find(p => p.mep.id === link.switchId)?.mep.worldPos, to = lamps.find(p => p.mep.id === link.lightId)?.mep.worldPos;
-        if (isWalkthroughFPP || !from || !to) continue;
+        // Żółta linia to tylko połączenie włącznika z lampą, nie trasa przewodu: widać ją przy łączeniu i przy zaznaczeniu
+        const isAsked = activeTool === 'LINK_MEP' || isItemSelected(null, link.switchId) || isItemSelected(null, link.lightId);
+        if (isWalkthroughFPP || !isAsked || !from || !to) continue;
         const top = Math.max(to.y, from.y) - 0.02;
         const wire = new THREE.Line(
             new THREE.BufferGeometry().setFromPoints([[from.x, from.y, from.z], [from.x, top, from.z], [to.x, top, to.z], [to.x, to.y, to.z]].map(p => new THREE.Vector3(...p))),
@@ -9702,7 +9704,14 @@ function computeMepSnap(clientX, clientY) {
         if (!pt) return null;
         let x = Math.round(pt.x / 0.05) * 0.05, z = Math.round(pt.z / 0.05) * 0.05;
         // Magazyn i szafa rack przy ścianie dosuwają się do niej plecami
-        const back = mount === 'FLOOR' && canRotatePoint(activeMepCategory, mount) ? nearestFace(floor.walls, pt, size.h / 2 + 0.25) : null;
+        // W 3D celuje się też w samą ścianę: liczy się jej lico od strony pokoju, a nie punkt podłogi schowany za nią
+        let back = null;
+        if (mount === 'FLOOR' && canRotatePoint(activeMepCategory, mount)) {
+            const hit = !is2DOrthoMode && raycaster.intersectObjects(wallPickMeshes, false)[0];
+            const aimed = hit && facePosition(hit.object.userData.wall, hit.point);
+            back = aimed && roomAt(projectData.activeFloorIndex, aimed.x + aimed.normal.x * 0.1, aimed.z + aimed.normal.z * 0.1)
+                ? aimed : nearestFace(floor.walls, pt, size.h / 2 + 0.25);
+        }
         if (back) {
             x = back.x + back.normal.x * size.h / 2;
             z = back.z + back.normal.z * size.h / 2;
@@ -9754,6 +9763,8 @@ function previewMep(clientX, clientY) {
     holder.position.set(worldPos.x, floor.elevationY + worldPos.y, worldPos.z);
     const facing = mount !== 'WALL' && facingOf(snap.point);
     if (facing) {
+        // Stojący albo wiszący pod sufitem: h to głębokość, d wysokość
+        box.geometry = boxGeometry(Math.max(w, 0.1), Math.max(d, 0.04), Math.max(h, 0.1));
         box.position.set(0, mount === 'CEILING' ? -Math.max(d, 0.04) / 2 : Math.max(d, 0.04) / 2, 0);
         holder.rotation.y = Math.atan2(facing.x, facing.z);
     } else if (mount === 'WALL') holder.rotation.y = Math.atan2(normal.x, normal.z);
@@ -15654,8 +15665,9 @@ function selectTool(toolName) {
         pavingOverride = null;
         rebuildEntireScene();
     }
-    const hadRoofTool = !!roofItemTypeOfTool() || activeTool === 'PLACE_PV';
+    const hadRoofTool = !!roofItemTypeOfTool() || activeTool === 'PLACE_PV', wasLinking = activeTool === 'LINK_MEP';
     activeTool = toolName;
+    if (wasLinking !== (toolName === 'LINK_MEP')) rebuildEntireScene(); // połączenia włączników z lampami
     if (showTruss && hadRoofTool !== (!!roofItemTypeOfTool() || toolName === 'PLACE_PV')) rebuildEntireScene(); // okno i lukarnę wstawia się w połać, a nie w więźbę
     pavingDraft = [];
     if (toolName === 'PLACE_NOTE') ensurePlanView(); // notatki widać tylko na planie
