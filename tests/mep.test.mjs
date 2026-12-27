@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     MEP_LAYERS, MEP_TYPES, MOUNTS, cornerDistance, defaultSize, facePosition, groundParts, hatch, heatingField, lightHeight, mepReport, nearestFace, openingUnder, reattachPoints, symbolBox, symbolLines, symbolShifts,
-    cameraCone, facingOf, pointSettings, pointSize
+    cameraCone, canRotatePoint, facingOf, pointSettings, pointSize
 } from '../StandaloneApp/wwwroot/mep.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} zamiast ${b}`);
@@ -225,4 +225,13 @@ test('urządzenia: wymiary z modułów i wysokości w U, obrót, zestawienie z n
     const items = report.rooms.flatMap(r => r.items);
     assert.equal(items.find(i => i.category === 'SUBBOARD').name, 'Podrozdzielnica „R1”');
     assert.equal(items.find(i => i.category === 'BATTERY').size, '4 mod., 10,24 kWh');
+});
+
+test('skrzynka gazowa i złącze prądowe w gruncie obracają się, na ścianie nie', () => {
+    for (const category of ['METER_BOX', 'GAS_BOX']) {
+        assert.ok(canRotatePoint(category, 'GROUND'), category);
+        assert.ok(!canRotatePoint(category, 'WALL'), category);
+        near(facingOf({ category, mount: 'GROUND' }).z, 1);
+        near(facingOf({ category, mount: 'GROUND', angle: 90 }).x, 1);
+    }
 });

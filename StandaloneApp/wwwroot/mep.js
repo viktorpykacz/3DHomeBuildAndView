@@ -135,8 +135,8 @@ export function pointSize(mep) {
     return mep.size || defaultSize(mep.category, mep.mount);
 }
 
-/** Czy punkt można obrócić (klawisz R): kamera zawsze, magazyn i szafa rack, gdy stoją na podłodze. */
-export const canRotatePoint = (category, mount) => category === 'CAMERA' || (['SPEAKER', 'SUBWOOFER', 'AV_RECEIVER', 'AV_SEAT'].includes(category) && mount === 'FLOOR') || ((category === 'BATTERY' || category === 'RACK') && mount === 'FLOOR');
+/** Czy punkt można obrócić (klawisz R): kamera zawsze, magazyn, szafa rack i audio na podłodze, skrzynki przyłączy w gruncie. */
+export const canRotatePoint = (category, mount) => category === 'CAMERA' || (['SPEAKER', 'SUBWOOFER', 'AV_RECEIVER', 'AV_SEAT'].includes(category) && mount === 'FLOOR') || ((category === 'BATTERY' || category === 'RACK') && mount === 'FLOOR') || (['METER_BOX', 'GAS_BOX'].includes(category) && mount === 'GROUND');
 
 /** Kierunek przodu punktu na planie { x, z } albo null, gdy rodzaj go nie ma. `angle` w stopniach jak rotation.y. */
 export function facingOf(mep) {

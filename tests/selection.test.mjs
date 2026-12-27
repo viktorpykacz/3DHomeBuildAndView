@@ -303,3 +303,9 @@ test('obrót i lustro grupy obracają urządzenia na podłodze i kamery na ścia
     moveItems(floor, [], [{ type: 'WALL', id: 'w' }], { mirror: 'X', c: { x: 0, z: 0 } });
     assert.equal(floor.walls[0].mep[0].angle, -30);
 });
+
+test('obrót grupy zmienia kąt skrzynek w gruncie', () => {
+    const floor = { walls: [], mepPoints: ['GAS_BOX', 'METER_BOX'].map(category => ({ id: category, category, mount: 'GROUND', worldPos: { x: 1, y: 0, z: 0 } })) };
+    moveItems(floor, [], floor.mepPoints.map(p => ({ type: 'MEP', id: p.id })), { quarter: 1, c: { x: 0, z: 0 } });
+    assert.deepEqual(floor.mepPoints.map(p => p.angle), [90, 90]);
+});

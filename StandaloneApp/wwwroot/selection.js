@@ -168,7 +168,7 @@ export function moveItems(floor, areas, items, move, chimneys = []) {
     // Obrót urządzenia (angle, stopnie): na ścianie liczony od niej, więc zmienia go tylko lustro; na podłodze i suficie od osi planu
     const turnDevice = (m, onWall) => {
         if (onWall) { if (t.mirrored && m.angle) m.angle = -m.angle; return; }
-        if (!['CAMERA', 'BATTERY', 'RACK'].includes(m.category) || !(t.mirrored || move.angle || move.quarter)) return;
+        if (!['CAMERA', 'BATTERY', 'RACK', 'METER_BOX', 'GAS_BOX'].includes(m.category) || !(t.mirrored || move.angle || move.quarter)) return;
         m.angle = round3(normalAngle(t.yaw((m.angle || 0) * Math.PI / 180)) * 180 / Math.PI) % 360;
     };
 
