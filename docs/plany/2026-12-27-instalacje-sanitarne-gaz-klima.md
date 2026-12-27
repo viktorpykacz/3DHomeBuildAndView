@@ -64,8 +64,8 @@ Jednostki wewnętrzne (ścienne, kasetonowe) i zewnętrzna (split i multi), dob�
 
 ### S6. Koordynacja i komplet dokumentacji
 Kolizje tras (rury, kanały, przewody) i odstępy w ziemi, zestawienie przepustów przez fundament, ściany i stropy, wydruk kompletu instalacji jednym plikiem, CSV materiałów.
-- [ ] S6a Gemini: `clashes.js` + testy
-- [ ] S6b Claude: znaczniki w aplikacji, komplet PDF, CSV
+- [x] S6a `clashes.js` + testy (napisał Claude, limit Gemini na wyczerpaniu)
+- [x] S6b Claude: znaczniki w aplikacji, komplet PDF, CSV
 
 ## Uwagi z odbioru
 - S0a: `applySlope` nie sprawdza, czy spadek nie podnosi przewodu ponad przybór; kontrola należy do `plumbing.js` (S2a).
@@ -87,6 +87,7 @@ Pętle ogrzewania podłogowego, obliczenia hydrauliczne i cieplne na poziomie pr
 - S3: strumienie wynikają z nazw pomieszczeń i nie da się ich poprawić ręcznie; tłumiki i syfon są tylko w zestawieniu; kanały do jednego anemostatu leżą na rzucie i w 3D jeden na drugim; brak obliczeń oporów i sprawdzenia kolizji z innymi rurami; liczy się tylko pierwsza centrala.
 - S4: moc pokoju to przybliżenie (80 W na m² podłogi i 150 W na m² szyb, bez stron świata i rolet); rury wchodzą przez ścianę naprzeciw jednostki zewnętrznej i nie omijają okien; każda jednostka wewnętrzna łączy się z najbliższą zewnętrzną; syfon jest tylko w zestawieniu.
 - S5: liczy się jedno kino (pierwsze miejsce widza i najbliższy ekran); trasy przewodów to proste łamane w posadzce albo suficie, bez stref instalacyjnych i bez sprawdzania odstępu od przewodów zasilających; wypełnienie peszli nie jest liczone; głośniki zawsze mają przewód od amplitunera (kino) albo z racka (pokoje); nagłośnienie nie wchodzi do bilansu energii.
+- S6: kolizje liczone są tylko dla rur, kanałów i przewodów w peszlu o średnicy od 32 mm, które się przecinają (biegnące obok siebie i kable elektryczne są pomijane); znaczniki to czerwone okręgi z kontroli projektu; przepusty nie obejmują kabli elektrycznych w domu ani przejść przez dach; komplet PDF zaznacza arkusze jednym przyciskiem, a skalę i format dobiera się jak dotąd.
 
 ## Do potwierdzenia przed budową
 - Warunki przyłączenia prądu i gazu (miejsce skrzynek, przekrój kabla, moc).

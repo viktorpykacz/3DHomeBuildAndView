@@ -13,6 +13,7 @@ import { PIPE_KINDS } from './pipes.js';
 import { PIPE_SYSTEMS, SEWAGE_RULES, pipeRows, planPiping, wallSleeves } from './piping.js';
 import { axonometrySvg, planSupply, readMeterBox, supplyChecks } from './supply.js';
 import { VENT_RULES, ductSize, ventChecks, ventFittings, ventSchemeSvg } from './ventilation.js';
+import { findClashes, findPassages, passageRows } from './clashes.js';
 import { AUDIO_RULES, CHANNELS, LAYOUTS, audioChecks, audioFittings, audioSchemeSvg, cinemaSectionSvg, recommendedDiagonal } from './audio.js';
 import { AC_RULES, acChecks, acFittings, acSchemeSvg } from './aircon.js';
 import { developmentSvg, plumbingChecks, plumbingFittings, readTank } from './plumbing.js';
@@ -5597,10 +5598,11 @@ function getProjectChecks() {
         const floor = getPiping().floors[issue.floor], point = floor.points.find(p => p.id === issue.id) || floor.points.find(p => p.category === 'GAS_BOX');
         located.push({ kind: issue.system, message: issue.text, place: { floorIdx: issue.floor, x: point?.x || 0, z: point?.z || 0 } });
     }
+    for (const c of getCoordination().clashes) located.push({ kind: c.type, message: c.text, place: { floorIdx: c.floor, x: c.x, z: c.z } });
     return located;
 }
 
-const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni', GAS: 'Instalacja gazowa', POWER: 'Zasilanie domu', WATER: 'Woda', SEWAGE: 'Kanalizacja', VENT: 'Wentylacja', AIRCON: 'Klimatyzacja', AUDIO: 'Kino i dźwięk' };
+const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni', GAS: 'Instalacja gazowa', POWER: 'Zasilanie domu', WATER: 'Woda', SEWAGE: 'Kanalizacja', VENT: 'Wentylacja', AIRCON: 'Klimatyzacja', AUDIO: 'Kino i dźwięk', CLASH: 'Kolizje tras', SPACING: 'Odstępy w ziemi' };
 
 function renderChecksDialog() {
     const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -10309,6 +10311,36 @@ function getPiping() {
     };
 }
 
+/** Kolizje tras i przepusty, liczone raz na przebudowę razem z rurami. */
+function getCoordination() {
+    const piping = getPiping();
+    return piping.coordination ||= { clashes: findClashes(piping), passages: findPassages(piping) };
+}
+
+const PASSAGE_COLUMNS = ['Nr', 'Kondygnacja', 'Pomieszczenie', 'Przez', 'Instalacje', 'Tuleja Ø (mm)', 'Wysokość (m)'];
+const passageList = () => passageRows(getCoordination().passages, projectData.floors.map(f => f.name),
+    p => {
+        // Przepust leży w ścianie albo stropie: nazwy pokoi po obu stronach
+        const rooms = getRooms(p.floor), near = [[0, 0], [0.3, 0], [-0.3, 0], [0, 0.3], [0, -0.3]];
+        return [...new Set(near.map(([dx, dz]) => rooms.find(room => polygonContains(room.outline, p.x + dx, p.z + dz))?.name).filter(Boolean))].join(' / ');
+    });
+
+const COORDINATION_ROWS = 45; // tyle wierszy mieści się czytelnie na kartce; reszta idzie na kolejne arkusze
+const coordinationPages = () => Math.max(1, Math.ceil((getCoordination().passages.length + getCoordination().clashes.length) / COORDINATION_ROWS));
+
+function coordinationDrawing(page = 0) {
+    const table = (title, head, rows) => ({ title, rows, columns: head.map((name, i) => ({ name, width: Math.max(4, Math.min(60, Math.max(name.length, ...rows.map(r => r[i].length)))) })) });
+    const { clashes } = getCoordination(), rows = passageList();
+    const issues = clashes.map(c => [projectData.floors[c.floor]?.name || '', c.text]);
+    const from = page * COORDINATION_ROWS, to = from + COORDINATION_ROWS;
+    const own = rows.slice(from, to), ownIssues = issues.slice(Math.max(0, from - rows.length), Math.max(0, to - rows.length));
+    return {
+        title: 'Instalacje: przepusty i kolizje', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 },
+        tables: [...(own.length ? [table('Przepusty przez fundament, ściany i stropy (tuleja z luzem 2 cm, do sprawdzenia przez wykonawcę)', PASSAGE_COLUMNS, own)] : []),
+            ...(ownIssues.length || (!issues.length && page === 0) ? [table('Kolizje tras i odstępy w ziemi', ['Kondygnacja', 'Uwaga'], ownIssues.length ? ownIssues : [['', 'Nie znaleziono.']])] : [])]
+    };
+}
+
 /** Przekrój kabla zasilającego jest ustawieniem złącza, więc materiał w opisach bierze się z niego. */
 function pipeMaterialName(kind) {
     if (kind !== 'POWER_BURIED') return PIPE_KINDS[kind].material;
@@ -11927,6 +11959,14 @@ function pipeItems(floorIdx, system) {
     const r = 0.0009 * printState.scale;
     const sleeves = getPiping().sleeves.filter(s => s.floor === floorIdx && s.system === system).map(({ at: [x, , z] }) =>
         ({ type: 'lines', width: 0.18, color: '#1b1f27', closed: true, lines: [Array.from({ length: 16 }, (_, i) => [x + r * Math.cos(i * Math.PI / 8), z + r * Math.sin(i * Math.PI / 8)])] }));
+    // Numery przepustów jak w tabeli „przepusty i kolizje”; bliskie sobie we wspólnym napisie
+    const numbers = [];
+    getCoordination().passages.forEach((p, i) => {
+        if (p.floor !== floorIdx || !p.kinds.some(kind => kinds.includes(kind))) return;
+        const near = numbers.find(n => Math.hypot(n.x - p.x, n.z - p.z) < 6 * r);
+        if (near) near.ids.push(`P${i + 1}`); else numbers.push({ x: p.x, z: p.z, ids: [`P${i + 1}`] });
+    });
+    for (const n of numbers) sleeves.push({ type: 'text', x: n.x + 1.6 * r, y: n.z - 1.6 * r, rows: [n.ids.join(', ')], size: 2, color: '#1b1f27' });
     const legend = kinds.map(kind => ({
         lines: [[[0, 0], [1, 0]]], color: hexColor(PIPE_KINDS[kind].color),
         rows: [PIPE_KINDS[kind].name, `${pipeMaterialName(kind)}${CABLE_RUNS.includes(kind) ? '' : ` ${pipeLabel(own.filter(r => r.kind === kind))}`}, ${formatAmount(own.filter(r => r.kind === kind).reduce((s, r) => s + r.length, 0), 'm')} m`]
@@ -13204,6 +13244,8 @@ function kitchenWallDrawing({ floor, wall, rotY, pieces, number }) {
 }
 
 /** Rysunki, które można wydrukować: rzut każdego piętra, instalacje tam, gdzie są, przekroje, cztery elewacje i widoki 3D. */
+const INSTALLATION_SHEETS = /^(mep|el|pipes|development):|^(gas-iso|audio-scheme|cinema-section|ac-scheme|vent-scheme|vent-table|pipe-table|board|wiring)$|^coordination:/;
+
 const printChoices = () => [
     ...(hasSite() ? [{ id: 'site', name: 'Otoczenie domu', file: 'otoczenie', make: siteDrawing }] : []),
     ...projectData.floors.map((f, i) => ({ id: `plan:${f.id}`, name: `Rzut: ${f.name}`, file: f.name, make: () => planDrawing(i) })),
@@ -13226,6 +13268,10 @@ const printChoices = () => [
     ...(getPiping().runs.some(r => r.system === 'VENT') ? [{ id: 'vent-scheme', name: 'Rekuperacja: schemat', file: 'rekuperacja schemat', make: ventSchemeDrawing },
         { id: 'vent-table', name: 'Rekuperacja: strumienie i kanały', file: 'rekuperacja strumienie', make: ventTableDrawing }] : []),
     ...(getPiping().runs.length ? [{ id: 'pipe-table', name: 'Rury i kanały: zestawienie', file: 'rury zestawienie', make: pipeTableDrawing }] : []),
+    ...(getCoordination().passages.length || getCoordination().clashes.length ? Array.from({ length: coordinationPages() }, (_, page) => {
+        const part = coordinationPages() > 1 ? ` ${page + 1}` : '';
+        return { id: `coordination:${page}`, name: `Instalacje: przepusty i kolizje${part}`, file: `przepusty i kolizje${part}`, make: () => coordinationDrawing(page) };
+    }) : []),
     ...(getElectrical().circuits.length ? [{ id: 'board', name: 'Schemat rozdzielnicy', file: 'schemat rozdzielnicy', make: boardDrawing }] : []),
     ...(getElectrical().circuits.length || getElectrical().low.length ? [{ id: 'wiring', name: 'Obwody i kable', file: 'obwody i kable', make: wiringDrawing }] : []),
     ...allSections().map(s => ({ id: `section:${s.id}`, name: `Przekrój ${s.name}–${s.name}`, file: `przekrój ${s.name}`, make: () => sectionDrawing(s) })),
@@ -13355,6 +13401,13 @@ function initPrintDialog() {
     ['btn-print', 'btn-print-section'].forEach(id => printElement(id).addEventListener('click', openPrintDialog));
     ['btn-close-print-dialog', 'btn-done-print-dialog'].forEach(id => printElement(id).addEventListener('click', close));
     printElement('btn-save-pdf').addEventListener('click', savePdf);
+    printElement('btn-print-installations').addEventListener('click', () => {
+        const ids = printChoices().map(c => c.id).filter(id => INSTALLATION_SHEETS.test(id));
+        if (!ids.length) return;
+        printState.sheets = new Set(ids);
+        printState.shown = ids[0];
+        renderPrintDialog();
+    });
     printElement('sel-print-scale').append(...SCALES.map(s => new Option(`1:${s}`, s)));
     printElement('sel-print-format').append(...Object.keys(FORMATS).map(f => new Option(f, f)));
     printElement('sel-print-scale').addEventListener('change', e => { printState.scale = Number(e.target.value); renderPrintDialog(); });
@@ -16415,6 +16468,11 @@ document.getElementById('btn-export-stats').addEventListener('click', () => {
     if (wiring.length) tables.push(...wiring, wiringNotes().map(n => [n]));
     const pv = pvTable();
     if (pv) tables.push(pv);
+    if (getPiping().runs.length) {
+        tables.push(...pipeTableDrawing().tables.map(t => [[t.title], t.columns.map(c => c.name), ...t.rows]));
+        const passages = passageList();
+        if (passages.length) tables.push([PASSAGE_COLUMNS, ...passages]);
+    }
     postToHost({ type: 'EXPORT_CSV', name, content: statsToCsv(getBuildingStats(), name, getMepReport(), getMaterialReport(), tables) });
 });
 document.getElementById('btn-rooms').addEventListener('click', () => {
