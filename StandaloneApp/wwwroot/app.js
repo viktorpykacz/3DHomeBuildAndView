@@ -23,7 +23,7 @@ import { readPv, layoutPanels, pvTotals, pieceAt, houseLayouts, panelAt, toggleP
 import { CIRCUIT_COLUMNS, circuitCells } from './circuits.js';
 import { BOARDS, CONFIGURABLE, cameraCone, canRotatePoint, facingOf, pointSettings, pointSize, readCamera, readRack } from './mep.js';
 import { RACK_ITEMS, batteryLayout, equipmentParts } from './equipment.js';
-import { FENCE_TYPES, GATE_TYPES, fenceLayout, fenceParts, gateLeaves, fenceSymbol, fenceReport } from './fence.js';
+import { FENCE_TYPES, GATE_TYPES, fenceLayout, fenceParts, gateLeaves, fenceSymbol, fenceReport, changeGate, gateSpot, gateSupplyPoint } from './fence.js';
 import {
     STOREY_GAP, alignToFloor, balconyDirection, bandCells, createFloor, floorFootprint, guessFloorFromFileName,
     nextFloorElevation, outerOutlines, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
@@ -2241,10 +2241,7 @@ function deviceSupply(assetId, pos, rotY, size) {
 
 /** Zasilanie napędu przy słupku bramy, po stronie, w którą otwierają się skrzydła. */
 function gateSupply(gate) {
-    if (!gate) return null;
-    const inward = gate.flip ? -1 : 1, [dx, dz] = gate.dir, [nx, nz] = gate.normal;
-    const [px, pz] = gate.kind === 'SLIDING' ? (gate.flip ? [gate.b[0] + dx * 0.6, gate.b[1] + dz * 0.6] : [gate.a[0] - dx * 0.6, gate.a[1] - dz * 0.6]) : [gate.b[0] + dx * 0.3, gate.b[1] + dz * 0.3];
-    return groundPoint('GATE_SUPPLY', px + nx * 0.35 * inward, pz + nz * 0.35 * inward);
+    return gate ? groundPoint('GATE_SUPPLY', ...gateSupplyPoint(gate)) : null;
 }
 
 // ---- Żywopłot ----
@@ -2355,6 +2352,8 @@ function buildFences() {
         group.add(groupedMesh(sides.flatMap(side => plotStrip(side, 0.5)).map(q => ({ points: q.map(([x, z]) => ({ x, y: 0.05, z })), uv: q, material: plotPickMaterial }))));
         pavingGroup.add(group);
         selectableObjects.push(group);
+        const picked = !isWalkthroughFPP && selectedItem?.type === 'GATE' && layout.gates.find(g => g.id === selectedItem.id);
+        if (picked) pavingGroup.add(pavingLines([[picked.a, picked.b], ...picked.zone.slice(1).map((p, i) => [picked.zone[i], p])], 0x4dabf7, true));
         if (isWalkthroughFPP || selectedPaving()?.id !== area.id) continue;
         pavingGroup.add(pavingLines(sides, layout.error ? 0xfa5252 : 0x4dabf7, true));
         if (activeTool === 'SELECT') addPavingHandles(area);
@@ -2374,6 +2373,14 @@ function buildGate(area, gate, materials) {
         frame.add(pivot);
         return { pivot, leaf };
     });
+    if (!isWalkthroughFPP) {
+        frame.userData = { kind: 'GATE', area, gate };
+        // Niewidoczna płyta w otworze, żeby klik między sztachetami nie trafiał w płot
+        const height = (area.type === 'WALL' ? 1.6 : area.height ?? FENCE_TYPES[area.type].height);
+        const pick = new THREE.Mesh(boxGeometry(gate.width, height, 0.14), plotPickMaterial);
+        pick.position.y = height / 2;
+        frame.add(pick);
+    }
     const apply = open => pivots.forEach(({ pivot, leaf }) => {
         pivot.rotation.y = -leaf.turn * open; // turn > 0 otwiera w stronę normal, czyli lokalnego +z
         pivot.position.x = leaf.pivot[0] + leaf.slide * open;
@@ -2448,6 +2455,115 @@ function commitGate(clientX, clientY) {
         if (supply) (projectData.floors[Math.max(0, currentPlinth().index)].mepPoints ||= []).push(supply);
     });
     setTelemetry(`${id ? 'Usunięto bramę' : `Wstawiono: ${GATE_TYPES[gateKind].name.toLowerCase()}`} | ${fenceSummary(pavingAreas().find(a => a.id === area.id))}`);
+}
+
+// ---- Zaznaczona brama albo furtka: pasek opcji i przeciąganie wzdłuż płotu ----
+/** { area, gate, placed } zaznaczonej bramy albo null. */
+function selectedGate() {
+    if (selectedItem?.type !== 'GATE') return null;
+    const area = fenceAreas().find(a => a.id === selectedItem.areaId), gate = area?.gates?.find(g => g.id === selectedItem.id);
+    const placed = gate && fenceLayout(area).gates.find(g => g.id === gate.id);
+    return placed ? { area, gate, placed } : null;
+}
+
+/** Punkt zasilania, który stoi tam, gdzie postawiła go brama; przesunięty ręcznie zostaje w spokoju. */
+function findGateSupply(placed) {
+    const [x, z] = gateSupplyPoint(placed);
+    for (const floor of projectData.floors) {
+        const point = (floor.mepPoints || []).find(m => m.category === 'GATE_SUPPLY' && Math.hypot(m.worldPos.x - x, m.worldPos.z - z) < 0.05);
+        if (point) return { floor, point };
+    }
+    return null;
+}
+
+/** Zasilanie napędu idzie za bramą: przesuwa się, znika przy zamianie na furtkę i pojawia przy zamianie furtki w bramę. */
+function moveGateSupply(before, after) {
+    const old = before && before.kind !== 'WICKET' ? findGateSupply(before) : null;
+    const next = after && after.kind !== 'WICKET' ? gateSupply(after) : null;
+    if (old && next) Object.assign(old.point.worldPos, { x: next.worldPos.x, z: next.worldPos.z });
+    else if (old) old.floor.mepPoints = old.floor.mepPoints.filter(m => m !== old.point);
+    else if (next && before?.kind === 'WICKET') (projectData.floors[Math.max(0, currentPlinth().index)].mepPoints ||= []).push(next);
+}
+
+function applyGate(description, change) {
+    const current = selectedGate();
+    if (!current) return;
+    const result = changeGate(current.area, current.gate.id, change);
+    if (result.error) { setTelemetry(`${result.error}.`, true); updateActiveToolSummary(); return; }
+    executeWithUndo(description, () => {
+        fenceAreas().find(a => a.id === current.area.id).gates = result.gates;
+        moveGateSupply(current.placed, result.placed);
+    });
+    updateActiveToolSummary();
+    setTelemetry(`${description} | ${GATE_TYPES[result.gate.kind].name} ${meters(result.placed.width)}`);
+}
+
+/** Od początku boku płotu do bliższej krawędzi bramy. */
+const gateEdge = ({ gate, placed }) => gate.at - placed.width / 2;
+
+function syncGateOptions() {
+    const current = selectedGate();
+    if (!current) return;
+    document.getElementById('sel-gate-kind').value = current.gate.kind;
+    document.getElementById('inp-gate-width').value = current.placed.width.toFixed(2);
+    document.getElementById('inp-gate-edge').value = gateEdge(current).toFixed(2);
+    setButtonLabel(document.getElementById('btn-gate-flip'), current.gate.kind === 'SLIDING' ? 'Odsuwaj w drugą stronę' : 'Otwieraj w drugą stronę');
+}
+
+const typedNumber = e => parseFloat(e.target.value.replace(',', '.'));
+document.getElementById('sel-gate-kind').addEventListener('change', e => applyGate('Rodzaj bramy', { kind: e.target.value }));
+document.getElementById('inp-gate-width').addEventListener('change', e => {
+    const width = Math.min(8, Math.max(0.8, typedNumber(e) || 0));
+    if (typedNumber(e) > 0) applyGate('Szerokość bramy', { width }); else syncGateOptions();
+});
+document.getElementById('inp-gate-edge').addEventListener('change', e => {
+    if (typedNumber(e) >= 0) applyGate('Położenie bramy', { edge: typedNumber(e) }); else syncGateOptions();
+});
+document.getElementById('btn-gate-flip').addEventListener('click', () => { const current = selectedGate(); if (current) applyGate('Strona otwierania bramy', { flip: !current.gate.flip }); });
+document.getElementById('btn-gate-delete').addEventListener('click', () => requestDeleteSelectedItemWithConfirm());
+
+let gateDrag = null; // { area: id, id, original: gates, before: placed, shift, x0, y0, result }
+
+function startGateDrag(current, e) {
+    const raw = groundPointAt(e.clientX, e.clientY, 0);
+    if (!raw) return false;
+    closeAllDropdownMenus();
+    const { placed } = current, shift = [placed.center[0] - raw.x, placed.center[1] - raw.z]; // chwyt nie musi być w środku
+    gateDrag = { area: current.area.id, id: current.gate.id, original: current.area.gates, before: placed, shift, x0: e.clientX, y0: e.clientY, result: null };
+    return true;
+}
+
+function updateGateDrag(e) {
+    if (!gateDrag.result && Math.hypot(e.clientX - gateDrag.x0, e.clientY - gateDrag.y0) < 4) return;
+    const raw = groundPointAt(e.clientX, e.clientY, 0), area = fenceAreas().find(a => a.id === gateDrag.area);
+    if (!raw || !area) return;
+    const from = { ...area, gates: gateDrag.original };
+    const spot = gateSpot(from, gateDrag.id, raw.x + gateDrag.shift[0], raw.z + gateDrag.shift[1]);
+    const result = spot && changeGate(from, gateDrag.id, spot);
+    if (!result || result.error) return; // zostaje ostatnie dobre miejsce
+    gateDrag.result = result;
+    area.gates = result.gates;
+    canvas.style.cursor = 'grabbing';
+    rebuildEntireScene();
+    const text = `Od początku odcinka: ${(result.gate.at - result.placed.width / 2).toFixed(2)} m`;
+    showFloatingBadge(e.clientX, e.clientY, text);
+    setTelemetry(`${text} | Esc: anuluj`);
+}
+
+function endGateDrag(isCancelled) {
+    const { area: areaId, original, before, result } = gateDrag;
+    gateDrag = null;
+    canvas.style.cursor = 'default';
+    document.getElementById('floating-dim-badge').style.display = 'none';
+    if (!result) return;
+    const area = fenceAreas().find(a => a.id === areaId);
+    area.gates = original;
+    if (!isCancelled) executeWithUndo('Przesuń bramę', () => {
+        fenceAreas().find(a => a.id === areaId).gates = result.gates;
+        moveGateSupply(before, result.placed);
+    });
+    rebuildEntireScene();
+    updateActiveToolSummary();
 }
 
 /** Płot po granicach działki, zamknięty. */
@@ -6612,6 +6728,7 @@ function setSelection(items, primary = null) {
 function objectItem(curr) {
     const d = curr.userData, kind = d.kind;
     if (kind === 'WALL') return { type: 'WALL', id: d.wall.id };
+    if (kind === 'GATE') return { type: 'GATE', id: d.gate.id, areaId: d.area.id };
     if (kind === 'OPENING') return { type: 'OPENING', id: d.opening.id, wallId: d.wall.id, opening: d.opening };
     if (kind === 'FURNITURE') return { type: 'FURNITURE', id: d.furn.id };
     if (kind === 'MEP' || kind === 'CEILING_LIGHT') return { type: kind, id: d.mep.id };
@@ -6636,12 +6753,12 @@ const SELECTION_NAMES = {
     HEATING_FIELD: ['pole podłogówki', 'pola podłogówki', 'pól podłogówki'], SLAB_OPENING: ['otwór w stropie', 'otwory w stropie', 'otworów w stropie'],
     ROOF_WINDOW: ['okno dachowe', 'okna dachowe', 'okien dachowych'], DORMER: ['lukarna', 'lukarny', 'lukarn'], BALCONY: ['balkon', 'balkony', 'balkonów'],
     PAVING: ['element otoczenia', 'elementy otoczenia', 'elementów otoczenia'], SECTION: ['przekrój', 'przekroje', 'przekrojów'],
-    DIMENSION: ['wymiar', 'wymiary', 'wymiarów'], NOTE: ['notatka', 'notatki', 'notatek'], CHIMNEY: ['komin', 'kominy', 'kominów'], STAIR: ['schody', 'schody', 'schodów'], ROOF: ['dach', 'dachy', 'dachów'], COLUMN: ['słup', 'słupy', 'słupów']
+    GATE: ['brama', 'bramy', 'bram'], DIMENSION: ['wymiar', 'wymiary', 'wymiarów'], NOTE: ['notatka', 'notatki', 'notatek'], CHIMNEY: ['komin', 'kominy', 'kominów'], STAIR: ['schody', 'schody', 'schodów'], ROOF: ['dach', 'dachy', 'dachów'], COLUMN: ['słup', 'słupy', 'słupów']
 };
 
 /** Obiekty aktywnego piętra z ich elementami, bez dachów, przekrojów i działki, które nie należą do piętra. */
 function floorObjects() {
-    const skip = new Set(['ROOF', 'SECTION', ...Object.keys(ROOF_ITEMS)]), seen = new Set(), found = [];
+    const skip = new Set(['ROOF', 'SECTION', 'GATE', ...Object.keys(ROOF_ITEMS)]), seen = new Set(), found = [];
     for (const object of selectableObjects) {
         const item = objectItem(object);
         if (!item || skip.has(item.type) || seen.has(itemKey(item))) continue;
@@ -6743,7 +6860,7 @@ function placeSelectionMarks() {
     wakeRenderer();
 }
 
-const GROUP_FIXED = new Set(['ROOF', 'SECTION', 'ROOF_WINDOW', 'DORMER']);
+const GROUP_FIXED = new Set(['ROOF', 'SECTION', 'ROOF_WINDOW', 'DORMER', 'GATE']); // brama rusza się tylko razem z płotem
 const ELEMENTS = ['element', 'elementy', 'elementów'];
 const countOf = (n, forms = ELEMENTS) => `${n} ${polishNounForm(n, forms)}`;
 
@@ -8167,6 +8284,10 @@ canvas.addEventListener('mousedown', e => {
             cancelWallDrag();
             return;
         }
+        if (gateDrag) {
+            endGateDrag(true);
+            return;
+        }
         if (activeTool === 'MOVE_OBJECT') {
             cancelMovingObject();
             return;
@@ -8197,6 +8318,14 @@ canvas.addEventListener('mousedown', e => {
                 const hit = raycaster.intersectObjects(selectableObjects, true)[0], object = hit && pickedObject(hit);
                 if (object?.userData.kind === 'WALL' && object.userData.wall.id === wall.id) { startWallDrag('BODY', wall, e); return; }
             }
+            // Zaznaczoną bramę łapie się myszą i przeciąga wzdłuż płotu
+            const gate = !e.ctrlKey && !e.metaKey && !e.shiftKey && !isWallElevation2DMode ? selectedGate() : null;
+            if (gate) {
+                mouseNDC.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+                raycaster.setFromCamera(mouseNDC, activeCamera);
+                const hit = raycaster.intersectObjects(selectableObjects, true)[0], object = hit && pickedObject(hit);
+                if (object?.userData.kind === 'GATE' && object.userData.gate.id === gate.gate.id && startGateDrag(gate, e)) return;
+            }
             pendingClickButton = 0;
             if (e.shiftKey && is2DOrthoMode && !isWallElevation2DMode) { // Shift+przeciąganie na rzucie: prostokąt zaznaczania
                 marquee = { x0: e.clientX, y0: e.clientY };
@@ -8225,6 +8354,10 @@ window.addEventListener('mousemove', e => {
     }
     if (wallDrag) {
         updateWallDrag(e);
+        return;
+    }
+    if (gateDrag) {
+        updateGateDrag(e);
         return;
     }
 
@@ -8279,6 +8412,10 @@ window.addEventListener('keyup', e => { if (e.key === 'Alt') e.preventDefault();
 window.addEventListener('mouseup', e => {
     if (pavingDrag) {
         if (e.button === 0) finishPavingDrag();
+        return;
+    }
+    if (gateDrag) {
+        if (e.button === 0) endGateDrag(false);
         return;
     }
     if (wallDrag) {
@@ -14658,6 +14795,10 @@ function handleSelectionByObject(curr, additive = false) {
         const { roofItem, roof } = curr.userData;
         selectedItem = { type: kind, id: roofItem.id };
         setTelemetry(`Zaznaczono: ${describeRoofItem(kind, roof, roofItem)}`);
+    } else if (kind === 'GATE') {
+        const { gate, area } = curr.userData;
+        selectedItem = { type: 'GATE', id: gate.id, areaId: area.id };
+        setTelemetry(`Zaznaczono: ${GATE_TYPES[gate.kind].name.toLowerCase()} | Przeciągnij ją wzdłuż płotu, resztę ustawisz na pasku (Delete: usuń)`);
     } else if (kind === 'BALCONY') {
         const { balcony } = curr.userData;
         selectedItem = { type: 'BALCONY', id: balcony.id };
@@ -14761,6 +14902,8 @@ function handleRightClickContextMenu(clientX, clientY) {
         itemTitle = 'SCHODY';
     } else if (selectedItem.type === 'BALCONY') {
         itemTitle = 'BALKON';
+    } else if (selectedItem.type === 'GATE') {
+        itemTitle = 'BRAMA / FURTKA';
     } else if (selectedItem.type === 'DIMENSION') {
         itemTitle = 'LINIA WYMIAROWA';
     } else if (selectedItem.type === 'PAVING') {
@@ -14779,7 +14922,7 @@ function handleRightClickContextMenu(clientX, clientY) {
     if (voidRail) voidRail.style.display = selectedItem.type === 'SLAB_OPENING' ? 'flex' : 'none';
 
     const moveItem = document.getElementById('ctx-action-move');
-    if (moveItem) moveItem.style.display = ['SLAB_OPENING', 'ROOF', 'STAIR', 'BALCONY'].includes(selectedItem.type) || selectedPaving()?.kind === 'STRIP' ? 'none' : 'flex';
+    if (moveItem) moveItem.style.display = ['SLAB_OPENING', 'ROOF', 'STAIR', 'BALCONY', 'GATE'].includes(selectedItem.type) || selectedPaving()?.kind === 'STRIP' ? 'none' : 'flex';
 
     // Constrain position to viewport
     const menuWidth = 195;
@@ -14803,6 +14946,7 @@ function startMovingSelectedItem() {
     const item = selectedItem;
     const floor = getActiveFloor();
     hideContextMenu();
+    if (item.type === 'GATE') { setTelemetry('Bramę przeciąga się myszą wzdłuż płotu.'); return; }
     if (item.type === 'PAVING') { startMovingPaving(); return; }
     if (item.type === 'SECTION' || (isSectionView() && item.type !== 'DIMENSION')) ensurePlanView(); // z boku nie widać położenia na planie
     if (item.type === 'SECTION') {
@@ -15094,6 +15238,8 @@ function requestDeleteSelectedItemWithConfirm() {
         itemLabel = 'Schody';
     } else if (selectedItem.type === 'BALCONY') {
         itemLabel = 'Balkon';
+    } else if (selectedItem.type === 'GATE') {
+        itemLabel = GATE_TYPES[selectedGate()?.gate.kind]?.name || 'Brama';
     } else if (selectedItem.type === 'DIMENSION') {
         itemLabel = 'Linia wymiarowa';
     } else if (selectedItem.type === 'PAVING') {
@@ -15126,6 +15272,12 @@ function removeItem(fl, item) {
     } else if (item.type === 'DIMENSION') {
         const owner = dimensionOwner();
         owner.dimensions = allDimensions(owner).filter(d => d.id !== item.id);
+    } else if (item.type === 'GATE') {
+        const area = fenceAreas().find(a => a.id === item.areaId);
+        if (!area) return;
+        const placed = fenceLayout(area).gates.find(g => g.id === item.id);
+        area.gates = area.gates.filter(g => g.id !== item.id);
+        moveGateSupply(placed, null);
     } else if (item.type === 'PAVING') {
         projectData.outdoor.areas = pavingAreas().filter(a => a.id !== item.id);
     } else if (item.type === 'SECTION') {
@@ -15782,12 +15934,15 @@ function updateActiveToolSummary() {
     const isSectionActive = activeTool === 'DRAW_SECTION' || sel?.type === 'SECTION' || (isSectionView() && !sel && activeTool === 'SELECT');
     const isPaintActive = activeTool === 'PAINT';
     const isPavingActive = activeTool === 'DRAW_PAVING' || sel?.type === 'PAVING';
+    const isGateActive = activeTool === 'SELECT' && sel?.type === 'GATE';
+    document.getElementById('opt-gate').classList.toggle('active', isGateActive);
+    if (isGateActive) syncGateOptions();
     const isWallEditActive = WALL_EDIT_TOOLS.includes(activeTool);
     document.getElementById('opt-wall-edit').classList.toggle('active', isWallEditActive);
     document.getElementById('field-offset').style.display = activeTool === 'OFFSET_WALL' ? '' : 'none';
     document.getElementById('field-trim-single').style.display = activeTool === 'TRIM_WALL' ? '' : 'none';
     document.getElementById('field-wall-rect').style.display = activeTool === 'DRAW_WALL' ? '' : 'none';
-    const isSelectActive = !isWallEditActive && !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isNoteActive && !isKitchenActive && !isTileActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive && !isPvActive;
+    const isSelectActive = !isWallEditActive && !isGateActive && !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isNoteActive && !isKitchenActive && !isTileActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive && !isPvActive;
 
     if (optWall) optWall.classList.toggle('active', isWallActive);
     if (optOpening) optOpening.classList.toggle('active', isOpeningActive);
@@ -15996,7 +16151,7 @@ function applyOpeningDefaults(toolName) {
     for (const id of ['chk-open-to-roof', 'chk-open-knee', 'chk-open-balcony']) document.getElementById(id).checked = false;
 }
 
-const SELECTION_LABELS = { WALL: 'ściana', OPENING: 'okno lub drzwi', COLUMN: 'słup', FURNITURE: 'mebel', NOTE: 'notatka', CHIMNEY: 'komin', SLAB_OPENING: 'otwór w stropie', ROOF: 'dach', STAIR: 'schody', ROOF_WINDOW: 'okno dachowe', DORMER: 'lukarna', BALCONY: 'balkon', DIMENSION: 'linia wymiarowa', SECTION: 'przekrój', PAVING: 'nawierzchnia', MEP: 'punkt instalacji', CEILING_LIGHT: 'lampa sufitowa', HEATING_FIELD: 'ogrzewanie podłogowe' };
+const SELECTION_LABELS = { GATE: 'brama', WALL: 'ściana', OPENING: 'okno lub drzwi', COLUMN: 'słup', FURNITURE: 'mebel', NOTE: 'notatka', CHIMNEY: 'komin', SLAB_OPENING: 'otwór w stropie', ROOF: 'dach', STAIR: 'schody', ROOF_WINDOW: 'okno dachowe', DORMER: 'lukarna', BALCONY: 'balkon', DIMENSION: 'linia wymiarowa', SECTION: 'przekrój', PAVING: 'nawierzchnia', MEP: 'punkt instalacji', CEILING_LIGHT: 'lampa sufitowa', HEATING_FIELD: 'ogrzewanie podłogowe' };
 
 const ROOF_FIELDS = {
     pitch: { id: 'inp-roof-pitch', min: 5, max: 75, digits: 0 },
@@ -17186,6 +17341,10 @@ window.addEventListener('keydown', e => {
         }
         if (wallDrag) {
             cancelWallDrag();
+            return;
+        }
+        if (gateDrag) {
+            endGateDrag(true);
             return;
         }
         if (activeTool === 'MOVE_OBJECT') {

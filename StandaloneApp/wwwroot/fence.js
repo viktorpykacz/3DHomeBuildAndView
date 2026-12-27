@@ -400,6 +400,55 @@ function buildLeafParts(x0, x1, gateH, type) {
     return [...frame, localBox(fillMat, cx, innerY, 0, innerW, innerH, 0.025)];
 }
 
+/**
+ * Zmiana istniejącej bramy albo furtki: { kind, width, flip, side, at, edge }, gdzie edge to odległość od początku
+ * boku do krawędzi. Zwraca { gates, gate, placed } albo { error }, gdy po zmianie nie mieściłaby się w płocie.
+ */
+export function changeGate(fence, id, change) {
+    const old = (fence.gates || []).find(g => g.id === id);
+    if (!old) return { error: 'Nie ma takiej bramy' };
+    const { edge, ...rest } = change, gate = { ...old, ...rest };
+    // Furtka i brama mają zupełnie inne szerokości, więc po zamianie obowiązuje domyślna
+    if (change.width === undefined && (gate.kind === 'WICKET') !== (old.kind === 'WICKET')) delete gate.width;
+    if (edge !== undefined) gate.at = Math.round((edge + (gate.width > 0 ? gate.width : GATE_TYPES[gate.kind].width) / 2) * 1000) / 1000;
+    // Kierunek odjazdu dobiera się sam, chyba że właśnie o niego chodzi
+    const flips = gate.kind === 'SLIDING' && change.flip === undefined ? [!!old.flip, !old.flip] : [!!gate.flip];
+    const before = fenceLayout(fence).rejected;
+    for (const flip of flips) {
+        const next = { ...gate, flip }, gates = fence.gates.map(g => g.id === id ? next : g);
+        const layout = fenceLayout({ ...fence, gates });
+        // Przy zachodzeniu odpada brama dalsza na liście, więc żadna nie może odpaść przez tę zmianę
+        if (layout.rejected.every(r => r !== id && before.includes(r))) return { gates, gate: next, placed: layout.gates.find(g => g.id === id) };
+    }
+    return { error: `${GATE_TYPES[gate.kind].name} nie mieści się w tym miejscu płotu` };
+}
+
+/** Miejsce przeciąganej bramy: najbliższy bok płotu i odległość środka od jego początku, albo null z dala od płotu. */
+export function gateSpot(fence, id, x, z) {
+    const gate = (fence.gates || []).find(g => g.id === id);
+    if (!gate) return null;
+    const half = (gate.width > 0 ? gate.width : GATE_TYPES[gate.kind].width) / 2;
+    const points = fence.points, sides = fence.closed ? points.length : points.length - 1;
+    let best = null;
+    for (let side = 0; side < sides; side++) {
+        const a = points[side], b = points[(side + 1) % points.length], length = Math.hypot(b.x - a.x, b.z - a.z);
+        if (length < 2 * (half + CORNER_MARGIN)) continue;
+        const t = ((x - a.x) * (b.x - a.x) + (z - a.z) * (b.z - a.z)) / length;
+        const near = Math.max(0, Math.min(length, t)), d = Math.hypot(a.x + (b.x - a.x) * near / length - x, a.z + (b.z - a.z) * near / length - z);
+        if (d > 1.5 || (best && d >= best.d)) continue;
+        const at = Math.max(half + CORNER_MARGIN, Math.min(length - half - CORNER_MARGIN, Math.round(t * 20) / 20));
+        best = { d, side, at: Math.round(at * 1000) / 1000 };
+    }
+    return best && { side: best.side, at: best.at };
+}
+
+/** Miejsce zasilania napędu [x, z]: za słupkiem po stronie otwierania, przy przesuwnej po stronie, w którą odjeżdża. */
+export function gateSupplyPoint(gate) {
+    const inward = gate.flip ? -1 : 1, [dx, dz] = gate.dir, [nx, nz] = gate.normal;
+    const [px, pz] = gate.kind === 'SLIDING' ? (gate.flip ? [gate.b[0] + dx * 0.6, gate.b[1] + dz * 0.6] : [gate.a[0] - dx * 0.6, gate.a[1] - dz * 0.6]) : [gate.b[0] + dx * 0.3, gate.b[1] + dz * 0.3];
+    return [px + nx * 0.35 * inward, pz + nz * 0.35 * inward];
+}
+
 /** Skrzydła bramy w jej układzie lokalnym (początek w center, oś x wzdłuż dir, oś z wzdłuż normal). */
 export function gateLeaves(gate, fence) {
     if (!gate || !Object.hasOwn(GATE_TYPES, gate.kind)) return [];

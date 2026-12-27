@@ -8,7 +8,7 @@ import {
     fenceParts,
     fenceReport,
     fenceSymbol,
-    gateLeaves
+    gateLeaves, changeGate, gateSpot, gateSupplyPoint
 } from '../StandaloneApp/wwwroot/fence.js';
 
 const FENCE_MATS = new Set(['post', 'infill', 'plinth', 'wall', 'mesh']);
@@ -411,4 +411,58 @@ test('złe dane (1 punkt, closed z 2 punktami, odcinek 0.05 m): niepusty error i
     assert.equal(report.wickets, 1);
     assert.ok(report.posts >= 4);
     assert.equal(GATE_TYPES.SLIDING.width, 4.0);
+});
+
+const gated = gates => ({ points: pts([0, 0], [20, 0], [20, 10]), type: 'PANEL', gates });
+const wicket = { id: 'w1', kind: 'WICKET', side: 0, at: 8 };
+
+test('changeGate: szerokość zmienia się wokół tego samego środka, a za szeroka zostawia płot bez zmian', () => {
+    const fence = gated([wicket]);
+    const wider = changeGate(fence, 'w1', { width: 1.4 });
+    assert.equal(wider.gate.width, 1.4);
+    assert.equal(wider.gate.at, 8);
+    near(wider.placed.a[0], 7.3);
+    assert.deepEqual(wider.gates, [wider.gate]);
+    assert.match(changeGate(fence, 'w1', { width: 30 }).error, /nie mieści/);
+    assert.equal(fence.gates[0].width, undefined);
+});
+
+test('changeGate: edge to odległość od początku boku do krawędzi bramy', () => {
+    assert.equal(changeGate(gated([wicket]), 'w1', { edge: 2 }).gate.at, 2.5);
+});
+
+test('changeGate: furtka zmieniona w bramę dostaje jej szerokość, skrzydłowa w przesuwną zachowuje własną', () => {
+    assert.equal(changeGate(gated([wicket]), 'w1', { kind: 'SWING' }).placed.width, 4);
+    const swing = { id: 'g1', kind: 'SWING', side: 0, at: 10, width: 3 };
+    assert.equal(changeGate(gated([swing]), 'g1', { kind: 'SLIDING' }).placed.width, 3);
+    assert.equal(changeGate(gated([{ ...swing, width: 3 }]), 'g1', { kind: 'WICKET' }).placed.width, 1);
+});
+
+test('changeGate: przesuwna bez miejsca na odjazd zmienia kierunek sama, ale nie wbrew wyborowi', () => {
+    const fence = gated([{ id: 'g1', kind: 'SLIDING', side: 0, at: 10 }]);
+    const moved = changeGate(fence, 'g1', { at: 3 });
+    assert.equal(moved.gate.flip, true);
+    assert.match(changeGate(gated([moved.gate]), 'g1', { flip: false }).error, /nie mieści/);
+});
+
+test('gateSpot: najbliższy bok i miejsce co 5 cm, przycięte do boku; daleko od płotu nic', () => {
+    const fence = gated([wicket]);
+    assert.deepEqual(gateSpot(fence, 'w1', 12.02, 0.4), { side: 0, at: 12 });
+    assert.deepEqual(gateSpot(fence, 'w1', 19.9, -0.2), { side: 0, at: 19.4 });
+    assert.deepEqual(gateSpot(fence, 'w1', 20.3, 5), { side: 1, at: 5 });
+    assert.equal(gateSpot(fence, 'w1', 10, 5), null);
+});
+
+test('gateSupplyPoint: za bramą po stronie otwierania, przy przesuwnej po stronie odjazdu', () => {
+    const at = gate => gateSupplyPoint(fenceLayout(gated([gate])).gates[0]);
+    const swing = at({ id: 'g1', kind: 'SWING', side: 0, at: 10 });
+    near(swing[0], 12.3); near(swing[1], 0.35);
+    const sliding = at({ id: 'g1', kind: 'SLIDING', side: 0, at: 10 });
+    near(sliding[0], 7.4); near(sliding[1], 0.35);
+});
+
+test('changeGate: nie wsuwa bramy w sąsiednią, także tę zapisaną później na liście', () => {
+    const fence = gated([wicket, { id: 'g2', kind: 'SWING', side: 0, at: 13 }]);
+    assert.match(changeGate(fence, 'w1', { at: 12 }).error, /nie mieści/);
+    assert.match(changeGate(fence, 'w1', { kind: 'SWING', at: 10 }).error, /nie mieści/);
 });
