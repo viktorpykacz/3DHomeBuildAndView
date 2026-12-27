@@ -4,6 +4,7 @@ import {
     cutChimneys, cutRoofWindows, expandRoofs, heightOn, roofFaces, visibleRoofPieces
 } from '../StandaloneApp/wwwroot/roof.js';
 import { PV_DEFAULTS, layoutPanels, pvTotals, readPv } from '../StandaloneApp/wwwroot/pv.js';
+import { pieceAt, houseLayouts, panelAt, togglePanel, panelSolid } from '../StandaloneApp/wwwroot/pv.js';
 
 const near = (a, b, eps = 1e-4) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -274,4 +275,33 @@ test('funkcje nie mutują przekazanych argumentów', () => {
     const layout = deepFreeze(layoutPanels(pieces, face, pv));
     const totals = pvTotals(deepFreeze([layout]));
     assert.equal(totals.count, 15);
+});
+
+const slope = { id: 'r' };
+const piece = { roof: slope, side: 'LOW', a: 0, b: 0.5, c: 3, polygon: [{ x: 0, z: 0 }, { x: 8, z: 0 }, { x: 8, z: 4 }, { x: 0, z: 4 }] };
+
+test('panele w projekcie: rozkład, wskazanie i wyłączenie modułu', () => {
+    const roof = { ...slope, pv: [{ side: 'LOW', off: [] }] };
+    const [layout] = houseLayouts([piece], [roof], {});
+    assert.ok(layout.count > 0);
+    const first = layout.panels[0];
+    const x = (first.corners[0].x + first.corners[2].x) / 2, z = (first.corners[0].z + first.corners[2].z) / 2;
+    assert.equal(panelAt([layout], x, z).panel.key, first.key);
+    assert.equal(panelAt([layout], 100, 100), null);
+    const off = togglePanel(roof.pv, 'LOW', first.key);
+    assert.deepEqual(off[0].off, [first.key]);
+    assert.deepEqual(togglePanel(off, 'LOW', first.key)[0].off, []);
+    assert.equal(houseLayouts([piece], [{ ...slope, pv: off }], {})[0].count, layout.count - 1);
+});
+
+test('połać pod punktem to najwyższa z nakładających się', () => {
+    const higher = { ...piece, side: 'HIGH', c: 5 };
+    assert.equal(pieceAt([piece, higher], 1, 1), higher);
+    assert.equal(pieceAt([piece], -1, 1), null);
+});
+
+test('moduł unosi się nad dach wzdłuż normalnej', () => {
+    const solid = panelSolid([{ x: 0, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, { x: 1, y: 0, z: 1 }, { x: 0, y: 0, z: 1 }], 0.1, 0.05);
+    assert.equal(solid.length, 8);
+    assert.ok(Math.abs(solid[0].y - 0.1) < 1e-9 && Math.abs(solid[4].y - 0.15) < 1e-9);
 });

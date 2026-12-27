@@ -10,6 +10,7 @@ import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade }
 import { groundParts, lightHeight } from './mep.js';
 import { DEVICE_KINDS, planElectrical, readWiring, spreadRoutes } from './electrical.js';
 import { schematicSvg } from './diagram.js';
+import { readPv, layoutPanels, pvTotals, pieceAt, houseLayouts, panelAt, togglePanel, panelSolid } from './pv.js';
 import { CIRCUIT_COLUMNS, circuitCells } from './circuits.js';
 import { BOARDS, CONFIGURABLE, cameraCone, canRotatePoint, facingOf, pointSettings, pointSize, readCamera, readRack } from './mep.js';
 import { RACK_ITEMS, batteryLayout, equipmentParts } from './equipment.js';
@@ -600,6 +601,7 @@ const MAT = {
     wallEdge: new THREE.MeshStandardMaterial({ color: 0xc5c4be, roughness: 0.88, metalness: 0.02, side: THREE.DoubleSide }),
     wallSelected: new THREE.MeshStandardMaterial({ color: 0x4dabf7, roughness: 0.5, metalness: 0.1, side: THREE.DoubleSide }),
     roofEdge: new THREE.MeshStandardMaterial({ color: 0xe9ecef, roughness: 0.85, side: THREE.DoubleSide }),
+    pvPanel: new THREE.MeshStandardMaterial({ color: 0x1b2a44, roughness: 0.25, metalness: 0.4, side: THREE.DoubleSide }),
     roofSelected: new THREE.MeshStandardMaterial({ color: 0x339af0, roughness: 0.6, side: THREE.DoubleSide }),
     frameAnthracite: new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.4, metalness: 0.3 }),
     doorWood: new THREE.MeshStandardMaterial({ color: 0x9c6b3b, roughness: 0.48, metalness: 0.05 }),
@@ -4882,7 +4884,7 @@ const trussSettings = () => readTruss(projectData.truss);
 const hasTruss = () => (projectData.roofs || []).some(isPitched);
 const isBoardedRoof = roof => MATERIALS[roofFinish(roof).id]?.pattern === 'seam'; // blacha na rąbek leży na deskowaniu
 /** Więźba zamiast pokrycia: tylko w edycji, a przy wstawianiu okna albo lukarny wraca połać, w którą się klika. */
-const isTrussShown = () => showTruss && !isPlainScene && !isReadingHouse && !isWalkthroughFPP && !isSectionView() && !roofItemTypeOfTool();
+const isTrussShown = () => showTruss && !isPlainScene && !isReadingHouse && !isWalkthroughFPP && !isSectionView() && !roofItemTypeOfTool() && activeTool !== 'PLACE_PV';
 
 const getTruss = () => trussLayout({
     roofs: roofsWithKnees(), chimneys: projectData.chimneys || [], settings: trussSettings(), isBoarded: isBoardedRoof,
@@ -5454,6 +5456,7 @@ function renderStatsDialog() {
         el('p', 'Powierzchnie bez otworów, a dach razem z oknami. Ściany przy schodach należą do pokoju, z którego się na nie wchodzi. Glify okien i wierzchy ścian nie są liczone. Nawierzchnie zachodzące na siebie liczą się raz, bez miejsca pod domem.'),
         el('h3', 'Instalacje'), ...mepSections,
         ...wiringSection(el, table),
+        ...pvSection(el, table),
         ...envelopeSection(el, table),
         ...foundationSection(el, table),
         ...trussSection(el, table)
@@ -5927,6 +5930,7 @@ function buildRoofs() {
         addGutters(pieces.filter(p => !p.roof.parent), roofSolidGroup);
         addSoffits(pieces.filter(p => !p.roof.parent), roofSolidGroup);
     }
+    if (!isBare) addPanels(roofSolidGroup, roofPlanGroup);
     addGableFrames(roofSolidGroup);
     const points = roofLines(pieces).flatMap(([p, q]) => [p, q]).map(p => new THREE.Vector3(p.x, 20, p.z));
     const lines = new THREE.LineSegments(
@@ -6166,6 +6170,179 @@ function addSoffits(pieces, parent) {
 }
 
 /** Kominy: od stropu najniższej kondygnacji do czapy ponad dachem. */
+// ---- Fotowoltaika (pv.js): połacie z panelami w roof.pv, ustawienia modułu w projectData.pv, rozkład nie jest zapisany ----
+const pvSettings = () => readPv({ ...projectData.pv, flatAzimuth: projectData.pv?.flatAzimuth ?? (180 + sunNorth()) % 360 });
+/** Widoczne kawałki połaci bez okien, lukarn i kominów; lukarny paneli nie dostają. */
+const pvPieces = () => cutChimneys(cutRoofWindows(visibleRoofPieces(expandRoofs(roofsWithKnees()))), projectData.chimneys || []);
+const getPvLayouts = (pieces = pvPieces()) => houseLayouts(pieces, projectData.roofs || [], pvSettings());
+
+const pvDirection = az => COMPASS[Math.round((((az - sunNorth()) % 360 + 360) % 360) / 45) % 8];
+const pvKwp = kwp => `${kwp.toFixed(2).replace('.', ',')} kWp`;
+const pvSummary = layouts => { const t = pvTotals(layouts); return `${t.count} mod., ${pvKwp(t.kwp)}`; };
+
+const BOX_FACES = [[0, 1, 2, 3], [4, 7, 6, 5], [0, 4, 5, 1], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 4, 0]];
+const PANEL_FRAME = new THREE.LineBasicMaterial({ color: 0xaab4c0 });
+PANEL_FRAME.userData.shared = true;
+
+function panelGeometry(solid) {
+    const positions = BOX_FACES.flatMap(([a, b, c, d]) => [a, b, c, a, c, d].flatMap(i => [solid[i].x, solid[i].y, solid[i].z]));
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.computeVertexNormals();
+    return geometry;
+}
+
+/** Bryły modułów na połaciach i ich obrysy na rzucie. */
+function addPanels(solidGroup, planGroup) {
+    const layouts = getPvLayouts().filter(l => isRoofShown(l.roof));
+    if (!layouts.length) return;
+    const material = MAT.pvPanel;
+    const group = new THREE.Group(), outlines = [];
+    group.userData = { kind: 'PV' };
+    for (const panel of layouts.flatMap(l => l.panels).filter(p => !p.off)) {
+        const solid = panelSolid(panel.corners), mesh = new THREE.Mesh(panelGeometry(solid), material);
+        mesh.castShadow = true;
+        mesh.receiveShadow = true;
+        const top = solid.slice(4).map(p => new THREE.Vector3(p.x, p.y, p.z));
+        group.add(mesh, new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(top), PANEL_FRAME));
+        panel.corners.forEach((p, i) => {
+            const q = panel.corners[(i + 1) % 4];
+            outlines.push(new THREE.Vector3(p.x, 20, p.z), new THREE.Vector3(q.x, 20, q.z));
+        });
+    }
+    solidGroup.add(group);
+    const lines = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(outlines), new THREE.LineBasicMaterial({ color: 0x1971c2, depthTest: false }));
+    lines.renderOrder = 6;
+    planGroup.add(lines);
+}
+
+/** Połać i moduł pod kursorem: { roof, side, key, layouts, pieces } albo null. */
+function pvTarget(clientX, clientY) {
+    let point = null;
+    if (is2DOrthoMode && !isWallElevation2DMode) point = getFloorIntersectionXZ(clientX, clientY);
+    else if (roofSolidGroup) {
+        mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+        mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(mouseNDC, activeCamera);
+        point = raycaster.intersectObjects(roofSolidGroup.children, true).find(h => h.object.isMesh)?.point;
+    }
+    if (!point) return null;
+    const pieces = pvPieces(), layouts = getPvLayouts(pieces);
+    const piece = pieceAt(pieces.filter(p => !p.roof.parent && isRoofShown(p.roof)), point.x, point.z);
+    if (!piece) return null;
+    const roof = (projectData.roofs || []).find(r => r.id === piece.roof.id), side = piece.side ?? null;
+    if (!roof) return null;
+    const hit = panelAt(layouts.filter(l => l.roof === roof && l.side === side), point.x, point.z);
+    return { roof, side, key: hit?.panel.key, isOff: hit?.panel.off, entry: (roof.pv || []).find(e => (e.side ?? null) === side), layouts, pieces };
+}
+
+const pvFill = target => layoutPanels(target.pieces, { roof: target.roof, side: target.side }, { ...pvSettings(), off: [] });
+
+function previewPv(clientX, clientY) {
+    const target = pvTarget(clientX, clientY);
+    if (!target) { setTelemetry('Fotowoltaika: najedź na połać dachu.'); return; }
+    const panels = target.entry
+        ? target.layouts.filter(l => l.roof === target.roof && l.side === target.side).flatMap(l => l.panels).filter(p => p.off || p.key === target.key)
+        : pvFill(target).panels;
+    const points = panels.flatMap(panel => {
+        const top = panelSolid(panel.corners, 0.13, 0).slice(4).map(p => new THREE.Vector3(p.x, is2DOrthoMode && !isWallElevation2DMode ? 20 : p.y, p.z));
+        return top.flatMap((p, i) => [p, top[(i + 1) % 4]]);
+    });
+    const lines = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(points), new THREE.LineBasicMaterial({ color: 0x20c997, depthTest: false }));
+    lines.renderOrder = 8;
+    previewGroup.add(lines);
+    const fill = !target.entry && pvFill(target);
+    showFloatingBadge(clientX, clientY, fill ? (fill.count ? `Wypełnij połać: ${fill.count} mod., ${pvKwp(fill.kwp)}` : 'Tu nie mieści się żaden moduł')
+        : target.key ? (target.isOff ? 'Kliknij: włącz moduł' : 'Kliknij: wyłącz moduł | Shift: usuń panele z połaci') : 'Shift + klik: usuń panele z połaci');
+    if (fill?.count) setTelemetry(`Fotowoltaika: połać ${pvDirection(fill.azimuth)}, nachylenie ${Math.round(fill.tilt)}°. Cały dom: ${pvSummary(target.layouts)}.`);
+}
+
+function commitPv(clientX, clientY, remove) {
+    const target = pvTarget(clientX, clientY);
+    if (!target) return;
+    const { roof, side, key, entry } = target;
+    const change = (name, next) => {
+        clearPreviews();
+        executeWithUndo(name, () => {
+            const item = projectData.roofs.find(r => r.id === roof.id), list = next(item.pv || []);
+            if (list.length) item.pv = list;
+            else delete item.pv;
+        });
+        setTelemetry(`${name}. Cały dom: ${pvSummary(getPvLayouts())}.`);
+    };
+    if (entry && remove) change('Usuń panele z połaci', list => list.filter(e => (e.side ?? null) !== side));
+    else if (entry && key) change(target.isOff ? 'Włącz moduł PV' : 'Wyłącz moduł PV', list => togglePanel(list, side, key));
+    else if (!entry && !remove) {
+        if (!pvFill(target).count) setTelemetry('Na tej połaci nie mieści się żaden moduł.', true);
+        else change('Panele na połaci', list => [...list, { side, off: [] }]);
+    }
+}
+
+const PV_FIELDS = { width: 'inp-pv-width', height: 'inp-pv-height', wp: 'inp-pv-wp', margin: 'inp-pv-margin', flatTilt: 'inp-pv-tilt' };
+
+function syncPvOptions() {
+    const settings = pvSettings();
+    for (const [key, id] of Object.entries(PV_FIELDS)) document.getElementById(id).value = settings[key];
+    document.getElementById('sel-pv-portrait').value = settings.portrait ? 'PORTRAIT' : 'LANDSCAPE';
+}
+
+/** Zmiana modułu albo układu: siatka jest inna, więc wyłączone moduły wracają. */
+function changePvSettings() {
+    const next = { ...projectData.pv, portrait: document.getElementById('sel-pv-portrait').value === 'PORTRAIT' };
+    for (const [key, id] of Object.entries(PV_FIELDS)) next[key] = Number(document.getElementById(id).value);
+    const { off, flatAzimuth, ...clean } = readPv(next);
+    executeWithUndo('Ustawienia fotowoltaiki', () => {
+        projectData.pv = clean;
+        for (const roof of projectData.roofs || []) if (roof.pv) roof.pv = roof.pv.map(e => ({ ...e, off: [] }));
+    });
+    syncPvOptions();
+}
+
+function removeAllPanels() {
+    if (!(projectData.roofs || []).some(r => r.pv)) return;
+    executeWithUndo('Usuń panele z dachu', () => projectData.roofs.forEach(r => delete r.pv));
+}
+
+/** Wiersze dla okna statystyk i CSV: połać po połaci i razem. */
+function pvTable() {
+    const layouts = getPvLayouts().filter(l => l.count);
+    if (!layouts.length) return null;
+    const total = pvTotals(layouts), m2 = area => `${area.toFixed(1).replace('.', ',')} m²`;
+    return [
+        ['Połać', 'Nachylenie', 'Moduły', 'Powierzchnia', 'Moc'],
+        ...layouts.map(l => [pvDirection(l.azimuth), `${Math.round(l.tilt)}°`, l.count, m2(pvTotals([l]).area), pvKwp(l.kwp)]),
+        ['Razem', '', total.count, m2(total.area), pvKwp(total.kwp)]
+    ];
+}
+
+function pvSection(el, table) {
+    const rows = pvTable();
+    return rows ? [el('h3', 'Fotowoltaika'), table(rows[0], rows.slice(1))] : [];
+}
+
+/** Arkusz „Dach: fotowoltaika”: rzut połaci z modułami. */
+function pvPlanDrawing() {
+    const pieces = pvPieces(), layouts = getPvLayouts(pieces).filter(l => l.count), floor = projectData.floors.findLast(f => f.walls.length), items = [];
+    const outline = floor ? storeyOutline(floor).edges : [];
+    if (outline.length) items.push({ type: 'lines', lines: outline.map(e => [[e.x0, e.z0], [e.x1, e.z1]]), width: 0.25, color: '#8a919b', dash: [2, 1] });
+    items.push({ type: 'lines', lines: roofLines(visibleRoofPieces(expandRoofs(projectData.roofs || []))).map(l => l.map(p => [p.x, p.z])), width: 0.3, color: '#1b1f27' });
+    items.push({ type: 'area', polygons: layouts.flatMap(l => l.panels.filter(p => !p.off).map(p => p.corners.map(c => [c.x, c.z]))), fill: '#c5d9f1', color: '#1864ab', width: 0.18 });
+    const openings = [
+        ...roofsWithKnees().flatMap(r => isPitched(r) ? (r.windows || []).map(w => roofWindowRect(r, w)) : []),
+        ...(projectData.chimneys || []).map(c => ({ x0: c.x - c.width / 2, x1: c.x + c.width / 2, z0: c.z - c.depth / 2, z1: c.z + c.depth / 2 }))
+    ].map(rectLine);
+    if (openings.length) items.push({ type: 'lines', lines: openings, closed: true, width: 0.2, color: '#c92a2a' });
+    const swatch = [[[0, 0], [1, 0], [1, 0.3], [0, 0.3], [0, 0]]], settings = pvSettings(), total = pvTotals(layouts);
+    const legend = [
+        { lines: swatch, color: '#1864ab', rows: [`Moduł ${Math.round(settings.width * 100)} × ${Math.round(settings.height * 100)} cm, ${settings.wp} Wp`, `razem ${total.count} szt., ${pvKwp(total.kwp)}`] },
+        ...layouts.map(l => ({ lines: swatch, color: '#1864ab', rows: [`Połać ${pvDirection(l.azimuth)}, ${Math.round(l.tilt)}°`, `${l.count} szt., ${pvKwp(l.kwp)}`] })),
+        ...(openings.length ? [{ lines: swatch, color: '#c92a2a', rows: ['Okna dachowe i kominy'] }] : [])
+    ];
+    const chains = floor ? outerChains(outline, [], floor.walls) : [];
+    items.push(...chainItems(chains, itemBounds(items)));
+    return { title: `Dach: panele fotowoltaiczne, ${pvKwp(total.kwp)}`, items, pad: chainPad(chains, 4), legend, isPlan: true };
+}
+
 function buildChimneys() {
     const chimneys = projectData.chimneys || [];
     if (!chimneys.length || !roofSolidGroup || !(projectData.roofs || []).some(isRoofShown)) return;
@@ -7297,6 +7474,8 @@ function renderMaterialLibrary(materials) {
     document.getElementById('btn-facade-details').addEventListener('click', editFacadeDetails);
     document.getElementById('btn-gable-frame').addEventListener('click', editGableFrame);
     document.getElementById('btn-canopy').addEventListener('click', editCanopy);
+    for (const id of [...Object.values(PV_FIELDS), 'sel-pv-portrait']) document.getElementById(id).addEventListener('change', changePvSettings);
+    document.getElementById('btn-pv-clear').addEventListener('click', removeAllPanels);
     document.getElementById('btn-facade-scheme').addEventListener('click', applyFacadeScheme);
     document.getElementById('btn-interior').addEventListener('click', editInterior);
     initSavedViews();
@@ -8169,6 +8348,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     if (activeTool === 'PLACE_NOTE' && noteArrow) { previewNoteArrow(clientX, clientY); return; }
     if (activeTool === 'TILE') { previewTile(clientX, clientY); return; }
     if (WALL_EDIT_TOOLS.includes(activeTool)) { previewWallEdit(clientX, clientY); return; }
+    if (activeTool === 'PLACE_PV') { previewPv(clientX, clientY); return; }
     if (activeTool === 'PLACE_CHIMNEY') { showFloatingBadge(clientX, clientY, 'Kliknij środek komina'); return; }
     if (activeTool === 'LEVEL_PICK') { const pt = getFloorIntersectionXZ(clientX, clientY); if (pt) showFloatingBadge(clientX, clientY, `Teren tutaj: ${levelLabel(terrainAt(pt.x, pt.z))} | kliknij, żeby wpisać rzędną`); return; }
     const floor = getActiveFloor();
@@ -10198,7 +10378,7 @@ document.getElementById('btn-save-place-dialog').addEventListener('click', () =>
 // a przecięte bryły dostają wypełnienie policzone z tej samej geometrii, którą rysuje scena.
 const CUT_COLORS = {
     WALL: 0x4a4f57, SLAB: 0x646b74, BALCONY: 0x646b74, COLUMN: 0x343a40, STAIR: 0x8a7560, ROOF: 0x7b4a3c, DORMER: 0x4a4f57,
-    PLINTH: 0x646b74, FOUNDATION: 0x8d9299, TERRACE: 0x8a8f96, CHIMNEY: 0x7b4a3c, GABLE_FRAME: 0x4a4f57, CANOPY: 0x646b74, OPENING: 0x26292e, ROOF_WINDOW: 0x26292e, GLASS: 0x74c0fc, FURNITURE: 0xd8cfc2
+    PLINTH: 0x646b74, FOUNDATION: 0x8d9299, TERRACE: 0x8a8f96, CHIMNEY: 0x7b4a3c, GABLE_FRAME: 0x4a4f57, CANOPY: 0x646b74, PV: 0x1b2a44, OPENING: 0x26292e, ROOF_WINDOW: 0x26292e, GLASS: 0x74c0fc, FURNITURE: 0xd8cfc2
 };
 const STRUCTURE = ['WALL', 'SLAB', 'BALCONY', 'COLUMN', 'ROOF', 'DORMER', 'ROOF_WINDOW']; // wyznaczają wysokość w świetle
 const CUT_DEPTH = 0.002; // m za płaszczyzną cięcia, żeby kamera nie obcięła wypełnienia
@@ -12447,6 +12627,7 @@ const printChoices = () => [
     ] : []),
     ...(allJoinery().length ? [{ id: 'joinery', name: 'Zestawienie stolarki', file: 'zestawienie stolarki', make: joineryDrawing }] : []),
     ...(projectData.floors.some(f => f.walls.length) ? [{ id: 'foundations', name: 'Fundamenty i nadproża', file: 'fundamenty i nadproża', make: foundationDrawing }] : []),
+    ...((projectData.roofs || []).some(r => r.pv) ? [{ id: 'pv', name: 'Dach: fotowoltaika', file: 'fotowoltaika', make: pvPlanDrawing }] : []),
     ...(hasTruss() ? [
         { id: 'truss-plan', name: 'Rzut więźby', file: 'rzut więźby', make: trussPlanDrawing },
         { id: 'truss', name: 'Więźba: zestawienie', file: 'więźba zestawienie', make: trussTableDrawing }
@@ -13454,6 +13635,10 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
     }
     if (activeTool === 'PLACE_NOTE') {
         placeNote(clientX, clientY);
+        return;
+    }
+    if (activeTool === 'PLACE_PV') {
+        commitPv(clientX, clientY, shiftHeld);
         return;
     }
     if (activeTool === 'PLACE_CHIMNEY') {
@@ -14907,6 +15092,7 @@ function updateActiveToolSummary() {
     const isStairActive = activeTool === 'DRAW_STAIRS' || sel?.type === 'STAIR';
     const isRoofWindowActive = activeTool === 'PLACE_ROOF_WINDOW' || sel?.type === 'ROOF_WINDOW';
     const isDormerActive = activeTool === 'PLACE_DORMER' || sel?.type === 'DORMER';
+    const isPvActive = activeTool === 'PLACE_PV';
     const isBalconyActive = activeTool === 'DRAW_BALCONY' || sel?.type === 'BALCONY';
     const isMeasureActive = activeTool === 'MEASURE' || activeTool === 'ROOM_SIZE';
     const isDimensionActive = activeTool === 'DRAW_DIMENSION' || sel?.type === 'DIMENSION';
@@ -14921,7 +15107,7 @@ function updateActiveToolSummary() {
     document.getElementById('field-offset').style.display = activeTool === 'OFFSET_WALL' ? '' : 'none';
     document.getElementById('field-trim-single').style.display = activeTool === 'TRIM_WALL' ? '' : 'none';
     document.getElementById('field-wall-rect').style.display = activeTool === 'DRAW_WALL' ? '' : 'none';
-    const isSelectActive = !isWallEditActive && !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isNoteActive && !isKitchenActive && !isTileActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive;
+    const isSelectActive = !isWallEditActive && !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isNoteActive && !isKitchenActive && !isTileActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive && !isPvActive;
 
     if (optWall) optWall.classList.toggle('active', isWallActive);
     if (optOpening) optOpening.classList.toggle('active', isOpeningActive);
@@ -14937,6 +15123,8 @@ function updateActiveToolSummary() {
     document.getElementById('opt-roof-window')?.classList.toggle('active', isRoofWindowActive);
     document.getElementById('opt-dormer')?.classList.toggle('active', isDormerActive);
     document.getElementById('opt-balcony')?.classList.toggle('active', isBalconyActive);
+    document.getElementById('opt-pv').classList.toggle('active', isPvActive);
+    if (isPvActive) syncPvOptions();
     document.getElementById('opt-measure').classList.toggle('active', isMeasureActive);
     document.getElementById('opt-dimension').classList.toggle('active', isDimensionActive);
     document.getElementById('opt-note').classList.toggle('active', isNoteActive);
@@ -15042,6 +15230,9 @@ function updateActiveToolSummary() {
             break;
         case 'LINK_MEP':
             summaryEl.textContent = 'Łączenie Włącznik → Lampa';
+            break;
+        case 'PLACE_PV':
+            summaryEl.textContent = 'Fotowoltaika';
             break;
         case 'PLACE_ROOF_WINDOW':
             summaryEl.textContent = 'Okno dachowe';
@@ -15314,9 +15505,9 @@ function selectTool(toolName) {
         pavingOverride = null;
         rebuildEntireScene();
     }
-    const hadRoofTool = !!roofItemTypeOfTool();
+    const hadRoofTool = !!roofItemTypeOfTool() || activeTool === 'PLACE_PV';
     activeTool = toolName;
-    if (showTruss && hadRoofTool !== !!roofItemTypeOfTool()) rebuildEntireScene(); // okno i lukarnę wstawia się w połać, a nie w więźbę
+    if (showTruss && hadRoofTool !== (!!roofItemTypeOfTool() || toolName === 'PLACE_PV')) rebuildEntireScene(); // okno i lukarnę wstawia się w połać, a nie w więźbę
     pavingDraft = [];
     if (toolName === 'PLACE_NOTE') ensurePlanView(); // notatki widać tylko na planie
     kitchenStart = null;
@@ -15358,6 +15549,9 @@ function selectTool(toolName) {
         }[toolName]);
     } else if (toolName === 'PLACE_ROOF_WINDOW' || toolName === 'PLACE_DORMER') {
         startRoofItemTool(toolName);
+    } else if (toolName === 'PLACE_PV') {
+        selectedItem = null;
+        setTelemetry(`Fotowoltaika: kliknij połać, żeby wypełnić ją modułami; klik w moduł wyłącza go i włącza, Shift + klik usuwa panele z połaci (Esc: zakończ). Teraz: ${pvSummary(getPvLayouts())}.`);
     } else if (toolName === 'MEASURE') {
         selectedItem = null;
         setTelemetry('Miarka: wskaż dwa punkty na rzucie, w 3D albo w widoku ściany (Shift: tylko w poziomie albo w pionie, Esc: zakończ). Pomiar nie zapisuje się w projekcie.');
@@ -15584,6 +15778,8 @@ document.getElementById('btn-export-stats').addEventListener('click', () => {
     const tables = truss ? [[TRUSS_COLUMNS, ...truss.rows, [TRUSS_NOTE]], [LAYER_COLUMNS, ...truss.layers]] : [];
     const wiring = wiringTables();
     if (wiring.length) tables.push(...wiring, wiringNotes().map(n => [n]));
+    const pv = pvTable();
+    if (pv) tables.push(pv);
     postToHost({ type: 'EXPORT_CSV', name, content: statsToCsv(getBuildingStats(), name, getMepReport(), getMaterialReport(), tables) });
 });
 document.getElementById('btn-rooms').addEventListener('click', () => {

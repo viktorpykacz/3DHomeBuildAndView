@@ -255,3 +255,60 @@ export function pvTotals(layouts = []) {
     }
     return { count, kwp: round6(kwp), area: round6(area) };
 }
+
+// ---- Panele w projekcie: roof.pv = [{ side, off }], rozkład liczony z danych ----
+
+const PV_LIFT = 0.08; // m nad wierzchem dachu do spodu modułu
+const PV_THICKNESS = 0.035;
+
+function insideXZ(polygon, x, z) {
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+        const a = polygon[i], b = polygon[j];
+        if ((a.z > z) !== (b.z > z) && x < (b.x - a.x) * (z - a.z) / (b.z - a.z) + a.x) inside = !inside;
+    }
+    return inside;
+}
+
+/** Widoczny kawałek połaci w punkcie planu, najwyższy gdy kilka się nakłada. */
+export function pieceAt(pieces, x, z) {
+    let best = null, top = -Infinity;
+    for (const piece of pieces) {
+        const y = piece.a * x + piece.b * z + piece.c;
+        if (y > top && insideXZ(piece.polygon, x, z)) { best = piece; top = y; }
+    }
+    return best;
+}
+
+/** Rozkłady wszystkich połaci z panelami: [{ roof, side, ...wynik layoutPanels }]. */
+export function houseLayouts(pieces, roofs, pv) {
+    return roofs.flatMap(roof => (roof.pv || []).map(entry => ({
+        roof, side: entry.side ?? null,
+        ...layoutPanels(pieces, { roof, side: entry.side ?? null }, { ...pv, off: entry.off })
+    })));
+}
+
+/** Panel, którego obrys na planie zawiera punkt: { layout, panel } albo null. */
+export function panelAt(layouts, x, z) {
+    for (const layout of layouts) {
+        const panel = layout.panels.find(p => insideXZ(p.corners, x, z));
+        if (panel) return { layout, panel };
+    }
+    return null;
+}
+
+/** Nowa lista połaci z panelem włączonym albo wyłączonym. */
+export function togglePanel(entries, side, key) {
+    return entries.map(e => (e.side ?? null) !== side ? e
+        : { ...e, off: (e.off || []).includes(key) ? e.off.filter(k => k !== key) : [...(e.off || []), key] });
+}
+
+/** Osiem wierzchołków modułu uniesionego nad dach: spód 0–3, wierzch 4–7. */
+export function panelSolid(corners, lift = PV_LIFT, thickness = PV_THICKNESS) {
+    const [a, b, , d] = corners;
+    const u = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }, v = { x: d.x - a.x, y: d.y - a.y, z: d.z - a.z };
+    let n = { x: u.y * v.z - u.z * v.y, y: u.z * v.x - u.x * v.z, z: u.x * v.y - u.y * v.x };
+    const length = Math.hypot(n.x, n.y, n.z) * (n.y < 0 ? -1 : 1) || 1;
+    n = { x: n.x / length, y: n.y / length, z: n.z / length };
+    return [lift, lift + thickness].flatMap(h => corners.map(p => ({ x: p.x + n.x * h, y: p.y + n.y * h, z: p.z + n.z * h })));
+}

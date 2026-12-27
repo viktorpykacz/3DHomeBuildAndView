@@ -1401,6 +1401,7 @@
         <symbol id="i-x-stairs" viewBox="0 0 24 24"><path d="M3 20h4.5v-4H12v-4h4.5V8H21V4"/><path d="M3 20h18V8"/></symbol>
         <symbol id="i-x-roof-window" viewBox="0 0 24 24"><path d="M2 20 12 4l10 16z"/><path d="m9.5 13 2.5-4 2.5 4-2.5 3.5z"/></symbol>
         <symbol id="i-x-dormer" viewBox="0 0 24 24"><path d="M2 20 9 5h13v15z"/><path d="m8 12 4.5-4 4.5 4v8H8z"/><path d="M11 14h3v3h-3z"/></symbol>
+        <symbol id="i-x-pv" viewBox="0 0 24 24"><path d="M6 4h12l3 13H3z"/><path d="M4.5 10.5h15"/><path d="M12 4v13"/><path d="M12 17v4M8 21h8"/></symbol>
         <symbol id="i-x-roof" viewBox="0 0 24 24"><path d="M2 13 12 4l10 9"/><path d="M5 10.5V20h14v-9.5"/><path d="M12 4v5"/></symbol>
         <symbol id="i-x-paving" viewBox="0 0 24 24"><path d="M4 8 14 3l7 8-4 9H6z" fill="currentColor" fill-opacity=".35"/><path d="m9 5.5 3 14.5M4.7 12.5l14.8-3.2M5.4 16.5l12.9-1.5"/></symbol>
         <symbol id="i-x-paving-rect" viewBox="0 0 24 24"><path d="M3 5h18v14H3z" fill="currentColor" fill-opacity=".35"/><path d="M3 9.7h18M3 14.4h18M9 5v4.7M15 5v4.7M6 9.7v4.7M12 9.7v4.7M18 9.7v4.7M9 14.4V19M15 14.4V19"/></symbol>
@@ -1643,7 +1644,10 @@
                             <button id="tool-dormer" class="ribbon-tool-btn sm" data-tool="PLACE_DORMER" title="Wstaw lukarnę, klikając w połać"><svg class="ico" aria-hidden="true"><use href="#i-x-dormer"/></svg><span class="ribbon-label">Lukarna</span></button>
                             <button id="tool-chimney" class="ribbon-tool-btn sm" data-tool="PLACE_CHIMNEY" title="Wstaw komin: kliknij miejsce na planie, potem podaj wymiary"><svg class="ico" aria-hidden="true"><use href="#i-x-chimney"/></svg><span class="ribbon-label">Komin</span></button>
                         </div>
-                        <button id="btn-truss-settings" class="ribbon-tool-btn lg" title="Układ więźby, przekroje drewna, rozstaw krokwi i łat oraz zapas. Zestawienie jest w statystykach i na wydruku"><svg class="ico" aria-hidden="true"><use href="#i-x-truss"/></svg><span class="ribbon-label">Ustawienia więźby</span></button>
+                        <div class="ribbon-btn-column">
+                            <button id="tool-pv" class="ribbon-tool-btn sm" data-tool="PLACE_PV" title="Panele fotowoltaiczne: kliknij połać, żeby wypełnić ją modułami"><svg class="ico" aria-hidden="true"><use href="#i-x-pv"/></svg><span class="ribbon-label">Fotowoltaika</span></button>
+                            <button id="btn-truss-settings" class="ribbon-tool-btn sm" title="Układ więźby, przekroje drewna, rozstaw krokwi i łat oraz zapas. Zestawienie jest w statystykach i na wydruku"><svg class="ico" aria-hidden="true"><use href="#i-x-truss"/></svg><span class="ribbon-label">Więźba…</span></button>
+                        </div>
                     </div>
                     <div class="ribbon-panel-footer">DACH</div>
                 </div>
@@ -2416,6 +2420,39 @@
                     <span class="opt-unit">m</span>
                 </div>
                 <span class="opt-hint">Kliknij połać, aby wstawić | Del: usuń</span>
+            </div>
+
+            <!-- Photovoltaic Options -->
+            <div id="opt-pv" class="cad-opt-group">
+                <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-pv"/></svg>FOTOWOLTAIKA</span>
+                <div class="opt-field">
+                    <label for="inp-pv-width">Moduł:</label>
+                    <input id="inp-pv-width" type="number" step="0.01" min="0.2" max="5" aria-label="Szerokość modułu" />
+                    <span class="opt-unit">×</span>
+                    <input id="inp-pv-height" type="number" step="0.01" min="0.2" max="5" aria-label="Wysokość modułu" />
+                    <span class="opt-unit">m</span>
+                </div>
+                <div class="opt-field">
+                    <label for="inp-pv-wp">Moc:</label>
+                    <input id="inp-pv-wp" type="number" step="5" min="10" max="2000" />
+                    <span class="opt-unit">Wp</span>
+                </div>
+                <div class="opt-field">
+                    <label for="sel-pv-portrait">Ułożenie:</label>
+                    <select id="sel-pv-portrait"><option value="PORTRAIT">Pionowo</option><option value="LANDSCAPE">Poziomo</option></select>
+                </div>
+                <div class="opt-field" title="Odstęp modułów od krawędzi połaci, okien i kominów">
+                    <label for="inp-pv-margin">Margines:</label>
+                    <input id="inp-pv-margin" type="number" step="0.05" min="0" max="2" />
+                    <span class="opt-unit">m</span>
+                </div>
+                <div class="opt-field" title="Nachylenie modułów na dachu płaskim">
+                    <label for="inp-pv-tilt">Na płaskim:</label>
+                    <input id="inp-pv-tilt" type="number" step="1" min="0" max="60" />
+                    <span class="opt-unit">°</span>
+                </div>
+                <button id="btn-pv-clear" class="cad-btn" type="button">Usuń panele</button>
+                <span class="opt-hint">Klik w połać: wypełnij | w moduł: wyłącz lub włącz | Shift + klik: usuń z połaci</span>
             </div>
 
             <!-- Dormer Options -->
