@@ -29,7 +29,7 @@
         #viewport-canvas {
             position: absolute;
             top: 0;
-            left: 0;
+            left: var(--side-width, 0px);
             width: 100%;
             height: 100%;
             z-index: 1;
@@ -611,9 +611,12 @@
            ========================================================================== */
         #view-toolbar {
             position: absolute;
-            left: 50%;
+            /* Wyśrodkowany w tym, co zostaje między panelem nawigacji a prawą krawędzią */
+            left: calc(var(--side-width, 0px) + 296px);
+            right: 12px;
+            width: max-content;
+            margin: 0 auto;
             bottom: 42px;
-            transform: translateX(-50%);
             z-index: 16;
             display: flex;
             align-items: center;
@@ -933,9 +936,29 @@
         /* ==========================================================================
            BOTTOM-LEFT HUD: COMPASS & CAMERA NAVIGATION
            ========================================================================== */
+        #side-panel {
+            position: absolute;
+            left: 0;
+            top: var(--ribbon-height, 150px);
+            bottom: 30px;
+            width: var(--side-width, 0px);
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            background: var(--ui-bg);
+            border-right: 1px solid #111;
+            user-select: none;
+        }
+        #side-panel[hidden] { display: none; }
+        .side-card { flex: 1; min-height: 0; overflow: auto; border-bottom: 1px solid #111; }
+        .side-card h2 { margin: 0; padding: 6px 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; background: var(--ui-bg-raised); }
+        .side-card p { margin: 10px; font-size: 12px; color: #8b96ab; }
+        #side-resizer { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; cursor: ew-resize; touch-action: none; }
+        #side-resizer:hover { background: var(--ui-accent-soft); }
+
         #bottom-left-hud {
             position: absolute;
-            left: 14px;
+            left: calc(var(--side-width, 0px) + 14px);
             bottom: 42px;
             z-index: 15;
             display: flex;
@@ -1440,6 +1463,7 @@
         <symbol id="i-x-limit" viewBox="0 0 24 24"><path d="M2 17h4M10 17h4M18 17h4"/><path d="M6 12V6h12v6z" fill="currentColor" fill-opacity=".35"/></symbol>
         <symbol id="i-x-levels" viewBox="0 0 24 24"><path d="M2 19c4-1 6-6 10-6s6 3 10 2" /><path d="M2 13c4-1 5-5 9-6s7 1 11 0" stroke-dasharray="2 2"/><path d="M15 3v4M13 5h4"/></symbol>
         <symbol id="i-x-pergola" viewBox="0 0 24 24"><path d="M2 6h20v3H2z" fill="currentColor" fill-opacity=".35"/><path d="M5 9v12M19 9v12M7 6V3M12 6V3M17 6V3"/></symbol>
+        <symbol id="i-x-panels" viewBox="0 0 24 24"><path d="M3 4h18v16H3zM9 4v16M3 12h6"/></symbol>
         <symbol id="i-x-fence" viewBox="0 0 24 24"><path d="M5 21V6l2-3 2 3v15M15 21V6l2-3 2 3v15M2 10h20M2 16h20"/></symbol>
         <symbol id="i-x-garden" viewBox="0 0 24 24"><path d="M3 10a9 6 0 0 1 18 0z" fill="currentColor" fill-opacity=".35"/><path d="M12 4v17M8 21h8M3 10h18"/></symbol>
         <symbol id="i-x-strip" viewBox="0 0 24 24"><path d="M2 3h20v18H2zM6 7h12v10H6z" fill="currentColor" fill-opacity=".35" fill-rule="evenodd"/></symbol>
@@ -2645,10 +2669,18 @@
         </div>
     </aside>
 
+    <aside id="side-panel" aria-label="Panele projektu" hidden>
+        <section class="side-card"><h2>Właściwości</h2><p>Pojawią się tutaj w następnym kroku.</p></section>
+        <section class="side-card"><h2>Przeglądarka projektu</h2><p>Pojawi się tutaj po Właściwościach.</p></section>
+        <div id="side-resizer" title="Przeciągnij, żeby zmienić szerokość"></div>
+    </aside>
+
     <!-- ==========================================================================
          DOLNY PASEK WIDOKU
          ========================================================================== -->
     <div id="view-toolbar" role="toolbar" aria-label="Pasek widoku">
+        <button id="btn-toggle-panels" class="view-btn" title="Pokaż / ukryj panele po lewej" aria-label="Pokaż / ukryj panele po lewej"><svg class="ico" aria-hidden="true"><use href="#i-x-panels"/></svg></button>
+        <span class="view-divider"></span>
         <button id="qs-view-iso" class="view-btn active" title="Widok izometryczny 3D" aria-label="Widok izometryczny 3D"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg></button>
         <button id="qs-view-top" class="view-btn" title="Rzut 2D z góry" aria-label="Rzut 2D z góry"><svg class="ico" aria-hidden="true"><use href="#i-x-plan"/></svg></button>
         <button id="qs-view-wall" class="view-btn" title="Widok 2D ściany (V)" aria-label="Widok 2D ściany (V)"><svg class="ico" aria-hidden="true"><use href="#i-x-elevation"/></svg></button>

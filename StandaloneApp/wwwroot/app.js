@@ -24,6 +24,7 @@ import { CIRCUIT_COLUMNS, circuitCells } from './circuits.js';
 import { BOARDS, CONFIGURABLE, cameraCone, canRotatePoint, facingOf, pointSettings, pointSize, readCamera, readRack } from './mep.js';
 import { RACK_ITEMS, batteryLayout, equipmentParts } from './equipment.js';
 import { FENCE_TYPES, GATE_TYPES, fenceLayout, fenceParts, gateLeaves, fenceSymbol, fenceReport, changeGate, gateSpot, gateSupplyPoint } from './fence.js';
+import { SIDE, clampSide, viewRect, ndcOf, screenOf } from './view-rect.js';
 import {
     STOREY_GAP, alignToFloor, balconyDirection, bandCells, createFloor, floorFootprint, guessFloorFromFileName,
     nextFloorElevation, outerOutlines, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
@@ -343,14 +344,28 @@ let renderQuality = QUALITIES.includes(localStorage.getItem(QUALITY_KEY)) ? loca
 const motionScale = new MotionScale();
 let renderSize = '';
 
+// Kolumna paneli po lewej; rysunek zajmuje resztę okna. Ustawienie tego komputera, a nie projektu
+const SIDE_KEY = 'side-panel';
+const sidePanel = { width: SIDE.initial, hidden: false, ...JSON.parse(localStorage.getItem(SIDE_KEY) || '{}') };
+let isSideAway = false; // spacer i przelot kamery mają całe okno
+let view = viewRect(window.innerWidth, window.innerHeight, 0);
+
+function layoutView() {
+    const width = sidePanel.hidden || isSideAway ? 0 : clampSide(sidePanel.width, window.innerWidth);
+    view = viewRect(window.innerWidth, window.innerHeight, width);
+    document.documentElement.style.setProperty('--side-width', `${width}px`);
+    document.getElementById('side-panel').hidden = !width;
+}
+layoutView();
+
 /** Rozmiar obrazu z okna, gęstości pikseli bieżącego ekranu i jakości. W ruchu może być mniejszy. */
 function applyRenderSize(inMotion = false) {
     const ratio = maxRatio(renderQuality, window.devicePixelRatio) * (inMotion && renderQuality === 'AUTO' ? motionScale.scale : 1);
-    const size = [window.innerWidth, window.innerHeight, ratio].join('x');
+    const size = [view.width, view.height, ratio].join('x');
     if (size === renderSize) return;
     renderSize = size;
     renderer.setPixelRatio(ratio);
-    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setSize(view.width, view.height);
 }
 applyRenderSize();
 
@@ -441,7 +456,7 @@ gridHelper.position.y = -0.002;
 scene.add(gridHelper);
 
 // Cameras: Perspective (3D Orbit & FPP Walkthrough) + Orthographic (2D Top-Down & 2D Wall Elevation)
-const perspCamera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.06, 300);
+const perspCamera = new THREE.PerspectiveCamera(60, view.width / view.height, 0.06, 300);
 const orthoCamera = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.05, 300);
 let activeCamera = perspCamera;
 let is2DOrthoMode = false;
@@ -1005,7 +1020,7 @@ function addHighlight(parent, geometry, place, isSelected, isOpening = false) {
 }
 
 function hoverOutline(clientX, clientY) {
-    mouseNDC.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+    mouseNDC.set(ndcOf(view, clientX, 0).x, -(clientY / window.innerHeight) * 2 + 1);
     raycaster.setFromCamera(mouseNDC, activeCamera);
     const hit = raycaster.intersectObjects(selectableObjects, true)[0], object = hit && pickedObject(hit);
     const { kind, wall, opening } = object?.userData || {};
@@ -1587,7 +1602,7 @@ function pavingHandleAt(clientX, clientY) {
 
 /** Miejsce pod kursorem na terenie albo na wysokości height nad nim. */
 function groundPointAt(clientX, clientY, height = 0) {
-    mouseNDC.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+    mouseNDC.set(ndcOf(view, clientX, 0).x, -(clientY / window.innerHeight) * 2 + 1);
     raycaster.setFromCamera(mouseNDC, activeCamera);
     const hit = raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -groundLevel(projectData) - height), new THREE.Vector3());
     return hit && hit.distanceTo(raycaster.ray.origin) < 250 ? { x: hit.x, z: hit.z } : null;
@@ -5779,7 +5794,7 @@ function showRoomOnPlan(floorIdx, room) {
     const xs = room.outline.map(p => p[0]), zs = room.outline.map(p => p[1]);
     const width = Math.max(...xs) - Math.min(...xs), depth = Math.max(...zs) - Math.min(...zs);
     camOrbit.target.set((Math.max(...xs) + Math.min(...xs)) / 2, projectData.floors[floorIdx].elevationY + 0.8, (Math.max(...zs) + Math.min(...zs)) / 2);
-    camOrbit.orthoScale = Math.max(4, depth * 1.3, width * 1.3 * window.innerHeight / window.innerWidth);
+    camOrbit.orthoScale = Math.max(4, depth * 1.3, width * 1.3 * view.height / view.width);
     updateCameraTransform();
     setTelemetry(`${room.number ? `${room.number} ` : ''}${room.name}: ${formatArea(room.area)}`);
 }
@@ -6359,7 +6374,7 @@ function pvTarget(clientX, clientY) {
     let point = null;
     if (is2DOrthoMode && !isWallElevation2DMode) point = getFloorIntersectionXZ(clientX, clientY);
     else if (roofSolidGroup) {
-        mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+        mouseNDC.x = ndcOf(view, clientX, 0).x;
         mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
         raycaster.setFromCamera(mouseNDC, activeCamera);
         point = raycaster.intersectObjects(roofSolidGroup.children, true).find(h => h.object.isMesh)?.point;
@@ -7154,7 +7169,7 @@ const KITCHEN_DEPTH = 0.6, ISLAND_OVERHANG = 0.35, YES_NO = [['1', 'Tak'], ['0',
 
 /** Punkt na licu ściany pod kursorem (co 5 cm wzdłuż osi) i strona ściany zwrócona do kursora. */
 function kitchenPick(clientX, clientY) {
-    mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+    mouseNDC.x = ndcOf(view, clientX, 0).x;
     mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouseNDC, activeCamera);
     const hit = raycaster.intersectObjects(wallPickMeshes, false)[0];
@@ -8168,7 +8183,7 @@ raycaster.params.Line.threshold = 0.03; // domyślny 1 m zaznaczałby obiekty, o
 const mouseNDC = new THREE.Vector2();
 
 function getFloorIntersectionXZ(clientX, clientY, atY = null) {
-    mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+    mouseNDC.x = ndcOf(view, clientX, 0).x;
     mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouseNDC, activeCamera);
 
@@ -8313,7 +8328,7 @@ canvas.addEventListener('mousedown', e => {
             // Zaznaczoną ścianę na rzucie łapie się myszą i przeciąga
             const wall = !e.ctrlKey && !e.metaKey && !e.shiftKey && isPlanMode() ? editedWall() : null;
             if (wall) {
-                mouseNDC.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+                mouseNDC.set(ndcOf(view, e.clientX, 0).x, -(e.clientY / window.innerHeight) * 2 + 1);
                 raycaster.setFromCamera(mouseNDC, activeCamera);
                 const hit = raycaster.intersectObjects(selectableObjects, true)[0], object = hit && pickedObject(hit);
                 if (object?.userData.kind === 'WALL' && object.userData.wall.id === wall.id) { startWallDrag('BODY', wall, e); return; }
@@ -8321,7 +8336,7 @@ canvas.addEventListener('mousedown', e => {
             // Zaznaczoną bramę łapie się myszą i przeciąga wzdłuż płotu
             const gate = !e.ctrlKey && !e.metaKey && !e.shiftKey && !isWallElevation2DMode ? selectedGate() : null;
             if (gate) {
-                mouseNDC.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+                mouseNDC.set(ndcOf(view, e.clientX, 0).x, -(e.clientY / window.innerHeight) * 2 + 1);
                 raycaster.setFromCamera(mouseNDC, activeCamera);
                 const hit = raycaster.intersectObjects(selectableObjects, true)[0], object = hit && pickedObject(hit);
                 if (object?.userData.kind === 'GATE' && object.userData.gate.id === gate.gate.id && startGateDrag(gate, e)) return;
@@ -8774,7 +8789,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         }
 
         if (movingObject.type === 'OPENING') {
-            mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+            mouseNDC.x = ndcOf(view, clientX, 0).x;
             mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
             raycaster.setFromCamera(mouseNDC, activeCamera);
             const hits = raycaster.intersectObjects(wallPickMeshes, false);
@@ -8859,7 +8874,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     }
 
     if (activeTool === 'PLACE_WINDOW' || activeTool === 'PLACE_DOOR' || activeTool === 'PLACE_GARAGE_DOOR') {
-        mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+        mouseNDC.x = ndcOf(view, clientX, 0).x;
         mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
         raycaster.setFromCamera(mouseNDC, activeCamera);
         const hits = raycaster.intersectObjects(wallPickMeshes, false);
@@ -8963,7 +8978,7 @@ function computeCabinetSnapping(clientX, clientY, customFurn = null) {
     const furnSize = (customFurn && customFurn.customSize) ? customFurn.customSize : cat.size;
     const mountY = floor.elevationY + (cat.mountY || 0);
 
-    mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+    mouseNDC.x = ndcOf(view, clientX, 0).x;
     mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouseNDC, activeCamera);
 
@@ -9045,7 +9060,7 @@ function roofPointAt(clientX, clientY) {
         return hit && isPitched(hit.roof) && !hit.roof.parent ? { roofId: hit.roof.id, x: pt.x, z: pt.z } : null;
     }
     if (!roofSolidGroup) return null;
-    mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+    mouseNDC.x = ndcOf(view, clientX, 0).x;
     mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouseNDC, activeCamera);
     const [hit] = raycaster.intersectObjects(roofSolidGroup.children, true);
@@ -10075,7 +10090,7 @@ function commitHeating(clientX, clientY) {
 // ---- Łączenie włączników z lampami ----
 
 function linkMep(clientX, clientY) {
-    mouseNDC.set(clientX / window.innerWidth * 2 - 1, -clientY / window.innerHeight * 2 + 1);
+    mouseNDC.set(ndcOf(view, clientX, 0).x, -clientY / window.innerHeight * 2 + 1);
     raycaster.setFromCamera(mouseNDC, activeCamera);
     for (const hit of raycaster.intersectObjects(selectableObjects, true)) {
         let owner = hit.object;
@@ -11259,7 +11274,7 @@ function refreshSection() {
 
 /** Punkt płaszczyzny cięcia pod kursorem. */
 function sectionPointAt(clientX, clientY) {
-    raycaster.setFromCamera(mouseNDC.set(clientX / window.innerWidth * 2 - 1, 1 - clientY / window.innerHeight * 2), activeCamera);
+    raycaster.setFromCamera(mouseNDC.set(ndcOf(view, clientX, 0).x, 1 - clientY / window.innerHeight * 2), activeCamera);
     const frame = sectionFrame(viewedSection()), { u, y } = toSection(frame, raycaster.ray.origin);
     return fromSection(frame, { u, y });
 }
@@ -11502,7 +11517,7 @@ function measureGeometry() {
 function projectToScreen(p) {
     const v = new THREE.Vector4(p.x, p.y, p.z, 1).applyMatrix4(activeCamera.matrixWorldInverse).applyMatrix4(activeCamera.projectionMatrix);
     if (v.w <= 0.01) return null;
-    return { x: (v.x / v.w + 1) * window.innerWidth / 2, y: (1 - v.y / v.w) * window.innerHeight / 2, w: v.w };
+    return { ...screenOf(view, { x: v.x / v.w, y: v.y / v.w }), w: v.w };
 }
 
 const visibleHit = () => raycaster.intersectObjects(buildingGroup.children, true)
@@ -11516,7 +11531,7 @@ function measurePointAt(clientX, clientY, shiftHeld) {
     let raw = null, feet = [];
     if (view === 'PLAN') raw = getFloorIntersectionXZ(clientX, clientY);
     else {
-        mouseNDC.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+        mouseNDC.set(ndcOf(view, clientX, 0).x, -(clientY / window.innerHeight) * 2 + 1);
         raycaster.setFromCamera(mouseNDC, activeCamera);
         const hit = visibleHit();
         raw = hit ? hit.point : isSectionView() ? sectionPointAt(clientX, clientY) : getFloorIntersectionXZ(clientX, clientY);
@@ -11531,7 +11546,7 @@ function measurePointAt(clientX, clientY, shiftHeld) {
     const isVisible = p => {
         if (view === 'PLAN') return !insideWall(walls, p.x, p.z);
         const s = projectToScreen(p);
-        raycaster.setFromCamera(mouseNDC.set(s.x / window.innerWidth * 2 - 1, 1 - s.y / window.innerHeight * 2), activeCamera);
+        raycaster.setFromCamera(mouseNDC.set(ndcOf(view, s.x, 0).x, 1 - s.y / window.innerHeight * 2), activeCamera);
         const hit = visibleHit();
         return !hit || hit.distance > raycaster.ray.direction.dot(new THREE.Vector3().copy(p).sub(raycaster.ray.origin)) - 0.03;
     };
@@ -12927,9 +12942,12 @@ function doorsOnPath(path) {
 
 function startFlight(path, isWalk, width) {
     flight = { path, isWalk, doors: isWalk ? doorsOnPath(path) : [], elapsed: 0, isCancelled: false };
+    isSideAway = true;
+    fitDrawing();
+    updateCameraTransform();
     if (!width) { setTelemetry(`Przelot: ${Math.round(path.duration)} s. Esc przerywa.`); wakeRenderer(); return; }
     const [mimeType, ext] = FILM_TYPES.find(([type]) => window.MediaRecorder?.isTypeSupported(type)) || [];
-    if (!mimeType) { flight = null; setTelemetry('Ten komputer nie ma kodeka do nagrania filmu.', true); return; }
+    if (!mimeType) { flight = null; isSideAway = isWalkthroughFPP; fitDrawing(); updateCameraTransform(); setTelemetry('Ten komputer nie ma kodeka do nagrania filmu.', true); return; }
     flight.height = width * 9 / 16;
     renderer.setPixelRatio(1);
     renderer.setSize(width, flight.height, false);
@@ -12985,11 +13003,14 @@ function endFlight(isCancelled = false) {
     const { recorder, doors } = flight;
     flight.isCancelled ||= isCancelled;
     flight = null;
+    isSideAway = isWalkthroughFPP;
+    fitDrawing();
+    updateCameraTransform();
     for (const { state, isDone } of doors) if (isDone && state.isOpen) state.passage.userData.interactable.interact();
     if (recorder) {
         if (recorder.state !== 'inactive') recorder.stop();
         renderSize = '';
-        perspCamera.aspect = window.innerWidth / window.innerHeight;
+        perspCamera.aspect = view.width / view.height;
         perspCamera.updateProjectionMatrix();
         applyRenderSize();
     }
@@ -13007,7 +13028,7 @@ window.addEventListener('keydown', e => {
 /** Obraz w podwójnej rozdzielczości z dokładniejszą mapą cieni, zmniejszony do zadanego rozmiaru (wygładzone krawędzie). */
 async function highQualityShot() {
     if (is2DOrthoMode || isWallElevation2DMode) { setTelemetry('Zrzut HQ robi się w widoku 3D albo w spacerze.', true); return; }
-    const screen = [window.innerWidth, window.innerHeight].map(v => Math.round(v * (window.devicePixelRatio || 1)));
+    const screen = [view.width, view.height].map(v => Math.round(v * (window.devicePixelRatio || 1)));
     const values = await askValues('Zrzut w wysokiej jakości', [
         { id: 'frames', label: 'Jakość', value: '16', options: [['1', 'jedna klatka (szybko)'], ['16', '16 klatek: gładkie krawędzie i miękkie cienie'], ['32', '32 klatki (wolniej)']] },
         { id: 'occlusion', label: 'Przyciemnione kąty i styki (tylko wiele klatek)', value: 'yes', options: [['yes', 'tak'], ['no', 'nie']] },
@@ -13607,7 +13628,7 @@ function clearSideFinishes(key, floorIdx) {
 
 /** To, co jest pod kursorem: { place, label, current, apply(zakres, wykończenie), face? } albo { error }. */
 function paintTargetAt(clientX, clientY) {
-    mouseNDC.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+    mouseNDC.set(ndcOf(view, clientX, 0).x, -(clientY / window.innerHeight) * 2 + 1);
     raycaster.setFromCamera(mouseNDC, activeCamera);
     for (const hit of raycaster.intersectObjects(buildingGroup.children, true)) {
         if (!hit.object.isMesh || ![hit.object.material].flat().every(m => m.visible)) continue;
@@ -13840,7 +13861,7 @@ function wallTarget(face, point) {
 function fieldPoint(face, clientX, clientY) {
     const { wall, side, base } = face, d = wallDirection(wall), normal = new THREE.Vector3(d.nx * side, 0, d.nz * side);
     const on = new THREE.Vector3(wall.start.x, base, wall.start.z).addScaledVector(normal, wall.thickness / 2), p = new THREE.Vector3();
-    mouseNDC.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+    mouseNDC.set(ndcOf(view, clientX, 0).x, -(clientY / window.innerHeight) * 2 + 1);
     raycaster.setFromCamera(mouseNDC, activeCamera);
     if (!raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(normal, on), p)) return null;
     const u = (p.x - wall.start.x) * d.x + (p.z - wall.start.z) * d.z, y = p.y - base, us = [], ys = [], ends = [], levels = [];
@@ -14570,7 +14591,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
     }
 
     if (activeTool === 'PLACE_WINDOW' || activeTool === 'PLACE_DOOR' || activeTool === 'PLACE_GARAGE_DOOR') {
-        mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+        mouseNDC.x = ndcOf(view, clientX, 0).x;
         mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
         raycaster.setFromCamera(mouseNDC, activeCamera);
         const hits = raycaster.intersectObjects(wallPickMeshes, false);
@@ -14691,7 +14712,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
     }
 
     if (activeTool === 'SELECT') {
-        mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+        mouseNDC.x = ndcOf(view, clientX, 0).x;
         mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
         raycaster.setFromCamera(mouseNDC, activeCamera);
         const hits = raycaster.intersectObjects(selectableObjects, true).filter(h => h.object.userData.kind !== 'NOTE' || isPlanMode());
@@ -14860,7 +14881,7 @@ function handleRightClickContextMenu(clientX, clientY) {
         return;
     }
 
-    mouseNDC.x = (clientX / window.innerWidth) * 2 - 1;
+    mouseNDC.x = ndcOf(view, clientX, 0).x;
     mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouseNDC, activeCamera);
     const hits = raycaster.intersectObjects(selectableObjects, true).filter(h => h.object.userData.kind !== 'NOTE' || isPlanMode());
@@ -15328,7 +15349,7 @@ function updateCameraTransform() {
         rebuildEntireScene();
         updateActiveToolSummary();
     }
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = view.width / view.height;
 
     if (is2DOrthoMode) {
         activeCamera = orthoCamera;
@@ -15464,6 +15485,8 @@ function lockPointer() {
 
 function toggleWalkthroughFPP() {
     isWalkthroughFPP = !isWalkthroughFPP;
+    isSideAway = isWalkthroughFPP;
+    fitDrawing();
     resetMeasure();
     clearPreviews();
     closeAllDropdownMenus();
@@ -15508,7 +15531,7 @@ function triggerWalkthroughInteraction(clientX = null, clientY = null) {
     let ndc;
     if (clientX !== null && clientY !== null && document.pointerLockElement !== canvas) {
         ndc = new THREE.Vector2(
-            (clientX / window.innerWidth) * 2 - 1,
+            ndcOf(view, clientX, 0).x,
             -(clientY / window.innerHeight) * 2 + 1
         );
     } else {
@@ -15789,7 +15812,7 @@ let refinedKey = '', stillTicks = 0, isRefining = false, isCapturing = false;
 
 /** Wszystko, co decyduje o wyglądzie klatki. */
 const refineKey = () => [
-    changes, sceneGeneration, window.innerWidth, window.innerHeight,
+    changes, sceneGeneration, view.width, view.height,
     ...activeCamera.matrixWorld.elements, ...activeCamera.projectionMatrix.elements,
     ...previewGroup.children.map(o => o.id),
     sunLight.intensity, hemiLight.intensity, interiorLight.intensity, interiorSideLight.intensity
@@ -16764,7 +16787,7 @@ function resetCameraCenterFit() {
     const freeTop = Math.max(0.2, 1 - (2 * ribbonHeight) / window.innerHeight) * 0.94;
     const freeBottom = Math.max(0.2, 1 - (2 * 90) / window.innerHeight) * 0.94;
     const freeSide = 0.92;
-    const aspect = window.innerWidth / window.innerHeight;
+    const aspect = view.width / view.height;
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(activeCamera.quaternion);
     const up = new THREE.Vector3(0, 1, 0).applyQuaternion(activeCamera.quaternion);
     const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(activeCamera.quaternion);
@@ -17386,12 +17409,42 @@ window.addEventListener('keyup', e => {
     if (e.key === 'Shift') fppState.keys.shift = false;
 });
 
+/** Po zmianie okna albo kolumny: rozmiar i proporcje obrazu. Kamerę rzutu ustawia updateCameraTransform. */
+function fitDrawing() {
+    layoutView();
+    applyRenderSize();
+    perspCamera.aspect = view.width / view.height;
+    perspCamera.updateProjectionMatrix();
+    wakeRenderer();
+}
+
+function changeSidePanel(change) {
+    Object.assign(sidePanel, change);
+    localStorage.setItem(SIDE_KEY, JSON.stringify(sidePanel));
+    motionScale.reset();
+    fitDrawing();
+    updateCameraTransform();
+}
+
 window.addEventListener('resize', () => {
     motionScale.reset();
-    applyRenderSize();
-    perspCamera.aspect = window.innerWidth / window.innerHeight;
-    perspCamera.updateProjectionMatrix();
+    fitDrawing();
     updateCameraTransform();
+});
+
+new ResizeObserver(([entry]) => document.documentElement.style.setProperty('--ribbon-height', `${entry.target.offsetHeight}px`))
+    .observe(document.getElementById('cad-ribbon-container'));
+document.getElementById('btn-toggle-panels').addEventListener('click', e => {
+    changeSidePanel({ hidden: !sidePanel.hidden });
+    e.currentTarget.classList.toggle('active', !sidePanel.hidden);
+});
+document.getElementById('btn-toggle-panels').classList.toggle('active', !sidePanel.hidden);
+document.getElementById('side-resizer').addEventListener('pointerdown', e => {
+    const grip = e.currentTarget;
+    grip.setPointerCapture(e.pointerId);
+    const move = m => changeSidePanel({ width: clampSide(m.clientX, window.innerWidth) });
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('lostpointercapture', () => grip.removeEventListener('pointermove', move), { once: true });
 });
 
 // Native C# Host Bridge (Save/Load JSON, Load Blueprint PNG/JPG, Import .GLB/.GLTF)
