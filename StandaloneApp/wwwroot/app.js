@@ -12,6 +12,7 @@ import { DEVICE_KINDS, planElectrical, readWiring, spreadRoutes } from './electr
 import { PIPE_KINDS } from './pipes.js';
 import { PIPE_SYSTEMS, SEWAGE_RULES, pipeRows, planPiping, wallSleeves } from './piping.js';
 import { axonometrySvg, planSupply, readMeterBox, supplyChecks } from './supply.js';
+import { developmentSvg, plumbingChecks, plumbingFittings, readTank } from './plumbing.js';
 import { schematicSvg } from './diagram.js';
 import { APPLIANCES, production, consumption, balance, checkInverter, readEnergy, energyDemand, energyRows, energyChart } from './energy.js';
 import { readPv, layoutPanels, pvTotals, pieceAt, houseLayouts, panelAt, togglePanel, panelSolid } from './pv.js';
@@ -5596,7 +5597,7 @@ function getProjectChecks() {
     return located;
 }
 
-const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni', GAS: 'Instalacja gazowa', POWER: 'Zasilanie domu' };
+const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni', GAS: 'Instalacja gazowa', POWER: 'Zasilanie domu', WATER: 'Woda', SEWAGE: 'Kanalizacja' };
 
 function renderChecksDialog() {
     const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -9357,6 +9358,7 @@ function deviceFields(mep) {
             ...Object.entries(RACK_ITEMS).map(([id, item]) => ({ id, label: `${item.name} (${item.height}U), sztuk`, value: items.filter(x => x === id).length, step: 1, min: 0, max: 8 }))
         ];
     }
+    if (mep.category === 'DHW_TANK') return [{ id: 'circulation', label: 'Cyrkulacja ciepłej wody', value: readTank(mep).circulation ? '1' : '0', options: YES_NO }];
     if (mep.category === 'METER_BOX') {
         const { power, section } = readMeterBox(mep);
         return [
@@ -9380,6 +9382,7 @@ function deviceSettings(category, values) {
         return { units: readRack({ units: values.units }).units, items: Object.keys(RACK_ITEMS).flatMap(id => Array(count(id)).fill(id)) };
     }
     if (category === 'METER_BOX') return readMeterBox(values);
+    if (category === 'DHW_TANK') return { circulation: String(values.circulation) };
     return readCamera(values);
 }
 
@@ -10239,7 +10242,7 @@ let showPipes = false;    // wszystkie rury w 3D i na planie; widok, nie zapisuj
 let pipingCache = null;   // do następnej przebudowy
 let pipeViaId = null;     // punkt, którego trasie narzędzie PIPE_VIA dodaje punkty
 // Przesunięcie rodzaju na ukos, żeby rury biegnące razem (np. zasilanie i powrót) nie leżały w jednym miejscu
-const PIPE_OFFSETS = { GAS: -0.15, WATER_HOT: 0.05, HEATING_SUPPLY: -0.05, HEATING_RETURN: -0.1, DUCT_EXHAUST: 0.1 };
+const PIPE_OFFSETS = { GAS: -0.15, WATER_CIRC: 0.1, WATER_HOT: 0.05, HEATING_SUPPLY: -0.05, HEATING_RETURN: -0.1, DUCT_EXHAUST: 0.1 };
 const PIPE_NOTE = 'To pomoc przy planowaniu, nie projekt instalacji. Średnice, spadki i trasy potwierdź z instalatorem.';
 const pipeGeometry = new THREE.CylinderGeometry(1, 1, 1, 8), pipeMaterials = new Map();
 pipeGeometry.userData.shared = true;
@@ -10249,14 +10252,14 @@ function getPiping() {
     const floors = projectData.floors.map(floor => ({
         elevation: floor.elevationY, height: floor.defaultHeight, walls: floor.walls,
         points: [
-            ...floorPoints(floor).map(({ mep, wall }) => ({ id: mep.id, category: mep.category, mount: mep.mount, x: mep.worldPos.x, y: mep.worldPos.y, z: mep.worldPos.z, wallId: wall?.id, power: mep.power, section: mep.section })),
+            ...floorPoints(floor).map(({ mep, wall }) => ({ id: mep.id, category: mep.category, mount: mep.mount, x: mep.worldPos.x, y: mep.worldPos.y, z: mep.worldPos.z, wallId: wall?.id, power: mep.power, section: mep.section, circulation: mep.circulation })),
             // Płyta gazowa jest meblem; przyłącze ma pod blatem, w głębi szafki
             ...(floor.furnitures || []).filter(f => f.assetId === 'kitchen_gas_hob').map(f => ({ id: f.id, category: 'GAS_HOB', mount: 'FURNITURE', x: f.pos.x + Math.sin(f.rotY || 0) * 0.1, y: 0.7, z: f.pos.z + Math.cos(f.rotY || 0) * 0.1 }))
         ]
     }));
     const via = projectData.pipes?.via || {}, ground = Math.max(0, currentPlinth().index);
     const edges = floors[ground]?.walls.length ? storeyOutline(projectData.floors[ground]).edges : [];
-    const piping = planPiping({ floors, via }), supply = planSupply({ floors, ground, edges, via, groundAt: terrainAt });
+    const piping = planPiping({ floors, via, ground, edges, groundAt: terrainAt }), supply = planSupply({ floors, ground, edges, via, groundAt: terrainAt });
     const missing = new Set([...piping.missing, ...supply.missing]);
     return pipingCache = {
         ...piping, runs: [...piping.runs, ...supply.runs], sleeves: [...piping.sleeves, ...wallSleeves(supply.runs, floors)],
@@ -10272,11 +10275,11 @@ function pipeMaterialName(kind) {
 }
 const runDiameter = run => run.diameter || PIPE_KINDS[run.kind].diameter;
 
-/** Kontrole gazu i zasilania z pomieszczeniami ze statystyk. */
+/** Kontrole gazu, zasilania, wody i kanalizacji z pomieszczeniami ze statystyk. */
 function getSupplyIssues() {
     const { supply, floors, ground, edges } = getPiping(), stats = getBuildingStats();
     const rooms = stats.floors.flatMap((f, floor) => (f?.rooms || []).filter(r => r.outline).map(r => ({ floor, name: r.name, outline: r.outline, area: r.area, height: floors[floor].height })));
-    return supplyChecks({ floors, ground, edges, plan: supply, rooms, groundAt: terrainAt });
+    return [...supplyChecks({ floors, ground, edges, plan: supply, rooms, groundAt: terrainAt }), ...plumbingChecks({ floors, ground, plan: getPiping(), groundAt: terrainAt })];
 }
 
 const pipeVia = id => projectData.pipes?.via?.[id] || [];
@@ -10353,11 +10356,11 @@ function addPipes() {
 }
 
 function pipeNotes() {
-    const { missing, steep, runs } = getPiping();
+    const { missing, steep, runs } = getPiping(), issues = getSupplyIssues().length;
     return [
         ...missing.map(system => PIPE_SYSTEMS[system].missing),
         steep.length && `Zbyt długie podejścia kanalizacji: ${steep.length}. Przy spadku ${SEWAGE_RULES.slope * 100}% rura wychodzi nad posadzkę; dodaj pion bliżej.`,
-        ...getSupplyIssues().map(i => i.text),
+        issues && `Uwagi do instalacji: ${issues}, zobacz „Sprawdź projekt”.`,
         runs.length && PIPE_NOTE
     ].filter(Boolean);
 }
@@ -11765,12 +11768,13 @@ function siteDrawing() {
     }
     items.push(...printedPlot(), ...printedTerrain());
     // Przyłącza w ziemi: kabel i rura od skrzynek do domu
-    const supply = getPiping().runs.filter(r => r.kind.endsWith('_BURIED') && r.floor === getPiping().ground && getPiping().supply.runs.includes(r) && r.path.some(p => p[1] < -0.3));
+    const supply = getPiping().runs.filter(r => r.kind.endsWith('_BURIED') && r.floor === getPiping().ground && r.path.some(p => p[1] < -0.3));
     for (const run of supply) {
-        const spec = PIPE_KINDS[run.kind], [x, , z] = run.path[0];
+        // Przykanalik zaczyna się przy ścianie, pozostałe przyłącza przy skrzynce
+        const spec = PIPE_KINDS[run.kind], [x, , z] = run.kind === 'SEWAGE_BURIED' ? run.path.at(-1) : run.path[0];
         items.push({ type: 'lines', lines: [run.path.map(p => [p[0], p[2]])], width: 0.35, color: hexColor(spec.color), dash: spec.dash },
             { type: 'area', polygons: [[[x - 0.3, z - 0.15], [x + 0.3, z - 0.15], [x + 0.3, z + 0.15], [x - 0.3, z + 0.15]]], fill: hexColor(spec.color), color: hexColor(spec.color), width: 0.18 },
-            { type: 'text', x, y: z - 0.6, rows: [run.system === 'GAS' ? 'Gaz' : 'ZK-P'], size: 2.4, color: ink });
+            { type: 'text', x, y: z - 0.6, rows: [{ GAS: 'Gaz', POWER: 'ZK-P', WATER: 'Woda', SEWAGE: 'Kanalizacja' }[run.system]], size: 2.4, color: ink });
     }
 
     const swatch = [[[0, 0], [1, 0], [1, 0.6], [0, 0.6], [0, 0]]], legend = [], share = v => `${v.toFixed(1).replace('.', ',')}%`;
@@ -11882,6 +11886,8 @@ function pipeItems(floorIdx, system) {
         lines: [[[0, 0], [1, 0]]], color: hexColor(PIPE_KINDS[kind].color),
         rows: [PIPE_KINDS[kind].name, `${pipeMaterialName(kind)}${kind === 'POWER_BURIED' ? '' : ` ${pipeLabel(own.filter(r => r.kind === kind))}`}, ${formatAmount(own.filter(r => r.kind === kind).reduce((s, r) => s + r.length, 0), 'm')} m`]
     }));
+    const { levels, ground } = getPiping();
+    if (system === 'SEWAGE' && floorIdx === ground && levels) legend.push({ lines: [[[0.5, 0], [0.5, 0.6]], [[0.3, 0.4], [0.5, 0.6], [0.7, 0.4]]], color: '#5c3d2e', rows: ['Rzędne dna rury', `wyjście ${levelLabel(levels.exit)}, studzienka ${levelLabel(levels.well)}`] });
     if (sleeves.length) legend.push({ lines: [[[0.5, 0], [0.8, 0.3], [0.5, 0.6], [0.2, 0.3], [0.5, 0]]], color: '#1b1f27', rows: ['Przejście przez ścianę', `${sleeves.length} szt.`] });
     return { items: [...lines, ...sleeves], legend };
 }
@@ -11889,10 +11895,23 @@ function pipeItems(floorIdx, system) {
 function pipeTableDrawing() {
     const rows = pipeRows(getPiping()).map(r => [r.name, pipeMaterialName(r.kind), r.kind === 'POWER_BURIED' ? '-' : String(r.diameter).replace('.', ','), formatAmount(r.length, 'm'), String(r.elbows), String(r.tees), String(r.sleeves)]);
     const head = ['Przewód', 'Materiał', 'Średnica (mm)', 'Długość (m)', 'Kolana', 'Trójniki', 'Przejścia'];
+    const fittings = plumbingFittings({ floors: getPiping().floors, plan: getPiping() }).map(f => [f.name, String(f.count)]);
     return {
         title: 'Rury i kanały: zestawienie', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 },
-        tables: [{ title: 'Długości z zapasem 10% (pomoc przy planowaniu, nie projekt)', rows, columns: head.map((name, i) => ({ name, width: Math.max(8, name.length, ...rows.map(r => r[i].length)) })) }]
+        tables: [{ title: 'Długości z zapasem 10% (pomoc przy planowaniu, nie projekt)', rows, columns: head.map((name, i) => ({ name, width: Math.max(8, name.length, ...rows.map(r => r[i].length)) })) },
+            ...(fittings.length ? [{ title: 'Armatura i elementy', rows: fittings, columns: [{ name: 'Element', width: 40 }, { name: 'Sztuk', width: 8 }] }] : [])]
     };
+}
+
+/** Rozwinięcie wody albo kanalizacji w domu (bez przyłączy w ziemi). */
+function developmentDrawing(system, title) {
+    const { runs, floors, ground } = getPiping(), own = runs.filter(r => r.system === system && !r.kind.endsWith('_BURIED'));
+    const names = Object.fromEntries(floors.flatMap((f, floor) => f.points.map(p => {
+        const room = getRooms(floor).find(r => polygonContains(r.outline, p.x, p.z))?.name;
+        return [p.id, [typeOf(p.category).name, room].filter(Boolean).join(', ')];
+    })));
+    const levels = projectData.floors.map(f => f.elevationY - projectData.floors[ground].elevationY);
+    return { title, items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, figure: area => developmentSvg(area, own, names, levels) };
 }
 
 function mepDrawing(floorIdx, electric = null, pipes = null) {
@@ -13029,6 +13048,8 @@ const printChoices = () => [
         .filter(({ i }) => getPiping().runs.some(r => r.system === system && r.floor === i))
         .map(({ f, i }) => ({ id: `pipes:${system}:${f.id}`, name: `${sheet.name}: ${f.name}`, file: `${f.name} ${sheet.file}`, make: () => mepDrawing(i, null, system) }))),
     ...(getPiping().runs.some(r => r.system === 'GAS') ? [{ id: 'gas-iso', name: 'Gaz: aksonometria', file: 'gaz aksonometria', make: gasIsoDrawing }] : []),
+    ...[['WATER', 'Woda'], ['SEWAGE', 'Kanalizacja']].filter(([system]) => getPiping().runs.some(r => r.system === system))
+        .map(([system, name]) => ({ id: `development:${system}`, name: `${name}: rozwinięcie`, file: `${name} rozwinięcie`, make: () => developmentDrawing(system, `${name}: rozwinięcie`) })),
     ...(getPiping().runs.length ? [{ id: 'pipe-table', name: 'Rury i kanały: zestawienie', file: 'rury zestawienie', make: pipeTableDrawing }] : []),
     ...(getElectrical().circuits.length ? [{ id: 'board', name: 'Schemat rozdzielnicy', file: 'schemat rozdzielnicy', make: boardDrawing }] : []),
     ...(getElectrical().circuits.length || getElectrical().low.length ? [{ id: 'wiring', name: 'Obwody i kable', file: 'obwody i kable', make: wiringDrawing }] : []),

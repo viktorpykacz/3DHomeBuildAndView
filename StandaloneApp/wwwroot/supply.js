@@ -18,7 +18,7 @@ const round = v => Math.round(v * 1000) / 1000 + 0;
 const number = v => String(round(Math.round(v * 100) / 100)).replace('.', ',');
 const lengthOf = path => round(path.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - path[i][0], p[1] - path[i][1], p[2] - path[i][2]), 0));
 
-function nearestOnEdges(x, z, edges) {
+export function nearestOnEdges(x, z, edges) {
     let best = null;
     for (const e of edges) {
         const dx = e.x1 - e.x0, dz = e.z1 - e.z0, l2 = dx * dx + dz * dz || 1;
@@ -32,10 +32,10 @@ function nearestOnEdges(x, z, edges) {
 const INWARD = 0.5; // m od lica zewnętrznego, żeby rura weszła za ścianę
 
 /** Parzystość przecięć z krawędziami obrysu: nie wymaga ich kolejności. */
-const inHouse = (x, z, edges) => edges.reduce((hit, e) => (e.z0 > z) !== (e.z1 > z) && x < (e.x1 - e.x0) * (z - e.z0) / (e.z1 - e.z0) + e.x0 ? !hit : hit, false);
+export const inHouse = (x, z, edges) => edges.reduce((hit, e) => (e.z0 > z) !== (e.z1 > z) && x < (e.x1 - e.x0) * (z - e.z0) / (e.z1 - e.z0) + e.x0 ? !hit : hit, false);
 
 /** Punkt za ścianą, naprzeciw wejścia. */
-function behindWall(entry, edges) {
+export function behindWall(entry, edges) {
     const [dx, dz] = entry.alongX ? [0, INWARD] : [INWARD, 0];
     for (const s of [1, -1]) {
         const x = round(entry.x + dx * s), z = round(entry.z + dz * s);
@@ -45,7 +45,7 @@ function behindWall(entry, edges) {
 }
 
 /** Wykop od skrzynki na terenie do ściany domu, pod kątem prostym, przez punkty trasy. */
-function trench(box, via, edges, elevation, groundAt, depth, entryY) {
+export function trench(box, via, edges, elevation, groundAt, depth, entryY) {
     const last = via.at(-1) || box, entry = nearestOnEdges(last.x, last.z, edges);
     const stops = [box, ...via, entry], points = [stops[0]];
     stops.slice(1).forEach((stop, i) => {

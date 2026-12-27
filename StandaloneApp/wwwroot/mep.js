@@ -43,6 +43,8 @@ export const MEP_TYPES = {
     WATER_COLD: { name: 'Woda zimna', layer: 'WATER', mounts: ['WALL', 'FLOOR'], elev: 0.55, size: pipe },
     WATER_HOT: { name: 'Woda ciepła', layer: 'WATER', mounts: ['WALL', 'FLOOR'], elev: 0.55, size: pipe, color: 0xe03131 },
     WATER_MANIFOLD: { name: 'Rozdzielacz wody', layer: 'WATER', mounts: ['WALL'], elev: 0.3, fromBottom: true, size: { w: 0.6, h: 0.5, d: 0.1 }, resizable: true },
+    WATER_METER: { name: 'Wodomierz z zaworem głównym', layer: 'WATER', mounts: ['WALL', 'FLOOR'], elev: 0.4, size: { w: 0.35, h: 0.2, d: 0.12 } },
+    DHW_TANK: { name: 'Zasobnik c.w.u.', layer: 'WATER', mounts: ['FLOOR', 'WALL'], elev: 1.0, fromBottom: true, size: { w: 0.6, h: 0.6, d: 1.6 }, wallSize: { w: 0.45, h: 0.9, d: 0.45 }, resizable: true, round: true },
     SEWAGE_50: { name: 'Odpływ 50 mm', layer: 'SEWAGE', mounts: ['WALL', 'FLOOR'], elev: 0.42, size: { w: 0.05, h: 0.05, d: 0.05 }, round: true },
     SEWAGE_110: { name: 'Odpływ 110 mm', layer: 'SEWAGE', mounts: ['FLOOR', 'WALL'], elev: 0.2, size: { w: 0.11, h: 0.11, d: 0.05 }, round: true },
     FLOOR_DRAIN: { name: 'Odpływ w podłodze', layer: 'SEWAGE', mounts: ['FLOOR'], size: { w: 0.15, h: 0.15, d: 0.006 } },
@@ -66,7 +68,9 @@ export const MEP_TYPES = {
     EV_CHARGER: { name: 'Ładowarka samochodu', layer: 'POWER', mounts: ['WALL', 'GROUND'], elev: 1.0, fromBottom: true, size: { w: 0.3, h: 0.4, d: 0.15 }, groundSize: { w: 0.3, h: 0.25, d: 1.4 }, outdoor: true },
     // Skrzynki przyłączy przy ogrodzeniu albo na ścianie; `supply` to źródło, nie odbiornik z kablem od domu
     METER_BOX: { name: 'Złącze kablowo-pomiarowe (ZK-P)', layer: 'POWER', mounts: ['GROUND', 'WALL'], elev: 1.0, fromBottom: true, size: { w: 0.4, h: 0.6, d: 0.22 }, groundSize: { w: 0.4, h: 0.25, d: 1.2 }, outdoor: true, supply: true },
-    GAS_BOX: { name: 'Skrzynka gazowa', layer: 'GAS', mounts: ['GROUND', 'WALL'], elev: 0.6, fromBottom: true, size: { w: 0.6, h: 0.6, d: 0.25 }, groundSize: { w: 0.6, h: 0.25, d: 1.1 }, color: 0xb08900, outdoor: true, supply: true }
+    GAS_BOX: { name: 'Skrzynka gazowa', layer: 'GAS', mounts: ['GROUND', 'WALL'], elev: 0.6, fromBottom: true, size: { w: 0.6, h: 0.6, d: 0.25 }, groundSize: { w: 0.6, h: 0.25, d: 1.1 }, color: 0xb08900, outdoor: true, supply: true },
+    WATER_CONNECTION: { name: 'Przyłącze wody (studzienka)', layer: 'WATER', mounts: ['GROUND'], size: { w: 0.6, h: 0.6, d: 0.08 }, outdoor: true, supply: true },
+    SEWER_WELL: { name: 'Studzienka kanalizacyjna', layer: 'SEWAGE', mounts: ['GROUND'], size: { w: 0.6, h: 0.6, d: 0.08 }, outdoor: true, supply: true }
 };
 
 export const typeOf = category => MEP_TYPES[category] || { name: category, layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: small };
@@ -79,11 +83,11 @@ export const defaultSize = (category, mount) => {
 // ---- Ustawienia urządzeń ----
 
 /** Pola punktu inne niż położenie. Zostają przy nim po przesunięciu. */
-export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section'];
+export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation'];
 export const pointSettings = mep => Object.fromEntries(POINT_SETTINGS.filter(k => mep?.[k] !== undefined).map(k => [k, mep[k]]));
 export const BOARDS = ['SWITCHBOARD', 'SUBBOARD'];
 /** Rodzaje z oknem ustawień w pasku opcji. */
-export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA', 'METER_BOX'];
+export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA', 'METER_BOX', 'DHW_TANK'];
 
 const RACK_U = 0.04445, RACK_FRAME = 0.133;
 
@@ -253,6 +257,10 @@ const SYMBOLS = {
     GAS_DETECTOR: () => [stem, box(-0.08, 0.06, 0.08, 0.22), arc(0, 0.14, 0.03)],
     METER_BOX: () => [box(-0.2, -0.12, 0.2, 0.12), [[-0.2, -0.12], [0.2, 0.12]], [[-0.2, 0.12], [0.2, -0.12]]],
     GAS_BOX: () => [box(-0.2, -0.12, 0.2, 0.12), [[-0.05, -0.06], [0, 0.08], [0.05, -0.06], [-0.05, -0.06]]],
+    WATER_METER: () => [box(-0.18, 0, 0.18, 0.16), arc(0, 0.08, 0.05), [[0, 0.08], [0.03, 0.11]]],
+    DHW_TANK: ({ w }) => [arc(0, w / 2, w / 2), arc(0, w / 2, w / 4)],
+    WATER_CONNECTION: () => [arc(0, 0, 0.2), [[-0.09, -0.08], [-0.05, 0.08], [0, -0.02], [0.05, 0.08], [0.09, -0.08]]],
+    SEWER_WELL: () => [arc(0, 0, 0.2), arc(0, 0, 0.13), ...cross(0, 0, 0.13)],
     SEWAGE_50: () => [arc(0, 0, 0.07), ...arrow(0, 0.04, 0, -0.08)],
     SEWAGE_110: () => [arc(0, 0, 0.11), ...arrow(0, 0.07, 0, -0.14)],
     FLOOR_DRAIN: () => [box(-0.12, -0.12, 0.12, 0.12), arc(0, 0, 0.07), ...cross(0, 0, 0.07)],
@@ -334,7 +342,11 @@ const boxParts = (sx, sy, sz, body, label) => [
     partBox(label, 0, sy * 0.66, sz * 0.46, sx * 0.3, sy * 0.1, sz * 0.04)
 ];
 
+const lidParts = (sx, sy, sz) => [partTube('metal', 0, 0, 0, sx, sy * 0.6, sz), partTube('body', 0, sy * 0.6, 0, sx * 0.8, sy * 0.4, sz * 0.8)];
+
 const GROUND_MODELS = {
+    WATER_CONNECTION: lidParts,
+    SEWER_WELL: lidParts,
     METER_BOX: (sx, sy, sz) => boxParts(sx, sy, sz, 'white', 'red'),
     GAS_BOX: (sx, sy, sz) => boxParts(sx, sy, sz, 'body', 'glow'),
     GARDEN_LIGHT: (sx, sy, sz) => [

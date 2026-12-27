@@ -38,8 +38,8 @@ Rodzaje przewodów (materiał, średnica, kolor, linia na rzucie), trasa od źr�
 **Woda:** przyłącze i wodomierz, rozdzielacze zimnej i ciepłej na kondygnacjach, osobne rury do punktów, zasobnik c.w.u., cyrkulacja, średnice podejść, rury od kotła do rozdzielaczy ogrzewania i grzejników.
 **Kanalizacja:** podejścia ze spadkiem (min. 2%), piony z wywiewką i rewizją, poziom pod posadzką z rzędnymi, wyjście z budynku i studzienka.
 **Arkusze:** rzut wody, rzut kanalizacji, rozwinięcia obu, zestawienie rur i kształtek.
-- [ ] S2a Gemini: `plumbing.js` (średnice, spadki, rzędne, kontrole) + testy
-- [ ] S2b Claude: rozdzielacze, trasy w aplikacji, rozwinięcia, arkusze
+- [x] S2a `plumbing.js` (średnice, spadki, rzędne, kontrole) + testy (napisał Claude, bo limit Gemini był na wyczerpaniu)
+- [x] S2b Claude: rozdzielacze, trasy w aplikacji, rozwinięcia, arkusze
 
 ### S3. Rekuperacja
 Bilans powietrza z pokoi (kuchnia 70, łazienka 50, WC 30, bez okna 15 m³/h) z równowagą nawiewu i wywiewu, propozycja anemostatów, skrzynki rozdzielcze, kanały 75/90 mm z kontrolą prędkości, tłumiki, czerpnia (min. 2 m nad terenem) i wyrzutnia (min. 1,5 m od czerpni na tej samej ścianie), dobór wydajności centrali, odpływ skroplin.
@@ -82,6 +82,8 @@ Pętle ogrzewania podłogowego, obliczenia hydrauliczne i cieplne na poziomie pr
 - Przed zleceniem commit: Gemini widzi tylko zatwierdzone pliki. S0a idzie pierwsze, bo reszta korzysta z jego interfejsu; po odbiorze S0 moduły S1a–S5a mogą powstawać równolegle.
 - Limit Gemini: skrypt odmawia, gdy zużycie tygodniowe albo pięciogodzinne przekroczy 95% (stan 2026-12-27: tygodniowe 85%, odnowienie 2026-12-29 ok. 9:14).
 - Jeden etap na jedną nową rozmowę.
+- S2: wywiewka i rewizja są tylko w zestawieniu, nie ma ich w 3D ani na dachu; cyrkulacja ma własną trasę, niekoniecznie obok rur ciepłej wody; rozwinięcia pokazują wysokości w skali, a odcinki poziome schematycznie; średnice są typowe, bez obliczeń przepływu.
+- S2: trasa zostaje w obrysie domu, o ile źródło i cel stoją w domu (rozdzielacz postawiony na zewnątrz wyciąga rury za ścianę i nic o tym nie ostrzega).
 
 ## Do potwierdzenia przed budową
 - Warunki przyłączenia prądu i gazu (miejsce skrzynek, przekrój kabla, moc).
