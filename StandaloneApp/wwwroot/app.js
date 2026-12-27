@@ -15368,6 +15368,18 @@ function updateActiveToolSummary() {
         case 'LINK_MEP':
             summaryEl.textContent = 'Łączenie Włącznik → Lampa';
             break;
+        case 'PLACE_CHIMNEY':
+            summaryEl.textContent = 'Komin';
+            break;
+        case 'PLACE_NOTE':
+            summaryEl.textContent = 'Notatka';
+            break;
+        case 'DRAW_KITCHEN':
+            summaryEl.textContent = 'Kuchnia';
+            break;
+        case 'TILE':
+            summaryEl.textContent = 'Płytki';
+            break;
         case 'PLACE_PV':
             summaryEl.textContent = 'Fotowoltaika';
             break;
@@ -15438,7 +15450,7 @@ function applyOpeningDefaults(toolName) {
     for (const id of ['chk-open-to-roof', 'chk-open-knee', 'chk-open-balcony']) document.getElementById(id).checked = false;
 }
 
-const SELECTION_LABELS = { SLAB_OPENING: 'otwór w stropie', ROOF: 'dach', STAIR: 'schody', ROOF_WINDOW: 'okno dachowe', DORMER: 'lukarna', BALCONY: 'balkon', DIMENSION: 'linia wymiarowa', SECTION: 'przekrój', PAVING: 'nawierzchnia', MEP: 'punkt instalacji', CEILING_LIGHT: 'lampa sufitowa', HEATING_FIELD: 'ogrzewanie podłogowe' };
+const SELECTION_LABELS = { WALL: 'ściana', OPENING: 'okno lub drzwi', COLUMN: 'słup', FURNITURE: 'mebel', NOTE: 'notatka', CHIMNEY: 'komin', SLAB_OPENING: 'otwór w stropie', ROOF: 'dach', STAIR: 'schody', ROOF_WINDOW: 'okno dachowe', DORMER: 'lukarna', BALCONY: 'balkon', DIMENSION: 'linia wymiarowa', SECTION: 'przekrój', PAVING: 'nawierzchnia', MEP: 'punkt instalacji', CEILING_LIGHT: 'lampa sufitowa', HEATING_FIELD: 'ogrzewanie podłogowe' };
 
 const ROOF_FIELDS = {
     pitch: { id: 'inp-roof-pitch', min: 5, max: 75, digits: 0 },
