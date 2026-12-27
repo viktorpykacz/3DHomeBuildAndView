@@ -20,6 +20,10 @@ export const PIPE_KINDS = {
     CONDENSATE:         { name: 'Odpływ skroplin',          material: 'PVC',            diameter: 32,   color: 0x6c757d, dash: [1.5, 1],   system: 'SEWAGE' },
     DUCT_SUPPLY:        { name: 'Kanał nawiewny',           material: 'PE karbowany',   diameter: 90,   color: 0x0c8599, dash: [],         system: 'VENT' },
     DUCT_EXHAUST:       { name: 'Kanał wywiewny',           material: 'PE karbowany',   diameter: 90,   color: 0x099268, dash: [3, 1.2],   system: 'VENT' },
+    DUCT_MAIN_SUPPLY:   { name: 'Kanał główny nawiewu',      material: 'spiro izolowany', diameter: 160, color: 0x0b7285, dash: [],         system: 'VENT' },
+    DUCT_MAIN_EXHAUST:  { name: 'Kanał główny wywiewu',      material: 'spiro izolowany', diameter: 160, color: 0x087f5b, dash: [3, 1.2],   system: 'VENT' },
+    DUCT_INTAKE:        { name: 'Kanał z czerpni',           material: 'spiro izolowany', diameter: 160, color: 0x1971c2, dash: [],         system: 'VENT' },
+    DUCT_OUTLET:        { name: 'Kanał do wyrzutni',         material: 'spiro izolowany', diameter: 160, color: 0x495057, dash: [],         system: 'VENT' },
     REFRIGERANT_LIQUID: { name: 'Chłodnicza cieczowa',      material: 'miedź',          diameter: 6.35, color: 0x15aabf, dash: [],         system: 'AIRCON' },
     REFRIGERANT_GAS:    { name: 'Chłodnicza gazowa',        material: 'miedź',          diameter: 9.52, color: 0x1098ad, dash: [2.5, 1],   system: 'AIRCON' }
 };

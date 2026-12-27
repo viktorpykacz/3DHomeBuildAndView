@@ -34,6 +34,10 @@ test('PIPE_KINDS zawiera wszystkie wymagane rodzaje przewodów, systemy i średn
         ['CONDENSATE', 'SEWAGE', 'PVC', 32],
         ['DUCT_SUPPLY', 'VENT', 'PE karbowany', 90],
         ['DUCT_EXHAUST', 'VENT', 'PE karbowany', 90],
+        ['DUCT_MAIN_SUPPLY', 'VENT', 'spiro izolowany', 160],
+        ['DUCT_MAIN_EXHAUST', 'VENT', 'spiro izolowany', 160],
+        ['DUCT_INTAKE', 'VENT', 'spiro izolowany', 160],
+        ['DUCT_OUTLET', 'VENT', 'spiro izolowany', 160],
         ['REFRIGERANT_LIQUID', 'AIRCON', 'miedź', 6.35],
         ['REFRIGERANT_GAS', 'AIRCON', 'miedź', 9.52]
     ];

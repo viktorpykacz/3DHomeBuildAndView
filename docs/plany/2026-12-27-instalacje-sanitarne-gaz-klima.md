@@ -44,8 +44,8 @@ Rodzaje przewodów (materiał, średnica, kolor, linia na rzucie), trasa od źr�
 ### S3. Rekuperacja
 Bilans powietrza z pokoi (kuchnia 70, łazienka 50, WC 30, bez okna 15 m³/h) z równowagą nawiewu i wywiewu, propozycja anemostatów, skrzynki rozdzielcze, kanały 75/90 mm z kontrolą prędkości, tłumiki, czerpnia (min. 2 m nad terenem) i wyrzutnia (min. 1,5 m od czerpni na tej samej ścianie), dobór wydajności centrali, odpływ skroplin.
 **Arkusze:** rzut kanałów, schemat, tabela strumieni i długości.
-- [ ] S3a Gemini: `ventilation.js` + testy
-- [ ] S3b Claude: trasy, kanały w 3D, okno bilansu, arkusze
+- [x] S3a `ventilation.js` + testy (napisał Claude, limit Gemini na wyczerpaniu)
+- [x] S3b Claude: trasy, kanały w 3D, okno bilansu, arkusze
 
 ### S4. Klimatyzacja
 Jednostki wewnętrzne (ścienne, kasetonowe) i zewnętrzna (split i multi), dobór mocy z powierzchni i okien pokoju, rury ciecz/gaz, przewód komunikacyjny, osobny obwód zasilania, skropliny ze spadkiem do kanalizacji przez syfon, limity długości i przewyższenia (z karty urządzenia, do wpisania), miejsce serwisowe. Zużycie prądu trafia do bilansu energii.
@@ -84,6 +84,7 @@ Pętle ogrzewania podłogowego, obliczenia hydrauliczne i cieplne na poziomie pr
 - Jeden etap na jedną nową rozmowę.
 - S2: wywiewka i rewizja są tylko w zestawieniu, nie ma ich w 3D ani na dachu; cyrkulacja ma własną trasę, niekoniecznie obok rur ciepłej wody; rozwinięcia pokazują wysokości w skali, a odcinki poziome schematycznie; średnice są typowe, bez obliczeń przepływu.
 - S2: trasa zostaje w obrysie domu, o ile źródło i cel stoją w domu (rozdzielacz postawiony na zewnątrz wyciąga rury za ścianę i nic o tym nie ostrzega).
+- S3: strumienie wynikają z nazw pomieszczeń i nie da się ich poprawić ręcznie; tłumiki i syfon są tylko w zestawieniu; kanały do jednego anemostatu leżą na rzucie i w 3D jeden na drugim; brak obliczeń oporów i sprawdzenia kolizji z innymi rurami; liczy się tylko pierwsza centrala.
 
 ## Do potwierdzenia przed budową
 - Warunki przyłączenia prądu i gazu (miejsce skrzynek, przekrój kabla, moc).

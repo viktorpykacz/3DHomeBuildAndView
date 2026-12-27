@@ -2,6 +2,7 @@
 // Trasy liczy pipes.js. Czyste funkcje bez DOM i Three.js (testy: tests/piping.test.mjs).
 import { PIPE_KINDS, applySlope, penetrations, pipeSchedule, routeStar, routeTree } from './pipes.js';
 import { keepInside, planSewerOut, planWater } from './plumbing.js';
+import { planVent } from './ventilation.js';
 
 export const PIPE_SYSTEMS = {
     WATER: { name: 'Woda', layer: 'WATER', missing: 'Wstaw rozdzielacz wody, aby poprowadzić rury do punktów poboru.' },
@@ -21,9 +22,7 @@ export const SEWAGE_RULES = {
 // Gwiazdy: źródło (pierwszy z rodzajów, jaki jest w domu) → punkty z `targets`, po jednej rurze każdego rodzaju z `kinds`
 const STARS = [
     { system: 'HEATING', sources: ['MANIFOLD', 'HEAT_SOURCE', 'GAS_BOILER'], targets: ['RADIATOR'], kinds: ['HEATING_SUPPLY', 'HEATING_RETURN'], via: 'FLOOR' },
-    { system: 'HEATING', sources: ['HEAT_SOURCE', 'GAS_BOILER'], targets: ['MANIFOLD'], kinds: ['HEATING_SUPPLY', 'HEATING_RETURN'], via: 'FLOOR' },
-    { system: 'VENT', sources: ['RECUPERATOR'], targets: ['VENT_SUPPLY'], kinds: ['DUCT_SUPPLY'], via: 'CEILING' },
-    { system: 'VENT', sources: ['RECUPERATOR'], targets: ['VENT_EXHAUST'], kinds: ['DUCT_EXHAUST'], via: 'CEILING' }
+    { system: 'HEATING', sources: ['HEAT_SOURCE', 'GAS_BOILER'], targets: ['MANIFOLD'], kinds: ['HEATING_SUPPLY', 'HEATING_RETURN'], via: 'FLOOR' }
 ];
 const DRAINS = ['SEWAGE_50', 'SEWAGE_110', 'FLOOR_DRAIN'];
 
@@ -115,19 +114,22 @@ function sewageRuns(floors, via, missing, tees, steep) {
  * via: { idPunktu: [{ x, z }] } punkty pośrednie trasy.
  * Wynik: { runs: [{ id, kind, system, floor, from, path, length, riser? }], tees, steep: [id], missing: [system], sleeves: [...] }.
  */
-export function planPiping({ floors = [], via = {}, ground = 0, edges = [], groundAt = () => 0 } = {}) {
+export function planPiping({ floors = [], via = {}, ground = 0, edges = [], groundAt = () => 0, rooms = [] } = {}) {
     const missing = new Set(), tees = [], steep = [];
     const water = planWater({ floors, ground, edges, via, groundAt });
     for (const system of water.missing) missing.add(system);
     const sewer = planSewerOut({ floors, ground, edges, via, groundAt });
+    const vent = planVent({ floors, rooms, edges, via });
+    for (const system of vent.missing) missing.add(system);
     const runs = [
+        ...vent.runs,
         ...water.runs,
         ...STARS.flatMap(rule => starRuns(floors, rule, via, missing, edges)),
         ...sewageRuns(floors, via, missing, tees, steep),
         ...sewer.runs
     ];
     const sleeves = wallSleeves(runs, floors);
-    return { runs, tees: [...tees, ...sewer.tees], steep, sleeves, levels: sewer.levels, missing: Object.keys(PIPE_SYSTEMS).filter(s => missing.has(s)) };
+    return { runs, vent, tees: [...tees, ...sewer.tees], steep, sleeves, levels: sewer.levels, missing: Object.keys(PIPE_SYSTEMS).filter(s => missing.has(s)) };
 }
 
 /** Przejścia rur przez ściany. */

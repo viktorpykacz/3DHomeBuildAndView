@@ -56,6 +56,10 @@ export const MEP_TYPES = {
     VENT_SUPPLY: { name: 'Nawiew', layer: 'VENT', mounts: ['CEILING', 'WALL', 'FLOOR'], elev: 2.4, size: { w: 0.16, h: 0.16, d: 0.03 }, round: true },
     VENT_EXHAUST: { name: 'Wywiew', layer: 'VENT', mounts: ['CEILING', 'WALL'], elev: 2.4, size: { w: 0.16, h: 0.16, d: 0.03 }, round: true },
     RECUPERATOR: { name: 'Rekuperator', layer: 'VENT', mounts: ['WALL', 'FLOOR', 'CEILING'], elev: 1.3, fromBottom: true, size: { w: 0.75, h: 0.85, d: 0.55 }, resizable: true },
+    VENT_BOX_SUPPLY: { name: 'Skrzynka rozdzielcza nawiewu', layer: 'VENT', mounts: ['CEILING', 'WALL', 'FLOOR'], elev: 2.4, size: { w: 0.6, h: 0.3, d: 0.22 }, resizable: true },
+    VENT_BOX_EXHAUST: { name: 'Skrzynka rozdzielcza wywiewu', layer: 'VENT', mounts: ['CEILING', 'WALL', 'FLOOR'], elev: 2.4, size: { w: 0.6, h: 0.3, d: 0.22 }, resizable: true },
+    VENT_INTAKE: { name: 'Czerpnia powietrza', layer: 'VENT', mounts: ['WALL'], elev: 2.4, size: { w: 0.25, h: 0.25, d: 0.06 } },
+    VENT_OUTLET: { name: 'Wyrzutnia powietrza', layer: 'VENT', mounts: ['WALL'], elev: 2.4, size: { w: 0.25, h: 0.25, d: 0.06 } },
     GAS_BOILER: { name: 'Kocioł gazowy (zamknięta komora)', layer: 'GAS', mounts: ['WALL', 'FLOOR'], elev: 1.1, fromBottom: true, size: { w: 0.45, h: 0.75, d: 0.35 }, resizable: true },
     GAS_DETECTOR: { name: 'Czujnik gazu', layer: 'GAS', mounts: ['WALL', 'CEILING'], elev: 2.3, size: { w: 0.1, h: 0.1, d: 0.04 } },
     GARDEN_LIGHT: { name: 'Lampa ogrodowa', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.15, h: 0.15, d: 0.6 }, isLamp: true, outdoor: true },
@@ -83,11 +87,11 @@ export const defaultSize = (category, mount) => {
 // ---- Ustawienia urządzeń ----
 
 /** Pola punktu inne niż położenie. Zostają przy nim po przesunięciu. */
-export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation'];
+export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation', 'capacity'];
 export const pointSettings = mep => Object.fromEntries(POINT_SETTINGS.filter(k => mep?.[k] !== undefined).map(k => [k, mep[k]]));
 export const BOARDS = ['SWITCHBOARD', 'SUBBOARD'];
 /** Rodzaje z oknem ustawień w pasku opcji. */
-export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA', 'METER_BOX', 'DHW_TANK'];
+export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA', 'METER_BOX', 'DHW_TANK', 'RECUPERATOR'];
 
 const RACK_U = 0.04445, RACK_FRAME = 0.133;
 
@@ -271,6 +275,10 @@ const SYMBOLS = {
     HEAT_SOURCE: ({ w, h }) => [box(-w / 2, -h / 2, w / 2, h / 2), arc(0, 0, Math.min(w, h) * 0.32), [[-w * 0.12, -h * 0.12], [0, h * 0.18], [w * 0.12, -h * 0.12], [-w * 0.12, -h * 0.12]]],
     VENT_SUPPLY: () => [arc(0, 0, 0.12), ...arrow(0, 0, 0.1, 0), ...arrow(0, 0, -0.1, 0), ...arrow(0, 0, 0, 0.1), ...arrow(0, 0, 0, -0.1)],
     VENT_EXHAUST: () => [arc(0, 0, 0.12), ...arrow(0.12, 0, -0.1, 0), ...arrow(-0.12, 0, 0.1, 0), [[0, 0.12], [0, -0.12]]],
+    VENT_BOX_SUPPLY: () => [box(-0.3, -0.15, 0.3, 0.15), ...arrow(-0.18, 0, 0.14, 0), ...arrow(0.04, 0, 0.14, 0)],
+    VENT_BOX_EXHAUST: () => [box(-0.3, -0.15, 0.3, 0.15), ...arrow(-0.04, 0, -0.14, 0), ...arrow(0.18, 0, -0.14, 0)],
+    VENT_INTAKE: () => [box(-0.13, 0, 0.13, 0.08), ...arrow(0, 0.3, 0, -0.18)],
+    VENT_OUTLET: () => [box(-0.13, 0, 0.13, 0.08), ...arrow(0, 0.12, 0, 0.18)],
     RECUPERATOR: ({ w, h }) => [box(-w / 2, -h / 2, w / 2, h / 2), [[-w / 2, -h / 2], [w / 2, h / 2]], [[-w / 2, h / 2], [w / 2, -h / 2]]],
     GARDEN_LIGHT: () => [arc(0, 0, 0.11), ...cross(0, 0, 0.11), [[0, -0.11], [0, -0.18]]],
     DRIVE_LIGHT: () => [box(-0.13, -0.13, 0.13, 0.13), arc(0, 0, 0.09), ...cross(0, 0, 0.09)],
@@ -281,7 +289,7 @@ const SYMBOLS = {
     GATE_SUPPLY: () => [box(-0.16, -0.12, 0.16, 0.12), [[-0.05, 0.08], [-0.11, 0.01], [-0.04, 0.01], [-0.1, -0.08]], ...[-0.035, 0.035].map(y => [[0.02, y], [0.12, y]])],
     EV_CHARGER: () => [box(-0.13, -0.14, 0.13, 0.14), [[-0.03, 0.05], [-0.03, 0.1]], [[0.03, 0.05], [0.03, 0.1]], [[-0.06, 0.05], [0.06, 0.05]], [[0, 0.05], [0, -0.03], [0.06, -0.09], [-0.05, -0.09]]]
 };
-const CENTRED = ['METER_BOX', 'GAS_BOX', 'WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST', 'GARDEN_TAP', 'EV_CHARGER'];
+const CENTRED = ['METER_BOX', 'GAS_BOX', 'WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST', 'VENT_BOX_SUPPLY', 'VENT_BOX_EXHAUST', 'GARDEN_TAP', 'EV_CHARGER'];
 
 /**
  * Symbol jako łamane [[u, v], ...] w metrach: u wzdłuż ściany, v od niej w głąb pokoju.
