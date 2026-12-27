@@ -38,6 +38,7 @@ test('PIPE_KINDS zawiera wszystkie wymagane rodzaje przewodów, systemy i średn
         ['DUCT_MAIN_EXHAUST', 'VENT', 'spiro izolowany', 160],
         ['DUCT_INTAKE', 'VENT', 'spiro izolowany', 160],
         ['DUCT_OUTLET', 'VENT', 'spiro izolowany', 160],
+        ['AC_CABLE', 'AIRCON', 'kabel 4×1,5', 8],
         ['REFRIGERANT_LIQUID', 'AIRCON', 'miedź', 6.35],
         ['REFRIGERANT_GAS', 'AIRCON', 'miedź', 9.52]
     ];

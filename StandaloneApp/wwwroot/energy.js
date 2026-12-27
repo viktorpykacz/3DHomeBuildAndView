@@ -135,7 +135,7 @@ export function production({ arrays = [], place = DEFAULT_PLACE, north = 0, perf
  * Roczne i godzinowe zużycie energii elektrycznej domu:
  * odbiorniki bytowe, ogrzewanie pompą ciepła, ciepła woda użytkowa i samochód elektryczny.
  */
-export function consumption({ appliances, heating, hotWater, car } = {}) {
+export function consumption({ appliances, heating, hotWater, car, cooling } = {}) {
     const months = Array(12).fill(0);
     const hourly = Array.from({ length: 12 }, () => Array(24).fill(0));
     const parts = [];
@@ -200,6 +200,14 @@ export function consumption({ appliances, heating, hotWater, car } = {}) {
             const profile = car.charge === 'DAY' ? CAR_DAY_PROFILE : CAR_NIGHT_PROFILE;
             addPart('car', 'Samochód elektryczny', MONTH_DAYS.map(days => annual * days / 365), profile);
         }
+    }
+
+    // Chłodzenie: moc jednostek × godziny pełnej mocy / SEER, w miesiącach letnich i po południu
+    if (cooling && Number(cooling.kw) > 0) {
+        const annual = Number(cooling.kw) * Math.max(0, Number(cooling.hours ?? 350)) / Math.max(1, Number(cooling.seer ?? 6));
+        const hot = [0, 0, 0, 0, 0.08, 0.25, 0.32, 0.28, 0.07, 0, 0, 0];
+        const profile = Array.from({ length: 24 }, (_, h) => h >= 11 && h < 21 ? 0.1 : 0);
+        addPart('cooling', 'Klimatyzacja', hot.map(share => annual * share), profile);
     }
 
     const total = months.reduce((s, v) => s + v, 0);
@@ -349,12 +357,13 @@ export function readEnergy(raw = {}) {
 }
 
 /** Argumenty consumption() z ustawień i strat ciepła domu (W przy temperaturze obliczeniowej `outside`). */
-export function energyDemand(settings, { lossW = 0, outside = -20 } = {}) {
+export function energyDemand(settings, { lossW = 0, outside = -20, coolingKw = 0 } = {}) {
     return {
         appliances: Object.entries(settings.appliances).map(([id, kwh]) => ({ id, kwh })),
         heating: settings.heatPump ? { lossW, outside, scop: settings.scop } : null,
         hotWater: { persons: settings.persons },
-        car: { km: settings.carKm, per100: settings.carPer100, charge: settings.carCharge }
+        car: { km: settings.carKm, per100: settings.carPer100, charge: settings.carCharge },
+        ...(coolingKw > 0 && { cooling: { kw: coolingKw } })
     };
 }
 

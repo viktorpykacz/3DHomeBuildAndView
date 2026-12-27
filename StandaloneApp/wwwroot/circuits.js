@@ -35,7 +35,7 @@ const SWITCHES = new Set(['SWITCH_SINGLE', 'SWITCH_DOUBLE', 'SWITCH_STAIR']);
 const HOME_SOCKETS = new Set(['SOCKET_230', 'SOCKET_230_DOUBLE', 'SOCKET_FLOOR']);
 const OUTDOOR_SOCKETS = new Set(['SOCKET_OUTDOOR', 'SOCKET_POST']);
 const IGNORED_POINTS = new Set(['SWITCHBOARD', 'SUBBOARD', 'BATTERY']);
-const SKIPPED_LAYERS = new Set(['WATER', 'SEWAGE', 'HEATING', 'VENT']);
+const SKIPPED_LAYERS = new Set(['WATER', 'SEWAGE', 'HEATING', 'VENT', 'AIRCON']); // jednostki wewnętrzne zasila zewnętrzna
 
 const LOW_CABLES = {
     LAN: { cable: 'U/UTP kat. 6', label: 'Gniazdo sieciowe' },
@@ -45,6 +45,7 @@ const LOW_CABLES = {
 };
 
 const OWN_POINT_SPECS = {
+    AC_OUTDOOR: { label: 'Klimatyzacja', phases: 1, cable: '3×2,5', section: 2.5, breaker: 'B16', power: 2500 },
     SOCKET_400: { label: 'Gniazdo siłowe 400 V', phases: 3, cable: '5×2,5', section: 2.5, breaker: 'B16', power: 4000 },
     SAUNA_SUPPLY: { label: 'Zasilanie sauny 400 V', phases: 3, cable: '5×2,5', section: 2.5, breaker: 'B16', power: 6000 },
     HOT_TUB_SUPPLY: { label: 'Zasilanie jacuzzi', phases: 1, cable: '3×4', section: 4, breaker: 'B20', power: 3000 },

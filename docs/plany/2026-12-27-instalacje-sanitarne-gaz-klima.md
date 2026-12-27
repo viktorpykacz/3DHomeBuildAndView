@@ -50,8 +50,8 @@ Bilans powietrza z pokoi (kuchnia 70, łazienka 50, WC 30, bez okna 15 m³/h) z 
 ### S4. Klimatyzacja
 Jednostki wewnętrzne (ścienne, kasetonowe) i zewnętrzna (split i multi), dobór mocy z powierzchni i okien pokoju, rury ciecz/gaz, przewód komunikacyjny, osobny obwód zasilania, skropliny ze spadkiem do kanalizacji przez syfon, limity długości i przewyższenia (z karty urządzenia, do wpisania), miejsce serwisowe. Zużycie prądu trafia do bilansu energii.
 **Arkusze:** rzut klimatyzacji, schemat połączeń.
-- [ ] S4a Gemini: `aircon.js` + testy
-- [ ] S4b Claude: urządzenia, trasy, obwód, arkusze
+- [x] S4a `aircon.js` + testy (napisał Claude, limit Gemini na wyczerpaniu)
+- [x] S4b Claude: urządzenia, trasy, obwód, arkusze
 
 ### S5. Kino domowe i nagłośnienie
 **Kino:** wybór pokoju i miejsca widza, układ 5.1, 7.1 lub 5.1.4 (kolumny przednie, centralna, boczne, tylne, sufitowe, subwoofer), amplituner, telewizor albo projektor z ekranem (rzut i rozmiar ekranu z odległości widza), szafka sprzętu lub rack.
@@ -85,6 +85,7 @@ Pętle ogrzewania podłogowego, obliczenia hydrauliczne i cieplne na poziomie pr
 - S2: wywiewka i rewizja są tylko w zestawieniu, nie ma ich w 3D ani na dachu; cyrkulacja ma własną trasę, niekoniecznie obok rur ciepłej wody; rozwinięcia pokazują wysokości w skali, a odcinki poziome schematycznie; średnice są typowe, bez obliczeń przepływu.
 - S2: trasa zostaje w obrysie domu, o ile źródło i cel stoją w domu (rozdzielacz postawiony na zewnątrz wyciąga rury za ścianę i nic o tym nie ostrzega).
 - S3: strumienie wynikają z nazw pomieszczeń i nie da się ich poprawić ręcznie; tłumiki i syfon są tylko w zestawieniu; kanały do jednego anemostatu leżą na rzucie i w 3D jeden na drugim; brak obliczeń oporów i sprawdzenia kolizji z innymi rurami; liczy się tylko pierwsza centrala.
+- S4: moc pokoju to przybliżenie (80 W na m² podłogi i 150 W na m² szyb, bez stron świata i rolet); rury wchodzą przez ścianę naprzeciw jednostki zewnętrznej i nie omijają okien; każda jednostka wewnętrzna łączy się z najbliższą zewnętrzną; syfon jest tylko w zestawieniu.
 
 ## Do potwierdzenia przed budową
 - Warunki przyłączenia prądu i gazu (miejsce skrzynek, przekrój kabla, moc).

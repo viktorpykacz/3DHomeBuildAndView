@@ -3,6 +3,7 @@
 import { PIPE_KINDS, applySlope, penetrations, pipeSchedule, routeStar, routeTree } from './pipes.js';
 import { keepInside, planSewerOut, planWater } from './plumbing.js';
 import { planVent } from './ventilation.js';
+import { planAircon } from './aircon.js';
 
 export const PIPE_SYSTEMS = {
     WATER: { name: 'Woda', layer: 'WATER', missing: 'Wstaw rozdzielacz wody, aby poprowadzić rury do punktów poboru.' },
@@ -10,6 +11,7 @@ export const PIPE_SYSTEMS = {
     HEATING: { name: 'Ogrzewanie', layer: 'HEATING', missing: 'Wstaw rozdzielacz albo źródło ciepła, aby poprowadzić rury do grzejników.' },
     VENT: { name: 'Wentylacja', layer: 'VENT', missing: 'Wstaw rekuperator, aby poprowadzić kanały.' },
     // Przyłącza liczy supply.js; tu są ich nazwy, warstwy i podpowiedzi
+    AIRCON: { name: 'Klimatyzacja', layer: 'AIRCON', missing: 'Wstaw jednostkę zewnętrzną klimatyzacji, aby poprowadzić rury.' },
     GAS: { name: 'Gaz', layer: 'GAS', missing: 'Wstaw skrzynkę gazową, aby poprowadzić gaz do kotła i płyty.' },
     POWER: { name: 'Zasilanie domu', layer: 'POWER', missing: 'Wstaw rozdzielnicę elektryczną, aby poprowadzić kabel od złącza.' }
 };
@@ -121,15 +123,18 @@ export function planPiping({ floors = [], via = {}, ground = 0, edges = [], grou
     const sewer = planSewerOut({ floors, ground, edges, via, groundAt });
     const vent = planVent({ floors, rooms, edges, via });
     for (const system of vent.missing) missing.add(system);
+    const aircon = planAircon({ floors, rooms, ground, edges, via });
+    for (const system of aircon.missing) missing.add(system);
     const runs = [
         ...vent.runs,
+        ...aircon.runs,
         ...water.runs,
         ...STARS.flatMap(rule => starRuns(floors, rule, via, missing, edges)),
         ...sewageRuns(floors, via, missing, tees, steep),
         ...sewer.runs
     ];
     const sleeves = wallSleeves(runs, floors);
-    return { runs, vent, tees: [...tees, ...sewer.tees], steep, sleeves, levels: sewer.levels, missing: Object.keys(PIPE_SYSTEMS).filter(s => missing.has(s)) };
+    return { runs, vent, aircon, tees: [...tees, ...sewer.tees], steep, sleeves, levels: sewer.levels, missing: Object.keys(PIPE_SYSTEMS).filter(s => missing.has(s)) };
 }
 
 /** Przejścia rur przez ściany. */

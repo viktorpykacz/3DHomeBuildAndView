@@ -9,7 +9,8 @@ export const MEP_LAYERS = {
     SEWAGE: { name: 'Kanalizacja', color: 0x7f5539, icon: 'arrow-down-to-line' },
     HEATING: { name: 'Ogrzewanie', color: 0xc2255c, icon: 'thermometer' },
     VENT: { name: 'Wentylacja', color: 0x0c8599, icon: 'x-fan' },
-    GAS: { name: 'Gaz', color: 0xb08900, icon: 'flame' }
+    GAS: { name: 'Gaz', color: 0xb08900, icon: 'flame' },
+    AIRCON: { name: 'Klimatyzacja', color: 0x1098ad, icon: 'x-frost' }
 };
 
 export const MOUNTS = { WALL: 'ściana', CEILING: 'sufit', FLOOR: 'podłoga', GROUND: 'teren' };
@@ -60,6 +61,8 @@ export const MEP_TYPES = {
     VENT_BOX_EXHAUST: { name: 'Skrzynka rozdzielcza wywiewu', layer: 'VENT', mounts: ['CEILING', 'WALL', 'FLOOR'], elev: 2.4, size: { w: 0.6, h: 0.3, d: 0.22 }, resizable: true },
     VENT_INTAKE: { name: 'Czerpnia powietrza', layer: 'VENT', mounts: ['WALL'], elev: 2.4, size: { w: 0.25, h: 0.25, d: 0.06 } },
     VENT_OUTLET: { name: 'Wyrzutnia powietrza', layer: 'VENT', mounts: ['WALL'], elev: 2.4, size: { w: 0.25, h: 0.25, d: 0.06 } },
+    AC_WALL: { name: 'Klimatyzator ścienny', layer: 'AIRCON', mounts: ['WALL'], elev: 2.3, size: { w: 0.85, h: 0.3, d: 0.22 }, resizable: true },
+    AC_CASSETTE: { name: 'Klimatyzator kasetonowy', layer: 'AIRCON', mounts: ['CEILING'], elev: 2.5, size: { w: 0.6, h: 0.6, d: 0.06 } },
     GAS_BOILER: { name: 'Kocioł gazowy (zamknięta komora)', layer: 'GAS', mounts: ['WALL', 'FLOOR'], elev: 1.1, fromBottom: true, size: { w: 0.45, h: 0.75, d: 0.35 }, resizable: true },
     GAS_DETECTOR: { name: 'Czujnik gazu', layer: 'GAS', mounts: ['WALL', 'CEILING'], elev: 2.3, size: { w: 0.1, h: 0.1, d: 0.04 } },
     GARDEN_LIGHT: { name: 'Lampa ogrodowa', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.15, h: 0.15, d: 0.6 }, isLamp: true, outdoor: true },
@@ -74,7 +77,8 @@ export const MEP_TYPES = {
     METER_BOX: { name: 'Złącze kablowo-pomiarowe (ZK-P)', layer: 'POWER', mounts: ['GROUND', 'WALL'], elev: 1.0, fromBottom: true, size: { w: 0.4, h: 0.6, d: 0.22 }, groundSize: { w: 0.4, h: 0.25, d: 1.2 }, outdoor: true, supply: true },
     GAS_BOX: { name: 'Skrzynka gazowa', layer: 'GAS', mounts: ['GROUND', 'WALL'], elev: 0.6, fromBottom: true, size: { w: 0.6, h: 0.6, d: 0.25 }, groundSize: { w: 0.6, h: 0.25, d: 1.1 }, color: 0xb08900, outdoor: true, supply: true },
     WATER_CONNECTION: { name: 'Przyłącze wody (studzienka)', layer: 'WATER', mounts: ['GROUND'], size: { w: 0.6, h: 0.6, d: 0.08 }, outdoor: true, supply: true },
-    SEWER_WELL: { name: 'Studzienka kanalizacyjna', layer: 'SEWAGE', mounts: ['GROUND'], size: { w: 0.6, h: 0.6, d: 0.08 }, outdoor: true, supply: true }
+    SEWER_WELL: { name: 'Studzienka kanalizacyjna', layer: 'SEWAGE', mounts: ['GROUND'], size: { w: 0.6, h: 0.6, d: 0.08 }, outdoor: true, supply: true },
+    AC_OUTDOOR: { name: 'Jednostka zewnętrzna klimatyzacji', layer: 'AIRCON', mounts: ['GROUND', 'WALL'], elev: 0.5, size: { w: 0.85, h: 0.6, d: 0.32 }, groundSize: { w: 0.85, h: 0.32, d: 0.65 }, outdoor: true }
 };
 
 export const typeOf = category => MEP_TYPES[category] || { name: category, layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: small };
@@ -87,11 +91,11 @@ export const defaultSize = (category, mount) => {
 // ---- Ustawienia urządzeń ----
 
 /** Pola punktu inne niż położenie. Zostają przy nim po przesunięciu. */
-export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation', 'capacity'];
+export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation', 'capacity', 'cooling', 'maxLength', 'maxRise'];
 export const pointSettings = mep => Object.fromEntries(POINT_SETTINGS.filter(k => mep?.[k] !== undefined).map(k => [k, mep[k]]));
 export const BOARDS = ['SWITCHBOARD', 'SUBBOARD'];
 /** Rodzaje z oknem ustawień w pasku opcji. */
-export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA', 'METER_BOX', 'DHW_TANK', 'RECUPERATOR'];
+export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA', 'METER_BOX', 'DHW_TANK', 'RECUPERATOR', 'AC_WALL', 'AC_CASSETTE', 'AC_OUTDOOR'];
 
 const RACK_U = 0.04445, RACK_FRAME = 0.133;
 
@@ -279,6 +283,9 @@ const SYMBOLS = {
     VENT_BOX_EXHAUST: () => [box(-0.3, -0.15, 0.3, 0.15), ...arrow(-0.04, 0, -0.14, 0), ...arrow(0.18, 0, -0.14, 0)],
     VENT_INTAKE: () => [box(-0.13, 0, 0.13, 0.08), ...arrow(0, 0.3, 0, -0.18)],
     VENT_OUTLET: () => [box(-0.13, 0, 0.13, 0.08), ...arrow(0, 0.12, 0, 0.18)],
+    AC_WALL: ({ w }) => [box(-w / 2, 0, w / 2, 0.22), [[-w / 2 + 0.06, 0.16], [w / 2 - 0.06, 0.16]]],
+    AC_CASSETTE: () => [box(-0.3, -0.3, 0.3, 0.3), box(-0.18, -0.18, 0.18, 0.18), [[-0.3, -0.3], [-0.18, -0.18]], [[0.3, 0.3], [0.18, 0.18]], [[-0.3, 0.3], [-0.18, 0.18]], [[0.3, -0.3], [0.18, -0.18]]],
+    AC_OUTDOOR: () => [box(-0.2, -0.1, 0.2, 0.1), arc(-0.05, 0, 0.08), ...cross(-0.05, 0, 0.055)],
     RECUPERATOR: ({ w, h }) => [box(-w / 2, -h / 2, w / 2, h / 2), [[-w / 2, -h / 2], [w / 2, h / 2]], [[-w / 2, h / 2], [w / 2, -h / 2]]],
     GARDEN_LIGHT: () => [arc(0, 0, 0.11), ...cross(0, 0, 0.11), [[0, -0.11], [0, -0.18]]],
     DRIVE_LIGHT: () => [box(-0.13, -0.13, 0.13, 0.13), arc(0, 0, 0.09), ...cross(0, 0, 0.09)],
@@ -289,7 +296,7 @@ const SYMBOLS = {
     GATE_SUPPLY: () => [box(-0.16, -0.12, 0.16, 0.12), [[-0.05, 0.08], [-0.11, 0.01], [-0.04, 0.01], [-0.1, -0.08]], ...[-0.035, 0.035].map(y => [[0.02, y], [0.12, y]])],
     EV_CHARGER: () => [box(-0.13, -0.14, 0.13, 0.14), [[-0.03, 0.05], [-0.03, 0.1]], [[0.03, 0.05], [0.03, 0.1]], [[-0.06, 0.05], [0.06, 0.05]], [[0, 0.05], [0, -0.03], [0.06, -0.09], [-0.05, -0.09]]]
 };
-const CENTRED = ['METER_BOX', 'GAS_BOX', 'WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST', 'VENT_BOX_SUPPLY', 'VENT_BOX_EXHAUST', 'GARDEN_TAP', 'EV_CHARGER'];
+const CENTRED = ['METER_BOX', 'GAS_BOX', 'WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST', 'VENT_BOX_SUPPLY', 'VENT_BOX_EXHAUST', 'AC_CASSETTE', 'AC_OUTDOOR', 'GARDEN_TAP', 'EV_CHARGER'];
 
 /**
  * Symbol jako łamane [[u, v], ...] w metrach: u wzdłuż ściany, v od niej w głąb pokoju.
@@ -355,6 +362,7 @@ const lidParts = (sx, sy, sz) => [partTube('metal', 0, 0, 0, sx, sy * 0.6, sz), 
 const GROUND_MODELS = {
     WATER_CONNECTION: lidParts,
     SEWER_WELL: lidParts,
+    AC_OUTDOOR: (sx, sy, sz) => boxParts(sx, sy, sz, 'white', 'body'),
     METER_BOX: (sx, sy, sz) => boxParts(sx, sy, sz, 'white', 'red'),
     GAS_BOX: (sx, sy, sz) => boxParts(sx, sy, sz, 'body', 'glow'),
     GARDEN_LIGHT: (sx, sy, sz) => [

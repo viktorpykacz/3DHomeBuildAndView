@@ -74,7 +74,7 @@ test('zestawienie: długości z zapasem i przejścia przez ściany', () => {
 });
 
 test('systemy mają nazwy i warstwy', () => {
-    assert.deepEqual(Object.keys(PIPE_SYSTEMS), ['WATER', 'SEWAGE', 'HEATING', 'VENT', 'GAS', 'POWER']);
+    assert.deepEqual(Object.keys(PIPE_SYSTEMS), ['WATER', 'SEWAGE', 'HEATING', 'VENT', 'AIRCON', 'GAS', 'POWER']);
 });
 
 test('kanalizacja: piętro bez pionu korzysta z pionu z dołu, a pion trafia do zestawienia', () => {
