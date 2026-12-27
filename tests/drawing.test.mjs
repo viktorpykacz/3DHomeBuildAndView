@@ -394,3 +394,9 @@ test('drzwi dwuskrzydłowe i przesuwne na rzucie: DOUBLE_DOOR i SLIDE_DOOR', () 
     near(panel[0][0][0], 3); near(panel[0][0][1], -0.16);
     near(panel[0][1][0], 2); near(panel[0][1][1], -0.16);
 });
+
+test('itemBounds pomija elementy, które nie wyznaczają kadru arkusza', () => {
+    const house = { type: 'lines', lines: [[[0, 0], [10, 8]]] };
+    const tree = { type: 'area', polygons: [[[4, 30], [5, 30], [5, 31]]], framing: false };
+    assert.deepEqual(itemBounds([house, tree]), { x0: 0, y0: 0, x1: 10, y1: 8 });
+});

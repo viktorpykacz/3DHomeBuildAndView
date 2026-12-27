@@ -36,7 +36,7 @@ export function sheetSize(format, isPortrait = false, hasLegend = false) {
     return { width, height, area: { x: MARGIN, y: MARGIN, w: width - 2 * MARGIN - (hasLegend ? LEGEND_WIDTH : 0), h: height - 2 * MARGIN - STRIP } };
 }
 
-/** Prostokąt zajęty przez elementy w metrach, bez napisów (poza wskazywanym punktem arrow) i wymiarów odsuniętych w milimetrach, bo ich miejsce podaje pad. */
+/** Prostokąt zajęty przez elementy w metrach, bez elementów z framing: false (są rysowane, ale nie wyznaczają kadru), bez napisów (poza wskazywanym punktem arrow) i wymiarów odsuniętych w milimetrach, bo ich miejsce podaje pad. */
 export function itemBounds(items) {
     const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
     const add = ([x, y]) => {
@@ -46,6 +46,7 @@ export function itemBounds(items) {
         box.y1 = Math.max(box.y1, y);
     };
     for (const item of items) {
+        if (item.framing === false) continue;
         if (item.type === 'lines') item.lines.flat().forEach(add);
         else if (item.type === 'area') item.polygons.flat().forEach(add);
         else if (item.type === 'walls') item.groups.flatMap(g => g.polygons).flat().forEach(add);

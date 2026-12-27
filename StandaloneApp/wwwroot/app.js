@@ -2731,8 +2731,13 @@ function printedTerraces() {
         const r = coverRect(area), posts = coverPosts(r, houseOnGround()).map(([x, z]) => rectLine({ x0: x - 0.06, z0: z - 0.06, x1: x + 0.06, z1: z + 0.06 }));
         return [{ type: 'lines', lines: [rectLine(r)], closed: true, width: 0.18, color: ink, dash: [1.5, 1] }, { type: 'area', polygons: posts, fill: ink, color: ink, width: 0.05 }];
     });
-    // Ogrodzenie: odcinki, słupki, łuki skrzydeł i miejsce, w które odjeżdża brama przesuwna
-    const fences = pavingAreas().filter(isFence).flatMap(area => {
+    return [...raised, ...covers];
+}
+
+/** Ogrodzenie: odcinki, słupki, łuki skrzydeł i miejsce, w które odjeżdża brama przesuwna. */
+function printedFences() {
+    const ink = '#5c636e';
+    return pavingAreas().filter(isFence).flatMap(area => {
         const { lines, posts, swings, zones } = fenceSymbol(area);
         return [
             { type: 'lines', lines, width: 0.25, color: ink }, { type: 'area', polygons: posts, fill: ink, color: ink, width: 0.05 },
@@ -2740,7 +2745,6 @@ function printedTerraces() {
             ...(zones.length ? [{ type: 'lines', lines: zones, closed: true, width: 0.1, color: ink, dash: [1, 0.8] }] : [])
         ];
     });
-    return [...raised, ...covers, ...fences];
 }
 
 /** Płaskie nawierzchnie, drukowane po włączeniu: jasne pola z obrysem i opisem. */
@@ -10824,7 +10828,11 @@ function printedFloor(floorIdx, isBackground) {
     const isCovered = s => stairs.some(o => s.x0 < o.x1 && s.x1 > o.x0 && s.z0 < o.z1 && s.z1 > o.z0);
     stairs.forEach(s => items.push(...printedStair(s, stairHeight(floorIdx), thin)));
     (below?.stairs || []).filter(s => !isCovered(s)).forEach(s => items.push(...printedStair(s, stairHeight(floorIdx - 1), thin)));
-    if (printState.furniture) items.push(...printedFurniture(floor, isBackground ? '#c5cad1' : '#6b727c').map(i => ({ ...i, layer: 'MEBLE' })));
+    // Ogród i rośliny leżą wokół domu i nie mogą go odsuwać ani zmniejszać; cały teren pokazuje arkusz „Otoczenie domu”
+    if (printState.furniture) {
+        const color = isBackground ? '#c5cad1' : '#6b727c', ofFloor = furnitures => printedFurniture({ ...floor, furnitures }, color).map(i => ({ ...i, layer: 'MEBLE' })), all = floor.furnitures || [];
+        items.push(...ofFloor(all.filter(f => !isGardenAsset(f.assetId))), ...ofFloor(all.filter(f => isGardenAsset(f.assetId))).map(i => ({ ...i, framing: false })));
+    }
 
     for (const wall of floor.walls) {
         const miter = miters.get(wall.id), { openings: shapes } = computeWallShape(wall, miter, floor), cut = (wall.openings || []).filter(o => shapes.has(o.id));
@@ -10881,7 +10889,7 @@ function planDrawing(floorIdx) {
     if (printState.footings && floorIdx === 0) items.unshift(...printedFootings());
     items.push(...printedRooms(floorIdx, '#1b1f27'));
     const isOnGround = floorIdx === Math.max(0, currentPlinth().index);
-    if (isOnGround) items.unshift(...printedTerraces()); // linie wymiarowe stają dalej niż taras
+    if (isOnGround) items.unshift(...printedTerraces(), ...printedFences().map(i => ({ ...i, framing: false }))); // linie wymiarowe stają dalej niż taras; płot nie wyznacza kadru, jak ogród
     if (printState.marks) items.push(...printedSectionMarks());
     if (printState.dimensions) items.push(...storedDimensions(floor));
     if (printState.joinery) items.push(...joineryMarks(floorIdx));
@@ -10924,7 +10932,7 @@ function siteDrawing() {
     const index = Math.max(0, currentPlinth().index), floor = projectData.floors[index], ink = '#1b1f27', green = '#2f9e44';
     const house = floor.walls.length ? storeyOutline(floor).rects.map(rectLine) : [];
     const garden = (floor.furnitures || []).filter(f => isGardenAsset(f.assetId)), plants = garden.filter(f => PLANTS[f.assetId]);
-    const items = [...printedPaving(), ...printedTerraces()];
+    const items = [...printedPaving(), ...printedTerraces(), ...printedFences()];
     if (house.length) items.push({ type: 'area', polygons: house, fill: '#d9dce1', color: '#d9dce1', width: 0.05 },
         { type: 'lines', lines: storeyOutline(floor).edges.map(e => [[e.x0, e.z0], [e.x1, e.z1]]), width: 0.35, color: ink });
     items.push(...printedFurniture({ ...floor, furnitures: garden.filter(f => !PLANTS[f.assetId]) }, '#6b727c'), ...printedFurniture({ ...floor, furnitures: plants }, green));
