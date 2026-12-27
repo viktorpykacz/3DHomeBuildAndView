@@ -165,10 +165,16 @@ export function moveItems(floor, areas, items, move, chimneys = []) {
     let moved = 0;
     const each = (list, type, fn) => { const set = ids(type); (list || []).forEach(x => { if (set.has(x.id)) { fn(x); moved++; } }); };
     const movePoint = m => { m.worldPos = t.point(m.worldPos); if (m.normal) m.normal = t.vector(m.normal); };
+    // Obrót urządzenia (angle, stopnie): na ścianie liczony od niej, więc zmienia go tylko lustro; na podłodze i suficie od osi planu
+    const turnDevice = (m, onWall) => {
+        if (onWall) { if (t.mirrored && m.angle) m.angle = -m.angle; return; }
+        if (!['CAMERA', 'BATTERY', 'RACK'].includes(m.category) || !(t.mirrored || move.angle || move.quarter)) return;
+        m.angle = round3(normalAngle(t.yaw((m.angle || 0) * Math.PI / 180)) * 180 / Math.PI) % 360;
+    };
 
     each(floor.walls, 'WALL', w => {
         const start = t.point(w.start), end = t.point(w.end);
-        (w.mep || []).forEach(movePoint);
+        (w.mep || []).forEach(m => { movePoint(m); turnDevice(m, true); });
         if (!t.mirrored) { w.start = start; w.end = end; return; }
         const length = Math.hypot(w.end.x - w.start.x, w.end.z - w.start.z), back = u => round3(length - u);
         w.start = end; w.end = start; // odwrócenie kierunku zachowuje strony po odbiciu
@@ -187,7 +193,7 @@ export function moveItems(floor, areas, items, move, chimneys = []) {
         if (t.mirrored || move.angle || move.quarter) c.rotY = round3(((normalAngle(t.yaw((c.rotY || 0) * Math.PI / 180)) * 180 / Math.PI) % 360));
     });
     const points = new Set([...ids('MEP'), ...ids('CEILING_LIGHT')]);
-    [...(floor.ceilingLights || []), ...(floor.mepPoints || [])].forEach(m => { if (points.has(m.id)) { movePoint(m); moved++; } });
+    [...(floor.ceilingLights || []), ...(floor.mepPoints || [])].forEach(m => { if (points.has(m.id)) { movePoint(m); turnDevice(m, false); moved++; } });
     if (t.square) {
         for (const [list, type] of [[floor.slabOpenings, 'SLAB_OPENING'], [floor.floorHeating, 'HEATING_FIELD'], [floor.balconies, 'BALCONY']]) {
             each(list, type, r => Object.assign(r, t.rect(r)));

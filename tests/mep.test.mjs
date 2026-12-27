@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    MEP_LAYERS, MEP_TYPES, MOUNTS, cornerDistance, defaultSize, facePosition, groundParts, hatch, heatingField, lightHeight, mepReport, nearestFace, openingUnder, reattachPoints, symbolBox, symbolLines, symbolShifts
+    MEP_LAYERS, MEP_TYPES, MOUNTS, cornerDistance, defaultSize, facePosition, groundParts, hatch, heatingField, lightHeight, mepReport, nearestFace, openingUnder, reattachPoints, symbolBox, symbolLines, symbolShifts,
+    cameraCone, facingOf, pointSettings, pointSize
 } from '../StandaloneApp/wwwroot/mep.js';
 
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, `${a} zamiast ${b}`);
@@ -201,4 +202,27 @@ test('mepReport tworzy grupę Na zewnątrz na końcu kondygnacji i liczy odległ
 
     const noRooms = mepReport([{ name: 'Działka', rooms: [], points: [{ category: 'GARDEN_LIGHT', mount: 'GROUND', x: 5, z: 5 }] }]);
     assert.equal(noRooms.rooms[0].items[0].place, 'teren');
+});
+
+test('urządzenia: wymiary z modułów i wysokości w U, obrót, zestawienie z nazwą i parametrami', () => {
+    near(pointSize({ category: 'BATTERY', mount: 'FLOOR', modules: 2 }).d, 0.57);
+    near(pointSize({ category: 'RACK', mount: 'FLOOR' }).d, 0.8);
+    const onWall = pointSize({ category: 'RACK', mount: 'WALL', units: 12 });
+    near(onWall.h, 0.67);
+    near(onWall.d, 0.45);
+    assert.ok(symbolBox(symbolLines('RACK', 'WALL', onWall)).v0 >= -1e-9, 'szafa na ścianie nie wchodzi w ścianę');
+    const camera = { category: 'CAMERA', mount: 'WALL', normal: { x: 0, y: 0, z: 1 }, angle: 90 };
+    near(facingOf(camera).x, 1);
+    near(facingOf(camera).z, 0);
+    assert.equal(facingOf({ category: 'SOCKET_230', mount: 'FLOOR' }), null);
+    const cone = cameraCone({ ...camera, angle: 0, worldPos: { x: 0, z: 0 } }, [wall(-20, 2, 20, 2)]);
+    assert.ok(Math.max(...cone.map(p => p[1])) <= 2 + 1e-6, 'ściana obcina pole widzenia');
+    assert.deepEqual(pointSettings({ id: 'a', category: 'BATTERY', modules: 3, elev: 0 }), { modules: 3 });
+    const report = mepReport([{ name: 'Parter', rooms: [], points: [
+        { id: 's', category: 'SUBBOARD', mount: 'WALL', x: 0, z: 0, normal: { x: 0, z: 1 }, elev: 1.2, name: 'R1', size: { w: 0.35, h: 0.4 } },
+        { id: 'b', category: 'BATTERY', mount: 'FLOOR', x: 1, z: 1, modules: 4 }
+    ] }]);
+    const items = report.rooms.flatMap(r => r.items);
+    assert.equal(items.find(i => i.category === 'SUBBOARD').name, 'Podrozdzielnica „R1”');
+    assert.equal(items.find(i => i.category === 'BATTERY').size, '4 mod., 10,24 kWh');
 });

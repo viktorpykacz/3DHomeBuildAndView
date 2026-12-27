@@ -1,5 +1,6 @@
 // Punkty instalacji: rodzaje, warstwy, symbole na plan, położenie na ścianie i zestawienie. Bez DOM i Three.js.
 import { polygonArea, polygonContains } from './rooms.js';
+import { EQUIPMENT_SYMBOLS, EQUIPMENT_TYPES, RACK_ITEMS, batteryLayout, rackLayout, viewCone } from './equipment.js';
 
 export const MEP_LAYERS = {
     POWER: { name: 'Prąd', color: 0xd9730d, icon: 'zap' },
@@ -30,9 +31,14 @@ export const MEP_TYPES = {
     CEILING_LIGHT: { name: 'Lampa sufitowa', layer: 'POWER', mounts: ['CEILING'], size: { w: 0.28, h: 0.28, d: 0.04 }, isLamp: true },
     WALL_LIGHT: { name: 'Kinkiet', layer: 'POWER', mounts: ['WALL'], elev: 1.8, size: { w: 0.12, h: 0.2, d: 0.1 }, isLamp: true },
     SWITCHBOARD: { name: 'Rozdzielnica elektryczna', layer: 'POWER', mounts: ['WALL'], elev: 1.2, fromBottom: true, size: { w: 0.45, h: 0.6, d: 0.1 }, resizable: true },
+    INVERTER: EQUIPMENT_TYPES.INVERTER,
+    BATTERY: EQUIPMENT_TYPES.BATTERY,
+    SUBBOARD: EQUIPMENT_TYPES.SUBBOARD,
     LAN: { name: 'Gniazdo sieciowe', layer: 'DATA', mounts: ['WALL'], elev: 0.3, size: small },
     TV: { name: 'Gniazdo antenowe', layer: 'DATA', mounts: ['WALL'], elev: 0.3, size: small },
     WIFI: { name: 'Punkt Wi-Fi', layer: 'DATA', mounts: ['CEILING', 'WALL'], elev: 2.2, size: { w: 0.18, h: 0.18, d: 0.035 } },
+    RACK: EQUIPMENT_TYPES.RACK,
+    CAMERA: EQUIPMENT_TYPES.CAMERA,
     WATER_COLD: { name: 'Woda zimna', layer: 'WATER', mounts: ['WALL', 'FLOOR'], elev: 0.55, size: pipe },
     WATER_HOT: { name: 'Woda ciepła', layer: 'WATER', mounts: ['WALL', 'FLOOR'], elev: 0.55, size: pipe, color: 0xe03131 },
     SEWAGE_50: { name: 'Odpływ 50 mm', layer: 'SEWAGE', mounts: ['WALL', 'FLOOR'], elev: 0.42, size: { w: 0.05, h: 0.05, d: 0.05 }, round: true },
@@ -62,6 +68,80 @@ export const defaultSize = (category, mount) => {
     const t = typeOf(category);
     return { ...((mount === 'WALL' && t.wallSize) || (mount === 'GROUND' && t.groundSize) || t.size) };
 };
+
+// ---- Ustawienia urządzeń ----
+
+/** Pola punktu inne niż położenie. Zostają przy nim po przesunięciu. */
+export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn'];
+export const pointSettings = mep => Object.fromEntries(POINT_SETTINGS.filter(k => mep?.[k] !== undefined).map(k => [k, mep[k]]));
+export const BOARDS = ['SWITCHBOARD', 'SUBBOARD'];
+/** Rodzaje z oknem ustawień w pasku opcji. */
+export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA'];
+
+const RACK_U = 0.04445, RACK_FRAME = 0.133;
+
+export function readRack(mep = {}) {
+    const units = Number(mep.units);
+    return {
+        units: Number.isFinite(units) ? Math.max(6, Math.min(42, Math.round(units))) : mep.mount === 'WALL' ? 9 : 15,
+        items: Array.isArray(mep.items) ? mep.items.filter(id => Object.hasOwn(RACK_ITEMS, id)) : Object.keys(RACK_ITEMS)
+    };
+}
+
+export function readCamera(mep = {}) {
+    const clamp = (v, min, max, fallback) => Number.isFinite(Number(v ?? NaN)) ? Math.max(min, Math.min(max, Number(v))) : fallback;
+    return { angle: clamp(mep.angle, -180, 360, 0), fov: clamp(mep.fov, 20, 360, 90), range: clamp(mep.range, 1, 60, 10) };
+}
+
+/** Wymiary punktu: u magazynu energii wynikają z liczby modułów, u szafy rack z wysokości w U. */
+export function pointSize(mep) {
+    if (mep.category === 'BATTERY') return batteryLayout(mep.modules).size;
+    if (mep.category === 'RACK') {
+        const height = Math.round((readRack(mep).units * RACK_U + RACK_FRAME) * 100) / 100, base = defaultSize('RACK', mep.mount);
+        return mep.mount === 'WALL' ? { ...base, h: height } : { ...base, d: height };
+    }
+    return mep.size || defaultSize(mep.category, mep.mount);
+}
+
+/** Czy punkt można obrócić (klawisz R): kamera zawsze, magazyn i szafa rack, gdy stoją na podłodze. */
+export const canRotatePoint = (category, mount) => category === 'CAMERA' || ((category === 'BATTERY' || category === 'RACK') && mount === 'FLOOR');
+
+/** Kierunek przodu punktu na planie { x, z } albo null, gdy rodzaj go nie ma. `angle` w stopniach jak rotation.y. */
+export function facingOf(mep) {
+    const base = mep.mount === 'WALL' ? mep.normal : canRotatePoint(mep.category, mep.mount) ? { x: 0, z: 1 } : null;
+    if (!base) return null;
+    const a = (canRotatePoint(mep.category, mep.mount) ? Number(mep.angle) || 0 : 0) * Math.PI / 180;
+    return { x: base.x * Math.cos(a) + base.z * Math.sin(a), z: -base.x * Math.sin(a) + base.z * Math.cos(a) };
+}
+
+/** Pole widzenia kamery na planie: wielokąt [[x, z], ...] obcięty na ścianach. */
+export function cameraCone(mep, walls = []) {
+    const { fov, range } = readCamera(mep);
+    return viewCone(mep.worldPos, facingOf(mep), { fov, range, walls: walls.map(w => [[w.start.x, w.start.z], [w.end.x, w.end.z]]) });
+}
+
+const decimal = v => String(Math.round(v * 100) / 100).replace('.', ',');
+
+/** Parametry urządzenia do zestawienia albo ''. */
+export function pointDetail(mep) {
+    if (mep.category === 'BATTERY') {
+        const { modules, kwh } = batteryLayout(mep.modules);
+        return `${modules} mod., ${decimal(kwh)} kWh`;
+    }
+    if (mep.category === 'RACK') {
+        const { units, items } = readRack(mep), { rows, fits, powerW } = rackLayout(units, items);
+        const names = [...new Set(rows.map(r => r.name))].map(name => { const n = rows.filter(r => r.name === name).length; return n > 1 ? `${n}× ${name}` : name; });
+        return `${units}U${names.length ? `: ${names.join(', ')}` : ''}, ok. ${powerW} W${fits ? '' : ' (nie mieści się)'}`;
+    }
+    if (mep.category === 'CAMERA') {
+        const { fov, range } = readCamera(mep);
+        return `kąt ${decimal(fov)}°, zasięg ${decimal(range)} m`;
+    }
+    return '';
+}
+
+/** Nazwa punktu: rodzaj i własna nazwa rozdzielnicy. */
+export const pointName = mep => mep.name ? `${typeOf(mep.category).name} „${mep.name}”` : typeOf(mep.category).name;
 
 // ---- Położenie na ścianie ----
 
@@ -140,6 +220,11 @@ const arrow = (x, y, dx, dy) => {
 };
 
 const SYMBOLS = {
+    INVERTER: EQUIPMENT_SYMBOLS.INVERTER,
+    BATTERY: EQUIPMENT_SYMBOLS.BATTERY,
+    SUBBOARD: EQUIPMENT_SYMBOLS.SUBBOARD,
+    RACK: EQUIPMENT_SYMBOLS.RACK,
+    CAMERA: EQUIPMENT_SYMBOLS.CAMERA,
     SOCKET_230: () => [stem, cup(0.16), [[-0.1, 0.06], [0.1, 0.06]]],
     SOCKET_230_DOUBLE: () => [stem, cup(0.16), cup(0.24), [[-0.1, 0.06], [0.1, 0.06]]],
     SOCKET_OUTDOOR: () => [stem, cup(0.16), [[-0.1, 0.06], [0.1, 0.06]], [[-0.1, 0.16], [0.1, 0.16]]],
@@ -186,7 +271,7 @@ export function symbolLines(category, mount = 'WALL', size = defaultSize(categor
     const depth = mount === 'WALL' ? size.d : size.h;
     const lines = (SYMBOLS[category] || SYMBOLS.SOCKET_230)({ w: size?.w ?? 0.3, h: depth ?? 0.3 });
     if (mount !== 'WALL') return lines;
-    const lift = CENTRED.includes(category) ? 0.16 : ['HEAT_SOURCE', 'RECUPERATOR'].includes(category) ? depth / 2 : 0;
+    const lift = CENTRED.includes(category) ? 0.16 : ['HEAT_SOURCE', 'RECUPERATOR', 'RACK'].includes(category) ? depth / 2 : 0;
     if (!lift) return lines;
     const moved = lines.map(l => l.map(([u, v]) => [u, v + lift]));
     return lift === 0.16 ? [[[0, 0], [0, Math.min(...moved.flat().map(p => p[1]))]], ...moved] : moved;
@@ -409,8 +494,8 @@ export function mepReport(floors) {
                 if (a !== null && b !== null) place += `, ${cm(a)} i ${cm(b)} od ścian`;
             }
             const height = p.mount === 'FLOOR' || onGround ? '0 cm' : `${cm(p.elev ?? defElev ?? 0)}${fromBottom && p.mount === 'WALL' ? ' (dół)' : ''}`;
-            const size = resizable && p.size ? `${Math.round(p.size.w * 100)} × ${Math.round(p.size.h * 100)} cm` : '';
-            add(i, p.category, room, { height, place, size }, 1, 'szt.', outdoor);
+            const size = pointDetail(p) || (resizable && p.size ? `${Math.round(p.size.w * 100)} × ${Math.round(p.size.h * 100)} cm` : '');
+            add(i, p.category, room, { name: pointName(p), height, place, size }, 1, 'szt.', outdoor);
         }
         for (const f of floor.fields || []) add(i, 'FLOOR_HEATING', f.room, { height: '0 cm', place: 'podłoga', size: `${f.area.toFixed(2).replace('.', ',')} m²` }, f.area, 'm²');
     });

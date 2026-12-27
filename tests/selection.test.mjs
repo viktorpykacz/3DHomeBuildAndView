@@ -289,3 +289,17 @@ test('moveItems dla notatek: grot idzie z notatką jako nowy obiekt, a pinArrows
     assert.deepEqual({ x: floor.notes[0].x, z: floor.notes[0].z }, { x: 5.5, z: 3.5 });
     assert.deepEqual(floor.notes[0].arrow, { x: 5.5, z: 0.5 });
 });
+
+test('obrót i lustro grupy obracają urządzenia na podłodze i kamery na ścianach', () => {
+    const point = (id, category, extra = {}) => ({ id, category, worldPos: { x: 1, y: 0, z: 0 }, normal: { x: 0, y: 1, z: 0 }, ...extra });
+    const floor = {
+        walls: [{ id: 'w', start: { x: 0, z: 0 }, end: { x: 4, z: 0 }, openings: [], mep: [point('c', 'CAMERA', { angle: 30, normal: { x: 0, y: 0, z: 1 } })] }],
+        mepPoints: [point('r', 'RACK', { mount: 'FLOOR' }), point('s', 'SOCKET_FLOOR')]
+    };
+    const items = [{ type: 'MEP', id: 'r' }, { type: 'MEP', id: 's' }];
+    moveItems(floor, [], items, { quarter: 1, c: { x: 0, z: 0 } });
+    assert.equal(floor.mepPoints[0].angle, 90);
+    assert.equal(floor.mepPoints[1].angle, undefined);
+    moveItems(floor, [], [{ type: 'WALL', id: 'w' }], { mirror: 'X', c: { x: 0, z: 0 } });
+    assert.equal(floor.walls[0].mep[0].angle, -30);
+});

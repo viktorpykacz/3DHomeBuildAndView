@@ -8,6 +8,8 @@ import { averageColor, findPhotoRect, parseProductText, textureSize } from './ma
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
 import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade } from './plants.js';
 import { groundParts, lightHeight } from './mep.js';
+import { BOARDS, CONFIGURABLE, cameraCone, canRotatePoint, facingOf, pointSettings, pointSize, readCamera, readRack } from './mep.js';
+import { RACK_ITEMS, batteryLayout, equipmentParts } from './equipment.js';
 import { FENCE_TYPES, GATE_TYPES, fenceLayout, fenceParts, gateLeaves, fenceSymbol, fenceReport } from './fence.js';
 import {
     STOREY_GAP, alignToFloor, balconyDirection, bandCells, createFloor, floorFootprint, guessFloorFromFileName,
@@ -8811,7 +8813,7 @@ const isMepItem = item => ['MEP', 'CEILING_LIGHT'].includes(item?.type);
 /** Wszystkie punkty piętra z aktualnym położeniem. Punkt na ścianie trzyma się jej lica, także gdy ściana się przesunie lub zmieni grubość. */
 function floorPoints(floor) {
     const full = mep => {
-        const type = typeOf(mep.category), size = mep.size || defaultSize(mep.category, mep.mount);
+        const type = typeOf(mep.category), size = pointSize(mep);
         if (mep.mount === 'GROUND') { // stoi na terenie albo tarasie, więc idzie za zmianą ich poziomu
             const elev = gardenBase(mep.worldPos.x, mep.worldPos.z) - floor.elevationY;
             return { ...mep, elev, worldPos: { ...mep.worldPos, y: elev }, size };
@@ -8853,6 +8855,7 @@ function createMepFixture(mep, floorIdx, isSelected = false) {
     group.add(solid);
     mepSolids.push(solid);
     if (mount === 'GROUND') return groundFixture(mep, floorIdx, group, solid, isSelected);
+    if (equipmentParts(category, mep.size, { mount })) return equipmentFixture(mep, group, solid, isSelected);
 
     const add = (geometry, mat, x = 0, y = 0, z = 0) => {
         const mesh = new THREE.Mesh(geometry, mat);
@@ -8901,6 +8904,39 @@ function createMepFixture(mep, floorIdx, isSelected = false) {
             new THREE.EdgesGeometry(new THREE.BoxGeometry(w + lift, h + lift, d + lift)), new THREE.LineBasicMaterial({ color: 0x4dabf7 })
         );
         edges.position.z = d / 2;
+        solid.add(edges);
+    }
+    return group;
+}
+
+/** Falownik, magazyn energii, rozdzielnice, szafa rack i kamera z bryłami z equipment.js. Na podłodze i suficie stoją pionowo. */
+function equipmentFixture(mep, group, solid, isSelected) {
+    const { category, mount, size } = mep, onWall = mount === 'WALL';
+    const sx = size.w, sy = onWall ? size.h : size.d, sz = onWall ? size.d : size.h;
+    const facing = facingOf(mep);
+    if (!onWall) group.rotation.set(0, facing ? Math.atan2(facing.x, facing.z) : 0, 0);
+    // Pole y = 0 bryły to spód: na ścianie pod środkiem punktu, na suficie urządzenie wisi w dół
+    const y0 = onWall ? -sy / 2 : mount === 'CEILING' ? -sy : 0, z0 = onWall ? sz / 2 : 0;
+    const materials = { body: MAT.mepSewage, metal: FURNITURE_MATERIALS.inox, dark: FURNITURE_MATERIALS.dark, white: MAT.mepWhite, red: MAT.mepRed400, glass: MAT.windowGlass, glow: MAT.glow };
+    const options = { mount, ...(category === 'BATTERY' && { modules: mep.modules }), ...(category === 'RACK' && readRack(mep)) };
+    // Obrotowa głowica kamery na ścianie: dwie pierwsze bryły to stopa i ramię
+    let head = null;
+    if (category === 'CAMERA' && onWall) {
+        head = new THREE.Group();
+        head.position.z = sz * 0.3;
+        head.rotation.y = readCamera(mep).angle * Math.PI / 180;
+        solid.add(head);
+    }
+    equipmentParts(category, size, options).forEach((p, i) => {
+        const mesh = new THREE.Mesh(p.shape === 'tube' ? UNIT_TUBE : UNIT_BOX, materials[p.mat] || materials.body);
+        mesh.scale.set(p.w, p.h, p.d);
+        mesh.position.set(p.x, y0 + p.y + p.h / 2, z0 + p.z);
+        mesh.castShadow = p.mat !== 'glass';
+        if (head && i > 1) { mesh.position.z -= head.position.z; head.add(mesh); } else solid.add(mesh);
+    });
+    if (isSelected) {
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(sx + 0.02, sy + 0.02, sz + 0.02)), new THREE.LineBasicMaterial({ color: 0x4dabf7 }));
+        edges.position.set(0, y0 + sy / 2, z0);
         solid.add(edges);
     }
     return group;
@@ -8973,6 +9009,84 @@ async function editLamp() {
     });
     const set = readLamp({ ...mep, mount, fixture: values.fixture, kelvin: values.kelvin, lumen: values.lumen || undefined });
     setTelemetry(`Oprawa: ${FIXTURES[set.fixture].name}, ${KELVINS[set.kelvin]}, ${set.lumen} lm. Światło widać w spacerze i o zmroku.`);
+}
+
+// ---- Ustawienia urządzeń: nazwa rozdzielnicy, moduły magazynu, szafa rack, kamera ----
+const mepPresets = {}; // ustawienia następnego wstawianego urządzenia, według rodzaju
+
+function deviceFields(mep) {
+    if (BOARDS.includes(mep.category)) return [{ id: 'name', type: 'text', label: 'Nazwa na rysunku i w zestawieniu', value: mep.name || '' }];
+    if (mep.category === 'BATTERY') {
+        return [{ id: 'modules', label: 'Liczba modułów', value: String(batteryLayout(mep.modules).modules), options: [1, 2, 3, 4, 5, 6, 7, 8].map(n => [String(n), `${n} (${String(batteryLayout(n).kwh).replace('.', ',')} kWh)`]) }];
+    }
+    if (mep.category === 'RACK') {
+        const { units, items } = readRack(mep);
+        return [
+            { id: 'units', label: 'Wysokość szafy [U]', value: units, step: 1, min: 6, max: 42 },
+            ...Object.entries(RACK_ITEMS).map(([id, item]) => ({ id, label: `${item.name} (${item.height}U), sztuk`, value: items.filter(x => x === id).length, step: 1, min: 0, max: 8 }))
+        ];
+    }
+    const camera = readCamera(mep);
+    return [
+        { id: 'angle', label: 'Obrót [°], dodatni w lewo patrząc z góry', value: camera.angle, step: 15, min: -180, max: 360 },
+        { id: 'fov', label: 'Kąt widzenia [°]', value: camera.fov, step: 5, min: 20, max: 360 },
+        { id: 'range', label: 'Zasięg [m]', value: camera.range, step: 1, min: 1, max: 60 }
+    ];
+}
+
+function deviceSettings(category, values) {
+    if (BOARDS.includes(category)) return { name: String(values.name || '').trim() || undefined };
+    if (category === 'BATTERY') return { modules: Number(values.modules) };
+    if (category === 'RACK') {
+        const count = id => Math.max(0, Math.min(8, Math.round(values[id] || 0)));
+        return { units: readRack({ units: values.units }).units, items: Object.keys(RACK_ITEMS).flatMap(id => Array(count(id)).fill(id)) };
+    }
+    return readCamera(values);
+}
+
+/** Okno ustawień zaznaczonego urządzenia albo następnego wstawianego. */
+async function editDevice() {
+    const isEditing = isMepItem(selectedItem) && activeTool === 'SELECT', category = activeMepCategory;
+    const mep = isEditing ? currentPoint(selectedItem.id).mep : { ...mepPresets[category], category, mount: mountSelect.value };
+    const values = await askValues(typeOf(category).name, deviceFields(mep));
+    if (!values) return;
+    const settings = deviceSettings(category, values);
+    if (!isEditing) {
+        mepPresets[category] = { ...mepPresets[category], ...settings };
+        return;
+    }
+    const wall = currentPoint(mep.id).wall, size = pointSize({ ...mep, ...settings });
+    if (wall && openingUnder(wall, facePosition(wall, mep.worldPos, mep.normal).along, mep.elev, size, typeOf(category).fromBottom)) {
+        setTelemetry('Nie można zmienić: w tym miejscu jest okno albo drzwi.', true);
+        return;
+    }
+    updateDevice(mep.id, `Ustawienia: ${typeOf(category).name}`, settings);
+}
+
+function updateDevice(id, description, settings) {
+    executeWithUndo(description, () => {
+        const stored = storedPoint(getActiveFloor(), id);
+        Object.assign(stored, settings);
+        if (stored.name === undefined) delete stored.name;
+    });
+}
+
+/** Klawisz R: obraca kamerę (co 15°) albo stojący magazyn i szafę rack (co 90°). Zwraca, czy klawisz został użyty. */
+function rotateDevice() {
+    const isEditing = isMepItem(selectedItem) && activeTool === 'SELECT';
+    const isPlacing = activeTool === 'PLACE_MEP' || (activeTool === 'MOVE_OBJECT' && isMepItem(movingObject));
+    if (!isEditing && !isPlacing) return false;
+    const mep = isEditing ? currentPoint(selectedItem.id)?.mep : { category: activeMepCategory, mount: mountSelect.value };
+    if (!mep || !canRotatePoint(mep.category, mep.mount)) return false;
+    const stored = isEditing || movingObject ? storedPoint(getActiveFloor(), isEditing ? mep.id : movingObject.id) : (mepPresets[mep.category] ||= {});
+    const angle = ((stored.angle || 0) + (mep.category === 'CAMERA' ? 15 : 90)) % 360;
+    if (isEditing) updateDevice(mep.id, `Obróć: ${typeOf(mep.category).name}`, { angle });
+    else {
+        stored.angle = angle;
+        if (hoverPointer) handleToolHoverPreview(hoverPointer.x, hoverPointer.y, false);
+    }
+    setTelemetry(`${typeOf(mep.category).name}: obrót ${angle}°.`);
+    return true;
 }
 
 // ---- Sceny światła: zapalone lampy domu albo pokoju (projectData.lightScenes: { id, name, scope?, on }) ----
@@ -9126,7 +9240,8 @@ function createMepSymbol(mep, shift, isSelected) {
     add(cachedGeometry(key, () => strokeGeometry(lines, 0.02)), mepPlanMaterial(color), 8).position.z = shift;
     if (shift) add(strokeGeometry([[[0, 0], [0, shift + b.v0]]], 0.008), mepPlanMaterial(color), 8);
     group.position.set(mep.worldPos.x, MEP_PLAN_Y, mep.worldPos.z);
-    group.rotation.y = mep.mount === 'WALL' ? Math.atan2(mep.normal.x, mep.normal.z) : Math.PI;
+    const facing = facingOf(mep);
+    group.rotation.y = facing ? Math.atan2(facing.x, facing.z) : Math.PI;
     group.userData.growing = !typeOf(mep.category).resizable;
     scaleMepSymbol(group);
     return group;
@@ -9135,6 +9250,18 @@ function createMepSymbol(mep, shift, isSelected) {
 /** Przy oddaleniu symbol rośnie od ściany do pokoju, żeby dało się go rozpoznać. Elementy rysowane w skali zostają. */
 function scaleMepSymbol(group) {
     if (group.userData.growing) group.scale.setScalar(Math.max(1, Math.min(1.8, camOrbit.orthoScale / 5.5)));
+}
+
+/** Pole widzenia kamery na planie, obcięte na ścianach. */
+function createCameraCone(mep, walls, isSelected) {
+    const outline = cameraCone(mep, walls), color = isSelected ? 0x1971c2 : colorOf(mep.category), group = new THREE.Group();
+    const shape = new THREE.Shape(outline.map(([x, z]) => new THREE.Vector2(x, -z)));
+    const fill = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), mepPlanMaterial(color, isSelected ? 0.22 : 0.12));
+    const edge = new THREE.Mesh(strokeGeometry([[...outline, outline[0]]], 0.012), mepPlanMaterial(color, 0.6));
+    fill.renderOrder = edge.renderOrder = 6;
+    group.add(fill, edge);
+    group.position.y = MEP_PLAN_Y - 0.05;
+    return group;
 }
 
 const heatingOf = (floorIdx, rect) => heatingField(rect, getRooms(floorIdx))
@@ -9211,6 +9338,11 @@ function addMepPlan() {
     const shifts = symbolShifts(visible.map(({ mep }) => ({
         x: mep.worldPos.x, z: mep.worldPos.z, normal: mep.mount === 'WALL' ? mep.normal : null, box: symbolBox(symbolLines(mep.category, mep.mount, mep.size))
     })));
+    for (const { mep } of visible.filter(p => p.mep.category === 'CAMERA')) {
+        const group = createCameraCone(mep, floor.walls, selectedItem?.id === mep.id);
+        buildingGroup.add(group);
+        mepPlanItems.push({ group, layer: typeOf(mep.category).layer });
+    }
     visible.forEach(({ kind, wall, mep }, i) => add(createMepSymbol(mep, shifts[i], selectedItem?.id === mep.id), typeOf(mep.category).layer, { kind, wall, mep }));
 }
 
@@ -9225,9 +9357,11 @@ const numberIn = (input, min, max, fallback) => {
 /** Miejsce pod kursorem dla wybranego rodzaju: { point, wall, problem, warning, label, guides } albo null. */
 function computeMepSnap(clientX, clientY) {
     const floor = getActiveFloor(), type = typeOf(activeMepCategory), mount = mountSelect.value;
-    const size = defaultSize(activeMepCategory, mount);
-    if (type.resizable) { size.w = numberIn(mepInputs.w, 0.1, 4, size.w); size.h = numberIn(mepInputs.h, 0.1, 3, size.h); }
-    const point = { category: activeMepCategory, mount, ...(type.resizable && { size }) };
+    const settings = movingObject ? pointSettings(storedPoint(floor, movingObject.id)) : mepPresets[activeMepCategory];
+    const size = pointSize({ ...settings, category: activeMepCategory, mount, size: defaultSize(activeMepCategory, mount) });
+    const isSized = type.resizable && activeMepCategory !== 'RACK';
+    if (isSized) { size.w = numberIn(mepInputs.w, 0.1, 4, size.w); size.h = numberIn(mepInputs.h, 0.1, 3, size.h); }
+    const point = { ...settings, category: activeMepCategory, mount, ...(isSized && { size }) };
     const pt = getFloorIntersectionXZ(clientX, clientY);
     const snap = { point, size, wall: null, problem: '', warning: '', label: '', guides: [] };
 
@@ -9244,7 +9378,14 @@ function computeMepSnap(clientX, clientY) {
     }
     if (mount !== 'WALL') {
         if (!pt) return null;
-        const x = Math.round(pt.x / 0.05) * 0.05, z = Math.round(pt.z / 0.05) * 0.05;
+        let x = Math.round(pt.x / 0.05) * 0.05, z = Math.round(pt.z / 0.05) * 0.05;
+        // Magazyn i szafa rack przy ścianie dosuwają się do niej plecami
+        const back = mount === 'FLOOR' && canRotatePoint(activeMepCategory, mount) ? nearestFace(floor.walls, pt, size.h / 2 + 0.25) : null;
+        if (back) {
+            x = back.x + back.normal.x * size.h / 2;
+            z = back.z + back.normal.z * size.h / 2;
+            point.angle = Math.round(Math.atan2(back.normal.x, back.normal.z) * 180 / Math.PI);
+        }
         const slope = undersideAt(currentRoofFaces, x, z);
         const elev = mount === 'FLOOR' ? 0 : Math.max(0.5, Math.min(floor.defaultHeight, slope ? slope.y - floor.elevationY : Infinity) - 0.02);
         Object.assign(point, { elev, worldPos: { x, y: elev, z }, normal: { x: 0, y: mount === 'FLOOR' ? 1 : -1, z: 0 } });
@@ -9289,13 +9430,18 @@ function previewMep(clientX, clientY) {
     box.position.set(0, mount === 'WALL' && type.fromBottom ? h / 2 : 0, Math.max(d, 0.04) / 2);
     holder.add(box);
     holder.position.set(worldPos.x, floor.elevationY + worldPos.y, worldPos.z);
-    if (mount === 'WALL') holder.rotation.y = Math.atan2(normal.x, normal.z);
+    const facing = mount !== 'WALL' && facingOf(snap.point);
+    if (facing) {
+        box.position.set(0, mount === 'CEILING' ? -Math.max(d, 0.04) / 2 : Math.max(d, 0.04) / 2, 0);
+        holder.rotation.y = Math.atan2(facing.x, facing.z);
+    } else if (mount === 'WALL') holder.rotation.y = Math.atan2(normal.x, normal.z);
     else holder.rotation.x = ['FLOOR', 'GROUND'].includes(mount) ? -Math.PI / 2 : Math.PI / 2;
     previewGroup.add(holder);
     if (is2DOrthoMode) {
         const symbol = createMepSymbol({ ...snap.point, size: snap.size }, 0, false);
         if (snap.problem) symbol.children.forEach(m => { m.material = mepPlanMaterial(0xff6b6b, m.renderOrder === 7 ? 0.5 : 1); });
         previewGroup.add(symbol);
+        if (activeMepCategory === 'CAMERA') previewGroup.add(createCameraCone({ ...snap.point, size: snap.size }, floor.walls, false));
     }
     [dimLineHoriz, dimLineVert].forEach((line, i) => {
         line.visible = !!snap.guides[i];
@@ -9309,7 +9455,7 @@ function previewMep(clientX, clientY) {
 function storePoint(floor, snap, id) {
     const { mount, ...point } = snap.point;
     if (snap.wall) (floor.walls.find(w => w.id === snap.wall.id).mep ||= []).push({ id, ...point });
-    else if (point.category === 'CEILING_LIGHT') (floor.ceilingLights ||= []).push({ id, category: point.category, worldPos: point.worldPos, normal: point.normal });
+    else if (point.category === 'CEILING_LIGHT') (floor.ceilingLights ||= []).push({ id, category: point.category, worldPos: point.worldPos, normal: point.normal, ...pointSettings(point) });
     else (floor.mepPoints ||= []).push({ id, mount, ...point });
 }
 
@@ -9458,8 +9604,9 @@ function syncMepOptions() {
     const isPoint = !isField && !isLinking;
     show('fld-mep-mount', isPoint && !isEditing && type.mounts.length > 1);
     show('fld-mep-elevation', isPoint && mountSelect.value === 'WALL');
-    show('fld-mep-width', isPoint && !!type.resizable);
-    show('fld-mep-height', isPoint && !!type.resizable);
+    show('fld-mep-width', isPoint && !!type.resizable && activeMepCategory !== 'RACK');
+    show('fld-mep-height', isPoint && !!type.resizable && activeMepCategory !== 'RACK');
+    show('btn-mep-config', isPoint && CONFIGURABLE.includes(activeMepCategory) && (isEditing || activeTool === 'PLACE_MEP'));
     show('btn-mep-lamp', isEditing && !!type.isLamp && mountSelect.value !== 'GROUND');
     document.getElementById('lbl-mep-height').textContent = mountSelect.value === 'WALL' ? 'Wysokość elementu:' : 'Głębokość:';
     document.getElementById('lbl-mep-elevation').textContent = type.fromBottom ? 'Dół nad podłogą:' : 'Nad podłogą:';
@@ -9467,7 +9614,8 @@ function syncMepOptions() {
     const hint = document.getElementById('lbl-mep-hint');
     if (isLinking) hint.textContent = 'Wskaż włącznik, potem lampy. Ponowne wskazanie lampy ją rozłącza';
     else if (isField) hint.textContent = isEditing || selectedItem ? 'Klawisz M: przesuń | Del: usuń' : 'Wskaż dwa przeciwległe narożniki. Pole samo kończy się na ścianach pokoju';
-    else hint.textContent = isEditing ? 'Klawisz M: przesuń | Del: usuń' : `Wskaż miejsce: ${MOUNTS[mountSelect.value]} | Klawisz V: widok 2D ściany`;
+    else hint.textContent = isEditing ? 'Klawisz M: przesuń | Del: usuń' : `Wskaż miejsce: ${MOUNTS[mountSelect.value]} | ${canRotatePoint(activeMepCategory, mountSelect.value) ? 'Klawisz R: obróć' : 'Klawisz V: widok 2D ściany'}`;
+    if (isEditing && canRotatePoint(activeMepCategory, mountSelect.value)) hint.textContent += ' | R: obróć';
 }
 
 /** Punkty na terenie należą do kondygnacji, która stoi na terenie. */
@@ -10972,6 +11120,11 @@ function mepDrawing(floorIdx) {
         items.push({ type: 'lines', lines: [[c.from, c.to]], width: 0.13, color: hexColor(MEP_LAYERS[c.layer].color), dash: [2, 1] });
     }
 
+    for (const m of points.filter(m => m.category === 'CAMERA')) {
+        const outline = cameraCone(m, floor.walls), color = hexColor(colorOf(m.category));
+        items.push({ type: 'area', polygons: [outline], fill: color, opacity: 0.1, framing: false }, { type: 'lines', lines: [outline], closed: true, width: 0.12, color, framing: false });
+    }
+
     const groups = new Map();
     points.forEach(m => groups.set(m.category, [...(groups.get(m.category) || []), m]));
     const heightOf = m => m.mount === 'WALL' ? Math.round(m.elev * 100) : null, usual = new Map();
@@ -10991,7 +11144,7 @@ function mepDrawing(floorIdx) {
     points.forEach((m, i) => {
         const lines = symbolLines(m.category, m.mount, m.size), b = symbolBox(lines), shift = shifts[i], color = hexColor(colorOf(m.category));
         // W małej skali symbol musi być większy niż w rzeczywistości, żeby dało się go odczytać
-        const size = typeOf(m.category).resizable ? 1 : Math.max(1, Math.min(1.8, scale / 90)), [sin, cos] = m.mount === 'WALL' ? [m.normal.x, m.normal.z] : [0, -1];
+        const size = typeOf(m.category).resizable ? 1 : Math.max(1, Math.min(1.8, scale / 90)), facing = facingOf(m), [sin, cos] = facing ? [facing.x, facing.z] : [0, -1];
         const at = ([u, v]) => [m.worldPos.x + size * (u * cos + (v + shift) * sin), m.worldPos.z + size * ((v + shift) * cos - u * sin)];
         items.push({ type: 'area', polygons: [[[b.u0, b.v0], [b.u1, b.v0], [b.u1, b.v1], [b.u0, b.v1]].map(at)], fill: '#fff', opacity: 0.85 });
         if (shift) items.push({ type: 'lines', lines: [[at([0, -shift]), at([0, b.v0])]], width: 0.1, color });
@@ -10999,6 +11152,10 @@ function mepDrawing(floorIdx) {
         if (heightOf(m) !== null && heightOf(m) !== usual.get(m.category)) {
             const [x, y] = at([0, b.v1 + 0.0011 * scale / size]);
             items.push({ type: 'text', x, y, rows: [String(heightOf(m))], size: 1.7, color });
+        }
+        if (m.name) {
+            const [x, y] = at([0, b.v1 + 0.0026 * scale / size]);
+            items.push({ type: 'text', x, y, rows: [m.name], size: 1.7, color });
         }
     });
     return { title: `Instalacje: ${floor.name} (${formatLevel(floor.elevationY)})`, items, pad: { left: 4, right: 4, top: 4, bottom: 4 }, legend, isPlan: true };
@@ -11410,6 +11567,7 @@ function initSavedViews() {
     document.getElementById('btn-flythrough').addEventListener('click', flyThrough);
     document.getElementById('btn-light-scenes').addEventListener('click', lightScenes);
     document.getElementById('btn-mep-lamp').addEventListener('click', editLamp);
+    document.getElementById('btn-mep-config').addEventListener('click', editDevice);
     document.getElementById('btn-export-dxf').addEventListener('click', exportDxf);
     document.getElementById('btn-export-glb').addEventListener('click', () => exportModel('glb'));
     document.getElementById('btn-export-usdz').addEventListener('click', exportUsdz);
@@ -15870,6 +16028,7 @@ window.addEventListener('keydown', e => {
         return;
     }
     if (e.key.toLowerCase() === 'r') {
+        if (!e.ctrlKey && !e.metaKey && rotateDevice()) return;
         if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'GROUP') {
             movingObject.quarter = (movingObject.quarter + 1) % 4;
             placeSelectionMarks();

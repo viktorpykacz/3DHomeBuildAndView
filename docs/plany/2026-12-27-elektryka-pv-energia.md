@@ -16,7 +16,7 @@ Kolejność: E1 → E2 → E3 → E4 → E5. E4 i E5 nie zależą od E2 i E3, wi
 ### E1. Urządzenia
 Falownik 3-fazowy, modułowy magazyn energii (liczba modułów), rozdzielnica główna i podrozdzielnice (dziś `SWITCHBOARD` to tylko skrzynka: dojdą moduły i nazwa), szafa rack (wysokość w U, w niej rejestrator, switch PoE, mały komputer), kamery IP (kąt i zasięg widzenia rysowane na planie). Nowe typy w `mep.js`, bryły w widoku 3D, zestawienie.
 - [x] E1a Gemini: `equipment.js` (bryły i symbole), testy
-- [ ] E1b Claude: `mep.js`, `app.js`, ikony, menu
+- [x] E1b Claude: `mep.js`, `app.js`, ikony, menu (sprawdzone w aplikacji 2026-12-27)
 
 ### E2. Obwody i trasy
 Każdy punkt należy do obwodu (przydział automatyczny, do zmiany ręcznie): światło 3×1,5 B10, gniazda 3×2,5 B16, osobne obwody dla płyty, piekarnika, zmywarki, pralki, pompy ciepła, ładowarki, 400 V. Internet, TV i kamery: osobny przewód z każdego punktu do racka. Trasy w wariancie A, długości kabli z zapasem, przejścia między kondygnacjami jednym pionem, kable na zewnątrz zamiast dzisiejszej prostej linii.
@@ -51,3 +51,4 @@ Każdy etap kończy się sprawdzeniem w działającej aplikacji i wpisem w `CLAU
 - E2c: `circuits.js` bierze punkty `{ id, category, floor, room, circuit? }` i urządzenia z mebli jako `devices`.
 - E4b: `layoutPanels` rozkłada jedną stronę połaci; na dachu `POLY` współpłaszczyznowe części mają osobne strony. Panele leżą w płaszczyźnie wierzchu dachu, przy rysowaniu trzeba je unieść.
 - E5b: `production` przyjmuje `isShaded(indeks połaci, kierunek, miesiąc)`.
+- E2c: urządzenia z E1b to punkty instalacji (`floorPoints`), nie meble. Pole widzenia kamery obcinają osie ścian, także w miejscu okien i drzwi.
