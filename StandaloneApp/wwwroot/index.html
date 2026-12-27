@@ -952,9 +952,26 @@
         #side-panel[hidden] { display: none; }
         .side-card { color-scheme: dark; flex: 1; min-height: 0; overflow: auto; border-bottom: 1px solid #111; }
         .side-card h2 { margin: 0; padding: 6px 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; background: var(--ui-bg-raised); }
-        .side-card p { margin: 10px; font-size: 12px; color: #8b96ab; }
-        .side-properties { display: flex; flex-direction: column; }
-        .side-browser { flex: none; }
+                .side-properties { display: flex; flex-direction: column; }
+        .side-card h2 { cursor: pointer; user-select: none; display: flex; justify-content: space-between; }
+        .side-card h2::after { content: "–"; }
+        .side-card.closed h2::after { content: "+"; }
+        .side-card.closed { flex: none; height: auto; }
+        .side-card.closed > :not(h2) { display: none; }
+        .side-browser { flex: none; height: var(--browser-height, 300px); display: flex; flex-direction: column; overflow: hidden; }
+        .side-properties.closed ~ .side-browser:not(.closed) { flex: 1; height: auto; }
+        #side-split { flex: none; height: 5px; margin: -2px 0; z-index: 1; cursor: ns-resize; touch-action: none; }
+        #side-split:hover { background: var(--ui-accent-soft); }
+        #browser-search { margin: 7px 8px 4px; padding: 4px 7px; background: var(--ui-bg-deep); border: 1px solid #565656; border-radius: 3px; color: #fff; font: inherit; font-size: 11.5px; }
+        #browser-search:focus-visible { outline: 1px solid var(--ui-accent); border-color: var(--ui-accent); }
+        #browser-tree { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 6px; font-size: 12px; }
+        #browser-tree button { display: block; width: 100%; padding: 2px 8px 2px 26px; border: 0; background: none; color: var(--ui-text); font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+        #browser-tree button.tree-group { padding-left: 8px; font-weight: 600; cursor: pointer; }
+        #browser-tree button.tree-group::before { content: "▾"; display: inline-block; width: 14px; color: var(--ui-muted); }
+        #browser-tree button.tree-group.closed::before { content: "▸"; }
+        #browser-tree button:hover, #browser-tree button:focus-visible { background: var(--ui-hover); outline: none; }
+        #browser-tree button.current { font-weight: 700; color: var(--ui-accent); }
+        #browser-tree p { margin: 2px 8px 2px 26px; font-size: 11.5px; color: #8b96ab; }
         #properties-body { flex: 1; min-height: 0; overflow-y: auto; font-size: 11.5px; }
         /* Grupa paska opcji ułożona pionowo: nazwa, lista typów, pola, przyciski */
         #properties-body .cad-opt-group { flex-direction: column; align-items: stretch; gap: 9px; padding: 10px; }
@@ -2702,7 +2719,11 @@
 
     <aside id="side-panel" aria-label="Panele projektu" hidden>
         <section class="side-card side-properties"><h2>Właściwości</h2><div id="properties-body"></div></section>
-        <section class="side-card side-browser"><h2>Przeglądarka projektu</h2><p>Pojawi się tutaj w następnym kroku.</p></section>
+        <div id="side-split" title="Przeciągnij, żeby zmienić podział"></div>
+        <section class="side-card side-browser"><h2>Przeglądarka projektu</h2>
+            <input id="browser-search" type="search" placeholder="Szukaj…" aria-label="Szukaj w projekcie" autocomplete="off">
+            <div id="browser-tree"></div>
+        </section>
         <div id="side-resizer" title="Przeciągnij, żeby zmienić szerokość"></div>
     </aside>
 

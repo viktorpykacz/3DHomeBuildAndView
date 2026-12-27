@@ -80,6 +80,7 @@ import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.
 import { toDxf } from './dxf.js';
 import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkPassages, checkRooms, checkSashes, checkSwings, checkWindows } from './checks.js';
 import { JOURNAL_KINDS, formatDate, isValidDate, journalSummary, photoSize, sortedEntries } from './journal.js';
+import { browserTree, filterTree } from './browser-tree.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
 import { FIXTURES, KELVINS, LED_LENGTH, applyScene, fixtureParts, kelvinColor, lampPower, readLamp } from './luminaires.js';
@@ -358,6 +359,13 @@ function layoutView() {
 }
 layoutView();
 
+let browserTimer = 0;
+/** Drzewo odświeża się chwilę po zmianie, żeby seria przebudów (przeciąganie) liczyła je raz. */
+function scheduleBrowser() {
+    clearTimeout(browserTimer);
+    browserTimer = setTimeout(renderBrowser, 250);
+}
+
 // ---- Właściwości: grupy paska opcji przenoszą się do kolumny; po jej schowaniu wracają na pasek ----
 const optionGroups = [...document.querySelectorAll('#cad-options-bar > .cad-opt-group')];
 // To, co dotyczy samego sposobu rysowania, zostaje na pasku
@@ -406,7 +414,7 @@ function syncViewChecks() {
         box.disabled = button.disabled;
     }
 }
-new MutationObserver(syncViewChecks).observe(document.getElementById('view-toolbar'), { subtree: true, attributes: true, attributeFilter: ['class', 'disabled'] });
+new MutationObserver(() => { syncViewChecks(); scheduleBrowser(); }).observe(document.getElementById('view-toolbar'), { subtree: true, attributes: true, attributeFilter: ['class', 'disabled'] });
 syncViewChecks();
 
 /** Rozmiar obrazu z okna, gęstości pikseli bieżącego ekranu i jakości. W ruchu może być mniejszy. */
@@ -3089,6 +3097,7 @@ function rebuildEntireScene() {
     syncFloorUI();
     renderSavedViews();
     renderVariants();
+    scheduleBrowser();
     // Pasek opcji pokazuje stan z projektu także po cofnięciu
     const roof = selectedRoof(), stair = selectedStair();
     if (roof) loadRoofOptions(roof); else syncRoofUI();
@@ -11306,6 +11315,7 @@ function enterSection(id) {
     updateCameraTransform();
     resetCameraCenterFit();
     updateActiveToolSummary();
+    scheduleBrowser();
     const { name } = viewedSection();
     setTelemetry(`Przekrój ${name}–${name}. Położenie linii zmienisz suwakiem; miarka i linie wymiarowe działają też tutaj.`);
 }
@@ -17481,7 +17491,7 @@ function changeSidePanel(change) {
     const wasHidden = sidePanel.hidden;
     Object.assign(sidePanel, change);
     localStorage.setItem(SIDE_KEY, JSON.stringify(sidePanel));
-    if (sidePanel.hidden !== wasHidden) { placeOptionGroups(); syncStatusHint(); }
+    if (sidePanel.hidden !== wasHidden) { placeOptionGroups(); syncStatusHint(); scheduleBrowser(); }
     motionScale.reset();
     fitDrawing();
     updateCameraTransform();
@@ -17507,6 +17517,156 @@ document.getElementById('side-resizer').addEventListener('pointerdown', e => {
     grip.addEventListener('pointermove', move);
     grip.addEventListener('lostpointercapture', () => grip.removeEventListener('pointermove', move), { once: true });
 });
+
+// ---- Przeglądarka projektu (browser-tree.js): drzewo widoków, zestawień, arkuszy i wariantów ----
+const browserList = document.getElementById('browser-tree'), browserSearch = document.getElementById('browser-search');
+const sideCards = { properties: document.querySelector('.side-properties'), browser: document.querySelector('.side-browser') };
+sidePanel.closedCards ||= [];
+sidePanel.closedGroups ||= ['sheets', 'variants']; // arkusze liczy się dopiero po rozwinięciu
+
+const saveSidePanel = () => localStorage.setItem(SIDE_KEY, JSON.stringify(sidePanel));
+const toggleIn = (list, value) => list.includes(value) ? list.filter(v => v !== value) : [...list, value];
+
+function layoutSideCards() {
+    for (const [key, card] of Object.entries(sideCards)) card.classList.toggle('closed', sidePanel.closedCards.includes(key));
+    if (sidePanel.browserHeight) sideCards.browser.style.setProperty('--browser-height', `${sidePanel.browserHeight}px`);
+    document.getElementById('side-split').hidden = sidePanel.closedCards.length > 0;
+}
+
+function renderBrowser() {
+    if (sidePanel.hidden || isSideAway || sidePanel.closedCards.includes('browser')) return;
+    const text = browserSearch.value;
+    const withSheets = text.trim() || !sidePanel.closedGroups.includes('sheets');
+    const current = isSectionView() ? { kind: 'section', id: viewedSectionId }
+        : is2DOrthoMode ? { kind: 'floor', id: getActiveFloor().id }
+            : isWallElevation2DMode ? null : { kind: 'model' };
+    const tree = filterTree(browserTree({
+        floors: projectData.floors, views: projectData.views, sections: allSections(), sheets: withSheets ? printChoices() : null,
+        variants: variantList(projectData), activeVariantId: activeVariantId(projectData), current
+    }), text);
+    const make = (tag, className, content) => Object.assign(document.createElement(tag), { className, textContent: content });
+    const focused = document.activeElement?.dataset?.tree;
+    browserList.replaceChildren(...tree.flatMap(group => {
+        const isClosed = !text.trim() && sidePanel.closedGroups.includes(group.key);
+        const header = make('button', `tree-group${isClosed ? ' closed' : ''}`, group.name);
+        header.dataset.tree = group.key;
+        header.setAttribute('aria-expanded', !isClosed);
+        header.addEventListener('click', () => { sidePanel.closedGroups = toggleIn(sidePanel.closedGroups, group.key); saveSidePanel(); renderBrowser(); });
+        if (isClosed) return [header];
+        return [header, ...(group.items.length ? group.items.map(item => {
+            const row = make('button', item.active ? 'current' : '', item.name);
+            row.dataset.tree = `${item.kind} ${item.id}`;
+            row.title = `${item.name} (dwuklik otwiera)`;
+            row.addEventListener('dblclick', () => openBrowserItem(item));
+            row.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); openBrowserItem(item); } });
+            row.addEventListener('contextmenu', e => { e.preventDefault(); e.stopPropagation(); openBrowserMenu(item, e.clientX, e.clientY); });
+            return row;
+        }) : [make('p', '', 'Brak')])];
+    }));
+    if (!tree.length) browserList.append(make('p', '', 'Nic nie pasuje.'));
+    if (focused) browserList.querySelector(`[data-tree="${CSS.escape(focused)}"]`)?.focus();
+}
+
+function openBrowserItem({ kind, id, name }) {
+    if (kind === 'floor') {
+        ensurePlanView();
+        switchFloor(projectData.floors.findIndex(f => f.id === id));
+    } else if (kind === 'model') {
+        const wasSection = isSectionView();
+        if (is2DOrthoMode || isWallElevation2DMode) {
+            is2DOrthoMode = false;
+            isWallElevation2DMode = false;
+            updateCameraTransform();
+            if (wasSection) resetCameraCenterFit();
+        }
+        setTelemetry('Widok: 3D');
+    } else if (kind === 'view') {
+        const saved = (projectData.views || []).find(v => v.id === id);
+        if (saved) { showView(saved); setTelemetry(`Widok: ${saved.name}`); }
+    } else if (kind === 'section') enterSection(id);
+    else if (kind === 'report') document.getElementById(`btn-${id}`).click();
+    else if (kind === 'sheet') {
+        openPrintDialog();
+        printState.sheets = new Set([id]);
+        printState.shown = id;
+        renderPrintDialog();
+    } else if (kind === 'variant') changeVariant(id);
+    wakeRenderer();
+    scheduleBrowser();
+}
+
+async function renameBrowserItem({ kind, id }) {
+    const list = kind === 'view' ? projectData.views : kind === 'section' ? allSections() : variantList(projectData);
+    const current = list.find(v => v.id === id);
+    if (!current) return;
+    const values = await askValues('Zmień nazwę', [{ id: 'name', label: 'Nazwa', value: current.name, type: 'text' }]);
+    const name = values?.name?.trim().slice(0, 60);
+    if (!name || name === current.name) return;
+    const renamed = items => items.map(v => v.id === id ? { ...v, name } : v);
+    executeWithUndo(`Zmień nazwę: ${name}`, () => {
+        if (kind === 'view') projectData.views = renamed(projectData.views);
+        else if (kind === 'section') projectData.sections = renamed(allSections());
+        else projectData = renameVariant(projectData, id, name);
+    });
+}
+
+function deleteBrowserItem({ kind, id, name }) {
+    if (kind === 'section') {
+        selectedItem = { type: 'SECTION', id };
+        requestDeleteSelectedItemWithConfirm();
+        return;
+    }
+    executeWithUndo(`Usuń: ${name}`, () => {
+        if (kind === 'view') projectData.views = projectData.views.filter(v => v.id !== id);
+        else projectData = removeVariant(projectData, id);
+    });
+    setTelemetry(`Usunięto „${name}” (Ctrl+Z przywraca).`);
+}
+
+const browserMenu = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'mep-menu', hidden: true }));
+
+function openBrowserMenu(item, x, y) {
+    const actions = [['Otwórz', () => openBrowserItem(item)],
+        item.actions.includes('floors') && ['Edytuj kondygnacje…', () => document.getElementById('btn-manage-floors').click()],
+        item.actions.includes('rename') && ['Zmień nazwę…', () => renameBrowserItem(item)],
+        item.actions.includes('delete') && ['Usuń', () => deleteBrowserItem(item)]].filter(Boolean);
+    browserMenu.replaceChildren(...actions.map(([label, run]) => {
+        const button = Object.assign(document.createElement('button'), { className: 'mep-menu-item', textContent: label });
+        button.style.gridTemplateColumns = '1fr';
+        button.style.padding = '6px 10px';
+        button.addEventListener('click', e => { e.stopPropagation(); browserMenu.hidden = true; run(); });
+        return button;
+    }));
+    browserMenu.hidden = false;
+    browserMenu.style.width = '190px';
+    browserMenu.style.left = `${x}px`;
+    browserMenu.style.top = `${Math.min(y, window.innerHeight - browserMenu.offsetHeight - 8)}px`;
+}
+
+window.addEventListener('pointerdown', e => { if (!browserMenu.contains(e.target)) browserMenu.hidden = true; }, true);
+window.addEventListener('keydown', e => { if (e.key === 'Escape') browserMenu.hidden = true; }, true);
+browserSearch.addEventListener('input', renderBrowser);
+browserSearch.addEventListener('keydown', e => { if (e.key === 'Escape') { browserSearch.value = ''; renderBrowser(); browserSearch.blur(); } });
+
+for (const [key, card] of Object.entries(sideCards)) card.querySelector('h2').addEventListener('click', () => {
+    sidePanel.closedCards = toggleIn(sidePanel.closedCards, key);
+    saveSidePanel();
+    layoutSideCards();
+    renderBrowser();
+});
+document.getElementById('side-split').addEventListener('pointerdown', e => {
+    const grip = e.currentTarget;
+    grip.setPointerCapture(e.pointerId);
+    const move = m => {
+        const { top, bottom } = document.getElementById('side-panel').getBoundingClientRect();
+        sidePanel.browserHeight = Math.round(Math.min(bottom - top - 100, Math.max(100, bottom - m.clientY)));
+        saveSidePanel();
+        layoutSideCards();
+    };
+    grip.addEventListener('pointermove', move);
+    grip.addEventListener('lostpointercapture', () => grip.removeEventListener('pointermove', move), { once: true });
+});
+layoutSideCards();
 
 // Native C# Host Bridge (Save/Load JSON, Load Blueprint PNG/JPG, Import .GLB/.GLTF)
 function postToHost(msg) {
