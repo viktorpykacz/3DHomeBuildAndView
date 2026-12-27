@@ -1,6 +1,6 @@
 // Zlecenie zadania dla Antigravity CLI (agy, Gemini) w osobnym git worktree. Zasady: docs/orkiestracja.md
 // node tools/zlec-gemini.mjs --zadanie 5a --opis tools/zlecenia/5a.md --pliki "a.js,tests/a.test.mjs"
-//   [--model gemini-4-carbon-high] [--poprawki 1] [--limit 30m] [--min-limit 15]
+//   [--model gemini-4-carbon-high] [--poprawki 1] [--limit 30m] [--min-limit 5]
 // node tools/zlec-gemini.mjs --zadanie 5a --sprzataj   (po odbiorze)
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, rmSync } from 'node:fs';
@@ -32,7 +32,7 @@ if (args.sprzataj) {
     process.exit(0);
 }
 
-const model = args.model || 'gemini-4-carbon-high', minLimit = +(args['min-limit'] || 15), retries = +(args.poprawki ?? 1);
+const model = args.model || 'gemini-4-carbon-high', minLimit = +(args['min-limit'] || 5), retries = +(args.poprawki ?? 1);
 const allowed = args.pliki.split(',').map(s => s.trim()).filter(Boolean);
 const globRe = g => new RegExp('^' + g.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*') + '$');
 const isAllowed = f => allowed.some(g => globRe(g).test(f));
