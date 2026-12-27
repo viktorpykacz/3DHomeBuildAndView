@@ -6032,16 +6032,24 @@ function createDormerWalls(own, faces, material = null) {
 function addGutters(pieces, parent) {
     const runs = eaveRuns(pieces);
     if (!runs.length) return;
-    const metal = finishMaterial(houseFinish('trim')), group = new THREE.Group(), R = 0.065;
+    const metal = finishMaterial(houseFinish('trim')), group = new THREE.Group(), R = 0.065, WALL = 0.004;
+    const arc = (r, from, to) => Array.from({ length: 13 }, (_, i) => from + (to - from) * i / 12).map(t => new THREE.Vector2(r * Math.cos(t), r * Math.sin(t)));
+    const cap = new THREE.Shape(arc(R, Math.PI, 2 * Math.PI)), trough = new THREE.Shape([...arc(R, Math.PI, 2 * Math.PI), ...arc(R - WALL, 2 * Math.PI, Math.PI)]);
     for (const run of runs) {
         const dx = run.q.x - run.p.x, dz = run.q.z - run.p.z, length = Math.hypot(dx, dz);
         if (length < 0.1) continue;
         // Rynna wisi przed krawędzią dachu, tuż pod wierzchem połaci
         Object.assign(run, { dir: { x: dx / length, z: dz / length }, out: { x: dz / length, z: -dx / length }, bottom: run.y - 0.07 });
-        const gutter = new THREE.Mesh(new THREE.CylinderGeometry(R, R, length, 10, 1, false, 0, Math.PI), metal);
-        gutter.position.set((run.p.x + run.q.x) / 2 + run.out.x * R, run.bottom, (run.p.z + run.q.z) / 2 + run.out.z * R);
-        gutter.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(run.dir.x, 0, run.dir.z));
-        gutter.rotateY(Math.PI / 2);
+        // Korytko otwarte od góry: oś z wzdłuż okapu, y w górę, na końcach denka
+        const gutter = new THREE.Group();
+        gutter.position.set(run.p.x + run.out.x * R, run.bottom, run.p.z + run.out.z * R);
+        gutter.rotation.y = Math.atan2(run.dir.x, run.dir.z);
+        gutter.add(new THREE.Mesh(new THREE.ExtrudeGeometry(trough, { depth: length, bevelEnabled: false }), metal));
+        for (const z of [0, length - WALL]) {
+            const end = new THREE.Mesh(new THREE.ExtrudeGeometry(cap, { depth: WALL, bevelEnabled: false }), metal);
+            end.position.z = z;
+            gutter.add(end);
+        }
         group.add(gutter);
     }
     const tube = (from, to) => {
@@ -6059,7 +6067,7 @@ function addGutters(pieces, parent) {
         const frame = roof?.type === 'GABLE' && (roof.frames || []).map(readFrame).find(f => f && f.end === (end[roof.ridge === 'X' ? 'x' : 'z'] < (roof.ridge === 'X' ? roof.x0 + roof.x1 : roof.z0 + roof.z1) / 2 ? 0 : 1));
         const back = 0.12 + (roof?.overhang || 0) + (frame ? frame.depth : 0), overhang = roof?.overhang || 0;
         const at = (away, y) => new THREE.Vector3(end.x + run.dir.x * s * back + run.out.x * away, y, end.z + run.dir.z * s * back + run.out.z * away);
-        const top = at(R, run.bottom - 0.03), knee = at(0.06 - overhang, run.bottom - Math.max(0.12, overhang)), base = terrainAt(knee.x, knee.z);
+        const top = at(R, run.bottom - R + WALL), knee = at(0.06 - overhang, run.bottom - Math.max(0.12, overhang)), base = terrainAt(knee.x, knee.z);
         if (knee.y - base < 0.3) continue;
         tube(top, knee);
         tube(knee, knee.clone().setY(base));
