@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MODULES, planKitchen, planKitchenL, planKitchenU, planIsland, fitKitchen, snapPoint, wallReach } from '../StandaloneApp/wwwroot/kitchen.js';
+import { MODULES, planKitchen, planKitchenL, planKitchenU, planIsland, islandSpot, fitKitchen, snapPoint, wallReach } from '../StandaloneApp/wwwroot/kitchen.js';
 
 const near = (a, b, tol = 1e-3, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg ? `${msg}: ` : ''}${a} != ${b}`);
 const inModules = w => MODULES.some(m => Math.abs(m - w) < 1e-6);
@@ -484,6 +484,46 @@ test('planIsland: szafki na całej długości, płyta w środku i za krótka wys
     assert.ok(h && h.u0 >= 0.3 - 1e-6 && 2.0 - (h.u0 + h.width) >= 0.3 - 1e-6);
     checkLower(hob, 0, 2.0);
     assert.match(planIsland(1.0, { hob: true }).error, /Za krótka wyspa/);
+});
+
+test('planIsland: zlew w wyspie ma szafki po obu stronach', () => {
+    for (let mm = 1400; mm <= 3000; mm += 37) {
+        const res = planIsland(mm / 1000, { sink: true }), sink = res.base.find(m => m.kind === 'SINK');
+        near(sink.width, 0.8, 1e-6);
+        assert.ok(sink.u0 >= 0.3 - 1e-6 && mm / 1000 - sink.u0 - sink.width >= 0.3 - 1e-6);
+        checkLower(res, 0, mm / 1000);
+    }
+    assert.match(planIsland(1.3, { sink: true }).error, /Za krótka wyspa: potrzeba co najmniej 1,40 m/);
+});
+
+test('islandSpot: strona kuchni, przejście i przeszkody', () => {
+    const wall = { u0: -5, u1: 5, v0: 3, v1: 3.2, name: 'ściana' }, kitchen = { u0: 0, u1: 4, v0: 0, v1: 0.62, isKitchen: true, name: 'szafki' }, at = { u0: 1, u1: 3, depth: 0.97 };
+    // kuchnia wygrywa z bliższą ścianą, a przejście zaokrągla się do kroku
+    const near1 = islandSpot([wall, kitchen], { ...at, v: 1.83, step: 0.05 });
+    assert.equal(near1.dir, 1);
+    near(near1.gap, 1.2, 1e-6);
+    near(near1.v, 1.82, 1e-6);
+    assert.equal(near1.name, 'szafki');
+    assert.deepEqual(near1.hits, []);
+    // bez kuchni liczy się najbliższa przeszkoda, a wyspa odsuwa się od niej
+    const alone = islandSpot([wall], { ...at, v: 2.1, step: 0.05 });
+    assert.equal(alone.dir, -1);
+    near(alone.gap, 0.9, 1e-6);
+    // ustalona strona, także gdy po drugiej stoi kuchnia
+    assert.equal(islandSpot([wall, kitchen], { ...at, v: 2.1, dir: -1 }).name, 'ściana');
+    // odwrócony odcinek i wejście w ścianę
+    const hit = islandSpot([wall, kitchen], { u0: 3, u1: 1, v: 2.5, depth: 0.97 });
+    assert.deepEqual(hit.hits.map(b => b.name), ['ściana']);
+    // to, co stoi obok wyspy, nie liczy się do przejścia
+    assert.equal(islandSpot([{ ...kitchen, u0: 3, u1: 5 }], { ...at, v: 1.5 }).gap, null);
+    // ściana w poprzek linii i kliknięcie w szafki: linia zostaje na miejscu, a przeszkoda jest w obrysie
+    const across = { u0: 2.5, u1: 2.7, v0: -1, v1: 3, name: 'poprzeczna' };
+    for (const [boxes, v, name] of [[[kitchen, across], 1.82, 'poprzeczna'], [[kitchen], 0.4, 'szafki']]) {
+        const spot = islandSpot(boxes, { ...at, v, dir: 1, step: 0.05 });
+        near(spot.v, v, 1e-6);
+        assert.equal(spot.gap, 0);
+        assert.deepEqual(spot.hits.map(b => b.name), [name]);
+    }
 });
 
 test('słupki z listy: spiżarka, lodówka i piekarnik obok siebie, piekarnik najbliżej blatu', () => {

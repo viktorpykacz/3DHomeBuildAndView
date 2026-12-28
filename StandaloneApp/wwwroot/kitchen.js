@@ -410,19 +410,19 @@ export function fitKitchen(lengths, options = {}) {
 }
 
 /**
- * Wyspa: rząd szafek dolnych (opcjonalnie z płytą w środku) pod blatem głębszym o miejsca siedzące.
+ * Wyspa: rząd szafek dolnych (opcjonalnie z płytą `hob` albo zlewem `sink` w środku) pod blatem głębszym o miejsca siedzące.
  * Zwraca { base, tall: [], wall: [], fillers, worktop, error? } jak `planKitchen`.
  */
 export function planIsland(length, options = {}) {
-    const hasHob = options?.hob ?? false;
+    const kind = options?.hob ? 'HOB' : options?.sink ? 'SINK' : null, deviceMm = { HOB: HOB_MM, SINK: SINK_MM }[kind] || 0;
     const totalMm = Number.isFinite(length) ? Math.round(length * 1000) : -1;
-    const minSlotsMm = hasHob ? [AFTER_HOB_MM, AFTER_HOB_MM] : [MIN_CABINET_MM];
-    const minMm = (hasHob ? HOB_MM : 0) + minSlotsMm.reduce((s, m) => s + m, 0);
+    const minSlotsMm = kind ? [AFTER_HOB_MM, AFTER_HOB_MM] : [MIN_CABINET_MM];
+    const minMm = deviceMm + minSlotsMm.reduce((s, m) => s + m, 0);
     if (totalMm < minMm) return { ...emptyRun(), error: `Za krótka wyspa: potrzeba co najmniej ${formatMin(minMm)} m.` };
-    const packed = allocateSlots(totalMm - (hasHob ? HOB_MM : 0), minSlotsMm, MAX_FILLER_MM * 2);
+    const packed = allocateSlots(totalMm - deviceMm, minSlotsMm, MAX_FILLER_MM * 2);
     if (!packed) return { ...emptyRun(), error: `Za krótka wyspa: potrzeba co najmniej ${formatMin(minMm)} m.` };
-    const items = hasHob
-        ? [...toCabinets(packed.slotMods[0]), { kind: 'HOB', widthMm: HOB_MM }, ...toCabinets(packed.slotMods[1])]
+    const items = kind
+        ? [...toCabinets(packed.slotMods[0]), { kind, widthMm: deviceMm }, ...toCabinets(packed.slotMods[1])]
         : toCabinets(packed.slotMods[0]);
     promoteDrawersNearHob(items);
     const first = Math.floor(packed.remMm / 2);
@@ -431,4 +431,18 @@ export function planIsland(length, options = {}) {
         base: zone.baseMm.map(toMetric), tall: [], wall: [],
         fillers: zone.baseFillersMm.map(f => ({ row: 'BASE', ...toMetric(f) })), worktop: { u0: 0, u1: toM(totalMm) }
     };
+}
+
+/**
+ * Miejsce wyspy na linii v, od u0 do u1. Przeszkody `boxes` ({ u0, u1, v0, v1, isKitchen }) są w układzie wyspy. Bez podanej strony `dir`
+ * linia jest krawędzią od strony kuchni (do 3 m), a bez kuchni od strony najbliższej przeszkody; wyspa rośnie w przeciwną stronę (dir).
+ * Zwraca { dir, v, gap: wolne przejście przed krawędzią (null: nic tam nie stoi, 0 także wtedy, gdy linia przechodzi przez przeszkodę), isKitchen, name, hits: przeszkody w obrysie }.
+ */
+export function islandSpot(boxes, { u0, u1, v, depth, dir = 0, step = 0 }) {
+    const from = Math.min(u0, u1), to = Math.max(u0, u1), beside = boxes.filter(b => b.u1 > from + 0.01 && b.u0 < to - 0.01);
+    const seen = beside.map(b => (b.v0 + b.v1) / 2 < v ? { box: b, dir: 1, edge: b.v1, gap: v - b.v1 } : { box: b, dir: -1, edge: b.v0, gap: b.v0 - v }).sort((a, b) => a.gap - b.gap);
+    const side = dir || (seen.find(s => s.box.isKitchen && s.gap < 3) || seen[0])?.dir || 1, near = seen.find(s => s.dir === side);
+    const gap = near ? Math.max(0, step ? Math.round(near.gap / step) * step : near.gap) : null, line = near && near.gap > -step / 2 - EPS ? near.edge + side * gap : v; // z wnętrza przeszkody linia się nie przesuwa
+    const [v0, v1] = side > 0 ? [line, line + depth] : [line - depth, line];
+    return { dir: side, v: line, gap, isKitchen: !!near?.box.isKitchen, name: near?.box.name || '', hits: beside.filter(b => b.v1 > v0 + 0.01 && b.v0 < v1 - 0.01) };
 }

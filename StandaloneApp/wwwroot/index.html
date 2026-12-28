@@ -728,6 +728,8 @@
         }
         .sel-chip .ico { width: 12px; height: 12px; display: block; }
         .sel-chip:hover { background: var(--ui-accent-soft); }
+        .opt-hint[hidden] { display: none; }
+
         .opt-hint {
             margin-left: auto;
             color: var(--ui-muted);
@@ -990,7 +992,7 @@
         #kitchen-note { min-height: 16px; }
         .kitchen-bar { display: flex; justify-content: space-between; gap: 8px; }
         .kitchen-ask { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; border: 1px solid var(--ui-accent); border-radius: 3px; }
-        .kitchen-ask[hidden], .cabinet-column[hidden], #kitchen-start-layout[hidden] { display: none; }
+        .kitchen-ask[hidden], .cabinet-column[hidden], #kitchen-start-layout[hidden], #kitchen-island-remove[hidden] { display: none; }
         .dialog-tabs { display: flex; border-bottom: 1px solid var(--ui-field-line); }
         .dialog-tabs button { flex: 1; padding: 8px 4px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ui-muted); font: inherit; cursor: pointer; }
         .dialog-tabs button:hover { color: var(--ui-text); }
@@ -1536,6 +1538,7 @@
         <symbol id="i-x-floor-1" viewBox="0 0 24 24"><path d="M4 21V5h16v16M4 13h16M4 21h16"/><path d="M4 5h16v8H4z" fill="currentColor" fill-opacity=".35"/></symbol>
         <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /> <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /> <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
         <symbol id="i-sofa" viewBox="0 0 24 24"><path d="M20 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v3" /> <path d="M2 16a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0z" /> <path d="M4 18v2" /> <path d="M20 18v2" /> <path d="M12 4v9" /></symbol>
+        <symbol id="i-x-island" viewBox="0 0 24 24"><path d="M2 7h20v3H2zM4 10v7h16v-7M10 10v7M15 10v7M7 17v4M17 17v4"/></symbol>
         <symbol id="i-x-cabinet" viewBox="0 0 24 24"><path d="M3 5h18M4 5v14h16V5M12 5v14M6 19v2M18 19v2M10 10v3M14 10v3"/></symbol>
         <symbol id="i-x-sink" viewBox="0 0 24 24"><path d="M2 12h20M4 12v2a6 6 0 0 0 6 6h4a6 6 0 0 0 6-6v-2M12 12V6a2.5 2.5 0 0 1 5 0v1"/></symbol>
         <symbol id="i-x-cabinet-wall" viewBox="0 0 24 24"><path d="M2 3h20M4 6h16v10H4zM12 6v10M10 11v2M14 11v2M7 3v3M17 3v3"/></symbol>
@@ -1766,7 +1769,7 @@
                         <button id="btn-rooms" class="ribbon-tool-btn lg" title="Lista pomieszczeń z powierzchnią; tu zmienisz ich nazwy"><svg class="ico" aria-hidden="true"><use href="#i-x-rooms"/></svg><span class="ribbon-label">Pomieszczenia</span></button>
                         <button id="btn-furniture-catalog" class="ribbon-tool-btn lg" title="Wszystkie meble i wyposażenie, z podglądem"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Katalog mebli</span></button>
                         <button id="tool-furniture" class="ribbon-tool-btn lg" data-tool="PLACE_FURNITURE" title="Aktywuj wstawianie wyposażenia"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Wstaw mebel</span></button>
-                        <button id="tool-kitchen" class="ribbon-tool-btn lg" data-tool="DRAW_KITCHEN" title="Zabudowa kuchenna wzdłuż ściany: kliknij początek i koniec ciągu albo wpisz długość. Punkt łapie krawędzie okien i narożniki, Shift to wyłącza"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Kuchnia</span></button>
+                        <button id="tool-kitchen" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Nowa kuchnia: zabudowa przy ścianie albo wyspa. Kliknij początek i koniec albo wpisz długość"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Kuchnia ▾</span></button>
                         <button id="btn-kitchen-front" class="ribbon-tool-btn lg" title="Kolor frontów i uchwyty zaznaczonych szafek albo całej kuchni na tym piętrze"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Fronty</span></button>
                         <div class="ribbon-btn-column">
                             <button id="btn-open-fronts" class="ribbon-tool-btn sm" title="Kliknięcie w widoku 3D otwiera drzwiczki i szuflady zamiast zaznaczać" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Otwieraj fronty</span></button>
@@ -2428,7 +2431,8 @@
             <!-- Section Options -->
             <div id="opt-kitchen" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg>KUCHNIA</span>
-                <span class="opt-hint">LPM na ścianie: początek, drugi LPM: koniec (ta sama albo sąsiednia ściana) lub wpisz długość i Enter | Shift: bez przyciągania | Esc: anuluj</span>
+                <span class="opt-hint" data-kitchen-hint="DRAW_ISLAND" hidden>LPM na podłodze: początek krawędzi od strony przejścia, drugi LPM: koniec, lub wpisz długość i Enter | R: fronty z drugiej strony | Shift: co 1 cm | Esc: anuluj</span>
+                <span class="opt-hint" data-kitchen-hint="DRAW_KITCHEN">LPM na ścianie: początek, drugi LPM: koniec (ta sama albo sąsiednia ściana) lub wpisz długość i Enter | Shift: bez przyciągania | Esc: anuluj</span>
             </div>
             <div id="opt-tile" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg>PŁYTKI</span>
@@ -2976,7 +2980,7 @@
                         <div id="kitchen-tabs" class="dialog-tabs" role="tablist" aria-label="Ustawienia kuchni"><button id="kitchen-tab-layout" role="tab" data-kitchen-tab="LAYOUT" aria-controls="kitchen-panel-layout" aria-selected="false">Układ</button><button id="kitchen-tab-item" role="tab" data-kitchen-tab="ITEM" aria-controls="kitchen-panel-item" aria-selected="false">Szafka</button><button id="kitchen-tab-style" role="tab" data-kitchen-tab="STYLE" aria-controls="kitchen-panel-style" aria-selected="false">Wygląd</button></div>
                         <div id="kitchen-panel-layout" class="cabinet-column" role="tabpanel" aria-labelledby="kitchen-tab-layout">
                             <div id="kitchen-ask" class="kitchen-ask" role="alert" hidden><span>Ta zmiana ułoży szafki od nowa i usunie ręczne poprawki.</span><div class="cabinet-buttons"><button id="kitchen-ask-yes" class="cad-btn">Ułóż od nowa</button><button id="kitchen-ask-no" class="cad-btn">Zostaw</button></div></div>
-                            <button id="kitchen-start-layout" class="cad-btn" title="Zastępuje szafki przy ścianach nową propozycją o tych samych wymiarach. „Cofnij” przywraca obecne.">Ułóż od nowa</button>
+                            <button id="kitchen-start-layout" class="cad-btn" title="Zastępuje szafki przy ścianach albo wyspę nową propozycją o tych samych wymiarach. „Cofnij” przywraca obecne.">Ułóż od nowa</button>
                             <div id="kitchen-layout-fields" class="cabinet-column">
                                 <div class="form-row"><label for="kitchen-shape">Kształt</label><select id="kitchen-shape" class="dark-input"></select></div>
                                 <div class="form-row"><label for="kitchen-length-a">Ściana 1 [cm]</label><input id="kitchen-length-a" class="dark-input" type="number" min="0" step="5" /></div>
@@ -2995,10 +2999,17 @@
                                 <div class="form-row"><label for="kitchen-inside-all">Szafki dolne</label><select id="kitchen-inside-all" class="dark-input"></select></div>
                                 <div class="form-row"><label for="kitchen-wall-cabinets">Szafki wiszące</label><select id="kitchen-wall-cabinets" class="dark-input"></select></div>
                                 <div class="form-row"><label for="kitchen-wall-corner">Narożnik wiszących</label><select id="kitchen-wall-corner" class="dark-input"></select></div>
-                                <div class="form-row"><label for="kitchen-island">Wyspa</label><select id="kitchen-island" class="dark-input"></select></div>
-                                <div class="form-row"><label for="kitchen-island-length">Długość wyspy [cm]</label><input id="kitchen-island-length" class="dark-input" type="number" min="0" step="5" /></div>
-                                <div class="form-row"><label for="kitchen-island-gap">Przejście do wyspy [cm]</label><input id="kitchen-island-gap" class="dark-input" type="number" min="0" step="5" /></div>
                             </div>
+                            <div id="kitchen-island-fields" class="cabinet-column">
+                                <div class="form-row"><label for="kitchen-island-length">Długość [cm]</label><input id="kitchen-island-length" class="dark-input" type="number" min="0" step="5" /></div>
+                                <div class="form-row"><label for="kitchen-island-gap">Przejście przed wyspą [cm]</label><input id="kitchen-island-gap" class="dark-input" type="number" min="0" step="5" /></div>
+                                <div class="form-row"><label for="kitchen-island-side">Fronty szafek</label><select id="kitchen-island-side" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-island-device">W wyspie</label><select id="kitchen-island-device" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-island-inside">Szafki</label><select id="kitchen-island-inside" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-island-overhang">Wysunięcie blatu [cm]</label><input id="kitchen-island-overhang" class="dark-input" type="number" min="0" step="5" /></div>
+                                <div class="form-row"><label for="kitchen-island-stools">Hokery</label><select id="kitchen-island-stools" class="dark-input"></select></div>
+                            </div>
+                            <button id="kitchen-island-remove" class="cad-btn danger-btn" title="Usuwa całą wyspę z hokerami i zamyka okno. Ctrl+Z ją przywraca">Usuń wyspę</button>
                         </div>
                         <div id="kitchen-panel-item" class="cabinet-column" role="tabpanel" aria-labelledby="kitchen-tab-item">
                             <div id="kitchen-item-title" class="cad-modal-section"></div>
