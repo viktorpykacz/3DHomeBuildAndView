@@ -29,7 +29,7 @@ import {
     STOREY_GAP, alignToFloor, balconyDirection, bandCells, createFloor, floorFootprint, guessFloorFromFileName,
     nextFloorElevation, outerOutlines, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
 } from './floors.js';
-import { blockReason, clampLevel, doorLevel, loweredSpaces, setRoomLevel, slabLevels } from './floor-levels.js';
+import { blockReason, clampLevel, doorLevel, isPassage, levelAt, loweredSpaces, setRoomLevel, slabLevels } from './floor-levels.js';
 import {
     DORMER_WALL, autoRidge, clipOpeningToRoof, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, expandRoofs, facePoint, heightOn, insetShape,
     kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, polygonArea, roofWindowFromPlan, pointOnRoof, ridgeHeight, roofFaces, roofLines, roofWindowDist, roofWindowFits, roofWindowRect, roofWindowSill,
@@ -3166,6 +3166,7 @@ function rebuildEntireScene() {
     sceneGeneration++;
     bandCache.clear();
     planeCache.clear();
+    loweredCache.clear();
     isRebuilding = true;
     invalidateShadows();
     wallPickMeshes = [];
@@ -3299,8 +3300,8 @@ function rebuildEntireScene() {
         // 3c. Build Structural Columns / Pillars
         for (const col of (floor.columns || [])) {
             if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'COLUMN' && movingObject.id === col.id) continue;
-            const colGroup = createColumn3DInstance(col, floor.defaultHeight);
-            colGroup.position.set(col.pos.x, 0, col.pos.z);
+            const { drop, height } = columnReach(floor, col), colGroup = createColumn3DInstance({ ...col, height }, height);
+            colGroup.position.set(col.pos.x, drop, col.pos.z);
             colGroup.userData = { kind: 'COLUMN', floorIdx: fIdx, column: col };
             floorGroup.add(colGroup);
             if (fIdx === activeIdx) selectableObjects.push(colGroup);
@@ -3332,8 +3333,8 @@ function rebuildEntireScene() {
         // 6. Build Kitchen Cabinets, Appliances & Custom GLTF Furniture
         for (const furn of (floor.furnitures || [])) {
             if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'FURNITURE' && movingObject.id === furn.id) continue;
-            const furnGroup = createFurniture3DInstance(furn, floor.elevationY);
-            furnGroup.position.set(furn.pos.x, isGardenAsset(furn.assetId) ? gardenBase(furn.pos.x, furn.pos.z) - floor.elevationY : furn.pos.y, furn.pos.z);
+            const furnY = furnitureY(floor, furn), furnGroup = createFurniture3DInstance(furn, floor.elevationY + furnY - furn.pos.y);
+            furnGroup.position.set(furn.pos.x, furnY, furn.pos.z);
             furnGroup.rotation.y = furn.rotY || 0;
             furnGroup.userData = { kind: 'FURNITURE', floorIdx: fIdx, furn };
             floorGroup.add(furnGroup);
@@ -3868,7 +3869,7 @@ function serviceStrip(furn) {
 function gardenSolids() {
     const floor = projectData.floors[Math.max(0, currentPlinth().index)];
     return (floor?.furnitures || []).filter(f => GARDEN[f.assetId]?.solid || isTree(f.assetId) || PLANTS[f.assetId]?.group === 'HEDGE').map(f => {
-        const size = gardenSize(f), angle = f.rotY || 0, base = gardenBase(f.pos.x, f.pos.z), trunk = isTree(f.assetId) ? Math.min(0.3, size.x) : 0;
+        const size = gardenSize(f), angle = f.rotY || 0, base = floor.elevationY + furnitureY(floor, f), trunk = isTree(f.assetId) ? Math.min(0.3, size.x) : 0;
         return boxSolid(f.pos.x + Math.sin(angle) * size.z / 2, f.pos.z + Math.cos(angle) * size.z / 2, trunk || size.x, trunk || size.z, base, base + (trunk ? 2 : size.y), angle);
     });
 }
@@ -4009,7 +4010,8 @@ function getFootprint(cacheId, walls, holes) {
 
 // ---- Podłoga pokoju niżej niż reszta kondygnacji (floor.roomLevels, floor-levels.js) ----
 
-const loweredCache = new Map(); // id piętra -> { key, spaces, slabs, house }
+const loweredCache = new Map();   // id piętra -> { spaces, slabs, house } albo null, do następnej przebudowy
+const loweredResults = new Map(); // id piętra -> { key, result }: liczenie trwa kilkadziesiąt ms, więc przebudowa bez zmiany ścian go nie powtarza
 
 /** Najniższy poziom podłogi pokoju względem kondygnacji: teren. Obniżać można tylko najniższą kondygnację, jeśli na nim stoi. */
 const lowestFloor = floorIdx => floorIdx === 0 && currentPlinth().index === 0 ? groundLevel(projectData) - projectData.floors[0].elevationY : 0;
@@ -4023,20 +4025,54 @@ const levelInput = floorIdx => {
 function loweredFloor(floor) {
     const floorIdx = floor?.roomLevels?.length ? projectData.floors.indexOf(floor) : -1;
     if (floorIdx < 0) return null;
+    if (loweredCache.has(floor.id)) return loweredCache.get(floor.id);
     const input = levelInput(floorIdx);
-    const key = JSON.stringify([floor.walls.map(w => [w.start, w.end, w.thickness, (w.openings || []).map(o => [o.type, o.dist, o.width])]), input.holes, input.stairs, floor.rooms, floor.roomLevels, input.lowest]);
-    const cached = loweredCache.get(floor.id);
-    if (cached?.key === key) return cached.result;
-    const spaces = loweredSpaces({ ...input, levels: floor.roomLevels });
-    const result = spaces.length ? { spaces, slabs: slabLevels(floor.walls, input.holes, spaces), house: storeyOutline(floor) } : null;
-    loweredCache.set(floor.id, { key, result });
-    return result;
+    const key = JSON.stringify([floor.walls.map(w => [w.start, w.end, w.thickness, (w.openings || []).map(o => [o.type, o.dist, o.width])]), input.holes, input.stairs, input.rooms.map(r => r.outline), floor.roomLevels, input.lowest]);
+    let stored = loweredResults.get(floor.id);
+    if (stored?.key !== key) {
+        const spaces = loweredSpaces({ ...input, levels: floor.roomLevels });
+        stored = { key, result: spaces.length ? { spaces, slabs: slabLevels(floor.walls, input.holes, spaces), house: storeyOutline(floor) } : null };
+        loweredResults.set(floor.id, stored);
+    }
+    loweredCache.set(floor.id, stored.result);
+    return stored.result;
 }
 
 /** Otwór tak, jak stoi w domu: drzwi i brama schodzą razem z podłogą. Zapisany sill się nie zmienia. */
 function standingOpening(floor, wall, op) {
     const lowered = op.type === 'WINDOW' ? null : loweredFloor(floor), drop = lowered ? doorLevel(lowered.spaces, lowered.house, wall, op) : 0;
     return drop ? { ...op, sill: (op.sill || 0) + drop } : op;
+}
+
+/** O ile podłoga w punkcie leży niżej niż kondygnacja: 0 albo liczba ujemna. */
+const floorDrop = (floor, x, z) => { const lowered = loweredFloor(floor); return lowered ? levelAt(lowered.spaces, x, z) : 0; };
+
+/** To samo przy licu ściany: liczy się pokój, w który patrzy normalna. */
+const faceDrop = (floor, { x, z, normal }) => floorDrop(floor, x + normal.x * 0.1, z + normal.z * 0.1);
+
+const furnitureSize = f => isGardenAsset(f.assetId) ? gardenSize(f) : f.customSize || CATALOG_ITEMS[f.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 };
+
+/** Środek mebla; punkt wstawienia to środek jego tylnej krawędzi, często na licu ściany. */
+const furnitureCentre = f => { const half = furnitureSize(f).z / 2, a = f.rotY || 0; return [f.pos.x + Math.sin(a) * half, f.pos.z + Math.cos(a) * half]; };
+
+/** Wysokość mebla względem kondygnacji. Zapisane pos.y liczy się od podłogi pokoju; zasłony i rolety trzymają się okna. */
+function furnitureY(floor, f) {
+    const [x, z] = furnitureCentre(f);
+    if (!isGardenAsset(f.assetId)) return f.pos.y + (CATALOG_ITEMS[f.assetId]?.fitWindow ? 0 : floorDrop(floor, x, z));
+    // Wyposażenie ogrodu stoi na terenie, ale auto w garażu na posadzce
+    const isInside = floor === projectData.floors[Math.max(0, currentPlinth().index)] && storeyOutline(floor).contains(x, z);
+    return isInside ? floorDrop(floor, x, z) : gardenBase(f.pos.x, f.pos.z) - floor.elevationY;
+}
+
+/** Słup od podłogi pokoju do niezmienionej góry: { drop, height }. */
+function columnReach(floor, col) {
+    const drop = floorDrop(floor, col.pos.x, col.pos.z);
+    return { drop, height: (col.height || floor.defaultHeight || 2.75) - drop };
+}
+
+/** Otwór, który zasłoniłby punkt na wysokości elev nad podłogą pokoju; face z facePosition. */
+function pointOpening(floor, wall, face, elev, size, fromBottom) {
+    return openingUnder({ ...wall, openings: (wall.openings || []).map(o => standingOpening(floor, wall, o)) }, face.along, elev + faceDrop(floor, face), size, fromBottom);
 }
 
 /** Płyty kondygnacji: [{ level, footprint }], pierwsza na poziomie kondygnacji. */
@@ -4749,29 +4785,32 @@ function interiorMaterial(color, glow = false) {
     return material;
 }
 
-/** Przejścia na poziomie podłogi (drzwi, bramy, drzwi tarasowe) jako przerwy w listwach. */
-function floorGaps(floor) {
+/** Przejścia na poziomie podłogi pokoju (drzwi, bramy, drzwi tarasowe) jako przerwy w listwach; drop: o ile pokój jest niżej. */
+function floorGaps(floor, drop, base) {
     return floor.walls.flatMap(wall => {
         const d = wallDirection(wall);
-        return (wall.openings || []).filter(o => o.sill < 0.05).map(o => ({ x: wall.start.x + d.x * o.dist, z: wall.start.z + d.z * o.dist, width: o.width }));
+        return (wall.openings || []).filter(o => isPassage(standingOpening(floor, wall, o).sill, drop, base)).map(o => ({ x: wall.start.x + d.x * o.dist, z: wall.start.z + d.z * o.dist, width: o.width }));
     });
 }
 
-/** Okna kondygnacji jako { x, z, width, sill } na osi ściany (boazeria kończy się pod nimi na parapecie). */
-function floorWindows(floor) {
+/** Okna kondygnacji jako { x, z, width, sill } na osi ściany (boazeria kończy się pod nimi na parapecie); sill od podłogi pokoju. */
+function floorWindows(floor, drop, base) {
     return floor.walls.flatMap(wall => {
         const d = wallDirection(wall);
-        return (wall.openings || []).filter(o => o.sill >= 0.05).map(o => ({ x: wall.start.x + d.x * o.dist, z: wall.start.z + d.z * o.dist, width: o.width, sill: o.sill }));
+        return (wall.openings || []).map(o => ({ o, sill: standingOpening(floor, wall, o).sill })).filter(({ sill }) => !isPassage(sill, drop, base)).map(({ o, sill }) => ({ x: wall.start.x + d.x * o.dist, z: wall.start.z + d.z * o.dist, width: o.width, sill: sill - drop }));
     });
 }
 
 /** Boazeria pokoju jako elementy listew. */
-const roomWainscot = (floor, { set, runs }) => wainscotItems(runs, { height: set.wainscot, style: set.panel, base: set.base, windows: floorWindows(floor), reach: Math.max(...floor.walls.map(w => w.thickness), 0.1) / 2 + 0.1 });
+const roomWainscot = (floor, { set, runs, drop }) => wainscotItems(runs, { height: set.wainscot, style: set.panel, base: set.base, windows: floorWindows(floor, drop, set.base), reach: Math.max(...floor.walls.map(w => w.thickness), 0.1) / 2 + 0.1 });
 
-/** Listwy każdego pokoju danej kondygnacji: [{ room, set, runs }]. */
+/** Listwy każdego pokoju danej kondygnacji: [{ room, set, runs, drop }]; drop to podłoga pokoju względem kondygnacji. */
 function roomMouldings(floorIdx) {
-    const floor = projectData.floors[floorIdx], gaps = floorGaps(floor);
-    return getRooms(floorIdx).filter(r => !r.unlisted).map(room => ({ room, set: roomInterior(floorIdx, room), runs: baseboardRuns(room.outline, gaps, Math.max(...floor.walls.map(w => w.thickness), 0.1) / 2 + 0.1) }));
+    const floor = projectData.floors[floorIdx], reach = Math.max(...floor.walls.map(w => w.thickness), 0.1) / 2 + 0.1;
+    return getRooms(floorIdx).filter(r => !r.unlisted).map(room => {
+        const set = roomInterior(floorIdx, room), { x, z } = labelPlace(room.outline), drop = floorDrop(floor, x, z);
+        return { room, set, drop, runs: baseboardRuns(room.outline, floorGaps(floor, drop, set.base), reach) };
+    });
 }
 
 function addInterior(floorIdx, floorGroup) {
@@ -4780,8 +4819,8 @@ function addInterior(floorIdx, floorGroup) {
     const height = floor.defaultHeight, byColor = new Map();
     const strip = (color, glow, item) => { const key = `${color}|${glow}`; (byColor.get(key) || byColor.set(key, { color, glow, items: [] }).get(key)).items.push(item); };
     for (const mouldings of roomMouldings(floorIdx)) {
-        const { room, set, runs } = mouldings;
-        if (set.wainscot > 0) roomWainscot(floor, mouldings).forEach(item => strip(set.panelColor, false, item));
+        const { room, set, runs, drop } = mouldings;
+        if (set.wainscot > 0) roomWainscot(floor, mouldings).forEach(item => strip(set.panelColor, false, { ...item, y0: item.y0 + drop, y1: item.y1 + drop }));
         if (set.beams > 0 && !underSlopes && isWalkthroughFPP) { // z góry zasłaniałyby pokój, jak sufit podwieszany
             const below = height - set.drop;
             for (const b of ceilingBeams(room.outline, set.beams)) {
@@ -4792,7 +4831,7 @@ function addInterior(floorIdx, floorGroup) {
             }
         }
         for (const r of runs) {
-            if (set.base > 0) strip(set.color, false, { r, y0: 0, y1: set.base, depth: 0.015 });
+            if (set.base > 0) strip(set.color, false, { r, y0: drop, y1: drop + set.base, depth: 0.015 });
             if (set.crown > 0 && !underSlopes) {
                 const y1 = height - set.drop; // pod płytą albo pasem sufitu podwieszanego
                 strip(set.color, false, { r, y0: y1 - set.crown, y1, depth: set.crown * 0.6 });
@@ -6073,6 +6112,7 @@ function changeRoomLevel(floorId, room, level) {
         const gates = () => floor.walls.flatMap(wall => (wall.openings || []).filter(o => o.type === 'GARAGE_DOOR').map(op => ({ place: outsideOfOpening(wall, op, house), width: op.width, y: floor.elevationY + (standingOpening(floor, wall, op).sill || 0) })));
         const before = gates();
         setRoomLevel(floor, room, level);
+        loweredCache.clear();
         gates().forEach(({ place, width, y }, i) => {
             if (!place || Math.abs(y - before[i].y) < 0.001) return;
             for (const area of projectData.outdoor?.areas || []) {
@@ -7826,8 +7866,8 @@ const BACKSPLASH = { y0: 0.9, y1: 1.45, finish: { id: 'tiles', color: '#e9ecef',
 function addBacksplash(run, worktop) {
     const wall = getActiveFloor().walls.find(w => w.id === run.wall.id), d = wallDirection(wall);
     const axis = u => (run.origin.x + run.a.x * u - wall.start.x) * d.x + (run.origin.z + run.a.z * u - wall.start.z) * d.z;
-    const ends = [axis(worktop.u0), axis(worktop.u1)].map(v => Math.round(v * 1000) / 1000);
-    (wall.fields ||= []).push({ side: run.side, u0: Math.min(...ends), u1: Math.max(...ends), y0: BACKSPLASH.y0, y1: BACKSPLASH.y1, finish: { ...BACKSPLASH.finish } });
+    const ends = [axis(worktop.u0), axis(worktop.u1)].map(v => Math.round(v * 1000) / 1000), drop = floorDrop(getActiveFloor(), run.origin.x + run.n.x * 0.1, run.origin.z + run.n.z * 0.1);
+    (wall.fields ||= []).push({ side: run.side, u0: Math.min(...ends), u1: Math.max(...ends), y0: BACKSPLASH.y0 + drop, y1: BACKSPLASH.y1 + drop, finish: { ...BACKSPLASH.finish } });
 }
 
 /** Materiał frontu w danym kolorze, wspólny dla wszystkich mebli. */
@@ -8259,6 +8299,8 @@ function planWallAt(floorIdx, x, z) {
 }
 
 /** Co dostanie płytki po kliknięciu: { floorIdx, room, key, spans, onFloor } albo { error }. */
+const roomDrop = (floorIdx, room) => { const { x, z } = labelPlace(room.outline); return floorDrop(projectData.floors[floorIdx], x, z); };
+
 function tileSpot(clientX, clientY) {
     const isRoom = isTilingRoom(), byFloor = () => {
         const target = tileTarget(clientX, clientY);
@@ -8328,14 +8370,14 @@ function tileStartAt(clientX, clientY) {
         const round = v => Math.round(v * 10000) / 10000;
         return {
             point: new THREE.Vector3(wall.start.x + d.x * u + d.nx * out, base + at.y, wall.start.z + d.z * u + d.nz * out),
-            label: `${cm(u - field.u0)} od brzegu pola, ${cm(at.y)} nad podłogą`,
+            label: `${cm(u - field.u0)} od brzegu pola, ${cm(at.y - (target.room ? roomDrop(target.room.floorIdx, target.room.room) : 0))} nad podłogą`,
             apply: () => { field.source.start = { u: round(u - half[0]), y: round(at.y - half[1]) }; }
         };
     }
     if (target.place !== 'floors' || !target.room) return { error: 'Punkt startu ustawia się w pokoju: na podłodze albo ścianie' };
     const { floorIdx, room } = target.room, { elevationY, walls } = projectData.floors[floorIdx];
-    const raw = new THREE.Vector3();
-    if (!raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -elevationY), raw)) return { error: 'Wskaż miejsce na podłodze' };
+    const raw = new THREE.Vector3(), level = elevationY + roomDrop(floorIdx, room);
+    if (!raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -level), raw)) return { error: 'Wskaż miejsce na podłodze' };
     // Dociąganie do ścian, środka pokoju oraz brzegów i środków drzwi
     const xs = room.outline.map(p => p[0]), zs = room.outline.map(p => p[1]), box = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
     const marks = { x: [...xs, (box[0] + box[1]) / 2], z: [...zs, (box[2] + box[3]) / 2] };
@@ -8351,7 +8393,7 @@ function tileStartAt(clientX, clientY) {
     const snap = (v, list) => { const near = list.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a); return Math.abs(near - v) < FIELD_SNAP ? near : Math.round(v * 100) / 100; };
     const x = snap(raw.x, marks.x), z = snap(raw.z, marks.z), round = v => Math.round(v * 10000) / 10000;
     return {
-        point: new THREE.Vector3(x, elevationY + 0.02, z), label: `${cm(x - box[0])} od lewej, ${cm(z - box[2])} od góry pokoju`,
+        point: new THREE.Vector3(x, level + 0.02, z), label: `${cm(x - box[0])} od lewej, ${cm(z - box[2])} od góry pokoju`,
         apply() {
             if (!roomEntry(floorIdx, room)?.floors) setRoomFinish(floorIdx, room, 'floors', { ...target.current });
             roomEntry(floorIdx, room).floorStart = { x: round(x - half[0]), z: round(z - half[1]) };
@@ -8379,7 +8421,7 @@ function previewTile(clientX, clientY) {
     }
     const target = tileSpot(clientX, clientY), finish = tileFinish();
     if (target.error) { showFloatingBadge(clientX, clientY, target.error); return; }
-    const height = target.spans.length ? tileHeight() : 0, floor = target.onFloor, base = projectData.floors[target.floorIdx].elevationY;
+    const height = target.spans.length ? tileHeight() : 0, floor = target.onFloor, base = projectData.floors[target.floorIdx].elevationY + roomDrop(target.floorIdx, target.room);
     if (height) addMeasureLines(target.spans.flatMap(({ wall, side, u0, u1 }) => { // obrys miejsca, które dostanie płytki
         const d = wallDirection(wall), out = side * (wall.thickness / 2 + 0.01), at = (u, y) => ({ x: wall.start.x + d.x * u + d.nx * out, y: base + y, z: wall.start.z + d.z * u + d.nz * out });
         return [[at(u0, 0), at(u1, 0)], [at(u1, 0), at(u1, height)], [at(u1, height), at(u0, height)], [at(u0, height), at(u0, 0)]];
@@ -8396,17 +8438,17 @@ function tileRoom(clientX, clientY) {
     if (!onFloor && !height) { setTelemetry(isTilingRoom() ? 'Płytki: zaznacz podłogę albo wpisz wysokość na ścianach.' : 'Płytki: wpisz wysokość na ścianie.', true); return; }
     const band = height && bandChoice ? tileBand(bandChoice, height) : null;
     if (band?.error) { setTelemetry(`Płytki: ${band.error}`, true); return; }
-    const spans = height ? target.spans : [];
+    const spans = height ? target.spans : [], drop = roomDrop(target.floorIdx, target.room), top = height + drop; // pola ścian liczą się od kondygnacji
     executeWithUndo(`Płytki: ${target.room.name || 'pokój'}`, () => {
         if (onFloor) setRoomFinish(target.floorIdx, target.room, 'floors', { ...finish });
         for (const { wall, side, u0, u1 } of spans) {
             const holder = projectData.floors[target.floorIdx].walls.find(w => w.id === wall.id);
             // Wcześniejsze płytki od podłogi i ich pas ustępują w całości, także wyższe od nowych
             const isOldTile = f => f.fromBottom || (f.y0 < 1e-3 && !!tileSize(readFinish(f.finish)));
-            const covers = f => f.side === side && f.u0 >= u0 - 1e-3 && f.u1 <= u1 + 1e-3 && f.y0 >= -1e-3 && (f.y1 <= height + 1e-3 || isOldTile(f));
+            const covers = f => f.side === side && f.u0 >= u0 - 1e-3 && f.u1 <= u1 + 1e-3 && f.y0 >= -1e-3 && (f.y1 <= top + 1e-3 || isOldTile(f));
             const start = (holder.fields || []).find(f => covers(f) && f.start && !f.fromBottom)?.start; // zmiana płytki nie gubi punktu startu
-            holder.fields = [...(holder.fields || []).filter(f => !covers(f)), { side, u0, u1, y0: 0, y1: height, ...(start && { start }), finish: { ...finish } }];
-            if (band) holder.fields.push({ side, u0, u1, y0: band.y0, y1: band.y1, fromBottom: true, finish: { ...bandChoice.finish } }); // wzór od dołu pasa, żeby nie przecinać płytek
+            holder.fields = [...(holder.fields || []).filter(f => !covers(f)), { side, u0, u1, y0: 0, y1: top, ...(start && { start }), finish: { ...finish } }];
+            if (band) holder.fields.push({ side, u0, u1, y0: band.y0 + drop, y1: band.y1 + drop, fromBottom: true, finish: { ...bandChoice.finish } }); // wzór od dołu pasa, żeby nie przecinać płytek
         }
     });
     const wallArea = spans.reduce((s, x) => s + (x.u1 - x.u0) * height, 0);
@@ -8585,10 +8627,10 @@ function getFloorIntersectionXZ(clientX, clientY, atY = null) {
     const floorY = atY ?? getActiveFloor().elevationY;
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -floorY);
     const target = new THREE.Vector3();
-    if (raycaster.ray.intersectPlane(plane, target)) {
-        return { x: target.x, y: target.y, z: target.z };
-    }
-    return null;
+    if (!raycaster.ray.intersectPlane(plane, target)) return null;
+    const drop = atY === null ? floorDrop(getActiveFloor(), target.x, target.z) : 0;
+    if (drop) raycaster.ray.intersectPlane(plane.set(plane.normal, -floorY - drop), target); // kursor wskazuje niższą podłogę
+    return { x: target.x, y: target.y, z: target.z };
 }
 
 function resolveWallEndpointSnap(rawXZ, anchorStart, shiftHeld) {
@@ -9174,7 +9216,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
             if (!snap) return;
             movingObject.currentSnap = snap;
             const pGroup = createFurniture3DInstance(movingObject.furnRef);
-            pGroup.position.copy(snap.pos);
+            pGroup.position.copy(snap.pos).setY(snapY(snap, movingObject.furnRef.assetId, movingObject.furnRef.customSize));
             pGroup.rotation.y = snap.rotY;
             previewGroup.add(pGroup);
 
@@ -9260,8 +9302,8 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
             const snapX = Math.round(pt.x / 0.05) * 0.05;
             const snapZ = Math.round(pt.z / 0.05) * 0.05;
             movingObject.currentColPos = { x: snapX, z: snapZ };
-            const previewCol = createColumn3DInstance({ ...c, pos: { x: snapX, z: snapZ } }, getActiveFloor().defaultHeight);
-            previewCol.position.set(snapX, getActiveFloor().elevationY, snapZ);
+            const { drop, height } = columnReach(getActiveFloor(), { ...c, pos: { x: snapX, z: snapZ } }), previewCol = createColumn3DInstance({ ...c, height }, height);
+            previewCol.position.set(snapX, getActiveFloor().elevationY + drop, snapZ);
             previewGroup.add(previewCol);
             setTelemetry(`Przesuwanie słupa: X = ${snapX.toFixed(2)} m, Z = ${snapZ.toFixed(2)} m (LPM = postaw, Esc = anuluj)`);
             return;
@@ -9324,7 +9366,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
             box.position.set(0, cat.size.y * 0.5, cat.size.z * 0.5);
             holder.add(box);
         }
-        holder.position.copy(snap.pos);
+        holder.position.copy(snap.pos).setY(snapY(snap, activeCatalogId));
         holder.rotation.y = snap.rotY;
         previewGroup.add(holder);
 
@@ -9356,14 +9398,21 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         const isRound = !!document.getElementById('chk-col-round')?.checked;
         const snapX = Math.round(pt.x / 0.05) * 0.05;
         const snapZ = Math.round(pt.z / 0.05) * 0.05;
+        const { drop, height } = columnReach(floor, { pos: { x: snapX, z: snapZ }, height: colH });
 
-        const geom = isRound ? new THREE.CylinderGeometry(colW * 0.5, colW * 0.5, colH, 24) : boxGeometry(colW, colH, colD);
+        const geom = isRound ? new THREE.CylinderGeometry(colW * 0.5, colW * 0.5, height, 24) : boxGeometry(colW, height, colD);
         const mesh = new THREE.Mesh(geom, MAT.previewValid);
-        mesh.position.set(snapX, floor.elevationY + colH * 0.5, snapZ);
+        mesh.position.set(snapX, floor.elevationY + drop + height * 0.5, snapZ);
         previewGroup.add(mesh);
         setTelemetry(`Wstawianie słupa: ${Math.round(colW * 100)}×${Math.round(colD * 100)} cm | Poz: X=${snapX.toFixed(2)}m, Z=${snapZ.toFixed(2)}m (LPM = wstaw)`);
         return;
     }
+}
+
+/** Poziom podglądu mebla; snap.pos.y liczy się od kondygnacji i tak trafia do projektu. */
+function snapY(snap, assetId, customSize) {
+    const floor = getActiveFloor();
+    return floor.elevationY + furnitureY(floor, { assetId, rotY: snap.rotY, customSize: snap.size || customSize, pos: { x: snap.pos.x, y: snap.pos.y - floor.elevationY, z: snap.pos.z } });
 }
 
 function computeCabinetSnapping(clientX, clientY, customFurn = null) {
@@ -9708,7 +9757,9 @@ function floorPoints(floor) {
             const elev = gardenBase(mep.worldPos.x, mep.worldPos.z) - floor.elevationY;
             return { ...mep, elev, worldPos: { ...mep.worldPos, y: elev }, size };
         }
-        return { ...mep, elev: mep.elev ?? mep.worldPos.y, size: type.fullHeight ? { ...size, d: floor.defaultHeight } : size };
+        // elev liczy się od podłogi pokoju, a worldPos.y od kondygnacji; punkty na suficie nie schodzą
+        const elev = mep.elev ?? mep.worldPos.y, drop = mep.mount === 'CEILING' ? 0 : mep.mount === 'WALL' ? faceDrop(floor, { ...mep.worldPos, normal: mep.normal }) : floorDrop(floor, mep.worldPos.x, mep.worldPos.z);
+        return { ...mep, elev, ...(drop && { worldPos: { ...mep.worldPos, y: elev + drop } }), size: type.fullHeight ? { ...size, d: floor.defaultHeight - drop } : size };
     };
     return [
         ...floor.walls.flatMap(wall => (wall.mep || []).map(mep => {
@@ -9978,7 +10029,7 @@ async function editDevice() {
         return;
     }
     const wall = currentPoint(mep.id).wall, size = pointSize({ ...mep, ...settings });
-    if (wall && openingUnder(wall, facePosition(wall, mep.worldPos, mep.normal).along, mep.elev, size, typeOf(category).fromBottom)) {
+    if (wall && pointOpening(getActiveFloor(), wall, facePosition(wall, mep.worldPos, mep.normal), mep.elev, size, typeOf(category).fromBottom)) {
         setTelemetry('Nie można zmienić: w tym miejscu jest okno albo drzwi.', true);
         return;
     }
@@ -10202,6 +10253,8 @@ function createHeatingMesh(outline, color, depthTest) {
     return group;
 }
 
+const heatingDrop = (floor, r) => floorDrop(floor, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2);
+
 function addMepFixtures(floor, floorIdx, floorGroup) {
     const isActive = floorIdx === projectData.activeFloorIndex, isMoved = id => activeTool === 'MOVE_OBJECT' && movingObject?.id === id;
     for (const { kind, wall, mep } of floorPoints(floor)) {
@@ -10214,7 +10267,7 @@ function addMepFixtures(floor, floorIdx, floorGroup) {
     for (const field of isWalkthroughFPP ? [] : floor.floorHeating || []) {
         if (isMoved(field.id)) continue;
         const mesh = createHeatingMesh(heatingOf(floorIdx, field).outline, selectedItem?.id === field.id ? 0x1971c2 : colorOf('FLOOR_HEATING'), true);
-        mesh.position.y = 0.012;
+        mesh.position.y = 0.012 + heatingDrop(floor, field);
         mesh.userData = { kind: 'HEATING_FIELD', floorIdx, field };
         floorGroup.add(mesh);
         mepSolids.push(mesh);
@@ -10288,7 +10341,7 @@ function computeMepSnap(clientX, clientY) {
     if (isSized) { size.w = numberIn(mepInputs.w, 0.1, 4, size.w); size.h = numberIn(mepInputs.h, 0.1, 3, size.h); }
     const point = { ...settings, category: activeMepCategory, mount, ...(isSized && { size }) };
     const pt = getFloorIntersectionXZ(clientX, clientY);
-    const snap = { point, size, wall: null, problem: '', warning: '', label: '', guides: [] };
+    const snap = { point, size, wall: null, drop: 0, problem: '', warning: '', label: '', guides: [] }; // drop: podłoga pokoju względem kondygnacji
 
     if (mount === 'GROUND') {
         const ground = getFloorIntersectionXZ(clientX, clientY, groundLevel(projectData));
@@ -10321,6 +10374,7 @@ function computeMepSnap(clientX, clientY) {
         const slope = undersideAt(currentRoofFaces, x, z);
         const elev = mount === 'FLOOR' ? typeOf(activeMepCategory).stand || 0 : Math.max(0.5, Math.min(floor.defaultHeight, slope ? slope.y - floor.elevationY : Infinity) - 0.02);
         Object.assign(point, { elev, worldPos: { x, y: elev, z }, normal: { x: 0, y: mount === 'FLOOR' ? 1 : -1, z: 0 } });
+        if (mount === 'FLOOR') snap.drop = floorDrop(floor, x, z);
         snap.label = MOUNTS[mount];
         return snap;
     }
@@ -10337,14 +10391,15 @@ function computeMepSnap(clientX, clientY) {
     snap.wall = wall;
 
     const top = elev + (type.fromBottom ? size.h : size.h / 2), slope = undersideAt(currentRoofFaces, x, z);
-    if (openingUnder(wall, face.along, elev, size, type.fromBottom)) snap.problem = 'w tym miejscu jest okno albo drzwi';
+    snap.drop = faceDrop(floor, face);
+    if (pointOpening(floor, wall, face, elev, size, type.fromBottom)) snap.problem = 'w tym miejscu jest okno albo drzwi';
     else if (slope && floor.elevationY + top > slope.y) snap.problem = 'ponad skosem dachu';
     const room = roomAt(projectData.activeFloorIndex, x + normal.x * 0.1, z + normal.z * 0.1);
     if (category230(activeMepCategory) && elev <= 0.85 && (floor.furnitures || []).some(f => f.hazard && dist2D({ x, z }, f.pos) < 0.42)) snap.warning = 'blisko zlewu albo zmywarki';
     const corner = cornerDistance({ x, z, normal, wall }, room?.outline);
     snap.label = `${Math.round(corner.distance * 100)} cm od narożnika, wysokość ${Math.round(elev * 100)} cm`;
-    const sign = corner.side === 'prawego' ? 1 : -1, y = floor.elevationY + elev, at = new THREE.Vector3(x, y, z);
-    snap.guides = [[at, new THREE.Vector3(x + normal.z * sign * corner.distance, y, z - normal.x * sign * corner.distance)], [at, new THREE.Vector3(x, floor.elevationY, z)]];
+    const sign = corner.side === 'prawego' ? 1 : -1, y = floor.elevationY + snap.drop + elev, at = new THREE.Vector3(x, y, z);
+    snap.guides = [[at, new THREE.Vector3(x + normal.z * sign * corner.distance, y, z - normal.x * sign * corner.distance)], [at, new THREE.Vector3(x, floor.elevationY + snap.drop, z)]];
     return snap;
 }
 
@@ -10356,12 +10411,12 @@ function previewMep(clientX, clientY) {
     if (!snap) return;
     if (snap.wall) lastHoveredWallInfo = { wall: snap.wall, normal: new THREE.Vector3(snap.point.normal.x, 0, snap.point.normal.z) };
     const { mount, worldPos, normal } = snap.point, { w, h } = snap.size, type = typeOf(activeMepCategory);
-    const d = type.fullHeight ? floor.defaultHeight : snap.size.d;
+    const d = type.fullHeight ? floor.defaultHeight - snap.drop : snap.size.d;
     const holder = new THREE.Group();
     const box = new THREE.Mesh(boxGeometry(Math.max(w, 0.1), Math.max(h, 0.1), Math.max(d, 0.04)), snap.problem ? MAT.previewInvalid : MAT.previewValid);
     box.position.set(0, mount === 'WALL' && type.fromBottom ? h / 2 : 0, Math.max(d, 0.04) / 2);
     holder.add(box);
-    holder.position.set(worldPos.x, floor.elevationY + worldPos.y, worldPos.z);
+    holder.position.set(worldPos.x, floor.elevationY + snap.drop + worldPos.y, worldPos.z);
     const facing = mount !== 'WALL' && facingOf(snap.point);
     if (facing) {
         // Stojący albo wiszący pod sufitem: h to głębokość, d wysokość
@@ -10450,11 +10505,11 @@ function previewHeating(clientX, clientY) {
     if (!rect) return;
     const field = heatingField(rect, getRooms(projectData.activeFloorIndex));
     const marker = createSlabOpeningMarker(rect, field ? 0xc2255c : 0xff6b6b, field ? 0.08 : 0.25);
-    marker.position.y = floor.elevationY + 0.02;
+    marker.position.y = floor.elevationY + heatingDrop(floor, rect) + 0.02;
     previewGroup.add(marker);
     if (!field) return;
     const mesh = createHeatingMesh(field.outline, colorOf('FLOOR_HEATING'), !is2DOrthoMode);
-    mesh.position.y = is2DOrthoMode ? MEP_PLAN_Y : floor.elevationY + 0.03;
+    mesh.position.y = is2DOrthoMode ? MEP_PLAN_Y : floor.elevationY + heatingDrop(floor, rect) + 0.03;
     previewGroup.add(mesh);
     showFloatingBadge(clientX, clientY, `${field.room.name}: ${field.area.toFixed(2).replace('.', ',')} m²`);
 }
@@ -10590,8 +10645,8 @@ for (const [field, min, max] of [['elev', 0, 6], ['w', 0.1, 4], ['h', 0.1, 3]]) 
     if (!isMepItem(selectedItem) || activeTool !== 'SELECT') return;
     const { id } = selectedItem, { mep, wall } = currentPoint(id), next = { elev: mep.elev, size: { ...mep.size } };
     if (field === 'elev') next.elev = value; else next.size[field] = value;
-    const along = wall && facePosition(wall, mep.worldPos, mep.normal).along;
-    if (wall && openingUnder(wall, along, next.elev, next.size, type.fromBottom)) {
+    const face = wall && facePosition(wall, mep.worldPos, mep.normal);
+    if (wall && pointOpening(getActiveFloor(), wall, face, next.elev, next.size, type.fromBottom)) {
         setMepType(mep.category, mep);
         setTelemetry('Nie można zmienić: w tym miejscu jest okno albo drzwi.', true);
         return;
@@ -11870,7 +11925,7 @@ function measureGeometry() {
             // Mebel ma wymiary z katalogu: bez wystających uchwytów i kranów
             const size = furn.customSize || CATALOG_ITEMS[furn.assetId]?.size;
             if (!size) return;
-            const height = heightUnderRoof(furn, size, projectData.floors[floorIdx].elevationY);
+            const height = heightUnderRoof(furn, size, projectData.floors[floorIdx].elevationY + furnitureY(projectData.floors[floorIdx], furn) - furn.pos.y);
             addBox(object, new THREE.Box3(new THREE.Vector3(-size.x / 2, 0, 0), new THREE.Vector3(size.x / 2, height, size.z)));
         } else if (kind === 'MEP' || kind === 'CEILING_LIGHT') {
             const { x, y, z } = object.userData.mep.worldPos;
@@ -12864,12 +12919,18 @@ function currentView() {
     return { mode: 'ORBIT', target: camOrbit.target.toArray().map(round3), distance: round3(camOrbit.distance), yaw: round3(camOrbit.yaw), pitch: round3(camOrbit.pitch) };
 }
 
+/** Podłoga pod zapisanym widokiem ze spaceru. */
+function walkLevel({ floor: at, x, z }) {
+    const floor = projectData.floors[Math.min(projectData.floors.length - 1, Math.max(0, at || 0))];
+    return floor.elevationY + floorDrop(floor, x, z);
+}
+
 function showView(view) {
     if (view.mode === 'WALK') {
         const floorIdx = Math.min(projectData.floors.length - 1, Math.max(0, view.floor || 0));
         if (projectData.activeFloorIndex !== floorIdx) { projectData.activeFloorIndex = floorIdx; rebuildEntireScene(); }
         if (!isWalkthroughFPP) toggleWalkthroughFPP();
-        fppState.pos.set(view.x, projectData.floors[floorIdx].elevationY, view.z);
+        fppState.pos.set(view.x, walkLevel(view), view.z);
         fppState.yaw = view.yaw;
         fppState.pitch = view.pitch;
     } else {
@@ -13297,7 +13358,7 @@ async function flyThrough() {
     if (!values) return;
     const isWalk = values.kind === 'walk', pace = { slow: 0.65, normal: 1, fast: 1.6 }[values.speed];
     const path = isWalk
-        ? flightPath(stops.map(v => ({ x: v.x, y: projectData.floors[v.floor || 0].elevationY, z: v.z, yaw: v.yaw, pitch: v.pitch })), { speed: 1.2 * pace, turnSpeed: 0.9 * pace })
+        ? flightPath(stops.map(v => ({ x: v.x, y: walkLevel(v), z: v.z, yaw: v.yaw, pitch: v.pitch })), { speed: 1.2 * pace, turnSpeed: 0.9 * pace })
         : orbitPath({ target: camOrbit.target.toArray(), distance: camOrbit.distance, yaw: camOrbit.yaw, pitch: camOrbit.pitch }, { duration: 20 / pace });
     if (path.duration > FILM.maxSeconds) { setTelemetry(`Przelot trwałby ${Math.round(path.duration)} s, a film może mieć najwyżej ${FILM.maxSeconds} s. Wybierz szybsze tempo albo usuń część zapisanych widoków.`, true); return; }
     if (selectionList().length) setSelection([]);
@@ -14300,13 +14361,14 @@ function previewPaint(target, pieces = null) {
         const { floorIdx, room } = target.room, { elevationY } = projectData.floors[floorIdx], pattern = floorPattern(floorIdx, room);
         for (const t of THREE.ShapeUtils.triangulateShape(room.outline.map(([x, z]) => new THREE.Vector2(x, z)), [])) {
             const points = t.map(i => room.outline[i]);
-            polygons.push({ points: points.map(([x, z]) => ({ x, y: elevationY + lift, z })), uv: points.map(pattern), material });
+            polygons.push({ points: points.map(([x, z]) => ({ x, y: elevationY + roomDrop(floorIdx, room) + lift, z })), uv: points.map(pattern), material });
         }
     }
     if (target.column) {
         const { pos, ...column } = target.column, floor = projectData.floors[target.floorIdx];
-        const group = createColumn3DInstance({ ...column, width: (column.width || 0.3) + lift * 2, depth: (column.depth || column.width || 0.3) + lift * 2, finish: paint.finish }, floor.defaultHeight);
-        group.position.set(pos.x, floor.elevationY, pos.z);
+        const { drop, height } = columnReach(floor, target.column);
+        const group = createColumn3DInstance({ ...column, height, width: (column.width || 0.3) + lift * 2, depth: (column.depth || column.width || 0.3) + lift * 2, finish: paint.finish }, height);
+        group.position.set(pos.x, floor.elevationY + drop, pos.z);
         previewGroup.add(group);
         return;
     }
@@ -16203,7 +16265,8 @@ function isUnderHouse(x, z) {
 function groundHeightAt(x, z, y) {
     const levels = isUnderHouse(x, z) ? [] : [gardenBase(x, z)]; // pod tarasem nie ma gruntu, po którym dałoby się przejść
     projectData.floors.forEach((floor, i) => {
-        if (getFootprint(floor.id, floor.walls, slabHoles(i)).contains(x, z) || onSpiralSlab(i, x, z)) levels.push(floor.elevationY);
+        for (const { level, footprint } of floorSlabs(i)) if (footprint.contains(x, z)) levels.push(floor.elevationY + level);
+        if (onSpiralSlab(i, x, z)) levels.push(floor.elevationY);
         if (allBalconies(floor).some(b => isOnBalcony(b, floor, x, z))) levels.push(floor.elevationY);
         for (const stair of (floor.stairs || [])) {
             const tread = treadHeightAt(stairTreads(stair, stairHeight(i)), x, z);
@@ -16217,7 +16280,7 @@ function groundHeightAt(x, z, y) {
 function getWalkSolids() {
     walkSolids ??= [...frameSolids(), ...outdoorSolids(), ...fenceSolids(), ...gardenSolids(), ...railSolids(), ...projectData.floors.flatMap((floor, i) => [
         ...wallSolids(floor.walls, floor.elevationY, op => openPassages.get(op.id)?.() || null, wall => stairCuts(i, wall)),
-        ...(floor.columns || []).map(c => boxSolid(c.pos.x, c.pos.z, c.width || 0.3, c.depth || c.width || 0.3, floor.elevationY, floor.elevationY + (c.height || 2.75), THREE.MathUtils.degToRad(c.rotY || 0)))
+        ...(floor.columns || []).map(c => boxSolid(c.pos.x, c.pos.z, c.width || 0.3, c.depth || c.width || 0.3, floor.elevationY + columnReach(floor, c).drop, floor.elevationY + (c.height || 2.75), THREE.MathUtils.degToRad(c.rotY || 0)))
     ])];
     return walkSolids;
 }
@@ -16239,12 +16302,12 @@ function outdoorSolids() {
 function standOnFloor(floorIdx) {
     const floor = projectData.floors[floorIdx];
     const furniture = (floor.furnitures || []).filter(f => f.pos.y < 1.5).map(f => {
-        const size = f.customSize || CATALOG_ITEMS[f.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 }, angle = f.rotY || 0, base = floor.elevationY + f.pos.y;
+        const size = f.customSize || CATALOG_ITEMS[f.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 }, angle = f.rotY || 0, base = floor.elevationY + furnitureY(floor, f);
         return boxSolid(f.pos.x + Math.sin(angle) * size.z / 2, f.pos.z + Math.cos(angle) * size.z / 2, size.x, size.z, base, base + size.y, angle);
     });
     const footprint = floorFootprint(floor.walls, [...slabHoles(floorIdx), ...(floor.stairs || [])]);
     const place = startPlace(footprint, getWalkSolids(), floor.elevationY, furniture) || { x: 0, z: 0, yaw: 0 };
-    fppState.pos.set(place.x, floor.elevationY, place.z);
+    fppState.pos.set(place.x, floor.elevationY + floorDrop(floor, place.x, place.z), place.z);
     fppState.yaw = place.yaw;
     fppState.pitch = 0;
 }
@@ -17815,7 +17878,7 @@ window.addEventListener('keydown', e => {
         const floorIdx = parseInt(k, 10) - 1, floorByKey = projectData.floors[floorIdx];
         if (floorByKey) {
             // Gdy w tym miejscu jest ściana albo nie ma podłogi (pustka, schody, ogród), start jest w wolnym miejscu piętra
-            const { x, z } = fppState.pos, level = floorByKey.elevationY;
+            const { x, z } = fppState.pos, level = floorByKey.elevationY + floorDrop(floorByKey, x, z);
             const free = movePerson(getWalkSolids(), { x, y: level, z }, 0, 0);
             if (Math.abs(groundHeightAt(x, z, level) - level) > 0.02 || Math.hypot(free.x - x, free.z - z) > 1e-3) standOnFloor(floorIdx);
             else fppState.pos.y = level;

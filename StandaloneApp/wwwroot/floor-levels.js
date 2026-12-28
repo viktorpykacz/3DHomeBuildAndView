@@ -64,15 +64,19 @@ export function loweredSpaces({ walls, holes = [], rooms, stairs = [], levels = 
     });
 }
 
-const levelIn = (spaces, x, z) => spaces.find(s => isInside(s.rects, x, z))?.level ?? 0;
+/** Poziom podłogi w punkcie względem kondygnacji: 0 albo liczba ujemna. */
+export const levelAt = (spaces, x, z) => spaces.find(s => isInside(s.rects, x, z))?.level ?? 0;
 
 /** Poziom, na którym stoją drzwi albo brama: wyższa z podłóg po obu stronach ściany. Okna mierzy się od podłogi kondygnacji. */
 export function doorLevel(spaces, house, wall, op) {
     if (!spaces.length || op.type === 'WINDOW') return 0;
     const length = Math.hypot(wall.end.x - wall.start.x, wall.end.z - wall.start.z) || 1, ux = (wall.end.x - wall.start.x) / length, uz = (wall.end.z - wall.start.z) / length;
     const sides = [1, -1].map(s => s * (wall.thickness / 2 + 0.1)).map(off => [wall.start.x + ux * op.dist - uz * off, wall.start.z + uz * op.dist + ux * off]).filter(p => house.contains(...p));
-    return sides.length ? Math.max(...sides.map(p => levelIn(spaces, ...p))) : 0;
+    return sides.length ? Math.max(...sides.map(p => levelAt(spaces, ...p))) : 0;
 }
+
+/** Czy otwór przerywa listwę przypodłogową wysokości base: stoi na podłodze pokoju albo jego próg jest niżej niż góra listwy. */
+export const isPassage = (sill, drop, base) => sill - drop < (drop ? Math.max(0.05, base) : 0.05) - 1e-9;
 
 /** Płyta podzielona na poziomy: [{ level, footprint }], najpierw poziom kondygnacji. Pod niższymi drzwiami obniżenie przechodzi przez całą ścianę. */
 export function slabLevels(walls, holes, spaces) {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_DROP, blockReason, clampLevel, doorLevel, loweredSpaces, setRoomLevel, slabLevels } from '../StandaloneApp/wwwroot/floor-levels.js';
+import { MAX_DROP, blockReason, clampLevel, doorLevel, isPassage, levelAt, loweredSpaces, setRoomLevel, slabLevels } from '../StandaloneApp/wwwroot/floor-levels.js';
 import { floorFootprint } from '../StandaloneApp/wwwroot/floors.js';
 
 const wall = (x1, z1, x2, z2, thickness, openings = []) => ({ start: { x: x1, z: z1 }, end: { x: x2, z: z2 }, thickness, openings });
@@ -93,4 +93,23 @@ test('zapis: jeden wpis na pokój, zero go usuwa', () => {
     assert.equal(floor.roomLevels.length, 1);
     setRoomLevel(floor, BOILER, 0);
     assert.ok(!('roomLevels' in floor));
+});
+
+test('poziom w punkcie: w obniżonym pokoju niżej, w ścianie, obok i na dworze zero', () => {
+    const spaces = lowered(BOTH);
+    assert.equal(levelAt(spaces, 2, 3), -0.15);
+    assert.equal(levelAt(spaces, 2, 7), -0.15);
+    assert.equal(levelAt(spaces, 5, 3), 0);
+    assert.equal(levelAt(spaces, 8, 3), 0);
+    assert.equal(levelAt(spaces, -3, 3), 0);
+    assert.equal(levelAt([], 2, 3), 0);
+});
+
+test('listwa przerywa się przy drzwiach na poziomie podłogi, a pod progiem przechodzi, jeśli się zmieści', () => {
+    assert.ok(isPassage(0, 0, 0.08));
+    assert.ok(!isPassage(0.9, 0, 0.08));
+    assert.ok(isPassage(-0.15, -0.15, 0.08), 'brama na poziomie garażu');
+    assert.ok(!isPassage(0, -0.15, 0.08), 'próg 15 cm nad listwą 8 cm');
+    assert.ok(isPassage(0, -0.15, 0.2), 'listwa wyższa niż próg');
+    assert.ok(!isPassage(0.05, 0, 0.2), 'bez obniżenia granica jest taka jak dotąd');
 });
