@@ -5,7 +5,7 @@ import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.
 import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, WARDROBE_DOORS, WARDROBE_INSIDE, fitToWindow, frontHandles, furnitureParts, hasHandles, readWardrobe } from './furniture.js';
 import { CABINET_PRESETS, FITTING_NAMES, FRONTS, KITCHEN_INSIDE, cabinetDevices, cabinetModel, cabinetZones, fitDoors, fittingsFor, frontTarget, frontsFor, handledFronts, hasInterior, isAppliance, isCabinet, isDoor, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, sidePanels, toggleFront, underLight } from './cabinet.js';
 import { WIDTHS, addItem, isTall, kitchenLook, mergeItem, moveItem, removeItem as removeCabinet, setKind, setWidth, splitItem, splitWorktop, widthLimits } from './kitchen-wall.js';
-import { kitchenList, planIsland, planKitchen, planKitchenL, planKitchenU } from './kitchen.js';
+import { kitchenList, planIsland, planKitchen, planKitchenL, planKitchenU, snapPoint, wallReach } from './kitchen.js';
 import { averageColor, findPhotoRect, parseProductText, textureSize } from './material-import.js';
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
 import { PLANTS, PLANT_GROUPS, plantSize, plantParts, plantSymbol, winterShade } from './plants.js';
@@ -7985,57 +7985,106 @@ async function alignSelection() {
 let kitchenStart = null; // pierwszy punkt ciągu kuchennego
 const KITCHEN_DEPTH = 0.6, ISLAND_OVERHANG = 0.35, YES_NO = [['1', 'Tak'], ['0', 'Nie']];
 
-/** Punkt na licu ściany pod kursorem (co 5 cm wzdłuż osi) i strona ściany zwrócona do kursora. */
-function kitchenPick(clientX, clientY) {
+/** Punkt na licu ściany pod kursorem i strona zwrócona do kursora. Łapie krawędzie okien i drzwi, narożniki, końce ściany i boki mebli
+ * (isFree: tylko co 1 cm). u rośnie w prawo, patrząc na ścianę; reach to odcinek lica do najbliższych ścian w poprzek. */
+function kitchenPick(clientX, clientY, isFree = false) {
     mouseNDC.x = ndcOf(view, clientX, 0).x;
     mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouseNDC, activeCamera);
     const hit = raycaster.intersectObjects(wallPickMeshes, false)[0];
     if (!hit) return null;
-    const { wall } = hit.object.userData, d = wallDirection(wall), len = d.length;
-    if (len < 0.3) return null;
-    const dir = { x: d.x, z: d.z };
-    const side = (hit.point.x - wall.start.x) * d.nx + (hit.point.z - wall.start.z) * d.nz >= 0 ? 1 : -1;
-    const n = { x: d.nx * side, z: d.nz * side }, half = wall.thickness / 2;
-    const along = Math.round(Math.max(0, Math.min(len, (hit.point.x - wall.start.x) * dir.x + (hit.point.z - wall.start.z) * dir.z)) / 0.05) * 0.05;
-    return { wall, side, n, dir, along, point: { x: wall.start.x + dir.x * along + n.x * half, z: wall.start.z + dir.z * along + n.z * half } };
+    const { wall } = hit.object.userData, d = wallDirection(wall), floor = getActiveFloor();
+    if (d.length < 0.3) return null;
+    const side = (hit.point.x - wall.start.x) * d.nx + (hit.point.z - wall.start.z) * d.nz >= 0 ? 1 : -1, n = { x: d.nx * side, z: d.nz * side };
+    const rotY = Math.atan2(n.x, n.z), frame = faceFrame(rotY, faceFrame(rotY, 0).v(wall.start) + wall.thickness / 2), cursor = frame.u(hit.point);
+    const flush = floor.walls.filter(w => { const e = wallDirection(w); return e.length > 0.01 && Math.abs(e.x * n.x + e.z * n.z) < 0.002 && Math.abs(frame.v(w.start) + w.thickness / 2) < 0.01; });
+    // Na narożniku zewnętrznym lico sięga dalej niż oś ściany, o pół grubości ściany sąsiedniej
+    const beyond = p => Math.max(0, ...floor.walls.filter(w => !flush.includes(w) && [w.start, w.end].some(q => Math.hypot(q.x - p.x, q.z - p.z) < 0.02)).map(w => w.thickness / 2));
+    const spanOf = w => { const ends = [w.start, w.end].map(p => [frame.u(p), beyond(p)]).sort((p, q) => p[0] - q[0]); return [ends[0][0] - ends[0][1], ends[1][0] + ends[1][1]]; };
+    const own = spanOf(wall), at = Math.max(own[0], Math.min(own[1], cursor));
+    const barriers = floor.walls.filter(w => !flush.includes(w)).map(w => crossing(frame, w, 0.05, 0.5)).filter(Boolean), reach = wallReach(at, flush.map(spanOf), barriers);
+    if (!reach || reach.to - reach.from < 0.1) return null;
+    const walls = flush.filter(w => { const [a, b] = spanOf(w); return b > reach.from + 0.01 && a < reach.to - 0.01; });
+    const isInside = m => m.u > reach.from - 1e-6 && m.u < reach.to + 1e-6;
+    const marks = [
+        { u: reach.from, name: reach.fromCorner ? 'narożnik' : 'koniec ściany' }, { u: reach.to, name: reach.toCorner ? 'narożnik' : 'koniec ściany' },
+        ...walls.flatMap(w => { const e = wallDirection(w); return (w.openings || []).flatMap(op => { const c = frame.u({ x: w.start.x + e.x * op.dist, z: w.start.z + e.z * op.dist }), name = `krawędź: ${OPENING_NAMES[op.type]}`; return [{ u: c - op.width / 2, name }, { u: c + op.width / 2, name }]; }); }),
+        ...(floor.furnitures || []).filter(f => !KITCHEN_FIXTURE.test(f.assetId) && !/chair|stool|rug|carpet|lamp|curtain|blind/.test(f.assetId)).flatMap(f => { const [u0, u1, v0, v1] = footprintIn(frame, f); return v0 < 0.1 && v1 > 0.1 ? [{ u: u0, name: 'bok mebla' }, { u: u1, name: 'bok mebla' }] : []; })
+    ].filter(isInside);
+    // Zasięg to 12 pikseli, najwyżej 25 cm
+    const onScreen = u => { const p = frame.at(u), ndc = new THREE.Vector3(p.x, hit.point.y, p.z).project(activeCamera); return screenOf(view, ndc); }, s0 = onScreen(at), s1 = onScreen(at + 0.05);
+    const pixels = Math.hypot(s1.x - s0.x, s1.y - s0.y) / 0.05, { u: snapped, name } = snapPoint(at, marks, isFree ? 0 : Math.min(0.25, 12 / Math.max(pixels, 1e-6)));
+    const u = Math.max(reach.from, Math.min(reach.to, snapped)), { a } = frame;
+    return { wall, walls, side, n, dir: { x: d.x, z: d.z }, frame, reach, u, name, point: { x: a.x * u + n.x * frame.back, z: a.z * u + n.z * frame.back } };
 }
 
-/** Ciąg od pierwszego punktu do drugiego: początek po lewej patrząc na ścianę, kierunek a w prawo. */
+/** Ciąg od pierwszego punktu do drugiego: u rośnie w prawo, patrząc na ścianę; isFromRight: pierwszy punkt jest prawym końcem. */
 function kitchenRun(start, end) {
-    const a = { x: start.n.z, z: -start.n.x }, u = p => p.x * a.x + p.z * a.z;
-    const [p0, p1] = u(start.point) <= u(end.point) ? [start.point, end.point] : [end.point, start.point];
-    return { wall: start.wall, side: start.side, n: start.n, a, origin: p0, length: Math.round((u(p1) - u(p0)) * 1000) / 1000, rotY: Math.atan2(start.n.x, start.n.z) };
+    const isFromRight = end.u < start.u, left = isFromRight ? end : start;
+    return { wall: start.wall, walls: start.walls, side: start.side, n: start.n, a: start.frame.a, origin: left.point, isFromRight, length: Math.round(Math.abs(end.u - start.u) * 1000) / 1000, rotY: start.frame.rotY };
+}
+/** Zmiana długości ciągu: wskazany początek zostaje na miejscu. */
+function setRunLength(run, length) {
+    if (run.isFromRight) { const by = run.length - length; run.origin = { x: run.origin.x + run.a.x * by, z: run.origin.z + run.a.z * by }; }
+    run.length = length;
 }
 
-function previewKitchen(clientX, clientY) {
-    const pick = kitchenPick(clientX, clientY);
-    if (!pick) return;
-    const elevation = getActiveFloor().elevationY;
+/** Ramiona kuchni od kitchenStart do `pick` (albo o wpisanej długości): { a, b? } albo { error }. */
+function kitchenRuns(pick) {
+    const start = kitchenStart, size = typedSize ? parseSize(typedSize)?.length : null;
+    if (typedSize && !size) return { error: 'wpisz długość w metrach, np. 3,2.' };
+    const isFacing = pick.n.x * start.n.x + pick.n.z * start.n.z > 0.999, isFlush = isFacing && Math.abs(pick.frame.back - start.frame.back) < 0.01;
+    if (isFlush) {
+        if (pick.u < start.reach.from - 1e-6 || pick.u > start.reach.to + 1e-6) return { error: 'między początkiem a tym miejscem stoi ściana.' };
+        if (!size) return { a: kitchenRun(start, pick) };
+        const isLeft = pick.u < start.u, room = isLeft ? start.u - start.reach.from : start.reach.to - start.u;
+        if (size > room + 0.001) return { error: `w tę stronę zmieści się najwyżej ${metres(Math.floor(room * 100) / 100)}.` };
+        const u = isLeft ? start.u - size : start.u + size, { a, n, back } = start.frame;
+        return { a: kitchenRun(start, { u, point: { x: a.x * u + n.x * back, z: a.z * u + n.z * back } }) };
+    }
+    if (pick.wall.id === start.wall.id) return { error: 'koniec ciągu musi leżeć po tej samej stronie ściany.' };
+    const runs = kitchenL(start, pick);
+    if (runs.error || !size) return runs;
+    const corner = pick.frame.u(runs.b.origin), room = pick.u > corner ? pick.reach.to - corner : corner - pick.reach.from;
+    if (size > room + 0.001) return { error: `na tej ścianie zmieści się najwyżej ${metres(Math.floor(room * 100) / 100)} od narożnika.` };
+    runs.b.length = size;
+    return runs;
+}
+
+const kitchenEdge = new THREE.MeshBasicMaterial({ color: 0x4dabf7 });
+kitchenEdge.userData.shared = true;
+
+function previewKitchen(clientX, clientY, isFree) {
+    const pick = kitchenPick(clientX, clientY, isFree), elevation = getActiveFloor().elevationY;
     const box = (origin, a, n, length, from = 0) => {
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.max(length - from, 0.05), 0.86, KITCHEN_DEPTH), MAT.previewValid);
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.max(length - from, 0.02), 0.86, KITCHEN_DEPTH), MAT.previewValid);
         const mid = from + (length - from) / 2;
         mesh.position.set(origin.x + a.x * mid + n.x * KITCHEN_DEPTH / 2, elevation + 0.43, origin.z + a.z * mid + n.z * KITCHEN_DEPTH / 2);
         mesh.rotation.y = Math.atan2(n.x, n.z);
         previewGroup.add(mesh);
     };
+    const edge = ({ point, n }) => { // linia początku: tu stanie bok pierwszej szafki
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.02, 1.3, KITCHEN_DEPTH + 0.1), kitchenEdge);
+        mesh.position.set(point.x + n.x * (KITCHEN_DEPTH + 0.1) / 2, elevation + 0.65, point.z + n.z * (KITCHEN_DEPTH + 0.1) / 2);
+        mesh.rotation.y = Math.atan2(n.x, n.z);
+        previewGroup.add(mesh);
+    };
+    if (kitchenStart) edge(kitchenStart);
+    if (!pick) return;
+    const place = pick.name ? ` (${pick.name})` : '';
     if (!kitchenStart) {
-        box({ x: pick.point.x - pick.n.z * 0.3, z: pick.point.z + pick.n.x * 0.3 }, { x: pick.n.z, z: -pick.n.x }, pick.n, 0.6);
-        showFloatingBadge(clientX, clientY, 'Kliknij początek ciągu kuchennego na ścianie');
+        const { reach, u, frame } = pick, isRight = reach.to - u >= u - reach.from, width = Math.min(0.6, isRight ? reach.to - u : u - reach.from);
+        box(pick.point, isRight ? frame.a : { x: -frame.a.x, z: -frame.a.z }, pick.n, width);
+        edge(pick);
+        const sides = [reach.fromCorner && `z lewej ${metres(u - reach.from)}`, reach.toCorner && `z prawej ${metres(reach.to - u)}`].filter(Boolean).join(', ');
+        showFloatingBadge(clientX, clientY, `Początek kuchni${place}${sides ? ` | do narożnika: ${sides}` : ''}`);
         return;
     }
-    if (pick.wall.id !== kitchenStart.wall.id) {
-        const runs = kitchenL(kitchenStart, pick);
-        if (runs.error) { showFloatingBadge(clientX, clientY, `Kuchnia L: ${runs.error}`); return; }
-        box(runs.a.origin, runs.a.a, runs.a.n, runs.a.length);
-        box(runs.b.origin, runs.b.a, runs.b.n, runs.b.length, KITCHEN_DEPTH);
-        showFloatingBadge(clientX, clientY, `Kuchnia narożna: ${runs.a.length.toFixed(2)} m + ${runs.b.length.toFixed(2)} m | kliknij (L albo U wybierzesz w oknie)`);
-        return;
-    }
-    if (pick.side !== kitchenStart.side) { showFloatingBadge(clientX, clientY, 'Koniec ciągu musi leżeć po tej samej stronie ściany'); return; }
-    const run = kitchenRun(kitchenStart, pick);
-    box(run.origin, run.a, run.n, run.length);
-    showFloatingBadge(clientX, clientY, `Ciąg kuchenny: ${run.length.toFixed(2)} m | kliknij koniec albo sąsiednią ścianę (L)`);
+    const typed = typedSize ? `${typedSize}▏ (Enter) | ` : '', runs = kitchenRuns(pick);
+    if (runs.error) { showFloatingBadge(clientX, clientY, `${typed}Kuchnia: ${runs.error}`); return; }
+    box(runs.a.origin, runs.a.a, runs.a.n, runs.a.length);
+    if (runs.b) box(runs.b.origin, runs.b.a, runs.b.n, runs.b.length, KITCHEN_DEPTH);
+    showFloatingBadge(clientX, clientY, typed + (runs.b ? `Kuchnia narożna: ${metres(runs.a.length)} + ${metres(runs.b.length)}${typed ? '' : place}` : `Ciąg kuchenny: ${metres(runs.a.length)}${typed ? '' : place}`));
 }
 
 /** Kuchnia w kształcie L: dwa punkty na sąsiednich ścianach, narożnik na przecięciu ich lic. Ramię A od pierwszego punktu do narożnika, B od narożnika do drugiego. */
@@ -8046,7 +8095,7 @@ function kitchenL(first, second) {
     const corner = { x: first.point.x + d1.x * s, z: first.point.z + d1.z * s };
     const leg = (pick, from, to) => {
         const length = Math.hypot(to.x - from.x, to.z - from.z);
-        return { wall: pick.wall, side: pick.side, n: pick.n, a: { x: (to.x - from.x) / (length || 1), z: (to.z - from.z) / (length || 1) }, origin: from, length: Math.round(length * 1000) / 1000, rotY: Math.atan2(pick.n.x, pick.n.z) };
+        return { wall: pick.wall, walls: pick.walls, side: pick.side, n: pick.n, a: { x: (to.x - from.x) / (length || 1), z: (to.z - from.z) / (length || 1) }, origin: from, length: Math.round(length * 1000) / 1000, rotY: Math.atan2(pick.n.x, pick.n.z) };
     };
     const a = leg(first, first.point, corner), b = leg(second, corner, second.point);
     const inner = (first.n.x * (second.point.x - corner.x) + first.n.z * (second.point.z - corner.z)) > 0 && (second.n.x * (first.point.x - corner.x) + second.n.z * (first.point.z - corner.z)) > 0;
@@ -8056,11 +8105,12 @@ function kitchenL(first, second) {
 
 /** Otwory ściany ciągu jako odcinki u (nad nimi nie wiszą szafki). */
 function runGaps(run) {
-    const { start, end } = run.wall, wallLength = Math.hypot(end.x - start.x, end.z - start.z);
-    return (run.wall.openings || []).map(op => {
-        const c = { x: start.x + (end.x - start.x) * op.dist / wallLength, z: start.z + (end.z - start.z) * op.dist / wallLength };
-        const u = (c.x - run.origin.x) * run.a.x + (c.z - run.origin.z) * run.a.z;
-        return { u0: u - op.width / 2, u1: u + op.width / 2 };
+    return (run.walls || [run.wall]).flatMap(wall => {
+        const { start } = wall, d = wallDirection(wall);
+        return (wall.openings || []).map(op => {
+            const u = (start.x + d.x * op.dist - run.origin.x) * run.a.x + (start.z + d.z * op.dist - run.origin.z) * run.a.z;
+            return { u0: u - op.width / 2, u1: u + op.width / 2 };
+        });
     });
 }
 
@@ -8094,15 +8144,14 @@ function islandRun(run, gap, from, length) {
     return { wall: null, n, a, origin, length, rotY: Math.atan2(n.x, n.z) };
 }
 
-async function clickKitchen(clientX, clientY) {
-    const pick = kitchenPick(clientX, clientY);
+async function clickKitchen(clientX, clientY, isFree) {
+    const pick = kitchenPick(clientX, clientY, isFree);
     if (!pick) { setTelemetry('Kuchnia: kliknij lico ściany.', true); return; }
-    if (!kitchenStart) { kitchenStart = pick; setTelemetry('Kuchnia: kliknij koniec ciągu na tej samej ścianie albo na sąsiedniej (kuchnia w kształcie L albo U). Esc: anuluj.'); return; }
-    const isL = pick.wall.id !== kitchenStart.wall.id;
-    if (!isL && pick.side !== kitchenStart.side) { setTelemetry('Kuchnia: koniec ciągu musi leżeć po tej samej stronie ściany.', true); return; }
-    const runs = isL ? kitchenL(kitchenStart, pick) : { a: kitchenRun(kitchenStart, pick) };
+    if (!kitchenStart) { kitchenStart = pick; setTelemetry('Kuchnia: kliknij koniec na tej samej ścianie albo na sąsiedniej (L albo U). Możesz też wpisać długość i nacisnąć Enter. Shift: bez przyciągania. Esc: anuluj.'); return; }
+    const runs = kitchenRuns(pick), isL = !!runs.b;
     if (runs.error) { setTelemetry(`Kuchnia: ${runs.error}`, true); return; }
     kitchenStart = null;
+    typedSize = '';
     clearPreviews();
     const u = isL ? kitchenU(runs) : null;
     const values = await askValues(isL ? `Kuchnia narożna: ${runs.a.length.toFixed(2)} m + ${runs.b.length.toFixed(2)} m` : 'Zabudowa kuchenna', [
@@ -8137,10 +8186,10 @@ async function clickKitchen(clientX, clientY) {
     const options = { sink: flag('sink'), dishwasher: Number(values.dishwasher), hob: flag('hob') && islandKind !== 'HOB', hood: flag('hood') && islandKind !== 'HOB', wallCabinets: flag('wallCabinets'), fridge: values.fridge, tall: values.tall.split('+'), wallCorner: values.wallCorner === '1', topRow: values.wallCabinets === 'TOP' };
     const ceiling = kitchenCeiling(getActiveFloor(), runs.a.wall, runs.a.origin.x + runs.a.a.x * runs.a.length / 2 + runs.a.n.x * 0.4, runs.a.origin.z + runs.a.a.z * runs.a.length / 2 + runs.a.n.z * 0.4), topHeight = topRowHeight(ceiling, KITCHEN_WALL_TOP);
     if (options.topRow && !topHeight) { setTelemetry(`Kuchnia: nad szafkami zostaje za mało miejsca na drugi rząd (sufit na ${ceiling.toFixed(2)} m).`, true); return; }
-    if (!isL) runs.a.length = Math.round((values.length || runs.a.length) * 1000) / 1000;
+    if (!isL) setRunLength(runs.a, Math.round((values.length || runs.a.length) * 1000) / 1000);
     if (isU) { runs.b = u.b; runs.c = { ...u.c, length: Math.round((values.lengthC || u.c.length) * 1000) / 1000 }; }
     const plan = isU ? planKitchenU(runs.a.length, runs.b.length, runs.c.length, { ...options, fridge: { B: 'C' }[options.fridge] || options.fridge, gapsA: runGaps(runs.a), gapsB: runGaps(runs.b), gapsC: runGaps(runs.c) })
-        : isL ? planKitchenL(runs.a.length, runs.b.length, { ...options, gapsA: runGaps(runs.a), gapsB: runGaps(runs.b) }) : planKitchen(runs.a.length, { ...options, gaps: runGaps(runs.a) });
+        : isL ? planKitchenL(runs.a.length, runs.b.length, { ...options, gapsA: runGaps(runs.a), gapsB: runGaps(runs.b) }) : planKitchen(runs.a.length, { ...options, gaps: runGaps(runs.a), fillerAt: runs.a.isFromRight ? 'START' : 'END' });
     if (plan.error) { setTelemetry(`Kuchnia: ${plan.error.replace('ściana A', 'pierwsza ściana').replace('ściana B', 'druga ściana').replace('ściana C', 'trzecia ściana')}`, true); return; }
     // Ramiona zaczynające się w narożniku mają listwę i fartuch od lica sąsiedniej ściany.
     const legs = isU ? [[runs.a, plan.a, 0], [runs.b, plan.b, 0.015], [runs.c, plan.c, 0.015]] : isL ? [[runs.a, plan.a, 0], [runs.b, plan.b, 0.015]] : [[runs.a, plan, 0]];
@@ -8303,10 +8352,12 @@ const BACKSPLASH = { y1: 1.45, finish: { id: 'tiles', color: '#e9ecef', size: '3
 
 /** Fartuch: pole płytek na licu ściany nad blatem (u wzdłuż osi ściany, jak pola narzędzia „Maluj”). */
 function addBacksplash(run, worktop, y0) {
-    const wall = getActiveFloor().walls.find(w => w.id === run.wall.id), d = wallDirection(wall);
-    const axis = u => (run.origin.x + run.a.x * u - wall.start.x) * d.x + (run.origin.z + run.a.z * u - wall.start.z) * d.z;
-    const ends = [axis(worktop.u0), axis(worktop.u1)].map(v => Math.round(v * 1000) / 1000), drop = floorDrop(getActiveFloor(), run.origin.x + run.n.x * 0.1, run.origin.z + run.n.z * 0.1);
-    (wall.fields ||= []).push({ side: run.side, u0: Math.min(...ends), u1: Math.max(...ends), y0: roundMm(y0 + drop), y1: BACKSPLASH.y1 + drop, finish: { ...BACKSPLASH.finish } });
+    const walls = getActiveFloor().walls.filter(w => (run.walls || [run.wall]).some(r => r.id === w.id)), drop = floorDrop(getActiveFloor(), run.origin.x + run.n.x * 0.1, run.origin.z + run.n.z * 0.1);
+    for (const wall of walls) { // ciąg może iść przez kilka kawałków jednej ściany
+        const d = wallDirection(wall), axis = u => (run.origin.x + run.a.x * u - wall.start.x) * d.x + (run.origin.z + run.a.z * u - wall.start.z) * d.z;
+        const ends = [axis(worktop.u0), axis(worktop.u1)].map(v => roundMm(walls.length > 1 ? Math.max(0, Math.min(d.length, v)) : v)), [u0, u1] = [Math.min(...ends), Math.max(...ends)];
+        if (u1 - u0 > 0.01) (wall.fields ||= []).push({ side: d.nx * run.n.x + d.nz * run.n.z > 0 ? 1 : -1, u0, u1, y0: roundMm(y0 + drop), y1: BACKSPLASH.y1 + drop, finish: { ...BACKSPLASH.finish } });
+    }
 }
 
 /** Materiał frontu w danym kolorze, wspólny dla wszystkich mebli. */
@@ -10538,11 +10589,14 @@ function commitWall(end) {
 
 /** Cyfry w trakcie rysowania ściany. Zwraca true, gdy klawisz został zużyty. */
 function handleSizeKey(e) {
-    if (activeTool !== 'DRAW_WALL' || !wallChainStart || isWalkthroughFPP || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const isKitchen = activeTool === 'DRAW_KITCHEN' && kitchenStart;
+    if (!isKitchen && (activeTool !== 'DRAW_WALL' || !wallChainStart) || isWalkthroughFPP || e.ctrlKey || e.metaKey || e.altKey) return false;
     if (/^[0-9.,xX*]$/.test(e.key)) typedSize += e.key.toLowerCase();
     else if (e.key === 'Backspace' && typedSize) typedSize = typedSize.slice(0, -1);
     else if (e.key === 'Escape' && typedSize) typedSize = '';
-    else if (e.key === 'Enter' && typedSize) {
+    else if (e.key === 'Enter' && typedSize && isKitchen) {
+        if (hoverPointer) clickKitchen(hoverPointer.x, hoverPointer.y);
+    } else if (e.key === 'Enter' && typedSize) {
         const pt = hoverPointer && getFloorIntersectionXZ(hoverPointer.x, hoverPointer.y);
         const end = pt && drawnEnd(resolveWallEndpointSnap(pt, isRectMode() ? null : wallChainStart, false));
         if (end) commitWall(end);
@@ -10637,7 +10691,7 @@ function commitWallEdit(clientX, clientY) {
 function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     clearPreviews();
     if (activeTool === 'MAP_PICK') { previewMapPick(clientX, clientY); return; }
-    if (activeTool === 'DRAW_KITCHEN') { previewKitchen(clientX, clientY); return; }
+    if (activeTool === 'DRAW_KITCHEN') { previewKitchen(clientX, clientY, shiftHeld); return; }
     if (activeTool === 'MIRROR_AXIS') { previewMirrorAxis(clientX, clientY, shiftHeld); return; }
     if (activeTool === 'PLACE_NOTE' && noteArrow) { previewNoteArrow(clientX, clientY); return; }
     if (activeTool === 'TILE') { previewTile(clientX, clientY); return; }
@@ -16766,7 +16820,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         return;
     }
     if (activeTool === 'DRAW_KITCHEN') {
-        clickKitchen(clientX, clientY);
+        clickKitchen(clientX, clientY, shiftHeld);
         return;
     }
     if (activeTool === 'DRAW_BALCONY') {

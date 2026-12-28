@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MODULES, planKitchen, planKitchenL, planKitchenU, planIsland, kitchenList } from '../StandaloneApp/wwwroot/kitchen.js';
+import { MODULES, planKitchen, planKitchenL, planKitchenU, planIsland, kitchenList, snapPoint, wallReach } from '../StandaloneApp/wwwroot/kitchen.js';
 
 const near = (a, b, tol = 1e-3, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg ? `${msg}: ` : ''}${a} != ${b}`);
 const inModules = w => MODULES.some(m => Math.abs(m - w) < 1e-6);
@@ -256,7 +256,7 @@ function checkLInvariants(lengthA, lengthB, options, res) {
         }
     }
 
-    // Ramię A: słupek (opcjonalnie na 0), blenda na wolnym końcu, moduły i CORNER (0,9 m przy narożniku)
+    // Ramię A: słupek (opcjonalnie na 0), moduły, blenda i CORNER (0,9 m przy narożniku)
     const baseFillersA = res.a.fillers.filter(f => f.row === 'BASE');
     const lowerA = [...res.a.tall, ...baseFillersA, ...res.a.base].sort((x, y) => x.u0 - y.u0);
     assertAscendingAndDisjoint(lowerA, 0, lengthA);
@@ -275,8 +275,8 @@ function checkLInvariants(lengthA, lengthB, options, res) {
     for (const w of res.a.wall) assert.ok(inModules(w.width), `moduł wiszący A spoza MODULES: ${w.width}`);
     for (const f of res.a.fillers) {
         assert.ok(f.width > 0 && f.width <= 0.15 + 1e-6, `blenda A > 0,15 m: ${f.width}`);
-        // Blenda na A tylko po stronie wolnego końca (nigdy przy narożniku)
-        near(f.u0, res.a.worktop.u0, 1e-6, 'blenda A przy wolnym końcu');
+        // Blenda na A tylko przy szafce narożnej: na wolnym końcu jest punkt wskazany przez użytkownika
+        near(f.u0 + f.width, lengthA - 0.9, 1e-6, 'blenda A przy szafce narożnej');
     }
 
     if (fridge === 'A') {
@@ -487,7 +487,7 @@ test('kitchenList: łączenie pozycji, kolejność grup, sortowanie po width i o
     const lWithExtras = kitchenList(planKitchenL(3.23, 1.93, { fridge: 'A' }));
     assert.deepEqual(lWithExtras.filter(x => x.group === 'Blendy'), [
         { group: 'Blendy', kind: 'BASE', width: 0.03, count: 2 },
-        { group: 'Blendy', kind: 'WALL', width: 0.03, count: 2 }
+        { group: 'Blendy', kind: 'WALL', width: 0.03, count: 1 } // nad blendą przy szafce narożnej nic nie wisi
     ]);
     let prevIdx = 0;
     for (let i = 0; i < lWithExtras.length; i++) {
@@ -596,4 +596,47 @@ test('rząd pod sufit stoi dokładnie nad wiszącymi i nad słupkami', () => {
     assert.equal(l.a.top.at(-1).kind, 'CORNER');
     assert.equal(l.b.top[0].kind, 'SHELF');
     assert.ok(kitchenList(l).some(r => r.group === 'Rząd pod sufitem'));
+});
+
+test('blenda po stronie końca: szafki zaczynają się dokładnie na początku ciągu, także ze słupkiem', () => {
+    for (const length of [3.47, 3.333, 4.12]) for (const fridge of ['NONE', 'START', 'END']) for (const topRow of [false, true]) {
+        for (const fillerAt of ['START', 'END']) {
+            const res = planKitchen(length, { fridge, fillerAt, topRow }), units = [...res.base, ...res.tall].sort((a, b) => a.u0 - b.u0), fillers = res.fillers.filter(f => f.row === 'BASE');
+            assert.equal(res.error, undefined);
+            assert.ok(fillers.length <= 1);
+            if (fillerAt === 'END') near(units[0].u0, 0, 1e-9); else near(units.at(-1).u0 + units.at(-1).width, length, 1e-9);
+            near(units.reduce((s, x) => s + x.width, 0) + fillers.reduce((s, x) => s + x.width, 0), length, 1e-9);
+        }
+    }
+    const both = planKitchen(3.07).fillers.filter(f => f.row === 'BASE');
+    assert.equal(both.length, 2); // bez wskazanego początku jak dotąd
+});
+
+test('L i U: pierwsza szafka stoi na wskazanym początku, a blenda wisząca nie zostaje sama w powietrzu', () => {
+    for (const wallCorner of [false, true]) {
+        const l = planKitchenL(3.27, 2.63, { wallCorner }), u = planKitchenU(3.27, 3.6, 2, { wallCorner });
+        for (const a of [l.a, u.a]) {
+            near(a.base[0].u0, 0, 1e-9);
+            for (const f of a.fillers.filter(f => f.row === 'WALL')) {
+                assert.ok(a.wall.some(w => Math.abs(w.u0 - f.u0 - f.width) < 1e-6) && a.wall.some(w => Math.abs(w.u0 + w.width - f.u0) < 1e-6));
+            }
+        }
+    }
+});
+
+test('punkt na ścianie: najbliższa krawędź w zasięgu, poza nimi co 1 cm', () => {
+    const marks = [{ u: 1.2345, name: 'krawędź okna' }, { u: 1.3, name: 'bok szafki' }];
+    assert.deepEqual(snapPoint(1.25, marks, 0.1), { u: 1.2345, name: 'krawędź okna' });
+    assert.deepEqual(snapPoint(1.29, marks, 0.1), { u: 1.3, name: 'bok szafki' });
+    assert.deepEqual(snapPoint(1.4567, marks, 0.1), { u: 1.46, name: '' });
+    assert.deepEqual(snapPoint(1.2351, [], 0.1), { u: 1.24, name: '' });
+    assert.equal(snapPoint(1.2345, marks, 0).u, 1.23); // wyłączone przyciąganie
+});
+
+test('zasięg ściany: kawałki stykające się łączą się, ściana w poprzek go kończy', () => {
+    const spans = [[0, 2], [2.01, 5], [6, 8]];
+    assert.deepEqual(wallReach(1, spans, []), { from: 0, to: 5, fromCorner: false, toCorner: false });
+    assert.deepEqual(wallReach(1, spans, [[-0.1, 0.12], [3.9, 4.1]]), { from: 0.12, to: 3.9, fromCorner: true, toCorner: true });
+    assert.deepEqual(wallReach(4.5, spans, [[3.9, 4.1]]), { from: 4.1, to: 5, fromCorner: true, toCorner: false });
+    assert.equal(wallReach(5.5, spans, []), null);
 });
