@@ -52,7 +52,7 @@ import {
 import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
 import { noteLeader } from './notes.js';
 import { countHidden, hideItems, isHidden, isolateItems, NOTHING_HIDDEN } from './hiding.js';
-import { chooseTab, contextCommands, editBlocks, followSelection, START_TAB } from './ribbon-context.js';
+import { chooseTab, contextCommands, editBlocks, followSelection, menuGroups, START_TAB } from './ribbon-context.js';
 import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, itemsTransform, mirrorAcross, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { moveWall, moveWallEnd, clearances, clearanceDelta, snapOffset, wallNormal,
     splitWall, trimWalls, offsetWall, lengthPoint, rectangleWalls, rectangleCorner, parseSize } from './wall-edit.js';
@@ -7123,13 +7123,18 @@ function insertCopies(clip, floor) {
 
 const editButtons = [...document.querySelectorAll('[data-edit]')].map(button => ({ button, title: button.title }));
 
-function syncEditCommands() {
-    queueRibbonContext();
+/** Powody wyszarzenia poleceń edycji dla bieżącego zaznaczenia (editBlocks). */
+function currentBlocks() {
     const items = withoutCovered(selectionList()).map(i => {
         const source = copySource(i);
         return { type: i.type, isStrip: source?.kind === 'STRIP', canCopy: !!source && source.kind !== 'STRIP' };
     });
-    const blocks = editBlocks({ items, isSection: isSectionView(), isWalk: isWalkthroughFPP, hasClipboard: !!clipboard });
+    return editBlocks({ items, isSection: isSectionView(), isWalk: isWalkthroughFPP, hasClipboard: !!clipboard });
+}
+
+function syncEditCommands() {
+    queueRibbonContext();
+    const blocks = currentBlocks();
     for (const { button, title } of editButtons) {
         const reason = blocks[button.dataset.edit], text = reason ? `${title}. ${reason}.` : title;
         if (button.disabled !== !!reason) button.disabled = !!reason;
@@ -15135,81 +15140,108 @@ function handleRightClickContextMenu(clientX, clientY) {
     mouseNDC.x = ndcOf(view, clientX, 0).x;
     mouseNDC.y = -(clientY / window.innerHeight) * 2 + 1;
     raycaster.setFromCamera(mouseNDC, activeCamera);
-    const hits = raycaster.intersectObjects(selectableObjects, true).filter(h => h.object.userData.kind !== 'NOTE' || isPlanMode());
+    const hit = raycaster.intersectObjects(selectableObjects, true).find(h => h.object.userData.kind !== 'NOTE' || isPlanMode());
+    const curr = hit && pickedObject(hit), item = curr && objectItem(curr);
+    const isInGroup = !!item && selectionList().length > 1 && isItemSelected(item.type, item.id); // klik w grupę jej nie rozbija
+    if (curr && !isInGroup) handleSelectionByObject(curr);
+    if (selectedItem) openElementMenu(clientX, clientY);
+    else hideContextMenu();
+}
 
-    if (hits.length > 0) {
-        const curr = pickedObject(hits[0]);
-        if (curr) {
-            handleSelectionByObject(curr);
-        }
-    }
+// ---- Menu pod prawym przyciskiem: jedno dla elementów i przeglądarki projektu ----
+const contextMenu = document.getElementById('cad-context-menu');
 
-    if (!selectedItem) {
-        hideContextMenu();
-        return;
-    }
-
-    const menu = document.getElementById('cad-context-menu');
-    if (!menu) return;
-
-    const titleEl = document.getElementById('ctx-header-title');
-    let itemTitle = selectedItem.type;
-    if (selectedItem.type === 'WALL') itemTitle = '🧱 ŚCIANA';
-    else if (selectedItem.type === 'OPENING') itemTitle = '🪟 STOLARKA';
-    else if (selectedItem.type === 'FURNITURE') {
-        const f = getActiveFloor().furnitures?.find(x => x.id === selectedItem.id);
-        const cat = f ? CATALOG_ITEMS[f.assetId] : null;
-        itemTitle = cat ? `🛋️ ${cat.name.toUpperCase()}` : '🛋️ MEBEL';
-    } else if (selectedItem.type === 'MEP' || selectedItem.type === 'CEILING_LIGHT') {
-        itemTitle = typeOf(activeMepCategory).name.toUpperCase();
-    } else if (selectedItem.type === 'HEATING_FIELD') {
-        itemTitle = 'OGRZEWANIE PODŁOGOWE';
-    } else if (selectedItem.type === 'COLUMN') {
-        itemTitle = '🏛️ SŁUP / PODPORA';
-    } else if (selectedItem.type === 'SLAB_OPENING') {
-        itemTitle = 'OTWÓR W STROPIE';
-    } else if (selectedItem.type === 'ROOF') {
-        itemTitle = 'DACH';
-    } else if (selectedItem.type === 'STAIR') {
-        itemTitle = 'SCHODY';
-    } else if (selectedItem.type === 'BALCONY') {
-        itemTitle = 'BALKON';
-    } else if (selectedItem.type === 'GATE') {
-        itemTitle = 'BRAMA / FURTKA';
-    } else if (selectedItem.type === 'DIMENSION') {
-        itemTitle = 'LINIA WYMIAROWA';
-    } else if (selectedItem.type === 'PAVING') {
-        itemTitle = pavingName(selectedPaving()).toUpperCase();
-    } else if (selectedItem.type === 'SECTION') {
-        itemTitle = 'PRZEKRÓJ';
-    } else if (ROOF_ITEMS[selectedItem.type]) {
-        itemTitle = ROOF_ITEMS[selectedItem.type].name.toUpperCase();
-    }
-    if (titleEl) titleEl.textContent = itemTitle;
-
-    const rotItem = document.getElementById('ctx-action-rotate');
-    if (rotItem) rotItem.style.display = selectedItem.type === 'FURNITURE' ? 'flex' : 'none';
-
-    const voidRail = document.getElementById('ctx-action-void-rail');
-    if (voidRail) voidRail.style.display = selectedItem.type === 'SLAB_OPENING' ? 'flex' : 'none';
-
-    const moveItem = document.getElementById('ctx-action-move');
-    if (moveItem) moveItem.style.display = ['SLAB_OPENING', 'ROOF', 'STAIR', 'BALCONY', 'GATE'].includes(selectedItem.type) || selectedPaving()?.kind === 'STRIP' ? 'none' : 'flex';
-
-    // Constrain position to viewport
-    const menuWidth = 195;
-    const menuHeight = 250;
-    const posX = Math.min(clientX, window.innerWidth - menuWidth - 8);
-    const posY = Math.min(clientY, window.innerHeight - menuHeight - 8);
-
-    menu.style.left = `${posX}px`;
-    menu.style.top = `${posY}px`;
-    menu.style.display = 'flex';
+/** groups: grupy pozycji { icon, label, key?, isDanger?, run }. Menu mieści się w oknie i działa z klawiatury. */
+function openMenu(title, groups, x, y) {
+    const nodes = groups.flatMap((group, idx) => [...(idx ? [Object.assign(document.createElement('div'), { className: 'ctx-divider' })] : []), ...group.map(({ icon, label, key, isDanger, run }) => {
+        const button = Object.assign(document.createElement('button'), { type: 'button', className: `ctx-item${isDanger ? ' danger' : ''}` });
+        button.setAttribute('role', 'menuitem');
+        button.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#${icon}"/></svg><span></span>${key ? `<kbd>${key}</kbd>` : ''}`;
+        button.querySelector('span').textContent = label;
+        button.addEventListener('click', () => { hideContextMenu(); run(); });
+        return button;
+    })]);
+    contextMenu.replaceChildren(Object.assign(document.createElement('div'), { className: 'ctx-header', textContent: title }), ...nodes);
+    contextMenu.setAttribute('aria-label', title);
+    contextMenu.hidden = false;
+    contextMenu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - contextMenu.offsetWidth - 8))}px`;
+    contextMenu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - contextMenu.offsetHeight - 8))}px`;
+    contextMenu.scrollTop = 0;
+    contextMenu.tabIndex = -1;
+    contextMenu.focus({ preventScroll: true });
 }
 
 function hideContextMenu() {
-    const menu = document.getElementById('cad-context-menu');
-    if (menu) menu.style.display = 'none';
+    contextMenu.hidden = true;
+}
+
+window.addEventListener('pointerdown', e => { if (!contextMenu.contains(e.target)) hideContextMenu(); }, true);
+window.addEventListener('blur', hideContextMenu);
+window.addEventListener('keydown', e => {
+    if (contextMenu.hidden) return;
+    const items = [...contextMenu.querySelectorAll('.ctx-item')], at = items.indexOf(document.activeElement);
+    const next = { ArrowDown: at + 1, ArrowUp: at < 0 ? items.length - 1 : at - 1, Home: 0, End: items.length - 1 }[e.key];
+    if (next !== undefined) items[(next + items.length) % items.length].focus();
+    else if (e.key === 'Enter' || e.key === ' ') items[at]?.click();
+    else { // skrót działa jak bez menu, a Esc zamyka samo menu
+        if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+        hideContextMenu();
+        if (e.key !== 'Escape') return;
+    }
+    e.preventDefault();
+    e.stopImmediatePropagation();
+}, true);
+
+const MENU_ITEMS = {
+    MOVE: { icon: 'i-move', label: 'Przesuń', key: 'M', run: () => startMovingSelectedItem() },
+    TURN: { icon: 'i-rotate-cw', label: 'Obróć o 45°', run: () => turnSelectedFurniture() },
+    COPY: { icon: 'i-copy', label: 'Kopiuj', key: 'Ctrl+C', run: () => handleClipboardKey('c') },
+    DUPLICATE: { icon: 'i-copy-plus', label: 'Powiel', key: 'Ctrl+D', run: () => handleClipboardKey('d') },
+    HIDE: { icon: 'i-eye-off', label: 'Ukryj', key: 'H', run: () => hideSelected() },
+    ISOLATE: { icon: 'i-crosshair', label: 'Tylko zaznaczone', key: 'Shift+H', run: () => isolateSelected() },
+    PROPERTIES: { icon: 'i-sliders-horizontal', label: 'Właściwości', run: () => showProperties() },
+    DELETE: { icon: 'i-trash-2', label: 'Usuń', key: 'Del', isDanger: true, run: () => requestDeleteSelectedItemWithConfirm() }
+};
+
+/** Pozycja menu z przycisku wstążki: ta sama ikona, nazwa i działanie. */
+function ribbonMenuItem(command) {
+    const button = contextButtons.find(b => b.dataset.context === command);
+    return { icon: button.querySelector('use').getAttribute('href').slice(1), label: button.querySelector('.ribbon-label').textContent, run: () => button.click() };
+}
+
+function openElementMenu(x, y) {
+    const list = selectionList(), [item] = list, furniture = item.type === 'FURNITURE' && getActiveFloor().furnitures?.find(f => f.id === item.id);
+    const opening = item.type === 'OPENING' && findWallById(item.wallId)?.wall.openings.find(o => o.id === item.id);
+    const title = list.length > 1 ? countOf(list.length)
+        : (furniture && CATALOG_ITEMS[furniture.assetId]?.name) || (opening && { WINDOW: 'okno', DOOR: 'drzwi', GARAGE_DOOR: 'brama garażowa' }[opening.type])
+        || (item.type === 'GATE' && GATE_TYPES[selectedGate()?.gate.kind]?.name) || contextState().name;
+    syncRibbonContext(); // nazwy przycisków, np. „Wróć na plan”, muszą pasować do nowego zaznaczenia
+    const groups = menuGroups({ commands: contextCommands(contextState()), blocks: currentBlocks(), canTurn: list.length === 1 && !!furniture, canHide: activeTool === 'SELECT' });
+    openMenu(title, groups.map(group => group.map(command => MENU_ITEMS[command] || ribbonMenuItem(command))), x, y);
+}
+
+function turnSelectedFurniture() {
+    const { id } = selectedItem;
+    executeWithUndo('Obrót mebla o 45°', () => {
+        const furn = getActiveFloor().furnitures?.find(f => f.id === id);
+        if (furn) furn.rotY = ((furn.rotY || 0) + Math.PI / 4) % (Math.PI * 2);
+    });
+    updateActiveToolSummary();
+    const furn = getActiveFloor().furnitures?.find(f => f.id === id);
+    if (furn) document.getElementById('inp-furn-rot').value = String(Math.round(((furn.rotY || 0) * 180 / Math.PI) % 360));
+}
+
+/** Odsłania panel „Właściwości” i wchodzi w pierwsze pole zaznaczonego elementu. */
+function showProperties() {
+    if (sidePanel.hidden) document.getElementById('btn-toggle-panels').click();
+    if (sidePanel.closedCards.includes('properties')) {
+        sidePanel.closedCards = sidePanel.closedCards.filter(c => c !== 'properties');
+        saveSidePanel();
+        layoutSideCards();
+    }
+    const field = [...document.querySelectorAll('#properties-body .cad-opt-group.active :is(input, select)')].find(e => !e.disabled && e.offsetParent);
+    field?.focus();
+    if (field?.type === 'number' || field?.type === 'text') field.select();
 }
 
 function startMovingSelectedItem() {
@@ -17886,28 +17918,15 @@ function deleteBrowserItem({ kind, id, name }) {
     setTelemetry(`Usunięto „${name}” (Ctrl+Z przywraca).`);
 }
 
-const browserMenu = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'mep-menu', hidden: true }));
 
 function openBrowserMenu(item, x, y) {
-    const actions = [['Otwórz', () => openBrowserItem(item)],
-        item.actions.includes('floors') && ['Edytuj kondygnacje…', () => document.getElementById('btn-manage-floors').click()],
-        item.actions.includes('rename') && ['Zmień nazwę…', () => renameBrowserItem(item)],
-        item.actions.includes('delete') && ['Usuń', () => deleteBrowserItem(item)]].filter(Boolean);
-    browserMenu.replaceChildren(...actions.map(([label, run]) => {
-        const button = Object.assign(document.createElement('button'), { className: 'mep-menu-item', textContent: label });
-        button.style.gridTemplateColumns = '1fr';
-        button.style.padding = '6px 10px';
-        button.addEventListener('click', e => { e.stopPropagation(); browserMenu.hidden = true; run(); });
-        return button;
-    }));
-    browserMenu.hidden = false;
-    browserMenu.style.width = '190px';
-    browserMenu.style.left = `${x}px`;
-    browserMenu.style.top = `${Math.min(y, window.innerHeight - browserMenu.offsetHeight - 8)}px`;
+    const actions = [{ icon: 'i-folder-open', label: 'Otwórz', run: () => openBrowserItem(item) },
+        item.actions.includes('floors') && { icon: 'i-layers', label: 'Edytuj kondygnacje…', run: () => document.getElementById('btn-manage-floors').click() },
+        item.actions.includes('rename') && { icon: 'i-pencil', label: 'Zmień nazwę…', run: () => renameBrowserItem(item) },
+        item.actions.includes('delete') && { icon: 'i-trash-2', label: 'Usuń', isDanger: true, run: () => deleteBrowserItem(item) }].filter(Boolean);
+    openMenu(item.name, [actions], x, y);
 }
 
-window.addEventListener('pointerdown', e => { if (!browserMenu.contains(e.target)) browserMenu.hidden = true; }, true);
-window.addEventListener('keydown', e => { if (e.key === 'Escape') browserMenu.hidden = true; }, true);
 browserSearch.addEventListener('input', renderBrowser);
 browserSearch.addEventListener('keydown', e => { if (e.key === 'Escape') { browserSearch.value = ''; renderBrowser(); browserSearch.blur(); } });
 
@@ -18614,11 +18633,6 @@ function showRibbonTab(tabId) {
 // ============================================================================
 function initContextMenuAndModals() {
     // 1. Right-Click Context Menu Actions & Toolbar Actions
-    document.getElementById('ctx-action-move')?.addEventListener('click', () => {
-        hideContextMenu();
-        startMovingSelectedItem();
-    });
-
     document.getElementById('btn-kitchen-front')?.addEventListener('click', changeKitchenFronts);
     document.getElementById('btn-furn-configure').addEventListener('click', configureWardrobe);
     document.getElementById('btn-mirror-x')?.addEventListener('click', () => mirrorSelection('X'));
@@ -18632,57 +18646,6 @@ function initContextMenuAndModals() {
     document.getElementById('inp-note-arrow').addEventListener('change', toggleNoteArrow);
     document.getElementById('btn-move-selected')?.addEventListener('click', () => {
         startMovingSelectedItem();
-    });
-
-    for (const [id, run] of [['ctx-action-hide', hideSelected], ['ctx-action-isolate', isolateSelected]]) document.getElementById(id).addEventListener('click', () => { hideContextMenu(); run(); });
-
-    document.getElementById('ctx-action-delete')?.addEventListener('click', () => {
-        hideContextMenu();
-        requestDeleteSelectedItemWithConfirm();
-    });
-
-    document.getElementById('ctx-action-void-rail')?.addEventListener('click', () => {
-        hideContextMenu();
-        toggleVoidRail();
-    });
-    document.getElementById('ctx-action-rotate')?.addEventListener('click', () => {
-        if (selectedItem?.type === 'FURNITURE') {
-            executeWithUndo('Obrót mebla o 45°', () => {
-                const furn = getActiveFloor().furnitures?.find(x => x.id === selectedItem.id);
-                if (furn) {
-                    furn.rotY = ((furn.rotY || 0) + Math.PI / 4) % (Math.PI * 2);
-                }
-            });
-            rebuildEntireScene();
-            updateActiveToolSummary();
-            const furn = getActiveFloor().furnitures?.find(x => x.id === selectedItem.id);
-            const rotEl = document.getElementById('inp-furn-rot');
-            if (rotEl && furn) rotEl.value = String(Math.round(((furn.rotY || 0) * 180 / Math.PI) % 360));
-        }
-        hideContextMenu();
-    });
-
-    document.getElementById('ctx-action-props')?.addEventListener('click', () => {
-        hideContextMenu();
-        if (selectedItem?.type === 'WALL') {
-            const inpL = document.getElementById('inp-wall-length');
-            setTimeout(() => { inpL.focus(); inpL.select(); }, 60);
-        }
-        setTelemetry(`Zmień wartości ${sidePanel.hidden ? 'na pasku pod wstążką' : 'w panelu „Właściwości” po lewej'}.`);
-    });
-
-    document.getElementById('ctx-action-deselect')?.addEventListener('click', () => {
-        selectedItem = null;
-        hideContextMenu();
-        rebuildEntireScene();
-        updateActiveToolSummary();
-    });
-
-    // Dismiss context menu on click outside
-    window.addEventListener('click', e => {
-        if (!e.target.closest('#cad-context-menu')) {
-            hideContextMenu();
-        }
     });
 
     // 2. Delete Confirmation Modal Dialog

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chooseTab, contextCommands, editBlocks, followSelection, START_TAB } from '../StandaloneApp/wwwroot/ribbon-context.js';
+import { chooseTab, contextCommands, editBlocks, followSelection, menuGroups, START_TAB } from '../StandaloneApp/wwwroot/ribbon-context.js';
 
 const wall = { type: 'WALL', canCopy: true }, sofa = { type: 'FURNITURE', canCopy: true }, door = { type: 'OPENING', canCopy: false };
 const enabled = state => Object.entries(editBlocks({ items: [], ...state })).filter(([, reason]) => !reason).map(([id]) => id).sort().join(' ');
@@ -131,4 +131,25 @@ test('w trakcie rysowania i w spacerze karta się nie zmienia', () => {
 test('wyłączone otwieranie: karta zostaje, a otwarta wcześniej sama jeszcze wraca', () => {
     assert.equal(follow(START_TAB, ['a'], { isAuto: false }).tab, START_TAB.tab);
     assert.equal(follow(follow(START_TAB, ['a']), [], { isAuto: false }).tab, START_TAB.tab);
+});
+
+// ---- Menu pod prawym przyciskiem ----
+
+const menu = (types, commands, more) => menuGroups({ commands, blocks: editBlocks({ items: types.map(type => ({ type, canCopy: type !== 'ROOF' && type !== 'OPENING' })) }), canHide: true, ...more }).map(g => g.join(' '));
+
+test('menu ściany: jej polecenia, edycja, ukrywanie, właściwości i usuwanie', () => {
+    assert.deepEqual(menu(['WALL'], ['WINDOW', 'DOOR', 'ELEVATION', 'PAINT']), ['WINDOW DOOR ELEVATION PAINT', 'MOVE COPY DUPLICATE', 'HIDE ISOLATE', 'PROPERTIES DELETE']);
+});
+
+test('menu pomija polecenia, które nie działają, i puste grupy', () => {
+    assert.deepEqual(menu(['ROOF'], ['PV']), ['PV', 'HIDE ISOLATE', 'PROPERTIES DELETE']);
+    assert.deepEqual(menu(['OPENING'], [], { canHide: false }), ['MOVE', 'PROPERTIES DELETE']);
+});
+
+test('menu mebla ma obrót', () => {
+    assert.deepEqual(menu(['FURNITURE'], [], { canTurn: true })[0], 'MOVE TURN COPY DUPLICATE');
+});
+
+test('menu kilku elementów nie powtarza ukrywania', () => {
+    assert.deepEqual(menu(['WALL', 'STAIR'], ['HIDE', 'ISOLATE']), ['MOVE COPY DUPLICATE', 'HIDE ISOLATE', 'PROPERTIES DELETE']);
 });

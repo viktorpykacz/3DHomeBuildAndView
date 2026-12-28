@@ -178,7 +178,7 @@ dotnet build StandaloneApp/HomeBuilderStandalone.csproj -c Release
 | **LPM / PPM + przeciągnięcie** | Obrót kamery 3D (w rzucie 2D i elewacji: przesuwanie); LPM w trybie zaznaczania |
 | **ŚPM + przeciągnięcie** | Przesuwanie kamery |
 | **Kółko myszy** | Przybliżanie / oddalanie |
-| **PPM** | Menu kontekstowe obiektu / zakończenie łańcucha ścian / anulowanie przesuwania |
+| **PPM** | Menu z poleceniami elementu lub całego zaznaczenia (strzałki, Enter, Esc) / zakończenie łańcucha ścian / anulowanie przesuwania |
 | **Esc** | Anulowanie bieżącej operacji i powrót do trybu zaznaczania |
 | **Shift** | Przyciąganie kąta co 45° podczas rysowania ścian; bieg w trybie spaceru |
 | **Tab** | Włączenie / wyłączenie trybu spaceru FPP |

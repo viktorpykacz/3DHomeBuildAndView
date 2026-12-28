@@ -63,6 +63,19 @@ export function contextCommands(s) {
     return (SINGLE[s.type]?.(s) || []).filter(Boolean);
 }
 
+/**
+ * Menu pod prawym przyciskiem: grupy poleceń od góry. commands z contextCommands, blocks z editBlocks.
+ * Inaczej niż na wstążce polecenia, które nie działają, w menu nie ma.
+ */
+export function menuGroups({ commands, blocks, canTurn = false, canHide = false }) {
+    return [
+        commands.filter(c => c !== 'HIDE' && c !== 'ISOLATE'),
+        [!blocks.MOVE && 'MOVE', canTurn && 'TURN', !blocks.COPY && 'COPY', !blocks.COPY && 'DUPLICATE'].filter(Boolean),
+        canHide ? ['HIDE', 'ISOLATE'] : [],
+        ['PROPERTIES', !blocks.DELETE && 'DELETE'].filter(Boolean)
+    ].filter(group => group.length);
+}
+
 const MODIFY = 'tab-modify';
 
 /** Stan kart: tab otwarta, back karta sprzed samego otwarcia „Modyfikuj”, kept zaznaczenie, przy którym użytkownik wybrał inną kartę. */
