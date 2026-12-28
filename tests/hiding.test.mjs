@@ -80,3 +80,9 @@ test('listwa wisi na ścianie, a ukryta osobno liczy się w liczniku', () => {
     assert.ok(isHidden(state, moulding));
     assert.equal(countHidden(state, project()), 1);
 });
+
+test('sufity: prostokąt jest na liście elementów, a sufit pokoju liczy się po kluczu', () => {
+    const house = { floors: [{ walls: [], ceilings: [{ id: 'cf1' }] }] };
+    assert.deepEqual(projectItems(house), [{ type: 'CEILING_FIELD', id: 'cf1' }]);
+    assert.equal(countHidden(hideItems(NOTHING_HIDDEN, [{ type: 'CEILING', id: 'ROOM|1|2' }, { type: 'CEILING_FIELD', id: 'cf1' }]), house), 2);
+});

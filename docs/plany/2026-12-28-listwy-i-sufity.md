@@ -1,6 +1,6 @@
 # Listwy i sufity: wskazywanie ścian i pokoi zamiast jednego okna
 
-Stan: zaakceptowany 2026-12-28. Krok 1 zrobiony 2026-12-28.
+Stan: zaakceptowany 2026-12-28. Kroki 1 i 2 zrobione 2026-12-28.
 
 ## Po co
 Okno „Listwy i sufit” ustawia wszystko naraz dla pokoju albo domu. Listwy na jednej ścianie nie da się wskazać, zmienić ani usunąć.
@@ -12,7 +12,7 @@ Okno „Listwy i sufit” ustawia wszystko naraz dla pokoju albo domu. Listwy na
 - Obniżenie sufitu: cały pokój, pas przy ścianie albo prostokąt. LED na krawędzi obniżenia albo osobno przy ścianie.
 
 ## Zapis
-Ustawienia domu i pokoju zostają (`projectData.interior`, `interior` przy pokoju). Wyjątek na jednej ścianie leży przy ścianie (`wall.mouldings`), więc przechodzi przez przesuwanie, podział, lustro i ponowny import. Istniejące projekty wyglądają tak samo, poza dwiema poprawkami: listwa nie biegnie już przez otwartą podłogę między pokojami bez ściany, a sufitowa nie przerywa się nad drzwiami.
+Ustawienia domu i pokoju zostają (`projectData.interior`, `interior` przy pokoju). Wyjątek na jednej ścianie leży przy ścianie (`wall.mouldings`), więc przechodzi przez przesuwanie, podział, lustro i ponowny import. Pas i taśma LED przy ścianie leżą tak samo przy ścianie, a prostokąty w `floor.ceilings`. Istniejące projekty wyglądają tak samo, poza dwiema poprawkami: listwa nie biegnie już przez otwartą podłogę między pokojami bez ściany, a sufitowa nie przerywa się nad drzwiami.
 
 ## Kroki
 1. Listwy podłogowe i sufitowe.

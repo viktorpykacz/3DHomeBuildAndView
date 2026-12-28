@@ -316,3 +316,10 @@ test('odbicie mebla z wnętrzem zamienia strony zawiasów', () => {
     moveItems(floor, [], [{ type: 'FURNITURE', id: 'f' }], { mirror: 'X', c: { x: 0, z: 0 } });
     assert.equal(floor.furnitures[0].cabinet.columns[0].zones[0].front, 'RIGHT');
 });
+
+test('prostokąt sufitu przesuwa się i obraca z grupą', () => {
+    const project = { floors: [{ id: 'f', walls: [], ceilings: [{ id: 'cf1', x0: 0, z0: 0, x1: 2, z1: 1, drop: 0.1 }] }] };
+    moveItems(project.floors[0], [], [{ type: 'CEILING_FIELD', id: 'cf1' }], { dx: 1, dz: 0 });
+    const { x0, x1, drop } = project.floors[0].ceilings[0];
+    assert.deepEqual([x0, x1, drop], [1, 3, 0.1]);
+});

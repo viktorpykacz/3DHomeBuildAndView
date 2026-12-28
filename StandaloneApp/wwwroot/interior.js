@@ -3,7 +3,7 @@
 // Czyste funkcje bez DOM i Three.js (testy: tests/interior.test.mjs). Obrys pokoju to [[x, z], ...] po licach ścian, w metrach.
 
 /** Domyślne ustawienia wnętrza: wysokości listew i obniżenie sufitu w metrach (0 = brak). */
-export const INTERIOR_DEFAULTS = { base: 0.08, crown: 0, drop: 0, led: false, color: '#f2f2f2', baseColor: '#f2f2f2', crownColor: '#f2f2f2', wainscot: 0, panel: 'BOARD', panelColor: '#d9cdb8', beams: 0, beamColor: '#8a5a35' };
+export const INTERIOR_DEFAULTS = { base: 0.08, crown: 0, drop: 0, led: false, color: '#f2f2f2', baseColor: '#f2f2f2', crownColor: '#f2f2f2', dropColor: '#f2f2f2', frame: 0, light: 3000, wainscot: 0, panel: 'BOARD', panelColor: '#d9cdb8', beams: 0, beamColor: '#8a5a35' };
 export const PANEL_STYLES = { BOARD: 'pełna, z listwą', FRAMES: 'ramki sztukaterii z listwą' };
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -11,14 +11,17 @@ const HEX = /^#[0-9a-f]{6}$/i;
 export function readInterior(...layers) {
     const out = { ...INTERIOR_DEFAULTS };
     for (const layer of layers) if (layer) {
-        if (layer.color) { delete out.baseColor; delete out.crownColor; } // wspólny kolor bliższej warstwy zastępuje kolory listew z dalszej
+        if (layer.color) { delete out.baseColor; delete out.crownColor; delete out.dropColor; } // wspólny kolor bliższej warstwy zastępuje kolory listew z dalszej
+        if ('drop' in layer && !('frame' in layer)) delete out.frame; // obniżenie sprzed pasów to cały sufit albo wnęka LED
         Object.assign(out, layer);
     }
     const clamp = (v, max) => Math.max(0, Math.min(max, Number(v) || 0));
     const color = HEX.test(out.color) ? out.color.toLowerCase() : INTERIOR_DEFAULTS.color, own = c => HEX.test(c) ? c.toLowerCase() : color;
+    const drop = clamp(out.drop, 0.6), led = !!out.led && drop > 0;
     return {
-        base: clamp(out.base, 0.3), crown: clamp(out.crown, 0.3), drop: clamp(out.drop, 0.6), led: !!out.led && clamp(out.drop, 0.6) > 0,
-        color, baseColor: own(out.baseColor), crownColor: own(out.crownColor),
+        base: clamp(out.base, 0.3), crown: clamp(out.crown, 0.3), drop, led,
+        frame: drop > 0 ? clamp(out.frame, 3) || (led ? 0.4 : 0) : 0, light: [2700, 3000, 4000, 5000].includes(Number(out.light)) ? Number(out.light) : 3000,
+        color, dropColor: own(out.dropColor), baseColor: own(out.baseColor), crownColor: own(out.crownColor),
         wainscot: clamp(out.wainscot, 1.8), panel: PANEL_STYLES[out.panel] ? out.panel : 'BOARD',
         panelColor: HEX.test(out.panelColor) ? out.panelColor.toLowerCase() : INTERIOR_DEFAULTS.panelColor,
         beams: out.beams > 0 ? Math.max(0.4, Math.min(3, Number(out.beams))) : 0,
@@ -82,7 +85,7 @@ export function insetOutline(outline, d) {
     return out;
 }
 
-const subRun = (r, s, e) => ({ a: [r.a[0] + (r.b[0] - r.a[0]) * s / r.length, r.a[1] + (r.b[1] - r.a[1]) * s / r.length], b: [r.a[0] + (r.b[0] - r.a[0]) * e / r.length, r.a[1] + (r.b[1] - r.a[1]) * e / r.length], nx: r.nx, nz: r.nz, length: e - s });
+export const subRun = (r, s, e) => ({ a: [r.a[0] + (r.b[0] - r.a[0]) * s / r.length, r.a[1] + (r.b[1] - r.a[1]) * s / r.length], b: [r.a[0] + (r.b[0] - r.a[0]) * e / r.length, r.a[1] + (r.b[1] - r.a[1]) * e / r.length], nx: r.nx, nz: r.nz, length: e - s });
 
 // ---- Listwy na wybranych ścianach: wyjątki leżą przy ścianie, wall.mouldings [{ side, at, part, height, color }] ----
 /** Rodzaje listew: pola ustawień pokoju i domu, nazwa. */
@@ -132,9 +135,12 @@ export function onWalls(parts, isWall) {
 
 const inSpan = (m, { side, u0, u1 }, part) => m.side === side && m.part === part && m.at >= u0 - 1e-6 && m.at <= u1 + 1e-6;
 
+/** Wyjątek danego rodzaju zapisany na odcinku lica (listwa, pas sufitu, taśma LED). */
+export const spanItem = (list, span, part) => (list || []).findLast(m => inSpan(m, span, part));
+
 /** Listwa na odcinku lica { side, u0, u1 }: { height, color }, z wyjątku ściany albo z ustawień pokoju; height 0 = bez listwy. */
 export function mouldingAt(list, span, part, set) {
-    const own = (list || []).findLast(m => inSpan(m, span, part)), base = { height: set[MOULDINGS[part].height], color: set[MOULDINGS[part].color] };
+    const own = spanItem(list, span, part), base = { height: set[MOULDINGS[part].height], color: set[MOULDINGS[part].color] };
     if (!own) return base;
     return { height: Math.max(0, Math.min(0.3, Number(own.height) || 0)), color: HEX.test(own.color) ? own.color.toLowerCase() : base.color };
 }
@@ -149,18 +155,27 @@ export function putMoulding(list, span, part, value) {
 /** Listwa w całym domu: ustawienie domu zastępuje wyjątki pokoi i ścian tego rodzaju; drugi rodzaj i sufity zostają. */
 export function putHouseMoulding(project, part, { height, color }) {
     const { height: h, color: c } = MOULDINGS[part];
-    project.interior = { ...project.interior, [h]: height, [c]: color };
+    putHouseSettings(project, { [h]: height, [c]: color });
     for (const floor of project.floors) {
         for (const wall of floor.walls) {
             const rest = (wall.mouldings || []).filter(m => m.part !== part);
             if (rest.length) wall.mouldings = rest;
             else delete wall.mouldings;
         }
+    }
+}
+
+/** Obniżenie sufitu w całym domu zamiast ustawień pokoi; pasy przy ścianach i prostokąty zostają. */
+export const putHouseCeiling = (project, { drop, width, led, light, color }) => putHouseSettings(project, { drop, frame: width, led, light, dropColor: color });
+
+function putHouseSettings(project, values) {
+    project.interior = { ...project.interior, ...values };
+    for (const floor of project.floors) {
         const rooms = floor.finishes?.rooms;
         if (!rooms) continue;
         for (const r of rooms) if (r.interior) {
-            const { [h]: height0, [c]: color0, ...rest } = r.interior;
-            if (rest.color) rest[c] = color; // wspólny kolor pokoju nie może przykryć koloru domu
+            const rest = Object.fromEntries(Object.entries(r.interior).filter(([k]) => !(k in values)));
+            if (rest.color) for (const k in values) if (k.endsWith('Color')) rest[k] = values[k]; // wspólny kolor pokoju nie może przykryć koloru domu
             if (Object.keys(rest).length) r.interior = rest;
             else delete r.interior;
         }

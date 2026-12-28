@@ -17,7 +17,7 @@ export function projectItems(project) {
             add('OPENING', wall.openings, `WALL:${wall.id}`);
             add('MEP', wall.mep, `WALL:${wall.id}`);
         }
-        for (const [type, list] of [['COLUMN', 'columns'], ['FURNITURE', 'furnitures'], ['CEILING_LIGHT', 'ceilingLights'], ['MEP', 'mepPoints'], ['HEATING_FIELD', 'floorHeating'],
+        for (const [type, list] of [['COLUMN', 'columns'], ['FURNITURE', 'furnitures'], ['CEILING_LIGHT', 'ceilingLights'], ['MEP', 'mepPoints'], ['HEATING_FIELD', 'floorHeating'], ['CEILING_FIELD', 'ceilings'],
             ['SLAB_OPENING', 'slabOpenings'], ['STAIR', 'stairs'], ['BALCONY', 'balconies'], ['DIMENSION', 'dimensions'], ['NOTE', 'notes']]) add(type, floor[list]);
     }
     add('ROOF', project.roofs);
@@ -50,6 +50,6 @@ export function isolateItems(project, items) {
     return { hidden: new Set(projectItems(project).filter(i => !kept.has(itemKey(i)) && !kept.has(i.host)).map(itemKey)), kept, rest: true };
 }
 
-/** Liczba ukrytych elementów; okna ukryte razem ze ścianą się nie liczą. Listew nie ma na liście elementów, bo wynikają ze ścian i pokoi. */
+/** Liczba ukrytych elementów; okna ukryte razem ze ścianą się nie liczą. Listew i sufitów pokoi nie ma na liście elementów, bo wynikają ze ścian i pokoi. */
 export const countHidden = (state, project) => projectItems(project).filter(i => state.hidden.has(itemKey(i)) && !state.hidden.has(i.host)).length
-    + [...state.hidden].filter(key => key.startsWith('MOULDING:')).length;
+    + [...state.hidden].filter(key => /^(MOULDING|CEILING):/.test(key)).length;

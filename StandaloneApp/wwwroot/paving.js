@@ -130,6 +130,15 @@ export function subtractPieces(pieces, covers) {
     return rest.map(r => r.p);
 }
 
+/** Część wspólna: kawałki pierwszych części leżące w którejś z drugich (drugie nie mogą na siebie zachodzić). */
+export function intersectPieces(pieces, areas) {
+    return pieces.flatMap(piece => areas.flatMap(area => {
+        let inside = apart(boxOf(piece), boxOf(area)) ? null : piece;
+        for (let i = 0; i < area.length && inside; i++) inside = clipLine(inside, area[i], area[(i + 1) % area.length], 1);
+        return inside ? [inside] : [];
+    }));
+}
+
 /** Boki ścieżki: punkty po lewej i prawej stronie linii. */
 function pathSides(line, width) {
     const normals = line.slice(1).map((q, i) => { const p = line[i], l = distance(p, q); return [-(q[1] - p[1]) / l, (q[0] - p[0]) / l]; });

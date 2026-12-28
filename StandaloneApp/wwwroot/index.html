@@ -1584,6 +1584,7 @@
         <symbol id="i-copy-plus" viewBox="0 0 24 24"><path d="M15 12v6" /> <path d="M12 15h6" /> <rect width="14" height="14" x="8" y="8" rx="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
         <symbol id="i-align-start-vertical" viewBox="0 0 24 24"><rect width="9" height="6" x="6" y="14" rx="2" /> <rect width="16" height="6" x="6" y="4" rx="2" /> <path d="M2 2v20" /></symbol>
         <symbol id="i-x-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></symbol>
+        <symbol id="i-x-ceiling" viewBox="0 0 24 24"><path d="M3 4h18M3 4v5h5V7h8v2h5V4M6 20h12M12 12v3M8 12l-1.5 2.5M16 12l1.5 2.5" /></symbol>
         <symbol id="i-x-moulding" viewBox="0 0 24 24"><path d="M3 4h18M3 7h18M6 7v3M18 7v3M3 20h18M3 17h18" /><path d="M9 12h6" /></symbol>
         <symbol id="i-x-window-trim" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="14" /><rect x="8" y="7" width="8" height="8" /><path d="M3 20h18" /></symbol>
         <symbol id="i-x-truss" viewBox="0 0 24 24"><path d="M2 19 12 4l10 15" /><path d="M2 19h20" /><path d="M7 11.5h10" /><path d="M12 4v7.5" /></symbol>
@@ -1740,7 +1741,7 @@
                 <div class="ribbon-panel">
                     <div class="ribbon-panel-content">
                         <button id="tool-paint" class="ribbon-tool-btn lg" data-tool="PAINT" title="Pomaluj ścianę, elewację, podłogę, dach, okno albo drzwi"><svg class="ico" aria-hidden="true"><use href="#i-paint-roller"/></svg><span class="ribbon-label">Maluj</span></button>
-                        <button id="btn-interior" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Listwy podłogowe i sufitowe klikane po ścianach oraz okno z boazerią, sufitem podwieszanym i belkami"><svg class="ico" aria-hidden="true"><use href="#i-x-moulding"/></svg><span class="ribbon-label">Listwy i sufity ▾</span></button>
+                        <button id="btn-interior" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Listwy, sufity podwieszane i taśmy LED klikane w pokoju oraz okno z boazerią i belkami"><svg class="ico" aria-hidden="true"><use href="#i-x-moulding"/></svg><span class="ribbon-label">Listwy i sufity ▾</span></button>
                         <button id="tool-tile" class="ribbon-tool-btn lg" data-tool="TILE" title="Płytki w pomieszczeniu: kliknij ścianę albo podłogę; w pasku opcji możesz też wybrać cały pokój naraz"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg><span class="ribbon-label">Płytki</span></button>
                         <button id="btn-materials" class="ribbon-tool-btn lg" title="Materiały całego domu, pięter i pokoi w jednym oknie"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Materiały</span></button>
                         <button id="btn-custom-materials" class="ribbon-tool-btn lg" title="Własny materiał ze zrzutu ekranu ze sklepu (płytki, blaty, fronty, panele)"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="ribbon-label">Własne materiały</span></button>
@@ -2133,6 +2134,8 @@
                         <button class="ribbon-tool-btn lg" data-context="GATE_SLIDING" data-gate-kind="SLIDING" title="Wstaw bramę przesuwną: kliknij płot; widać miejsce, w które odjeżdża"><svg class="ico" aria-hidden="true"><use href="#i-x-fence"/></svg><span class="ribbon-label">Brama przesuwna</span></button>
                         <button class="ribbon-tool-btn lg" data-context="GATE_WICKET" data-gate-kind="WICKET" title="Wstaw furtkę: kliknij płot"><svg class="ico" aria-hidden="true"><use href="#i-door-open"/></svg><span class="ribbon-label">Furtka</span></button>
                         <button id="btn-gate-flip" class="ribbon-tool-btn lg" data-context="GATE_FLIP" title="Otwieraj w drugą stronę"><svg class="ico" aria-hidden="true"><use href="#i-flip-horizontal-2"/></svg><span class="ribbon-label">Odwróć</span></button>
+                        <button id="btn-ceiling-room" class="ribbon-tool-btn lg" data-context="CEILING_ROOM" title="To samo przy wszystkich ścianach tego pokoju"><svg class="ico" aria-hidden="true"><use href="#i-x-rooms"/></svg><span class="ribbon-label">Wszystkie ściany</span></button>
+                        <button id="btn-ceiling-house" class="ribbon-tool-btn lg" data-context="CEILING_HOUSE" title="Taki sam sufit podwieszany we wszystkich pokojach domu"><svg class="ico" aria-hidden="true"><use href="#i-house"/></svg><span class="ribbon-label">W całym domu</span></button>
                         <button id="btn-moulding-room" class="ribbon-tool-btn lg" data-context="MOULDING_ROOM" title="Taka sama listwa na wszystkich ścianach tego pokoju"><svg class="ico" aria-hidden="true"><use href="#i-x-rooms"/></svg><span class="ribbon-label">W całym pokoju</span></button>
                         <button id="btn-moulding-house" class="ribbon-tool-btn lg" data-context="MOULDING_HOUSE" title="Taka sama listwa we wszystkich pokojach domu"><svg class="ico" aria-hidden="true"><use href="#i-house"/></svg><span class="ribbon-label">W całym domu</span></button>
                         <button id="btn-paving-plot" class="ribbon-tool-btn lg" data-context="PLOT_DIALOG" title="Długości boków, odległości od granic i procent zabudowy"><svg class="ico" aria-hidden="true"><use href="#i-ruler"/></svg><span class="ribbon-label">Wymiary działki</span></button>
@@ -2448,6 +2451,21 @@
                 <label class="opt-field">Kolor: <input id="inp-moulding-color" type="color" value="#f2f2f2" /></label>
                 <span id="moulding-hint" class="opt-hint"></span>
             </div>
+            <div id="opt-ceiling" class="cad-opt-group">
+                <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-ceiling"/></svg>SUFIT</span>
+                <div class="opt-field type-field">
+                    <label for="inp-ceiling-kind">Rodzaj:</label>
+                    <select id="inp-ceiling-kind"></select>
+                </div>
+                <div id="field-ceiling-drop" class="opt-field" title="0: bez obniżenia"><label for="inp-ceiling-drop">Obniżenie:</label><input id="inp-ceiling-drop" type="number" min="0" max="60" step="1" /><span class="opt-unit">cm</span></div>
+                <div id="field-ceiling-width" class="opt-field"><label for="inp-ceiling-width">Szerokość pasa:</label><input id="inp-ceiling-width" type="number" min="0" max="300" step="5" /><span class="opt-unit">cm</span></div>
+                <div id="field-ceiling-gap" class="opt-field"><label for="inp-ceiling-gap">Od sufitu:</label><input id="inp-ceiling-gap" type="number" min="0" max="100" step="1" /><span class="opt-unit">cm</span></div>
+                <div id="field-ceiling-size" class="opt-field"><label for="inp-ceiling-dx">Wymiary:</label><input id="inp-ceiling-dx" type="number" min="10" step="5" aria-label="Szerokość w cm" />×<input id="inp-ceiling-dz" type="number" min="10" step="5" aria-label="Długość w cm" /><span class="opt-unit">cm</span></div>
+                <label id="field-ceiling-led" class="opt-field"><input id="inp-ceiling-led" type="checkbox" /> LED na krawędzi</label>
+                <div id="field-ceiling-light" class="opt-field"><label for="inp-ceiling-light">Barwa LED:</label><select id="inp-ceiling-light"></select></div>
+                <label id="field-ceiling-color" class="opt-field">Kolor: <input id="inp-ceiling-color" type="color" value="#f2f2f2" /></label>
+                <span id="ceiling-hint" class="opt-hint"></span>
+            </div>
             <div id="opt-note" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-type"/></svg>NOTATKA</span>
                 <label class="opt-field">Tekst: <input id="inp-note-text" class="dark-input" type="text" maxlength="160" value="Notatka" style="width: 240px;" /></label>
@@ -2730,6 +2748,7 @@
                         <button id="btn-toggle-auto-dimensions" class="view-btn" title="Automatyczne wymiary na rzucie: otwory, całość i pokoje w świetle" aria-label="Automatyczne wymiary na rzucie"><svg class="ico" aria-hidden="true"><use href="#i-x-auto-dimension"/></svg></button>
                         <button id="btn-toggle-roof" class="view-btn" title="Pokaż / ukryj dach" aria-label="Pokaż / ukryj dach"><svg class="ico" aria-hidden="true"><use href="#i-x-roof"/></svg></button>
                         <button id="btn-toggle-truss" class="view-btn" title="Więźba: drewno zamiast pokrycia dachu" aria-label="Więźba zamiast pokrycia dachu"><svg class="ico" aria-hidden="true"><use href="#i-x-truss"/></svg></button>
+                        <button id="btn-toggle-ceilings" class="view-btn" title="Sufity podwieszane i taśmy LED: przezroczyste, do zaznaczania" aria-label="Sufity podwieszane"><svg class="ico" aria-hidden="true"><use href="#i-x-ceiling"/></svg></button>
                         <button id="btn-toggle-pipes" class="view-btn" title="Rury i kanały: woda, kanalizacja, ogrzewanie, wentylacja, gaz i przyłącza" aria-label="Rury i kanały"><svg class="ico" aria-hidden="true"><use href="#i-droplet"/></svg></button>
                         <button id="btn-toggle-cables" class="view-btn" title="Trasy przewodów: obwody, internet i kamery" aria-label="Trasy przewodów"><svg class="ico" aria-hidden="true"><use href="#i-cable"/></svg></button>
                         <button id="qs-full-house" class="view-btn" title="Pokaż wszystkie kondygnacje" aria-label="Pokaż wszystkie kondygnacje"><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg></button>
