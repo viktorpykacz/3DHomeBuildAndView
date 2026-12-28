@@ -7999,7 +7999,7 @@ function renderMaterialLibrary(materials) {
     for (const m of materials) {
         const item = document.createElement('div'), img = Object.assign(document.createElement('img'), { src: m.dataUrl, alt: '' });
         item.style.cssText = 'width: 96px; font-size: 11px; position: relative;';
-        img.style.cssText = 'width: 96px; height: 64px; object-fit: cover; border-radius: 4px; display: block;';
+        img.style.cssText = 'width: 96px; height: 64px; object-fit: cover; border-radius: 3px; display: block;';
         const caption = document.createElement('div');
         caption.textContent = `${m.name} ${Math.round(m.width * 100)}×${Math.round(m.height * 100)}`;
         caption.title = [m.name, m.code, m.where.map(p => PLACE_NAMES[p]).join(', ')].filter(Boolean).join(' | ');
@@ -12975,7 +12975,7 @@ function compareVariants() {
         table.append(row);
     }
     const note = el('p', columns.length < 2 ? 'Projekt ma jeden wariant. Utwórz drugi przyciskiem „Nowy”.' : 'Na żółto wiersze, którymi warianty się różnią.');
-    note.style.cssText = 'font-size:12px;color:#adb5bd;margin:8px 6px;';
+    note.style.cssText = 'font-size: 12px;color:var(--ui-muted);margin:8px 6px;';
     document.getElementById('box-variants').replaceChildren(table, note);
     document.getElementById('cad-variants-dialog').classList.add('show');
 }
@@ -18211,19 +18211,19 @@ function showCadProgressModal(fileName, isPdf) {
     if (fnEl) fnEl.textContent = fileName || 'Plik rzutu';
     if (phaseEl) {
         phaseEl.textContent = isPdf ? 'Wczytywanie rzutu PDF CAD...' : 'Wczytywanie obrazu...';
-        phaseEl.style.color = '#64b5f6';
+        phaseEl.style.color = 'var(--ui-accent)';
     }
     if (pctEl) {
         pctEl.textContent = '0%';
-        pctEl.style.color = '#40c057';
+        pctEl.style.color = 'var(--ui-ok)';
     }
     if (barEl) {
-        barEl.style.background = 'linear-gradient(90deg, #1971c2, #22b8cf, #40c057)';
+        barEl.style.background = 'linear-gradient(90deg, var(--ui-accent), var(--ui-ok))';
         barEl.style.width = '0%';
     }
     if (detailEl) {
         detailEl.textContent = 'Inicjalizacja modułu analizy wektorowej...';
-        detailEl.style.color = '#8b949e';
+        detailEl.style.color = 'var(--ui-muted)';
     }
     if (spinnerEl) spinnerEl.style.display = 'inline-block';
     if (footerEl) footerEl.style.display = 'none';
@@ -18266,19 +18266,19 @@ function showCadProgressError(errorMessage) {
 
     if (phaseEl) {
         phaseEl.textContent = 'Błąd przetwarzania rzutu';
-        phaseEl.style.color = '#ff6b6b';
+        phaseEl.style.color = 'var(--ui-danger)';
     }
     if (pctEl) {
         pctEl.textContent = 'BŁĄD';
-        pctEl.style.color = '#ff6b6b';
+        pctEl.style.color = 'var(--ui-danger)';
     }
     if (barEl) {
-        barEl.style.background = '#fa5252';
+        barEl.style.background = 'var(--ui-danger)';
         barEl.style.width = '100%';
     }
     if (detailEl) {
         detailEl.textContent = errorMessage || 'Wystąpił nieoczekiwany błąd podczas przetwarzania pliku.';
-        detailEl.style.color = '#ff8787';
+        detailEl.style.color = 'var(--ui-danger)';
     }
     if (spinnerEl) spinnerEl.style.display = 'none';
     if (footerEl) footerEl.style.display = 'flex';

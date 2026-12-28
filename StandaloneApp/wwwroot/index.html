@@ -18,13 +18,16 @@
             margin: 0;
             padding: 0;
         }
+        button, input, select, textarea {
+            font-family: inherit;
+        }
         body, html {
             width: 100%;
             height: 100%;
             overflow: hidden;
-            background: #121418;
+            background: var(--ui-bg-deep);
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-            color: #e4e8f0;
+            color: var(--ui-text);
         }
         #viewport-canvas {
             position: absolute;
@@ -40,16 +43,71 @@
            MOTYW: KOLORY WSTĄŻKI, PASKÓW I PANELU NAWIGACJI
            ========================================================================== */
         :root {
+            color-scheme: dark;
+            /* Motyw interfejsu */
             --ui-bg-deep: #1e1e1e;
             --ui-bg: #2a2a2a;
             --ui-bg-raised: #363636;
             --ui-hover: #414141;
             --ui-line: #4a4a4a;
+            --ui-edge: #111;
+            --ui-field: #1e1e1e;
+            --ui-field-line: #565656;
+            --ui-float: rgba(38, 38, 38, 0.95);
+            --ui-backdrop: rgba(10, 10, 10, 0.7);
+            --ui-shadow: rgba(0, 0, 0, 0.45);
             --ui-text: #e8e8e8;
+            --ui-strong: #fff;
             --ui-muted: #a3a3a3;
             --ui-accent: #3daee9;
             --ui-accent-soft: rgba(61, 174, 233, 0.18);
+            --ui-on-accent: #10222c;
             --ui-danger: #ff8787;
+            --ui-danger-bg: #492226;
+            --ui-danger-hover: #632b31;
+            --ui-danger-line: #7d353c;
+            --ui-danger-soft: rgba(255, 92, 92, 0.16);
+            --ui-warning: #ffd43b;
+            --ui-warning-soft: rgba(252, 196, 25, 0.1);
+            --ui-warning-line: rgba(252, 196, 25, 0.4);
+            --ui-ok: #40c057;
+            --ui-ok-soft: rgba(64, 192, 87, 0.1);
+            --ui-ok-line: rgba(64, 192, 87, 0.35);
+            --ui-shine: rgba(255, 255, 255, 0.3);
+            /* Kolory ze znaczeniem i rzeczy leżące na rysunku: takie same w każdym motywie */
+            --mark-paper: #fff;
+            --mark-line: #1971c2;
+            --mark-text: #1864ab;
+            --mark-edge: #74c0fc;
+            --mark-hover: #e8590c;
+            --mark-hover-bg: #ffe8cc;
+            --mark-preview: #565d68;
+            --hud-bg: rgba(16, 20, 28, 0.9);
+            --hud-line: #4dabf7;
+            --hud-text: #e7f5ff;
+            --hud-prompt: #ffd43b;
+            --hud-cross: rgba(255, 255, 255, 0.92);
+            --hud-shadow: rgba(0, 0, 0, 0.85);
+            --cube-face: rgba(58, 58, 58, 0.94);
+            --cube-line: #8a8a8a;
+            --cube-ring: rgba(38, 38, 38, 0.78);
+            --cube-text: #eee;
+            --cube-north: #ff6b6b;
+            --cube-hover: rgba(74, 176, 238, 0.55);
+            --bim-wall: #40c057;
+            --bim-column: #fcc419;
+            --bim-window: #22b8cf;
+            --bim-door: #fd7e14;
+            --bim-gate: #e599f7;
+            --bim-room: #ffe066;
+            --bim-furniture: #b197fc;
+            --bim-paper: #0d1117;
+            --log-kind: #1c7ed6;
+            --log-text: #fff;
+            --log-defect: #e03131;
+            --log-acceptance: #2f9e44;
+            --log-note: #495057;
+            --log-delivery: #e8590c;
         }
 
         /* Ikony liniowe (sprite <symbol> na początku <body>) */
@@ -75,8 +133,8 @@
             right: 0;
             z-index: 25;
             background: var(--ui-bg);
-            border-bottom: 1px solid #111;
-            box-shadow: 0 2px 12px rgba(0, 0, 0, 0.4);
+            border-bottom: 1px solid var(--ui-edge);
+            box-shadow: 0 2px 12px var(--ui-shadow);
             display: flex;
             flex-direction: column;
             user-select: none;
@@ -123,7 +181,7 @@
             display: inline-flex;
             align-items: center;
             gap: 7px;
-            font-size: 13px;
+            font-size: 12px;
             font-weight: 600;
             color: var(--ui-text);
             margin-right: 4px;
@@ -140,7 +198,7 @@
         button.qat-btn {
             background: transparent;
             border: none;
-            border-radius: 4px;
+            border-radius: 3px;
             color: var(--ui-text);
             width: 30px;
             height: 28px;
@@ -166,7 +224,7 @@
         .mode-switch {
             display: inline-flex;
             background: var(--ui-bg-raised);
-            border-radius: 4px;
+            border-radius: 3px;
             overflow: hidden;
         }
         .mode-btn {
@@ -190,7 +248,7 @@
         }
         .mode-btn.active {
             background: var(--ui-accent);
-            color: #10222c;
+            color: var(--ui-on-accent);
         }
 
         /* 2. Zakładki */
@@ -228,7 +286,7 @@
         .ribbon-tab-btn.active {
             background: var(--ui-bg-raised);
             border-bottom-color: var(--ui-accent);
-            color: #fff;
+            color: var(--ui-strong);
             font-weight: 600;
         }
         .ribbon-tabs-right {
@@ -239,7 +297,7 @@
             background: transparent;
             border: none;
             color: var(--ui-muted);
-            border-radius: 4px;
+            border-radius: 3px;
             width: 28px;
             height: 26px;
             cursor: pointer;
@@ -249,7 +307,7 @@
         }
         .ribbon-min-btn:hover {
             background: var(--ui-hover);
-            color: #fff;
+            color: var(--ui-strong);
         }
         .minimized .ribbon-min-btn .ico,
         .collapsed #btn-toggle-view-toolbar .ico {
@@ -271,8 +329,8 @@
             height: 4px;
         }
         #cad-ribbon-body::-webkit-scrollbar-thumb {
-            background: #5a5a5a;
-            border-radius: 2px;
+            background: var(--ui-line);
+            border-radius: 3px;
         }
         .ribbon-tab-panel {
             display: none;
@@ -296,8 +354,8 @@
             flex: 1;
         }
         .ribbon-panel-footer {
-            font-size: 10px;
-            color: #8c8c8c;
+            font-size: 11px;
+            color: var(--ui-muted);
             text-align: center;
             letter-spacing: 0.7px;
             text-transform: uppercase;
@@ -324,10 +382,10 @@
             justify-content: flex-start;
             max-width: min(640px, calc(100vw - 12px));
             padding: 8px;
-            background: #2b2b2b;
-            border: 1px solid #565656;
-            border-radius: 4px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+            background: var(--ui-bg);
+            border: 1px solid var(--ui-field-line);
+            border-radius: 3px;
+            box-shadow: 0 8px 24px var(--ui-shadow);
         }
         .ribbon-panel.open > .ribbon-group-btn { background: var(--ui-hover); }
         .ribbon-panel:has(.ribbon-panel-content .ribbon-tool-btn[data-tool].active) > .ribbon-group-btn,
@@ -360,7 +418,7 @@
             border-color: var(--ui-accent);
             color: var(--ui-accent);
         }
-        #ribbon-context { background: var(--ui-accent-soft); border-radius: 4px; }
+        #ribbon-context { background: var(--ui-accent-soft); border-radius: 3px; }
         #ribbon-context[hidden], #ribbon-context .ribbon-tool-btn[hidden] { display: none; }
         .ribbon-tool-btn:disabled {
             opacity: 0.38;
@@ -385,7 +443,7 @@
             stroke-width: 1.5;
         }
         .ribbon-label {
-            font-size: 11.5px;
+            font-size: 12px;
             line-height: 1.1;
             text-align: center;
         }
@@ -421,9 +479,9 @@
             margin: 4px 8px 4px 0;
             padding: 0 16px;
             border: none;
-            border-radius: 4px;
+            border-radius: 3px;
             background: var(--ui-accent);
-            color: #10222c;
+            color: var(--ui-on-accent);
             font-family: inherit;
             font-size: 12px;
             font-weight: 600;
@@ -440,8 +498,8 @@
             padding: 6px;
             background: var(--ui-bg-raised);
             border: 1px solid var(--ui-line);
-            border-radius: 6px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+            border-radius: 5px;
+            box-shadow: 0 8px 24px var(--ui-shadow);
         }
         #menu-file.show { display: grid; grid-template-columns: 260px minmax(0, 1fr); }
         .file-recent { padding-left: 6px; margin-left: 6px; border-left: 1px solid var(--ui-line); }
@@ -453,11 +511,11 @@
             width: 100%;
             padding: 6px 8px;
             border: none;
-            border-radius: 4px;
+            border-radius: 3px;
             background: transparent;
             color: var(--ui-text);
             font-family: inherit;
-            font-size: 13px;
+            font-size: 12px;
             text-align: left;
             cursor: pointer;
         }
@@ -469,7 +527,7 @@
             width: 100%;
             padding: 6px 8px;
             border: none;
-            border-radius: 4px;
+            border-radius: 3px;
             background: transparent;
             color: var(--ui-text);
             font-family: inherit;
@@ -479,7 +537,7 @@
         .recent-item:hover:not(:disabled), .recent-item:focus-visible { background: var(--ui-hover); }
         .recent-item:disabled { opacity: 0.5; cursor: default; }
         .recent-item strong, .recent-item small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .recent-item strong { font-size: 13px; font-weight: 600; }
+        .recent-item strong { font-size: 12px; font-weight: 600; }
         .recent-item small { margin-top: 2px; color: var(--ui-muted); font-size: 11px; }
         .mep-menu {
             position: fixed;
@@ -488,10 +546,10 @@
             max-height: calc(100vh - 160px);
             overflow-y: auto;
             padding: 4px;
-            background: #2b2b2b;
-            border: 1px solid #565656;
-            border-radius: 4px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+            background: var(--ui-bg);
+            border: 1px solid var(--ui-field-line);
+            border-radius: 3px;
+            box-shadow: 0 8px 24px var(--ui-shadow);
         }
         .mep-menu-item {
             display: grid;
@@ -509,7 +567,7 @@
             text-align: left;
             cursor: pointer;
         }
-        .mep-menu-item svg { padding: 2px; background: #fff; border-radius: 3px; }
+        .mep-menu-item svg { padding: 2px; background: var(--mark-paper); border-radius: 3px; }
         .mep-menu-item small { color: var(--ui-muted); font-size: 11px; }
         .mep-menu-item:hover, .mep-menu-item:focus-visible { background: var(--ui-hover); outline: none; }
         .ribbon-tool-btn.mep-menu-btn { width: auto; min-width: 67px; padding: 5px 8px 0; }
@@ -521,22 +579,21 @@
             min-width: 160px;
             padding: 0 8px;
             background: var(--ui-bg-deep);
-            border: 1px solid #565656;
-            border-radius: 4px;
+            border: 1px solid var(--ui-field-line);
+            border-radius: 3px;
             color: var(--ui-text);
             font: inherit;
-            font-size: 11.5px;
+            font-size: 12px;
         }
         .ribbon-input-row {
             display: flex;
             align-items: center;
             gap: 7px;
             height: 30px;
-            font-size: 11.5px;
+            font-size: 12px;
             color: var(--ui-text);
             white-space: nowrap;
         }
-        input[type="date"] { color-scheme: dark; }
         .ribbon-input-row input[type="range"] {
             accent-color: var(--ui-accent);
         }
@@ -546,11 +603,11 @@
         .opt-field input[type="number"],
         .opt-field select {
             background: var(--ui-bg-deep);
-            border: 1px solid #565656;
+            border: 1px solid var(--ui-field-line);
             border-radius: 3px;
-            color: #fff;
+            color: var(--ui-strong);
             padding: 2px 5px;
-            font-size: 11.5px;
+            font-size: 12px;
             font-family: inherit;
         }
         .ribbon-input-row input:focus-visible,
@@ -565,7 +622,7 @@
             justify-content: center;
             padding: 0 10px;
             height: 64px;
-            font-size: 11.5px;
+            font-size: 12px;
             line-height: 1.4;
             color: var(--ui-text);
             max-width: 240px;
@@ -578,11 +635,11 @@
         #cad-options-bar {
             height: 32px;
             background: var(--ui-bg-deep);
-            border-top: 1px solid #3a3a3a;
+            border-top: 1px solid var(--ui-line);
             display: flex;
             align-items: center;
             padding: 0 12px;
-            font-size: 11.5px;
+            font-size: 12px;
             color: var(--ui-muted);
         }
         .cad-opt-group {
@@ -623,13 +680,13 @@
             white-space: nowrap;
         }
         .sel-chip {
-            margin-left: 4px; padding: 1px 6px; border: 1px solid var(--ui-line); border-radius: 10px;
+            margin-left: 4px; padding: 1px 6px; border: 1px solid var(--ui-line); border-radius: 3px;
             background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer;
         }
-        .sel-chip:hover { background: rgba(25, 113, 194, 0.12); }
+        .sel-chip:hover { background: var(--ui-accent-soft); }
         .opt-hint {
             margin-left: auto;
-            color: #8c8c8c;
+            color: var(--ui-muted);
             font-size: 11px;
             white-space: nowrap;
             overflow: hidden;
@@ -657,9 +714,9 @@
             align-items: center;
             gap: 2px;
             padding: 5px;
-            background: rgba(38, 38, 38, 0.95);
+            background: var(--ui-float);
             border-radius: 5px;
-            box-shadow: 0 3px 14px rgba(0, 0, 0, 0.45);
+            box-shadow: 0 3px 14px var(--ui-shadow);
         }
         #view-toolbar.collapsed > :not(#btn-toggle-view-toolbar) {
             display: none;
@@ -693,10 +750,10 @@
 
         /* Rozwijane listy paska widoku; otwierają się w górę */
         .view-menu-wrap { position: relative; }
-        .view-btn.wide { width: auto; padding: 0 6px 0 9px; gap: 4px; font: inherit; font-size: 12.5px; }
+        .view-btn.wide { width: auto; padding: 0 6px 0 9px; gap: 4px; font: inherit; font-size: 12px; }
         .view-btn.wide .ico { width: 13px; height: 13px; transform: rotate(180deg); }
         .view-btn.open { background: var(--ui-hover); }
-        .view-menu { color-scheme: dark; position: absolute; left: 0; bottom: calc(100% + 9px); width: max-content; min-width: 210px; max-height: calc(100vh - var(--ribbon-height, 150px) - 130px); overflow-y: auto; padding: 6px; background: var(--ui-bg-raised); border: 1px solid var(--ui-line); border-radius: 5px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); font-size: 12.5px; color: var(--ui-text); }
+        .view-menu { position: absolute; left: 0; bottom: calc(100% + 9px); width: max-content; min-width: 210px; max-height: calc(100vh - var(--ribbon-height, 150px) - 130px); overflow-y: auto; padding: 6px; background: var(--ui-bg-raised); border: 1px solid var(--ui-line); border-radius: 5px; box-shadow: 0 8px 24px var(--ui-shadow); font-size: 12px; color: var(--ui-text); }
         .view-menu .view-btn { display: flex; width: 100%; height: 28px; justify-content: flex-start; gap: 9px; padding: 0 9px; border: 0; font: inherit; }
         .view-menu .view-btn:disabled { opacity: 0.45; cursor: default; }
         .view-menu .view-btn.active::after { content: '✓'; margin-left: auto; padding-left: 14px; }
@@ -710,15 +767,14 @@
 
         /* Legacy cad-btn styling used by HUD and CTAs */
         button.cad-btn {
-            background: #232834;
-            color: #dde3ee;
-            border: 1px solid #363f52;
-            border-radius: 5px;
+            background: var(--ui-bg-raised);
+            color: var(--ui-text);
+            border: 1px solid var(--ui-field-line);
+            border-radius: 3px;
             padding: 5px 8px;
-            font-size: 11.5px;
+            font-size: 12px;
             font-weight: 500;
             cursor: pointer;
-            transition: all 0.14s ease;
             white-space: nowrap;
             display: inline-flex;
             align-items: center;
@@ -726,38 +782,43 @@
             line-height: 1.2;
         }
         button.cad-btn:hover:not(:disabled) {
-            background: #2f3747;
-            border-color: #546480;
-            color: #ffffff;
+            background: var(--ui-hover);
         }
         button.cad-btn:disabled {
             opacity: 0.4;
             cursor: default;
         }
-        button.cad-btn.active,
-        button.cad-btn.cat-active {
-            background: #1c64c7;
-            border-color: #549cf8;
-            color: #ffffff;
-            box-shadow: 0 0 10px rgba(30, 111, 217, 0.4);
+        button.cad-btn.active {
+            background: var(--ui-accent-soft);
+            border-color: var(--ui-accent);
+            color: var(--ui-accent);
+        }
+        button.cad-btn.primary {
+            background: var(--ui-accent);
+            border-color: var(--ui-accent);
+            color: var(--ui-on-accent);
+            font-weight: 600;
+        }
+        button.cad-btn.primary:hover:not(:disabled) {
+            background: var(--ui-accent);
+            filter: brightness(1.12);
         }
         button.cad-btn.danger-btn {
-            background: #492226;
-            border-color: #7d353c;
-            color: #ffc9c9;
+            background: var(--ui-danger-bg);
+            border-color: var(--ui-danger-line);
+            color: var(--ui-danger);
         }
         button.cad-btn.danger-btn:hover:not(:disabled) {
-            background: #632b31;
-            border-color: #a6444d;
+            background: var(--ui-danger-hover);
         }
         /* Context Menu */
         #cad-context-menu {
             position: fixed;
             z-index: 1000;
-            background: #1c2027;
-            border: 1px solid #384252;
-            border-radius: 6px;
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+            background: var(--ui-bg);
+            border: 1px solid var(--ui-line);
+            border-radius: 5px;
+            box-shadow: 0 8px 24px var(--ui-shadow);
             min-width: 190px;
             padding: 4px 0;
             display: none;
@@ -767,18 +828,18 @@
         }
         .ctx-header {
             padding: 5px 12px;
-            font-size: 10px;
+            font-size: 11px;
             font-weight: 700;
-            color: #64b5f6;
+            color: var(--ui-accent);
             text-transform: uppercase;
             letter-spacing: 0.5px;
-            border-bottom: 1px solid #29303c;
+            border-bottom: 1px solid var(--ui-line);
             margin-bottom: 3px;
         }
         .ctx-item {
             padding: 6px 12px;
-            font-size: 11.5px;
-            color: #d8e2ee;
+            font-size: 12px;
+            color: var(--ui-text);
             display: flex;
             align-items: center;
             gap: 8px;
@@ -786,19 +847,19 @@
             transition: all 0.1s ease;
         }
         .ctx-item:hover {
-            background: #2b3548;
-            color: #ffffff;
+            background: var(--ui-hover);
+            color: var(--ui-strong);
         }
         .ctx-item.danger {
-            color: #ff9b9b;
+            color: var(--ui-danger);
         }
         .ctx-item.danger:hover {
-            background: #50252c;
-            color: #ffffff;
+            background: var(--ui-danger-hover);
+            color: var(--ui-strong);
         }
         .ctx-divider {
             height: 1px;
-            background: #2c3442;
+            background: var(--ui-line);
             margin: 4px 0;
         }
 
@@ -807,7 +868,7 @@
             position: fixed;
             inset: 0;
             z-index: 2000;
-            background: rgba(10, 12, 16, 0.75);
+            background: var(--ui-backdrop);
             backdrop-filter: blur(4px);
             display: none;
             align-items: center;
@@ -817,12 +878,13 @@
             display: flex;
         }
         .cad-modal-box {
-            background: #20242d;
-            border: 1px solid #3a4556;
-            border-radius: 8px;
-            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+            background: var(--ui-bg);
+            border: 1px solid var(--ui-line);
+            border-radius: 5px;
+            box-shadow: 0 16px 40px var(--ui-shadow);
             width: 90%;
             max-width: 500px;
+            max-height: calc(100vh - 24px);
             overflow: hidden;
             display: flex;
             flex-direction: column;
@@ -841,20 +903,20 @@
             display: none;
         }
         dialog.cad-modal-box::backdrop {
-            background: rgba(10, 12, 16, 0.75);
+            background: var(--ui-backdrop);
         }
         .cad-modal-header {
             padding: 12px 16px;
-            background: #181b22;
-            border-bottom: 1px solid #2e3646;
+            background: var(--ui-bg-deep);
+            border-bottom: 1px solid var(--ui-line);
             display: flex;
             align-items: center;
             justify-content: space-between;
         }
         .cad-modal-title {
-            font-size: 13px;
+            font-size: 12px;
             font-weight: 700;
-            color: #e6edf3;
+            color: var(--ui-text);
             display: flex;
             align-items: center;
             gap: 6px;
@@ -862,52 +924,56 @@
         .cad-modal-close {
             background: transparent;
             border: none;
-            color: #8b949e;
-            font-size: 16px;
+            color: var(--ui-muted);
+            font-size: 14px;
             cursor: pointer;
             padding: 2px 6px;
-            border-radius: 4px;
+            border-radius: 3px;
         }
         .cad-modal-close:hover {
-            background: #2c3340;
-            color: #fff;
+            background: var(--ui-hover);
+            color: var(--ui-strong);
         }
+        .cad-modal-header, .cad-modal-footer { flex-shrink: 0; }
         .cad-modal-body {
+            min-height: 0;
+            overflow-y: auto;
             padding: 16px;
             display: flex;
             flex-direction: column;
             gap: 12px;
             font-size: 12px;
-            color: #c9d1d9;
+            color: var(--ui-text);
         }
         #box-furniture-catalog { display: block; max-height: 72vh; overflow-y: auto; }
-        #box-furniture-catalog h3 { margin: 14px 0 8px; font-size: 12px; font-weight: 600; color: var(--ui-text-dim, #adb5bd); }
+        #box-furniture-catalog h3 { margin: 14px 0 8px; font-size: 12px; font-weight: 600; color: var(--ui-muted); }
         #box-furniture-catalog h3:first-child { margin-top: 0; }
         .furniture-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-        .furniture-card { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px; background: #2a2f38; border: 1px solid #3c4557; border-radius: 6px; color: #e6edf3; font: inherit; font-size: 12px; cursor: pointer; }
-        .furniture-card:hover, .furniture-card:focus-visible { border-color: #4dabf7; background: #313a48; outline: none; }
+        .furniture-card { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px; background: var(--ui-bg-raised); border: 1px solid var(--ui-field-line); border-radius: 5px; color: var(--ui-text); font: inherit; font-size: 12px; cursor: pointer; }
+        .furniture-card:hover, .furniture-card:focus-visible { border-color: var(--ui-accent); background: var(--ui-hover); outline: none; }
         .furniture-card img { width: 100%; height: 84px; object-fit: contain; }
-        .furniture-card small { color: #adb5bd; font-size: 11px; }
+        .furniture-card small { color: var(--ui-muted); font-size: 11px; }
         .print-body { flex-direction: row; height: min(78vh, 860px); min-height: 0; }
         .print-settings { width: 250px; flex: none; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 6px; }
-        .print-settings fieldset { border: 1px solid #333d4e; border-radius: 6px; margin: 0; padding: 6px 10px 8px; min-width: 0; }
-        .print-settings legend { color: var(--ui-text-dim, #adb5bd); font-size: 11px; padding: 0 4px; }
+        .print-settings fieldset { border: 1px solid var(--ui-line); border-radius: 5px; margin: 0; padding: 6px 10px 8px; min-width: 0; }
+        .print-settings legend { color: var(--ui-muted); font-size: 11px; padding: 0 4px; }
         .print-settings label { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
         .print-row { justify-content: space-between; }
         .print-row select { width: 120px; }
-        .print-choice { display: flex; align-items: center; gap: 6px; border-radius: 4px; padding: 0 4px; }
-        .print-choice.shown { background: #313a48; }
+        .print-choice { display: flex; align-items: center; gap: 6px; border-radius: 3px; padding: 0 4px; }
+        .print-choice.shown { background: var(--ui-hover); }
         .print-choice button { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 5px 0; color: inherit; font: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         #box-print-fit { display: flex; flex-direction: column; gap: 6px; }
-        #box-print-fit.error, #lbl-print-status.error { color: #ffa8a8; }
-        #lbl-print-status { flex: 1; font-size: 12px; color: #c9d1d9; overflow-wrap: anywhere; }
-        .print-hint { color: var(--ui-text-dim, #adb5bd); font-size: 11.5px; }
-        #box-print-preview { flex: 1; min-width: 0; overflow: auto; background: #565d68; border-radius: 6px; padding: 12px; display: flex; cursor: zoom-in; }
+        #box-print-fit.error, #lbl-print-status.error { color: var(--ui-danger); }
+        #lbl-print-status { flex: 1; font-size: 12px; color: var(--ui-text); overflow-wrap: anywhere; }
+        .print-hint { color: var(--ui-muted); font-size: 12px; }
+        #box-print-preview { flex: 1; min-width: 0; overflow: auto; background: var(--mark-preview); border-radius: 5px; padding: 12px; display: flex; cursor: zoom-in; }
         #box-print-preview svg { display: block; margin: auto; width: 100%; height: 100%; }
         #box-print-preview.zoomed { cursor: zoom-out; align-items: flex-start; }
         #box-print-preview.zoomed svg { width: 260%; height: auto; flex: none; margin: 0; }
         #print-root { display: none; }
         @media print {
+            :root { color-scheme: light; }
             html, body { width: auto !important; height: auto !important; overflow: visible !important; background: #fff !important; }
             body > :not(#print-root) { display: none !important; }
             #print-root { display: block; }
@@ -917,8 +983,8 @@
         }
         .cad-modal-footer {
             padding: 10px 16px;
-            background: #181b22;
-            border-top: 1px solid #2e3646;
+            background: var(--ui-bg-deep);
+            border-top: 1px solid var(--ui-line);
             display: flex;
             align-items: center;
             justify-content: flex-end;
@@ -931,9 +997,9 @@
             margin-top: 4px;
         }
         .template-card {
-            background: #171920;
-            border: 1px solid #333d4e;
-            border-radius: 6px;
+            background: var(--ui-bg-deep);
+            border: 1px solid var(--ui-line);
+            border-radius: 5px;
             padding: 10px 8px;
             display: flex;
             flex-direction: column;
@@ -944,13 +1010,13 @@
             gap: 4px;
         }
         .template-card:hover {
-            background: #222834;
-            border-color: #58a6ff;
+            background: var(--ui-hover);
+            border-color: var(--ui-accent);
         }
         .template-card.active {
-            background: #1b3152;
-            border-color: #388bfd;
-            box-shadow: 0 0 0 1px #388bfd;
+            background: var(--ui-accent-soft);
+            border-color: var(--ui-accent);
+            box-shadow: 0 0 0 1px var(--ui-accent);
         }
         .template-card-icon {
             font-size: 24px;
@@ -959,11 +1025,11 @@
         .template-card-title {
             font-size: 11px;
             font-weight: 600;
-            color: #f0f6fc;
+            color: var(--ui-text);
         }
         .template-card-desc {
-            font-size: 9.5px;
-            color: #8b949e;
+            font-size: 11px;
+            color: var(--ui-muted);
             line-height: 1.2;
         }
 
@@ -971,8 +1037,8 @@
         .cad-progress-spinner {
             width: 14px;
             height: 14px;
-            border: 2px solid rgba(100, 181, 246, 0.25);
-            border-top-color: #64b5f6;
+            border: 2px solid var(--ui-accent-soft);
+            border-top-color: var(--ui-accent);
             border-radius: 50%;
             animation: spin 0.8s linear infinite;
             display: inline-block;
@@ -998,22 +1064,22 @@
             display: flex;
             flex-direction: column;
             background: var(--ui-bg);
-            border-right: 1px solid #111;
+            border-right: 1px solid var(--ui-edge);
             user-select: none;
         }
         #side-panel[hidden] { display: none; }
         /* Karty otwartych widoków nad rysunkiem */
-        #view-tabs { position: absolute; top: var(--ribbon-height, 150px); left: var(--side-width, 0px); right: 0; height: 28px; z-index: 19; display: flex; background: var(--ui-bg-deep); border-bottom: 1px solid #111; user-select: none; }
+        #view-tabs { position: absolute; top: var(--ribbon-height, 150px); left: var(--side-width, 0px); right: 0; height: 28px; z-index: 19; display: flex; background: var(--ui-bg-deep); border-bottom: 1px solid var(--ui-edge); user-select: none; }
         #view-tabs[hidden] { display: none; }
-        .view-tab { display: flex; align-items: center; flex: 0 1 auto; min-width: 54px; max-width: 220px; border-right: 1px solid #111; border-top: 2px solid transparent; color: var(--ui-muted); }
-        .view-tab.active { background: var(--ui-bg-raised); border-top-color: var(--ui-accent); color: #fff; }
+        .view-tab { display: flex; align-items: center; flex: 0 1 auto; min-width: 54px; max-width: 220px; border-right: 1px solid var(--ui-edge); border-top: 2px solid transparent; color: var(--ui-muted); }
+        .view-tab.active { background: var(--ui-bg-raised); border-top-color: var(--ui-accent); color: var(--ui-strong); }
         .view-tab:hover:not(.active) { background: var(--ui-hover); }
         .view-tab button { height: 100%; border: 0; background: none; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
         .view-tab button[role="tab"] { flex: 1; min-width: 0; padding: 0 4px 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .view-tab .view-tab-close { flex: none; width: 24px; padding: 0; color: var(--ui-muted); }
-        .view-tab .view-tab-close:hover { color: #fff; }
+        .view-tab .view-tab-close:hover { color: var(--ui-strong); }
         .view-tab button:focus-visible { outline: 1px solid var(--ui-accent); outline-offset: -2px; }
-        .side-card { color-scheme: dark; flex: 1; min-height: 0; overflow: auto; border-bottom: 1px solid #111; }
+        .side-card { flex: 1; min-height: 0; overflow: auto; border-bottom: 1px solid var(--ui-edge); }
         .side-card h2 { margin: 0; padding: 6px 10px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; background: var(--ui-bg-raised); }
                 .side-properties { display: flex; flex-direction: column; }
         .side-card h2 { cursor: pointer; user-select: none; display: flex; justify-content: space-between; }
@@ -1025,7 +1091,7 @@
         .side-properties.closed ~ .side-browser:not(.closed) { flex: 1; height: auto; }
         #side-split { flex: none; height: 5px; margin: -2px 0; z-index: 1; cursor: ns-resize; touch-action: none; }
         #side-split:hover { background: var(--ui-accent-soft); }
-        #browser-search { margin: 7px 8px 4px; padding: 4px 7px; background: var(--ui-bg-deep); border: 1px solid #565656; border-radius: 3px; color: #fff; font: inherit; font-size: 11.5px; }
+        #browser-search { margin: 7px 8px 4px; padding: 4px 7px; background: var(--ui-bg-deep); border: 1px solid var(--ui-field-line); border-radius: 3px; color: var(--ui-strong); font: inherit; font-size: 12px; }
         #browser-search:focus-visible { outline: 1px solid var(--ui-accent); border-color: var(--ui-accent); }
         #browser-tree { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 6px; font-size: 12px; }
         #browser-tree button { display: block; width: 100%; padding: 2px 8px 2px 26px; border: 0; background: none; color: var(--ui-text); font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
@@ -1034,8 +1100,8 @@
         #browser-tree button.tree-group.closed::before { content: "▸"; }
         #browser-tree button:hover, #browser-tree button:focus-visible { background: var(--ui-hover); outline: none; }
         #browser-tree button.current { font-weight: 700; color: var(--ui-accent); }
-        #browser-tree p { margin: 2px 8px 2px 26px; font-size: 11.5px; color: #8b96ab; }
-        #properties-body { flex: 1; min-height: 0; overflow-y: auto; font-size: 11.5px; }
+        #browser-tree p { margin: 2px 8px 2px 26px; font-size: 12px; color: var(--ui-muted); }
+        #properties-body { flex: 1; min-height: 0; overflow-y: auto; font-size: 12px; }
         /* Grupa paska opcji ułożona pionowo: nazwa, lista typów, pola, przyciski */
         #properties-body .cad-opt-group { flex-direction: column; align-items: stretch; gap: 9px; padding: 10px; }
         #properties-body .cad-opt-group:not(.active) { display: none; }
@@ -1074,19 +1140,19 @@
         #view-cube:active { cursor: grabbing; }
         .cube-face, #cube-home { pointer-events: auto; } /* obok kostki klika się w rysunek */
         #cube-body { position: absolute; left: 50%; top: 46%; transform-style: preserve-3d; }
-        .cube-face { position: absolute; left: -29px; top: -29px; width: 58px; height: 58px; display: grid; grid-template: 12px 1fr 12px / 12px 1fr 12px; background: rgba(58, 58, 58, 0.94); box-shadow: inset 0 0 0 1px #8a8a8a; backface-visibility: hidden; }
-        .cube-face span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; font-weight: 600; color: #eee; pointer-events: none; }
-        .cube-face div:hover { background: rgba(74, 176, 238, 0.55); }
-        #cube-ring { position: absolute; left: -54px; top: -54px; width: 108px; height: 108px; border-radius: 50%; border: 8px solid rgba(38, 38, 38, 0.78); outline: 1px solid rgba(140, 140, 140, 0.6); pointer-events: none; }
-        #cube-ring button { position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; margin: -10px; padding: 0; border: 0; border-radius: 50%; background: rgba(38, 38, 38, 0.95); color: #ddd; font: 600 11px inherit; font-size: 11px; font-weight: 600; pointer-events: auto; cursor: pointer; }
-        #cube-ring button[data-bearing="0"] { color: #ff6b6b; }
-        #cube-ring button:hover { background: var(--ui-accent); color: #fff; }
+        .cube-face { position: absolute; left: -29px; top: -29px; width: 58px; height: 58px; display: grid; grid-template: 12px 1fr 12px / 12px 1fr 12px; background: var(--cube-face); box-shadow: inset 0 0 0 1px var(--cube-line); backface-visibility: hidden; }
+        .cube-face span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; font-weight: 600; color: var(--cube-text); pointer-events: none; }
+        .cube-face div:hover { background: var(--cube-hover); }
+        #cube-ring { position: absolute; left: -54px; top: -54px; width: 108px; height: 108px; border-radius: 50%; border: 8px solid var(--cube-ring); outline: 1px solid var(--cube-line); pointer-events: none; }
+        #cube-ring button { position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; margin: -10px; padding: 0; border: 0; border-radius: 50%; background: var(--cube-face); color: var(--cube-text); font: 600 11px inherit; font-size: 11px; font-weight: 600; pointer-events: auto; cursor: pointer; }
+        #cube-ring button[data-bearing="0"] { color: var(--cube-north); }
+        #cube-ring button:hover { background: var(--ui-accent); color: var(--ui-strong); }
         #view-cube.flat { cursor: default; perspective: none; }
         #view-cube.flat #cube-body { top: 50%; }
         #view-cube.flat .cube-face { display: none; }
         #view-cube.flat #cube-ring { left: -42px; top: -42px; width: 84px; height: 84px; }
-        #cube-home { position: absolute; left: -6px; top: -4px; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: rgba(38, 38, 38, 0.92); color: #ddd; cursor: pointer; }
-        #cube-home:hover { background: var(--ui-hover); color: #fff; }
+        #cube-home { position: absolute; left: -6px; top: -4px; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 3px; background: var(--cube-face); color: var(--cube-text); cursor: pointer; }
+        #cube-home:hover { background: var(--ui-hover); color: var(--ui-strong); }
         #cube-home .ico { width: 16px; height: 16px; }
 
         /* Bottom Status Bar */
@@ -1097,12 +1163,12 @@
             right: 0;
             height: 30px;
             background: var(--ui-bg-deep);
-            border-top: 1px solid #3a3a3a;
+            border-top: 1px solid var(--ui-line);
             display: flex;
             align-items: center;
             justify-content: space-between;
             padding: 0 14px;
-            font-size: 11.5px;
+            font-size: 12px;
             z-index: 15;
         }
         #telemetry-text {
@@ -1110,7 +1176,7 @@
             font-weight: 500;
         }
         #telemetry-text.warning {
-            color: #ff6b6b;
+            color: var(--ui-danger);
             font-weight: 700;
         }
 
@@ -1129,18 +1195,18 @@
         #crosshair-dot {
             width: 10px;
             height: 10px;
-            border: 2px solid rgba(255, 255, 255, 0.92);
+            border: 2px solid var(--hud-cross);
             border-radius: 50%;
-            box-shadow: 0 0 6px rgba(0,0,0,0.85);
+            box-shadow: 0 0 6px var(--hud-shadow);
         }
         #interaction-prompt {
             margin-top: 14px;
-            background: rgba(15, 18, 24, 0.88);
-            border: 1px solid #4f5b73;
-            color: #ffd43b;
+            background: var(--hud-bg);
+            border: 1px solid var(--hud-line);
+            color: var(--hud-prompt);
             padding: 5px 12px;
             border-radius: 5px;
-            font-size: 13px;
+            font-size: 12px;
             font-weight: 600;
             display: none;
             white-space: nowrap;
@@ -1149,15 +1215,15 @@
         /* Uchwyty i wymiary zaznaczonej ściany */
         #wall-overlay, #wall-overlay svg { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
         #wall-overlay { z-index: 8; }
-        #wall-overlay line { stroke: #1971c2; stroke-width: 1; }
-        #wall-overlay circle { fill: #1971c2; }
+        #wall-overlay line { stroke: var(--mark-line); stroke-width: 1; }
+        #wall-overlay circle { fill: var(--mark-line); }
         .wall-grip, .wall-dim { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; }
         .wall-grip[hidden], .wall-dim[hidden] { display: none; }
-        .wall-grip { width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; background: #fff; border: 2px solid #1971c2; box-shadow: 0 0 3px rgba(0, 0, 0, 0.35); cursor: grab; }
+        .wall-grip { width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; background: var(--mark-paper); border: 2px solid var(--mark-line); box-shadow: 0 0 3px var(--ui-shadow); cursor: grab; }
         .wall-grip::after { content: ''; position: absolute; inset: -7px; }
-        .wall-grip:hover { border-color: #e8590c; background: #ffe8cc; }
-        .wall-dim { background: #fff; color: #1864ab; border: 1px solid #74c0fc; border-radius: 3px; padding: 1px 5px; font-size: 12px; font-weight: 600; cursor: text; white-space: nowrap; }
-        .wall-dim:hover { border-color: #1971c2; }
+        .wall-grip:hover { border-color: var(--mark-hover); background: var(--mark-hover-bg); }
+        .wall-dim { background: var(--mark-paper); color: var(--mark-text); border: 1px solid var(--mark-edge); border-radius: 3px; padding: 1px 5px; font-size: 12px; font-weight: 600; cursor: text; white-space: nowrap; }
+        .wall-dim:hover { border-color: var(--mark-line); }
         .wall-dim input { width: 52px; border: 0; outline: 0; font: inherit; color: inherit; text-align: center; background: transparent; }
 
         /* Floating Dimension Pill */
@@ -1165,13 +1231,13 @@
         #measure-label {
             position: absolute;
             pointer-events: none;
-            background: rgba(16, 20, 28, 0.92);
-            border: 1px solid #4dabf7;
-            color: #e7f5ff;
+            background: var(--hud-bg);
+            border: 1px solid var(--hud-line);
+            color: var(--hud-text);
             font-size: 12px;
             font-weight: 600;
             padding: 3px 8px;
-            border-radius: 4px;
+            border-radius: 3px;
             z-index: 9;
             display: none;
         }
@@ -1181,164 +1247,163 @@
         }
     
         /* Lista otworów w oknie Auto-BIM */
-        .floor-row { display: grid; grid-template-columns: 1fr 92px 92px 48px 64px; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 4px; font-size: 12px; color: #ced4da; }
-        .floor-row.active { background: rgba(100, 181, 246, 0.14); }
-        .floor-row.floor-head { color: #868e96; font-size: 11px; }
-        .floor-row input { width: 100%; box-sizing: border-box; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px; }
+        .floor-row { display: grid; grid-template-columns: 1fr 92px 92px 48px 64px; gap: 8px; align-items: center; padding: 4px 6px; border-radius: 3px; font-size: 12px; color: var(--ui-text); }
+        .floor-row.active { background: var(--ui-accent-soft); }
+        .floor-row.floor-head { color: var(--ui-muted); font-size: 11px; }
+        .floor-row input { width: 100%; box-sizing: border-box; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px; }
         .floor-walls { text-align: center; }
         .floor-remove { padding: 4px 8px; font-size: 11px; }
         .floor-remove:disabled { opacity: 0.35; cursor: default; }
-        #lbl-frame-counter { position: fixed; right: 12px; bottom: 44px; z-index: 40; padding: 5px 10px; border-radius: 4px; background: rgba(13, 17, 23, 0.85); color: #e6edf3; font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
-        #list-backups { max-height: 60vh; overflow-y: auto; color: #ced4da; line-height: 1.5; }
-        .backup-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 12px 8px 4px; border-bottom: 1px solid #2f3846; }
+        #lbl-frame-counter { position: fixed; right: 12px; bottom: 44px; z-index: 40; padding: 5px 10px; border-radius: 3px; background: var(--hud-bg); color: var(--hud-text); font-size: 12px; font-variant-numeric: tabular-nums; pointer-events: none; }
+        #list-backups { max-height: 60vh; overflow-y: auto; color: var(--ui-text); line-height: 1.5; }
+        .backup-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 12px 8px 4px; border-bottom: 1px solid var(--ui-line); }
         .backup-row strong, .backup-row small { display: block; }
-        .backup-row strong { color: #e6edf3; font-size: 12px; overflow-wrap: anywhere; }
-        .backup-row small { color: #adb5bd; font-size: 11px; }
+        .backup-row strong { color: var(--ui-text); font-size: 12px; overflow-wrap: anywhere; }
+        .backup-row small { color: var(--ui-muted); font-size: 11px; }
         .backup-row .cad-btn { flex-shrink: 0; padding: 5px 12px; }
         #list-rooms { max-height: 62vh; overflow-y: auto; }
-        #list-rooms h3 { margin: 12px 6px 6px; font-size: 12px; font-weight: 600; color: #e6edf3; }
+        #list-rooms h3 { margin: 12px 6px 6px; font-size: 12px; font-weight: 600; color: var(--ui-text); }
         #list-rooms section:first-child h3 { margin-top: 0; }
         .finish-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
-        .finish-controls select { background: var(--ui-bg-deep); border: 1px solid #565656; border-radius: 3px; color: #fff; padding: 2px 5px; font: inherit; max-width: 168px; }
-        .finish-controls input[type="color"] { width: 30px; height: 22px; padding: 1px; background: var(--ui-bg-deep); border: 1px solid #565656; border-radius: 3px; cursor: pointer; }
+        .finish-controls select { background: var(--ui-bg-deep); border: 1px solid var(--ui-field-line); border-radius: 3px; color: var(--ui-strong); padding: 2px 5px; font: inherit; max-width: 168px; }
+        .finish-controls input[type="color"] { width: 30px; height: 22px; padding: 1px; background: var(--ui-bg-deep); border: 1px solid var(--ui-field-line); border-radius: 3px; cursor: pointer; }
         .finish-controls :is(select, input):focus-visible { outline: 1px solid var(--ui-accent); border-color: var(--ui-accent); }
-        .finish-swatch { flex: none; width: 34px; height: 22px; border: 1px solid #565656; border-radius: 3px; }
+        .finish-swatch { flex: none; width: 34px; height: 22px; border: 1px solid var(--ui-field-line); border-radius: 3px; }
         .finish-swatch.empty { border-style: dashed; }
-        .finish-controls input[type="number"] { width: 46px; background: var(--ui-bg-deep); border: 1px solid #565656; border-radius: 3px; color: #fff; padding: 2px 4px; font: inherit; }
+        .finish-controls input[type="number"] { width: 46px; background: var(--ui-bg-deep); border: 1px solid var(--ui-field-line); border-radius: 3px; color: var(--ui-strong); padding: 2px 4px; font: inherit; }
         .finish-turn { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
-        #box-materials { color-scheme: dark; max-height: 66vh; overflow-y: auto; padding-right: 12px; font-size: 12px; color: #ced4da; }
-        #box-materials h3 { margin: 18px 0 8px; font-size: 13px; font-weight: 600; color: #e6edf3; }
+        #box-materials { max-height: 66vh; overflow-y: auto; padding-right: 12px; font-size: 12px; color: var(--ui-text); }
+        #box-materials h3 { margin: 18px 0 8px; font-size: 12px; font-weight: 600; color: var(--ui-text); }
         #box-materials h3:first-child { margin-top: 0; }
-        #box-materials b { font-weight: 400; color: #adb5bd; padding-top: 6px; }
+        #box-materials b { font-weight: 400; color: var(--ui-muted); padding-top: 6px; }
         .materials-house { display: grid; grid-template-columns: 170px 1fr; gap: 6px 10px; align-items: center; }
         .materials-floor { display: grid; grid-template-columns: 130px 1fr 1fr; gap: 6px 10px; align-items: center; }
         .materials-floor > span { overflow-wrap: anywhere; }
         .materials-floor .finish-controls { flex-wrap: wrap; }
-        .materials-hint { margin-right: auto; color: #adb5bd; font-size: 12px; }
-        .room-row { display: grid; grid-template-columns: 44px 1fr 84px 64px; gap: 2px 8px; align-items: center; padding: 3px 6px; font-size: 12px; color: #ced4da; }
-        .room-row input { width: 100%; box-sizing: border-box; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px; }
-        .room-row.uncertain input { border-color: #ff5c5c; }
-        .room-row small { grid-column: 2 / -1; color: #adb5bd; font-size: 11px; }
-        .room-row.uncertain small { color: #ff8787; }
+        .materials-hint { margin-right: auto; color: var(--ui-muted); font-size: 12px; }
+        .room-row { display: grid; grid-template-columns: 44px 1fr 84px 64px; gap: 2px 8px; align-items: center; padding: 3px 6px; font-size: 12px; color: var(--ui-text); }
+        .room-row input { width: 100%; box-sizing: border-box; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px; }
+        .room-row.uncertain input { border-color: var(--ui-danger); }
+        .room-row small { grid-column: 2 / -1; color: var(--ui-muted); font-size: 11px; }
+        .room-row.uncertain small { color: var(--ui-danger); }
         .room-area { text-align: right; font-variant-numeric: tabular-nums; }
-        #box-stats { color-scheme: dark; max-height: 68vh; padding-right: 12px; overflow-y: auto; font-size: 12px; color: #ced4da; }
-        #box-vent { max-height: 68vh; overflow-y: auto; font-size: 12px; color: #ced4da; }
-        #box-cinema { max-height: 68vh; overflow-y: auto; font-size: 12px; color: #ced4da; }
+        #box-stats { max-height: 68vh; padding-right: 12px; overflow-y: auto; font-size: 12px; color: var(--ui-text); }
+        #box-vent { max-height: 68vh; overflow-y: auto; font-size: 12px; color: var(--ui-text); }
+        #box-cinema { max-height: 68vh; overflow-y: auto; font-size: 12px; color: var(--ui-text); }
         #box-vent table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
         #box-cinema table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-        #box-vent th, #box-vent td { padding: 4px 6px; text-align: left; border-bottom: 1px solid #2f3846; }
-        #box-cinema th, #box-cinema td { padding: 4px 6px; text-align: left; border-bottom: 1px solid #2f3846; }
-        #box-vent th { font-weight: 400; color: #adb5bd; }
-        #box-cinema th { font-weight: 400; color: #adb5bd; }
-        #box-vent p { margin: 8px 0; color: #adb5bd; }
-        #box-cinema p { margin: 8px 0; color: #adb5bd; }
-        #box-stats h3 { margin: 18px 0 8px; font-size: 13px; font-weight: 600; color: #e6edf3; }
+        #box-vent th, #box-vent td { padding: 4px 6px; text-align: left; border-bottom: 1px solid var(--ui-line); }
+        #box-cinema th, #box-cinema td { padding: 4px 6px; text-align: left; border-bottom: 1px solid var(--ui-line); }
+        #box-vent th { font-weight: 400; color: var(--ui-muted); }
+        #box-cinema th { font-weight: 400; color: var(--ui-muted); }
+        #box-vent p { margin: 8px 0; color: var(--ui-muted); }
+        #box-cinema p { margin: 8px 0; color: var(--ui-muted); }
+        #box-stats h3 { margin: 18px 0 8px; font-size: 12px; font-weight: 600; color: var(--ui-text); }
         #box-stats h3:first-child { margin-top: 0; }
-        #box-stats h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: #e6edf3; }
-        #box-stats p { margin: 6px 0; color: #adb5bd; }
+        #box-stats h4 { margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--ui-text); }
+        #box-stats p { margin: 6px 0; color: var(--ui-muted); }
         #box-stats dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin: 0; }
-        #box-stats dl div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid #2f3846; }
-        #box-stats dd { margin: 0; color: #fff; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        #box-stats dl div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--ui-line); }
+        #box-stats dd { margin: 0; color: var(--ui-strong); white-space: nowrap; font-variant-numeric: tabular-nums; }
         #box-energy { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
-        #box-energy h3 { margin: 6px 0; font-size: 13px; }
+        #box-energy h3 { margin: 6px 0; font-size: 12px; }
         .energy-field { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 2px 0; }
         .energy-field input { width: 110px; }
         .energy-field select { width: 140px; }
         #box-energy-results { position: sticky; top: 0; }
         #box-energy-results table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-        #box-energy-results td { padding: 3px 6px; border-top: 1px solid #2f3846; }
+        #box-energy-results td { padding: 3px 6px; border-top: 1px solid var(--ui-line); }
         #box-energy-results td:last-child { text-align: right; white-space: nowrap; }
-        .energy-warning { color: #ffc078; }
+        .energy-warning { color: var(--ui-warning); }
         #box-stats table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-        #box-stats th { padding: 5px 6px; font-weight: 400; color: #adb5bd; text-align: right; vertical-align: bottom; }
-        #box-stats td { padding: 4px 6px; border-top: 1px solid #2f3846; text-align: right; white-space: nowrap; }
+        #box-stats th { padding: 5px 6px; font-weight: 400; color: var(--ui-muted); text-align: right; vertical-align: bottom; }
+        #box-stats td { padding: 4px 6px; border-top: 1px solid var(--ui-line); text-align: right; white-space: nowrap; }
         #box-stats th:first-child, #box-stats td:first-child, #box-stats .stats-rooms :is(th, td):nth-child(2), #box-stats .materials-table :is(th, td):nth-child(2) { text-align: left; }
         #box-stats .stats-mep :is(th, td) { width: 22%; text-align: left; }
         #box-stats .stats-mep :is(th, td):first-child { width: 34%; }
-        .stats-room { padding: 0; background: none; border: none; color: #74c0fc; font: inherit; text-align: left; cursor: pointer; }
+        .stats-room { padding: 0; background: none; border: none; color: var(--ui-accent); font: inherit; text-align: left; cursor: pointer; }
         #list-sun { max-height: 58vh; overflow-y: auto; }
         #box-checks { max-height: 60vh; overflow-y: auto; }
         #box-variants { max-height: 62vh; overflow: auto; }
         .journal-toolbar { display: flex; gap: 8px; align-items: center; margin: 0 6px 8px; }
         #box-journal { max-height: 58vh; overflow-y: auto; }
-        #box-journal > p { margin: 4px 6px 8px; font-size: 12px; color: #adb5bd; }
-        .journal-entry { margin: 0 6px 8px; padding: 8px 10px; border: 1px solid #2b3240; border-radius: 6px; font-size: 12px; color: #ced4da; }
+        #box-journal > p { margin: 4px 6px 8px; font-size: 12px; color: var(--ui-muted); }
+        .journal-entry { margin: 0 6px 8px; padding: 8px 10px; border: 1px solid var(--ui-line); border-radius: 5px; font-size: 12px; color: var(--ui-text); }
         .journal-entry p { margin: 6px 0 0; white-space: pre-wrap; }
         .journal-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-        .journal-kind { padding: 1px 7px; border-radius: 9px; background: #1c7ed6; color: #fff; font-size: 11px; }
-        .journal-kind.kind-DEFECT { background: #e03131; } .journal-kind.kind-ACCEPTANCE { background: #2f9e44; } .journal-kind.kind-NOTE { background: #495057; } .journal-kind.kind-DELIVERY { background: #e8590c; }
+        .journal-kind { padding: 1px 7px; border-radius: 3px; background: var(--log-kind); color: var(--log-text); font-size: 11px; }
+        .journal-kind.kind-DEFECT { background: var(--log-defect); } .journal-kind.kind-ACCEPTANCE { background: var(--log-acceptance); } .journal-kind.kind-NOTE { background: var(--log-note); } .journal-kind.kind-DELIVERY { background: var(--log-delivery); }
         .journal-actions { margin-left: auto; display: flex; gap: 4px; }
         .journal-photos { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
-        .journal-photos img { height: 72px; border-radius: 4px; cursor: zoom-in; border: 1px solid #343a40; }
-        #journal-photo-view { position: fixed; inset: 0; z-index: 10050; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; cursor: zoom-out; }
+        .journal-photos img { height: 72px; border-radius: 3px; cursor: zoom-in; border: 1px solid var(--ui-line); }
+        #journal-photo-view { position: fixed; inset: 0; z-index: 10050; background: var(--hud-shadow); display: none; align-items: center; justify-content: center; cursor: zoom-out; }
         #journal-photo-view.show { display: flex; }
         #journal-photo-view img { max-width: 94vw; max-height: 92vh; }
-        #box-variants table { border-collapse: collapse; width: 100%; font-size: 12px; color: #ced4da; }
-        #box-variants th, #box-variants td { padding: 4px 8px; border-bottom: 1px solid #2b3240; text-align: right; }
+        #box-variants table { border-collapse: collapse; width: 100%; font-size: 12px; color: var(--ui-text); }
+        #box-variants th, #box-variants td { padding: 4px 8px; border-bottom: 1px solid var(--ui-line); text-align: right; }
         #box-variants th:first-child, #box-variants td:first-child { text-align: left; }
-        #box-variants td.diff { color: #ffd43b; }
-        #box-checks h3 { margin: 12px 6px 6px; font-size: 12px; font-weight: 600; color: #e6edf3; }
-        #box-checks p { margin: 4px 6px; font-size: 12px; color: #adb5bd; }
-        .check-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 4px 6px; font-size: 12px; color: #ced4da; border-bottom: 1px solid #2b3240; }
-        #list-sun h3 { margin: 12px 6px 6px; font-size: 12px; font-weight: 600; color: #e6edf3; }
-        #list-sun p { margin: 4px 6px; font-size: 12px; color: #adb5bd; }
-        .sun-row { display: grid; grid-template-columns: 150px 1fr 190px 84px; gap: 10px; align-items: center; padding: 4px 6px; font-size: 12px; color: #ced4da; }
-        .sun-bar { position: relative; height: 8px; border-radius: 4px; background: #2c3342; overflow: hidden; }
-        .sun-bar span { position: absolute; top: 0; bottom: 0; background: #ffd43b; }
+        #box-variants td.diff { color: var(--ui-warning); }
+        #box-checks h3 { margin: 12px 6px 6px; font-size: 12px; font-weight: 600; color: var(--ui-text); }
+        #box-checks p { margin: 4px 6px; font-size: 12px; color: var(--ui-muted); }
+        .check-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 4px 6px; font-size: 12px; color: var(--ui-text); border-bottom: 1px solid var(--ui-line); }
+        #list-sun h3 { margin: 12px 6px 6px; font-size: 12px; font-weight: 600; color: var(--ui-text); }
+        #list-sun p { margin: 4px 6px; font-size: 12px; color: var(--ui-muted); }
+        .sun-row { display: grid; grid-template-columns: 150px 1fr 190px 84px; gap: 10px; align-items: center; padding: 4px 6px; font-size: 12px; color: var(--ui-text); }
+        .sun-bar { position: relative; height: 8px; border-radius: 3px; background: var(--ui-line); overflow: hidden; }
+        .sun-bar span { position: absolute; top: 0; bottom: 0; background: var(--ui-warning); }
         .sun-total { text-align: right; font-variant-numeric: tabular-nums; }
-        .sun-controls { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; color: #ced4da; }
-        .sun-controls .cad-btn.active { border-color: var(--ui-accent); color: #fff; }
-        .sun-warning { margin: 0 0 8px; font-size: 12px; color: #ffc078; }
-        #cad-plot-dialog .cad-modal-body { color-scheme: dark; max-height: 72vh; overflow-y: auto; font-size: 12px; color: #ced4da; }
-        #cad-plot-dialog h3 { margin: 16px 0 6px; font-size: 13px; font-weight: 600; color: #e6edf3; }
+        .sun-controls { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; color: var(--ui-text); }
+        .sun-warning { margin: 0 0 8px; font-size: 12px; color: var(--ui-warning); }
+        #cad-plot-dialog .cad-modal-body { max-height: 72vh; overflow-y: auto; font-size: 12px; color: var(--ui-text); }
+        #cad-plot-dialog h3 { margin: 16px 0 6px; font-size: 12px; font-weight: 600; color: var(--ui-text); }
         #cad-plot-dialog p { margin: 4px 0; }
-        #cad-plot-dialog .bad { color: #ff8787; }
+        #cad-plot-dialog .bad { color: var(--ui-danger); }
         #cad-levels-dialog table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-        #cad-levels-dialog th { padding: 4px 6px; font-weight: 400; color: #adb5bd; text-align: right; }
-        #cad-levels-dialog td { padding: 3px 6px; text-align: right; border-top: 1px solid #2f3846; }
+        #cad-levels-dialog th { padding: 4px 6px; font-weight: 400; color: var(--ui-muted); text-align: right; }
+        #cad-levels-dialog td { padding: 3px 6px; text-align: right; border-top: 1px solid var(--ui-line); }
         #cad-levels-dialog input[type="number"] { text-align: right; }
         #cad-plot-dialog table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-        #cad-plot-dialog th { padding: 4px 6px; font-weight: 400; color: #adb5bd; text-align: right; vertical-align: bottom; }
-        #cad-plot-dialog td { padding: 3px 6px; text-align: right; border-top: 1px solid #2f3846; white-space: nowrap; }
+        #cad-plot-dialog th { padding: 4px 6px; font-weight: 400; color: var(--ui-muted); text-align: right; vertical-align: bottom; }
+        #cad-plot-dialog td { padding: 3px 6px; text-align: right; border-top: 1px solid var(--ui-line); white-space: nowrap; }
         #cad-plot-dialog th:first-child, #cad-plot-dialog td:first-child { text-align: left; }
         #cad-plot-dialog input[type="number"] { width: 78px; text-align: right; }
         #cad-plot-dialog .plot-fields { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; }
         #cad-plot-dialog dl { display: grid; grid-template-columns: 1fr 1fr; gap: 0 28px; margin: 0 0 8px; }
-        #cad-plot-dialog dl div { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #2f3846; }
-        #cad-plot-dialog dd { margin: 0; color: #fff; }
-        #cad-plot-dialog dd.bad { color: #ff8787; }
-        #cad-plot-dialog .plot-note { color: #adb5bd; font-size: 11.5px; }
-        #cad-place-dialog .form-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 12px; color: #ced4da; }
-        .dark-input { background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px; }
+        #cad-plot-dialog dl div { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid var(--ui-line); }
+        #cad-plot-dialog dd { margin: 0; color: var(--ui-strong); }
+        #cad-plot-dialog dd.bad { color: var(--ui-danger); }
+        #cad-plot-dialog .plot-note { color: var(--ui-muted); font-size: 12px; }
+        #cad-place-dialog .form-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 12px; color: var(--ui-text); }
+        .dark-input { background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px; }
         .stats-room:hover, .stats-room:focus-visible { text-decoration: underline; }
-        #lbl-stats-status { flex: 1; min-width: 0; font-size: 11px; color: #adb5bd; overflow-wrap: anywhere; }
-        #lbl-stats-status.error { color: #ff8787; }
-        .floor-add { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid #2f3846; padding-top: 12px; font-size: 12px; color: #ced4da; }
+        #lbl-stats-status { flex: 1; min-width: 0; font-size: 11px; color: var(--ui-muted); overflow-wrap: anywhere; }
+        #lbl-stats-status.error { color: var(--ui-danger); }
+        .floor-add { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid var(--ui-line); padding-top: 12px; font-size: 12px; color: var(--ui-text); }
         .floor-add label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
-        .bim-field { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: #ced4da; }
-        .bim-field select, .bim-field input { background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 11px; }
+        .bim-field { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--ui-text); }
+        .bim-field select, .bim-field input { background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 11px; }
         .bim-field select { width: 220px; }
         .bim-field input { width: 70px; text-align: center; }
-        #lbl-bim-align { font-size: 10px; line-height: 1.4; color: #74c0fc; }
-        #lbl-bim-align.warning { color: #ffd43b; }
-        #box-bim-openings { background: #181c24; border: 1px solid #2f3846; border-radius: 6px; padding: 8px 10px; }
-        .bim-opening-row { display: grid; grid-template-columns: 30px 1fr 44px 62px 62px; gap: 6px; align-items: center; padding: 2px 4px; border-radius: 4px; font-size: 11px; color: #ced4da; }
-        .bim-opening-row:not(.bim-opening-head):hover { background: rgba(100, 181, 246, 0.12); }
-        .bim-opening-head { color: #868e96; }
-        #box-bim-furniture { background: #181c24; border: 1px solid #2f3846; border-radius: 6px; padding: 8px 10px; }
+        #lbl-bim-align { font-size: 11px; line-height: 1.4; color: var(--ui-accent); }
+        #lbl-bim-align.warning { color: var(--ui-warning); }
+        #box-bim-openings { background: var(--ui-bg-deep); border: 1px solid var(--ui-line); border-radius: 5px; padding: 8px 10px; }
+        .bim-opening-row { display: grid; grid-template-columns: 30px 1fr 44px 62px 62px; gap: 6px; align-items: center; padding: 2px 4px; border-radius: 3px; font-size: 11px; color: var(--ui-text); }
+        .bim-opening-row:not(.bim-opening-head):hover { background: var(--ui-accent-soft); }
+        .bim-opening-head { color: var(--ui-muted); }
+        #box-bim-furniture { background: var(--ui-bg-deep); border: 1px solid var(--ui-line); border-radius: 5px; padding: 8px 10px; }
         #box-bim-furniture .bim-opening-row { grid-template-columns: 30px 1fr 66px 62px; }
         #box-bim-furniture.empty .bim-opening-row, #box-bim-furniture.empty .bim-opening-hint { display: none; }
-        .bim-furniture-switch, .bim-furniture-layer { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 11px; color: #ced4da; }
+        .bim-furniture-switch, .bim-furniture-layer { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 11px; color: var(--ui-text); }
         .bim-furniture-switch { cursor: pointer; }
-        .bim-furniture-layer select { flex: 1; min-width: 0; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 11px; }
-        .bim-opening-row.uncertain { background: rgba(255, 92, 92, 0.16); }
-        .bim-opening-row.uncertain .bim-opening-no { color: #ff8787; }
+        .bim-furniture-layer select { flex: 1; min-width: 0; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 11px; }
+        .bim-opening-row.uncertain { background: var(--ui-danger-soft); }
+        .bim-opening-row.uncertain .bim-opening-no { color: var(--ui-danger); }
         .bim-opening-no { font-weight: 700; }
-        .bim-opening-row select, .bim-opening-row input { width: 100%; box-sizing: border-box; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 2px 4px; border-radius: 4px; font-size: 11px; }
-        .bim-opening-row input.assumed { border-color: #b08900; color: #ffd43b; }
+        .bim-opening-row select, .bim-opening-row input { width: 100%; box-sizing: border-box; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 2px 4px; border-radius: 3px; font-size: 11px; }
+        .bim-opening-row input.assumed { border-color: var(--ui-warning); color: var(--ui-warning); }
         .bim-opening-row input:disabled { opacity: 0.35; }
-        .bim-opening-hint { margin-top: 6px; font-size: 10px; line-height: 1.4; color: #868e96; }
-        #lbl-bim-warnings { display: none; background: rgba(252, 196, 25, 0.1); border: 1px solid rgba(252, 196, 25, 0.4); color: #ffe066; border-radius: 6px; padding: 8px 10px; font-size: 11px; line-height: 1.4; }
+        .bim-opening-hint { margin-top: 6px; font-size: 11px; line-height: 1.4; color: var(--ui-muted); }
+        #lbl-bim-warnings { display: none; background: var(--ui-warning-soft); border: 1px solid var(--ui-warning-line); color: var(--ui-warning); border-radius: 5px; padding: 8px 10px; font-size: 11px; line-height: 1.4; }
     </style>
 </head>
 <body>
@@ -2362,7 +2427,7 @@
                     <input id="inp-fence-height" type="number" min="0.5" max="2.5" step="0.05" value="1.50" />
                     <span class="opt-unit">m</span>
                 </div>
-                <span id="lbl-paving-warning" class="opt-text" style="color: #ffa94d;"></span>
+                <span id="lbl-paving-warning" class="opt-text" style="color: var(--ui-warning);"></span>
                 <span id="lbl-paving-size" class="opt-text"></span>
                 <button id="btn-paving-done" class="cad-btn">Zakończ</button>
                 <span id="lbl-paving-hint" class="opt-hint"></span>
@@ -2644,7 +2709,7 @@
     <div id="bottom-statusbar">
         <div id="telemetry-text">Gotowy | Tryb: Wybierz i Nawiguj (Kliknij obiekt aby zaznaczyć, przeciągnij LPM/PPM aby obrócić widok 3D)</div>
         <button id="hidden-status" type="button" title="Pokaż wszystkie elementy (Alt+H)" hidden></button>
-        <div id="history-status" style="color:#8b96ab;">Nawigacja: LPM / PPM = Obrót 3D | ŚPM = Przesuwanie | Rolka = Zoom | Tab = Spacer FPP</div>
+        <div id="history-status" style="color:var(--ui-muted);">Nawigacja: LPM / PPM = Obrót 3D | ŚPM = Przesuwanie | Rolka = Zoom | Tab = Spacer FPP</div>
     </div>
 
     <!-- Context Menu for Right-Click (PPM) -->
@@ -2685,12 +2750,12 @@
             <div id="unsaved-dialog-title" class="cad-modal-title">Zapisać zmiany?</div>
         </div>
         <div class="cad-modal-body">
-            <p id="unsaved-dialog-msg" style="line-height: 1.5; color: #e6edf3; margin: 0;"></p>
+            <p id="unsaved-dialog-msg" style="line-height: 1.5; color: var(--ui-text); margin: 0;"></p>
         </div>
         <div class="cad-modal-footer">
             <button type="button" value="cancel" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
             <button type="button" value="discard" class="cad-btn danger-btn" style="padding: 5px 12px;">Nie zapisuj</button>
-            <button type="button" value="save" class="cad-btn" style="padding: 5px 16px; background: var(--ui-accent); border-color: var(--ui-accent); color: #0b1a24; font-weight: 600;" autofocus>Zapisz</button>
+            <button type="button" value="save" class="cad-btn primary" style="padding: 5px 16px;" autofocus>Zapisz</button>
         </div>
     </dialog>
 
@@ -2700,12 +2765,12 @@
             <div id="recovery-dialog-title" class="cad-modal-title">Odzyskać projekt?</div>
         </div>
         <div class="cad-modal-body">
-            <p id="recovery-dialog-msg" style="line-height: 1.5; color: #e6edf3; margin: 0;"></p>
+            <p id="recovery-dialog-msg" style="line-height: 1.5; color: var(--ui-text); margin: 0;"></p>
         </div>
         <div class="cad-modal-footer">
             <button type="button" value="later" class="cad-btn" style="padding: 5px 12px;">Zapytaj później</button>
             <button type="button" value="discard" class="cad-btn danger-btn" style="padding: 5px 12px;">Usuń autozapis</button>
-            <button type="button" value="recover" class="cad-btn" style="padding: 5px 16px; background: var(--ui-accent); border-color: var(--ui-accent); color: #0b1a24; font-weight: 600;" autofocus>Odzyskaj</button>
+            <button type="button" value="recover" class="cad-btn primary" style="padding: 5px 16px;" autofocus>Odzyskaj</button>
         </div>
     </dialog>
 
@@ -2746,7 +2811,7 @@
             <div class="cad-modal-footer">
                 <span id="lbl-print-status" role="status"></span>
                 <button id="btn-done-print-dialog" class="cad-btn" style="padding: 5px 16px;">Zamknij</button>
-                <button id="btn-save-pdf" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Zapisz PDF…</button>
+                <button id="btn-save-pdf" class="cad-btn primary" style="padding: 5px 16px;">Zapisz PDF…</button>
             </div>
         </div>
     </div>
@@ -2760,7 +2825,7 @@
             </div>
             <div class="cad-modal-body"><div id="list-backups"></div></div>
             <div class="cad-modal-footer">
-                <button id="btn-done-backups-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-backups-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2773,8 +2838,8 @@
                 <button id="confirm-dialog-close-btn" class="cad-modal-close" title="Zamknij">✕</button>
             </div>
             <div class="cad-modal-body">
-                <p id="confirm-dialog-msg" style="line-height: 1.5; color: #e6edf3;">Czy na pewno chcesz usunąć ten obiekt?</p>
-                <p style="font-size: 11px; color: #8b949e;">Operację można w każdej chwili cofnąć za pomocą skrótu klawiszowego Ctrl+Z.</p>
+                <p id="confirm-dialog-msg" style="line-height: 1.5; color: var(--ui-text);">Czy na pewno chcesz usunąć ten obiekt?</p>
+                <p style="font-size: 11px; color: var(--ui-muted);">Operację można w każdej chwili cofnąć za pomocą skrótu klawiszowego Ctrl+Z.</p>
             </div>
             <div class="cad-modal-footer">
                 <button id="confirm-dialog-cancel" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
@@ -2792,7 +2857,7 @@
             <div id="values-dialog-fields" class="cad-modal-body" style="display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center;"></div>
             <div class="cad-modal-footer">
                 <button id="values-dialog-cancel" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
-                <button id="values-dialog-ok" class="cad-btn" style="padding: 5px 14px; font-weight: 600;">OK</button>
+                <button id="values-dialog-ok" class="cad-btn primary" style="padding: 5px 14px; font-weight: 600;">OK</button>
             </div>
         </div>
     </div>
@@ -2805,7 +2870,7 @@
             </div>
             <div class="cad-modal-body" style="display: grid; grid-template-columns: 640px 1fr; gap: 14px;">
                 <div>
-                    <canvas id="material-canvas" width="640" height="420" style="width: 640px; height: 420px; background: #1b1f27; border-radius: 6px; cursor: crosshair; display: block;"></canvas>
+                    <canvas id="material-canvas" width="640" height="420" style="width: 640px; height: 420px; background: var(--ui-bg-deep); border-radius: 5px; cursor: crosshair; display: block;"></canvas>
                     <div style="display: flex; gap: 8px; align-items: center; margin-top: 6px;">
                         <button id="material-file" class="cad-btn" style="padding: 4px 10px;">Wybierz plik…</button>
                         <input id="material-file-input" type="file" accept="image/*" style="display: none;" />
@@ -2823,7 +2888,7 @@
                     <div style="display: flex; gap: 6px;"><input id="material-joint" class="dark-input" type="number" step="1" min="0" max="20" value="0" style="width: 70px;" /><input id="material-joint-color" type="color" value="#d9d9d9" title="Kolor fugi" /></div>
                     <span>Gdzie użyć</span>
                     <div id="material-where" style="display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 12px;"></div>
-                    <span>Podgląd</span><canvas id="material-preview" width="160" height="160" style="width: 160px; height: 160px; border-radius: 4px; background: #2b3035;"></canvas>
+                    <span>Podgląd</span><canvas id="material-preview" width="160" height="160" style="width: 160px; height: 160px; border-radius: 3px; background: var(--ui-bg-raised);"></canvas>
                 </div>
             </div>
             <div style="padding: 0 16px 8px;">
@@ -2833,7 +2898,7 @@
             <div class="cad-modal-footer">
                 <button id="material-cancel" class="cad-btn" style="padding: 5px 12px;">Zamknij</button>
                 <button id="material-new" class="cad-btn" style="padding: 5px 12px; display: none;">Nowy materiał</button>
-                <button id="material-save" class="cad-btn" style="padding: 5px 14px; font-weight: 600;">Zapisz w bibliotece</button>
+                <button id="material-save" class="cad-btn primary" style="padding: 5px 14px; font-weight: 600;">Zapisz w bibliotece</button>
             </div>
         </div>
     </div>
@@ -2856,7 +2921,7 @@
                 </div>
             </div>
             <div class="cad-modal-footer">
-                <button id="btn-done-floors-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-floors-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2870,7 +2935,7 @@
             </div>
             <div class="cad-modal-body">
                 <div class="journal-toolbar">
-                    <button id="btn-journal-add" class="cad-btn walkthrough-btn">Nowy wpis</button>
+                    <button id="btn-journal-add" class="cad-btn primary">Nowy wpis</button>
                     <select id="sel-journal-kind" class="ribbon-select" aria-label="Rodzaj wpisów"></select>
                     <select id="sel-journal-floor" class="ribbon-select" aria-label="Piętro"></select>
                 </div>
@@ -2878,7 +2943,7 @@
             </div>
             <div class="cad-modal-footer">
                 <button id="btn-journal-hide" class="cad-btn">Ukryj znaczniki</button>
-                <button id="btn-done-journal-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-journal-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2891,7 +2956,7 @@
             </div>
             <div class="cad-modal-body"><div id="box-variants"></div></div>
             <div class="cad-modal-footer">
-                <button id="btn-done-variants-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-variants-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2904,7 +2969,7 @@
             <div class="cad-modal-body"><div id="box-checks"></div></div>
             <div class="cad-modal-footer">
                 <button id="btn-hide-check-marks" class="cad-btn">Ukryj znaczniki</button>
-                <button id="btn-done-checks-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-checks-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2917,7 +2982,7 @@
             <div class="cad-modal-body"><div id="box-vent"></div></div>
             <div class="cad-modal-footer">
                 <button id="btn-vent-terminals" class="cad-btn" style="padding: 5px 16px;">Dodaj brakujące anemostaty</button>
-                <button id="btn-done-vent-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-vent-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2931,7 +2996,7 @@
             <div class="cad-modal-body"><div id="box-cinema"></div></div>
             <div class="cad-modal-footer">
                 <button id="btn-cinema-speakers" class="cad-btn" style="padding: 5px 16px;">Dodaj brakujące głośniki</button>
-                <button id="btn-done-cinema-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-cinema-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2946,7 +3011,7 @@
             <div class="cad-modal-footer">
                 <span id="lbl-stats-status" role="status"></span>
                 <button id="btn-export-stats" class="cad-btn" style="padding: 5px 16px;">Eksportuj do CSV</button>
-                <button id="btn-done-stats-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-stats-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2960,7 +3025,7 @@
             </div>
             <div class="cad-modal-body"><div id="box-energy"><div id="box-energy-inputs"></div><div id="box-energy-results"></div></div></div>
             <div class="cad-modal-footer">
-                <button id="btn-done-energy-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-energy-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2976,7 +3041,7 @@
             <div class="cad-modal-body"><div id="box-materials"></div></div>
             <div class="cad-modal-footer">
                 <span class="materials-hint">Jedną ścianę albo jej część pomalujesz narzędziem „Maluj”. Powierzchnie są w „Statystykach”.</span>
-                <button id="btn-done-materials-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-materials-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2988,7 +3053,7 @@
             </div>
             <div class="cad-modal-body"><div id="list-rooms"></div></div>
             <div class="cad-modal-footer">
-                <button id="btn-done-rooms-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-rooms-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
             </div>
         </div>
     </div>
@@ -3011,9 +3076,9 @@
                 <p id="lbl-sun-no-north" class="sun-warning">Kierunek północy nie jest ustawiony. Program przyjął, że północ to góra rzutu, więc godziny mogą być błędne.</p>
                 <div id="lbl-sun-place" class="sun-controls"></div>
                 <div id="list-sun"></div>
-                <p style="margin: 10px 6px 0; font-size: 11px; color: #8b96ab;">Godziny, w których słońce pada na co najmniej 0,1 m² szyby przy bezchmurnym niebie. Uwzględnia dach, ściany, balkon i lukarnę, a pomija drzewa i sąsiednie domy. Dokładność to ok. 10 minut.</p>
+                <p style="margin: 10px 6px 0; font-size: 11px; color: var(--ui-muted);">Godziny, w których słońce pada na co najmniej 0,1 m² szyby przy bezchmurnym niebie. Uwzględnia dach, ściany, balkon i lukarnę, a pomija drzewa i sąsiednie domy. Dokładność to ok. 10 minut.</p>
             </div>
-            <div class="cad-modal-footer"><button id="btn-done-sun-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button></div>
+            <div class="cad-modal-footer"><button id="btn-done-sun-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button></div>
         </div>
     </div>
 
@@ -3089,7 +3154,7 @@
                     </div>
                 </div>
             </div>
-            <div class="cad-modal-footer"><button id="btn-done-plot-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Gotowe</button></div>
+            <div class="cad-modal-footer"><button id="btn-done-plot-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button></div>
         </div>
     </div>
     <div id="cad-place-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="place-dialog-title">
@@ -3110,12 +3175,12 @@
                         <g id="place-north-arrow"><path d="M60 14l7 14h-14z" fill="#ff6b6b"/><text x="60" y="11" text-anchor="middle" font-size="11" font-weight="700" fill="#ff6b6b">N</text></g>
                     </svg>
                 </div>
-                <p style="margin: 0; font-size: 11.5px; color: #adb5bd;">Kierunek północy znajdziesz na projekcie zagospodarowania działki albo na mapie. Wartość ujemna oznacza odchylenie w lewo. Dane zostają w pliku projektu.</p>
+                <p style="margin: 0; font-size: 12px; color: var(--ui-muted);">Kierunek północy znajdziesz na projekcie zagospodarowania działki albo na mapie. Wartość ujemna oznacza odchylenie w lewo. Dane zostają w pliku projektu.</p>
                 <p id="lbl-place-error" class="sun-warning" style="display: none;">Podaj współrzędne w Polsce (szerokość 49–55, długość 14–24,5) i kąt od −180 do 180.</p>
             </div>
             <div class="cad-modal-footer">
                 <button id="btn-cancel-place-dialog" class="cad-btn" style="padding: 5px 16px;">Anuluj</button>
-                <button id="btn-save-place-dialog" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">Zapisz</button>
+                <button id="btn-save-place-dialog" class="cad-btn primary" style="padding: 5px 16px;">Zapisz</button>
             </div>
         </div>
     </div>
@@ -3128,7 +3193,7 @@
                 <button id="btn-close-new-project-modal" class="cad-modal-close" title="Zamknij">✕</button>
             </div>
             <div class="cad-modal-body">
-                <span style="font-size: 11px; font-weight: 600; color: #64b5f6; text-transform: uppercase;">1. Wybierz szablon startowy:</span>
+                <span style="font-size: 11px; font-weight: 600; color: var(--ui-accent); text-transform: uppercase;">1. Wybierz szablon startowy:</span>
                 <div class="template-cards-grid">
                     <div class="template-card active" data-template="blank">
                         <span class="template-card-icon">📐</span>
@@ -3147,18 +3212,18 @@
                     </div>
                 </div>
 
-                <span style="font-size: 11px; font-weight: 600; color: #64b5f6; text-transform: uppercase; margin-top: 6px;">2. Parametry projektu:</span>
+                <span style="font-size: 11px; font-weight: 600; color: var(--ui-accent); text-transform: uppercase; margin-top: 6px;">2. Parametry projektu:</span>
                 <div class="form-row">
                     <span>Nazwa projektu:</span>
-                    <input id="inp-new-proj-name" type="text" value="Nowy_Projekt_1" style="width: 180px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px;" />
+                    <input id="inp-new-proj-name" type="text" value="Nowy_Projekt_1" style="width: 180px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
                 </div>
                 <div class="form-row">
                     <span>Wysokość kondygnacji (m):</span>
-                    <input id="inp-new-proj-height" type="number" step="0.05" min="2.0" max="4.5" value="2.75" style="width: 100px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px;" />
+                    <input id="inp-new-proj-height" type="number" step="0.05" min="2.0" max="4.5" value="2.75" style="width: 100px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
                 </div>
                 <div class="form-row">
                     <span>Kondygnacje początkowe:</span>
-                    <select id="sel-new-proj-floors" style="width: 140px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px;">
+                    <select id="sel-new-proj-floors" style="width: 140px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;">
                         <option value="1">1 (Tylko Parter)</option>
                         <option value="2" selected>2 (Parter + Piętro)</option>
                     </select>
@@ -3166,7 +3231,7 @@
             </div>
             <div class="cad-modal-footer">
                 <button id="btn-cancel-new-project" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
-                <button id="btn-submit-new-project" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">✅ Utwórz Projekt</button>
+                <button id="btn-submit-new-project" class="cad-btn primary" style="padding: 5px 16px;">✅ Utwórz Projekt</button>
             </div>
         </div>
     </div>
@@ -3192,11 +3257,11 @@
             <div class="cad-modal-body">
                 <div class="form-row">
                     <span>Nazwa mebla:</span>
-                    <input id="inp-custom-furn-name" type="text" value="Szafka_Custom_120" style="width: 200px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px;" />
+                    <input id="inp-custom-furn-name" type="text" value="Szafka_Custom_120" style="width: 200px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
                 </div>
                 <div class="form-row">
                     <span>Kategoria montażu:</span>
-                    <select id="sel-custom-furn-type" style="width: 200px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px;">
+                    <select id="sel-custom-furn-type" style="width: 200px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;">
                         <option value="base" selected>🗄️ Zabudowa stojąca (podłoga 0.0m)</option>
                         <option value="wall">🗄️ Zabudowa wisząca (wysokość 1.45m)</option>
                         <option value="free">🛋️ Mebel wolnostojący (pokój)</option>
@@ -3204,19 +3269,19 @@
                 </div>
                 <div class="form-row">
                     <span>Szerokość X (m):</span>
-                    <input id="inp-custom-furn-w" type="number" step="0.05" min="0.20" max="6.00" value="1.20" style="width: 100px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px;" />
+                    <input id="inp-custom-furn-w" type="number" step="0.05" min="0.20" max="6.00" value="1.20" style="width: 100px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
                 </div>
                 <div class="form-row">
                     <span>Głębokość Z (m):</span>
-                    <input id="inp-custom-furn-d" type="number" step="0.05" min="0.20" max="3.00" value="0.60" style="width: 100px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px;" />
+                    <input id="inp-custom-furn-d" type="number" step="0.05" min="0.20" max="3.00" value="0.60" style="width: 100px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
                 </div>
                 <div class="form-row">
                     <span>Wysokość Y (m):</span>
-                    <input id="inp-custom-furn-h" type="number" step="0.05" min="0.20" max="3.20" value="0.85" style="width: 100px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px;" />
+                    <input id="inp-custom-furn-h" type="number" step="0.05" min="0.20" max="3.20" value="0.85" style="width: 100px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
                 </div>
                 <div class="form-row">
                     <span>Wykończenie / Kolor:</span>
-                    <select id="sel-custom-furn-mat" style="width: 200px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px;">
+                    <select id="sel-custom-furn-mat" style="width: 200px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;">
                         <option value="wood" selected>🌳 Dąb Naturalny (Drewno)</option>
                         <option value="white">⚪ Biel Alpejska (Mat)</option>
                         <option value="anthracite">⚫ Antracyt Grafit (Mat)</option>
@@ -3226,16 +3291,16 @@
             </div>
             <div class="cad-modal-footer">
                 <button id="btn-cancel-custom-furn" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
-                <button id="btn-submit-custom-furn" class="cad-btn walkthrough-btn" style="padding: 5px 16px;">✅ Utwórz i Wstaw</button>
+                <button id="btn-submit-custom-furn" class="cad-btn primary" style="padding: 5px 16px;">✅ Utwórz i Wstaw</button>
             </div>
         </div>
     </div>
 
     <!-- CAD Analysis Progress Modal Dialog -->
     <div id="cad-progress-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
-        <div class="cad-modal-box" style="max-width: 480px; width: 90%; padding: 0; border: 1px solid #3c4b64; box-shadow: 0 20px 50px rgba(0,0,0,0.85); background: #181d26;">
-            <div class="cad-modal-header" style="background: #14171f; border-bottom: 1px solid #2a3444; padding: 12px 18px; display: flex; justify-content: space-between; align-items: center;">
-                <div class="cad-modal-title" style="font-size: 13px; font-weight: 700; color: #64b5f6; display: flex; align-items: center; gap: 8px;">
+        <div class="cad-modal-box" style="max-width: 480px; width: 90%; padding: 0; border: 1px solid var(--ui-line); box-shadow: 0 20px 50px var(--ui-shadow); background: var(--ui-bg);">
+            <div class="cad-modal-header" style="background: var(--ui-field); border-bottom: 1px solid var(--ui-line); padding: 12px 18px; display: flex; justify-content: space-between; align-items: center;">
+                <div class="cad-modal-title" style="font-size: 12px; font-weight: 700; color: var(--ui-accent); display: flex; align-items: center; gap: 8px;">
                     <span id="cad-progress-spinner" class="cad-progress-spinner"></span>
                     <span id="cad-progress-title">Analiza Wektorowa Rzutu CAD (Auto-BIM)</span>
                 </div>
@@ -3244,20 +3309,20 @@
             <div class="cad-modal-body" style="padding: 22px 20px; display: flex; flex-direction: column; gap: 14px;">
                 <div style="display: flex; justify-content: space-between; align-items: flex-end; gap: 12px;">
                     <div style="display: flex; flex-direction: column; gap: 4px; overflow: hidden;">
-                        <span id="cad-progress-filename" style="font-size: 13px; font-weight: 600; color: #ffffff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">rzut.pdf</span>
-                        <span id="cad-progress-phase" style="font-size: 11px; color: #64b5f6; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;">Inicjalizacja...</span>
+                        <span id="cad-progress-filename" style="font-size: 12px; font-weight: 600; color: var(--ui-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">rzut.pdf</span>
+                        <span id="cad-progress-phase" style="font-size: 11px; color: var(--ui-accent); font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px;">Inicjalizacja...</span>
                     </div>
-                    <span id="cad-progress-percent" style="font-size: 24px; font-weight: 800; color: #40c057; font-family: Consolas, monospace; line-height: 1;">0%</span>
+                    <span id="cad-progress-percent" style="font-size: 24px; font-weight: 800; color: var(--ui-ok); font-family: Consolas, monospace; line-height: 1;">0%</span>
                 </div>
                 
                 <!-- Progress Track -->
-                <div style="position: relative; width: 100%; height: 10px; background: #0f1218; border-radius: 5px; overflow: hidden; border: 1px solid #263040;">
-                    <div id="cad-progress-bar-fill" style="position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: linear-gradient(90deg, #1971c2, #22b8cf, #40c057); border-radius: 4px; transition: width 0.2s ease-out;">
-                        <div style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(255,255,255,0) 0%, rgba(255,255,255,0.3) 50%, rgba(255,255,255,0) 100%); animation: shimmer 1.5s infinite;"></div>
+                <div style="position: relative; width: 100%; height: 10px; background: var(--ui-field); border-radius: 5px; overflow: hidden; border: 1px solid var(--ui-line);">
+                    <div id="cad-progress-bar-fill" style="position: absolute; left: 0; top: 0; bottom: 0; width: 0%; background: linear-gradient(90deg, var(--ui-accent), var(--ui-ok)); border-radius: 3px; transition: width 0.2s ease-out;">
+                        <div style="position: absolute; inset: 0; background: linear-gradient(90deg, transparent 0%, var(--ui-shine) 50%, transparent 100%); animation: shimmer 1.5s infinite;"></div>
                     </div>
                 </div>
 
-                <div id="cad-progress-detail" style="font-size: 11px; color: #8b949e; line-height: 1.4; min-height: 28px;">
+                <div id="cad-progress-detail" style="font-size: 11px; color: var(--ui-muted); line-height: 1.4; min-height: 28px;">
                     Odczytywanie nagłówków pliku PDF i struktury arkusza...
                 </div>
             </div>
@@ -3270,11 +3335,11 @@
     <!-- Auto-BIM PDF CAD Importer Modal Dialog -->
     <div id="cad-auto-bim-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
         <div class="cad-modal-box" style="max-width: 1320px; width: 95vw; height: 88vh; max-height: 88vh; display: flex; flex-direction: column;">
-            <div class="cad-modal-header" style="padding: 10px 18px; border-bottom: 1px solid #2f3846;">
+            <div class="cad-modal-header" style="padding: 10px 18px; border-bottom: 1px solid var(--ui-line);">
                 <div class="cad-modal-title" style="display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 16px;">📐</span>
-                    <span style="font-weight: 700; font-size: 14px; color: #fff;">Inteligentny Import Rzutu PDF (Auto-BIM)</span>
-                    <span id="lbl-bim-filename" style="font-size: 12px; color: #64b5f6; font-weight: 500; background: rgba(100,181,246,0.12); padding: 2px 8px; border-radius: 4px;"></span>
+                    <span style="font-size: 14px;">📐</span>
+                    <span style="font-weight: 700; font-size: 14px; color: var(--ui-strong);">Inteligentny Import Rzutu PDF (Auto-BIM)</span>
+                    <span id="lbl-bim-filename" style="font-size: 12px; color: var(--ui-accent); font-weight: 500; background: var(--ui-accent-soft); padding: 2px 8px; border-radius: 3px;"></span>
                 </div>
                 <button id="btn-close-auto-bim-modal" class="cad-modal-close" title="Zamknij (Esc)">✕</button>
             </div>
@@ -3283,15 +3348,15 @@
                 <div style="flex: 1.8; display: flex; flex-direction: column; gap: 8px; min-width: 0;">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
                         <div style="display: flex; align-items: center; gap: 10px;">
-                            <span style="font-size: 11px; font-weight: 700; color: #64b5f6; text-transform: uppercase; letter-spacing: 0.5px;">Podgląd geometrii CAD:</span>
-                            <div style="font-size: 11px; display: flex; gap: 10px; background: #14171f; padding: 3px 8px; border-radius: 4px; border: 1px solid #2d3748;">
-                                <span style="color: #40c057; font-weight: 600;">■ Ściany</span>
-                                <span style="color: #fcc419; font-weight: 600;">■ Słupy</span>
-                                <span style="color: #22b8cf; font-weight: 600;">■ Okna</span>
-                                <span style="color: #fd7e14; font-weight: 600;">■ Drzwi</span>
-                                <span style="color: #e599f7; font-weight: 600;">■ Bramy</span>
-                                <span style="color: #ffe066; font-weight: 600;">■ Pokoje</span>
-                                <span style="color: #b197fc; font-weight: 600;">■ Meble</span>
+                            <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase; letter-spacing: 0.5px;">Podgląd geometrii CAD:</span>
+                            <div style="font-size: 11px; display: flex; gap: 10px; background: var(--ui-field); padding: 3px 8px; border-radius: 3px; border: 1px solid var(--ui-line);">
+                                <span style="color: var(--bim-wall); font-weight: 600;">■ Ściany</span>
+                                <span style="color: var(--bim-column); font-weight: 600;">■ Słupy</span>
+                                <span style="color: var(--bim-window); font-weight: 600;">■ Okna</span>
+                                <span style="color: var(--bim-door); font-weight: 600;">■ Drzwi</span>
+                                <span style="color: var(--bim-gate); font-weight: 600;">■ Bramy</span>
+                                <span style="color: var(--bim-room); font-weight: 600;">■ Pokoje</span>
+                                <span style="color: var(--bim-furniture); font-weight: 600;">■ Meble</span>
                             </div>
                         </div>
                         <!-- Zoom & Pan Controls -->
@@ -3301,42 +3366,42 @@
                             <button id="btn-bim-fit-building" class="cad-btn" title="Dopasuj widok do obrysu budynku" style="padding: 3px 9px; font-size: 11px;">⟲ Budynek</button>
                             <button id="btn-bim-fit-all" class="cad-btn" title="Pokaż cały arkusz PDF" style="padding: 3px 9px; font-size: 11px;">⛶ Cały arkusz</button>
                             <button id="btn-bim-rotate" class="cad-btn" title="Obróć rzut o 90° zgodnie z zegarem, gdy arkusz leży bokiem względem pozostałych pięter" style="padding: 3px 9px; font-size: 11px;">⟳ Obróć o 90°</button>
-                            <span id="lbl-bim-zoom-pct" style="font-size: 11px; color: #94a3b8; min-width: 42px; text-align: right; font-family: monospace;">100%</span>
+                            <span id="lbl-bim-zoom-pct" style="font-size: 11px; color: var(--ui-muted); min-width: 42px; text-align: right; font-family: monospace;">100%</span>
                         </div>
                     </div>
-                    <div id="bim-preview-container" style="flex: 1; background: #0d1117; border: 1px solid #30363d; border-radius: 6px; position: relative; overflow: hidden; cursor: grab; min-height: 0;">
+                    <div id="bim-preview-container" style="flex: 1; background: var(--bim-paper); border: 1px solid var(--ui-line); border-radius: 5px; position: relative; overflow: hidden; cursor: grab; min-height: 0;">
                         <canvas id="canvas-bim-preview" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block;"></canvas>
                         <!-- Floating Hint -->
-                        <div style="position: absolute; bottom: 8px; left: 10px; right: 10px; pointer-events: none; display: flex; justify-content: space-between; align-items: center; font-size: 10px; color: #8b949e; background: rgba(13,17,23,0.75); padding: 4px 10px; border-radius: 4px; backdrop-filter: blur(4px);">
+                        <div style="position: absolute; bottom: 8px; left: 10px; right: 10px; pointer-events: none; display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--ui-muted); background: var(--hud-bg); padding: 4px 10px; border-radius: 3px; backdrop-filter: blur(4px);">
                             <span>🖱️ Przewijaj kółkiem myszy = Zoom | Przeciągaj LPM / ŚPM = Przesuwanie (Pan)</span>
-                            <span id="lbl-bim-cursor-pos" style="font-family: monospace; color: #58a6ff;"></span>
+                            <span id="lbl-bim-cursor-pos" style="font-family: monospace; color: var(--ui-accent);"></span>
                         </div>
                     </div>
                 </div>
 
                 <!-- Right: Universal Layer Mappings & Settings -->
                 <div style="flex: 1; max-width: 420px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; padding-right: 4px;">
-                    <span style="font-size: 11px; font-weight: 700; color: #64b5f6; text-transform: uppercase;">1. Przypisanie warstw CAD:</span>
-                    <div style="background: #181c24; border: 1px solid #2f3846; border-radius: 6px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
+                    <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase;">1. Przypisanie warstw CAD:</span>
+                    <div style="background: var(--ui-bg-deep); border: 1px solid var(--ui-line); border-radius: 5px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
                         <div>
-                            <div style="font-size: 11px; margin-bottom: 3px; color: #ced4da;">🧱 Warstwa Ścian:</div>
-                            <select id="sel-bim-wall-layer" style="width: 100%; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 5px 8px; border-radius: 4px; font-size: 11px;"></select>
+                            <div style="font-size: 11px; margin-bottom: 3px; color: var(--ui-text);">🧱 Warstwa Ścian:</div>
+                            <select id="sel-bim-wall-layer" style="width: 100%; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 5px 8px; border-radius: 3px; font-size: 11px;"></select>
                         </div>
                         <div>
-                            <div style="font-size: 11px; margin-bottom: 3px; color: #ced4da;">🪟 Warstwa Okien:</div>
-                            <select id="sel-bim-win-layer" style="width: 100%; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 5px 8px; border-radius: 4px; font-size: 11px;"></select>
+                            <div style="font-size: 11px; margin-bottom: 3px; color: var(--ui-text);">🪟 Warstwa Okien:</div>
+                            <select id="sel-bim-win-layer" style="width: 100%; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 5px 8px; border-radius: 3px; font-size: 11px;"></select>
                         </div>
                         <div>
-                            <div style="font-size: 11px; margin-bottom: 3px; color: #ced4da;">🚪 Warstwa Drzwi:</div>
-                            <select id="sel-bim-door-layer" style="width: 100%; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 5px 8px; border-radius: 4px; font-size: 11px;"></select>
+                            <div style="font-size: 11px; margin-bottom: 3px; color: var(--ui-text);">🚪 Warstwa Drzwi:</div>
+                            <select id="sel-bim-door-layer" style="width: 100%; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 5px 8px; border-radius: 3px; font-size: 11px;"></select>
                         </div>
                     </div>
 
-                    <span style="font-size: 11px; font-weight: 700; color: #64b5f6; text-transform: uppercase;">2. Skala rysunku i kalibracja wymiarów:</span>
-                    <div style="background: #181c24; border: 1px solid #2f3846; border-radius: 6px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
+                    <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase;">2. Skala rysunku i kalibracja wymiarów:</span>
+                    <div style="background: var(--ui-bg-deep); border: 1px solid var(--ui-line); border-radius: 5px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
                         <div style="display: flex; justify-content: space-between; align-items: center;">
-                            <span style="font-size: 11px; color: #ced4da;">Skala z projektu:</span>
-                            <select id="sel-bim-scale" style="width: 175px; background: #14171f; border: 1px solid #3c4557; color: #64b5f6; font-weight: 600; padding: 4px 6px; border-radius: 4px; font-size: 11px;">
+                            <span style="font-size: 11px; color: var(--ui-text);">Skala z projektu:</span>
+                            <select id="sel-bim-scale" style="width: 175px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-accent); font-weight: 600; padding: 4px 6px; border-radius: 3px; font-size: 11px;">
                                 <option value="1:100" selected>1:100 (1 cm = 1 m)</option>
                                 <option value="1:50">1:50 (2 cm = 1 m)</option>
                                 <option value="1:75">1:75 (1.33 cm = 1 m)</option>
@@ -3347,20 +3412,20 @@
                             </select>
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center;">
-                            <span style="font-size: 11px; color: #ced4da;">Wymiary w 3D:</span>
-                            <span id="lbl-bim-dimensions-preview" style="font-size: 11px; color: #40c057; font-weight: 700; font-family: monospace;">18.82 m × 13.62 m</span>
+                            <span style="font-size: 11px; color: var(--ui-text);">Wymiary w 3D:</span>
+                            <span id="lbl-bim-dimensions-preview" style="font-size: 11px; color: var(--ui-ok); font-weight: 700; font-family: monospace;">18.82 m × 13.62 m</span>
                         </div>
-                        <div id="row-custom-scale-width" style="display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed #2f3846; padding-top: 6px;">
-                            <span style="font-size: 11px; color: #ced4da;" title="Wpisz znaną szerokość budynku ze zwymiarowanego rzutu, aby przeskalować model co do milimetra">Kalibracja szerokością (m):</span>
+                        <div id="row-custom-scale-width" style="display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed var(--ui-line); padding-top: 6px;">
+                            <span style="font-size: 11px; color: var(--ui-text);" title="Wpisz znaną szerokość budynku ze zwymiarowanego rzutu, aby przeskalować model co do milimetra">Kalibracja szerokością (m):</span>
                             <div style="display: flex; align-items: center; gap: 4px;">
-                                <input id="inp-bim-calibrate-width" type="number" step="0.05" min="1.0" max="250.0" value="18.82" style="width: 80px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 3px 6px; border-radius: 4px; font-size: 11px; text-align: center;" />
-                                <span style="font-size: 11px; color: #868e96;">m</span>
+                                <input id="inp-bim-calibrate-width" type="number" step="0.05" min="1.0" max="250.0" value="18.82" style="width: 80px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 3px 6px; border-radius: 3px; font-size: 11px; text-align: center;" />
+                                <span style="font-size: 11px; color: var(--ui-muted);">m</span>
                             </div>
                         </div>
                     </div>
 
-                    <span style="font-size: 11px; font-weight: 700; color: #64b5f6; text-transform: uppercase;">3. Piętro i parametry ścian:</span>
-                    <div style="background: #181c24; border: 1px solid #2f3846; border-radius: 6px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
+                    <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase;">3. Piętro i parametry ścian:</span>
+                    <div style="background: var(--ui-bg-deep); border: 1px solid var(--ui-line); border-radius: 5px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
                         <div class="bim-field">
                             <label for="sel-bim-target-floor">Wstaw na piętro:</label>
                             <select id="sel-bim-target-floor"></select>
@@ -3377,22 +3442,22 @@
                             </span>
                         </div>
                         <div id="lbl-bim-align" role="status"></div>
-                        <div id="row-bim-roof-windows" style="display: none; font-size: 10px; line-height: 1.4;">
+                        <div id="row-bim-roof-windows" style="display: none; font-size: 11px; line-height: 1.4;">
                             <label style="display: flex; gap: 6px; align-items: flex-start; cursor: pointer;"><input id="chk-bim-roof-windows" type="checkbox" checked /><span id="lbl-bim-roof-windows"></span></label>
                         </div>
-                        <div id="row-bim-plot" style="display: none; font-size: 10px; line-height: 1.4;">
+                        <div id="row-bim-plot" style="display: none; font-size: 11px; line-height: 1.4;">
                             <label style="display: flex; gap: 6px; align-items: flex-start; cursor: pointer;"><input id="chk-bim-plot" type="checkbox" checked /><span id="lbl-bim-plot"></span></label>
                         </div>
-                        <div id="row-bim-stairs" style="display: none; font-size: 10px; line-height: 1.4;">
+                        <div id="row-bim-stairs" style="display: none; font-size: 11px; line-height: 1.4;">
                             <label style="display: flex; gap: 6px; align-items: flex-start; cursor: pointer;"><input id="chk-bim-stairs" type="checkbox" checked /><span id="lbl-bim-stairs"></span></label>
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center;">
-                            <span style="font-size: 11px; color: #ced4da;">Wysokość ścian (m):</span>
-                            <input id="inp-bim-wall-height" type="number" step="0.05" min="1.80" max="6.00" value="2.75" style="width: 85px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 7px; border-radius: 4px; font-size: 12px; text-align: center;" />
+                            <span style="font-size: 11px; color: var(--ui-text);">Wysokość ścian (m):</span>
+                            <input id="inp-bim-wall-height" type="number" step="0.05" min="1.80" max="6.00" value="2.75" style="width: 85px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px; text-align: center;" />
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center;">
-                            <span style="font-size: 11px; color: #ced4da;">Domyślna grubość ściany:</span>
-                            <select id="sel-bim-wall-thickness" style="width: 140px; background: #14171f; border: 1px solid #3c4557; color: #fff; padding: 4px 5px; border-radius: 4px; font-size: 11px;">
+                            <span style="font-size: 11px; color: var(--ui-text);">Domyślna grubość ściany:</span>
+                            <select id="sel-bim-wall-thickness" style="width: 140px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 5px; border-radius: 3px; font-size: 11px;">
                                 <option value="auto" selected>Z projektu (Wykryte grubości)</option>
                                 <option value="0.44">44 cm (Zewnętrzna)</option>
                                 <option value="0.24">24 cm (Nośna/Konstrukcyjna)</option>
@@ -3403,7 +3468,7 @@
                         </div>
                     </div>
 
-                    <span style="font-size: 11px; font-weight: 700; color: #64b5f6; text-transform: uppercase;">4. Rozpoznane otwory (m):</span>
+                    <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase;">4. Rozpoznane otwory (m):</span>
                     <div id="box-bim-openings">
                         <div class="bim-opening-row bim-opening-head">
                             <span>Nr</span><span>Typ</span><span>Szer.</span><span>Wys.</span><span>Parapet</span>
@@ -3413,7 +3478,7 @@
                     </div>
                     <div id="lbl-bim-warnings" role="status"></div>
 
-                    <span style="font-size: 11px; font-weight: 700; color: #64b5f6; text-transform: uppercase;">5. Rozpoznane meble (m):</span>
+                    <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase;">5. Rozpoznane meble (m):</span>
                     <div id="box-bim-furniture">
                         <label class="bim-furniture-switch"><input id="chk-bim-furniture" type="checkbox" checked />Importuj meble</label>
                         <label class="bim-furniture-layer">Warstwa mebli:<select id="sel-bim-furniture-layer"></select></label>
@@ -3423,20 +3488,20 @@
                     </div>
 
                     <!-- Detection Stats Summary -->
-                    <div id="box-bim-summary" style="background: rgba(32, 201, 151, 0.08); border: 1px solid rgba(32, 201, 151, 0.3); border-radius: 6px; padding: 8px 12px; font-size: 11px; color: #e6edf3; display: flex; justify-content: space-around;">
-                        <span>Ściany: <b id="lbl-bim-wall-cnt" style="color: #40c057;">0</b></span>
-                        <span>Słupy: <b id="lbl-bim-col-cnt" style="color: #fcc419;">0</b></span>
-                        <span>Okna: <b id="lbl-bim-win-cnt" style="color: #22b8cf;">0</b></span>
-                        <span>Drzwi: <b id="lbl-bim-door-cnt" style="color: #fd7e14;">0</b></span>
-                        <span>Bramy: <b id="lbl-bim-garage-cnt" style="color: #e599f7;">0</b></span>
-                        <span>Pokoje: <b id="lbl-bim-room-cnt" style="color: #ffe066;">0</b></span>
-                        <span>Meble: <b id="lbl-bim-furniture-cnt" style="color: #b197fc;">0</b></span>
+                    <div id="box-bim-summary" style="background: var(--ui-ok-soft); border: 1px solid var(--ui-ok-line); border-radius: 5px; padding: 8px 12px; font-size: 11px; color: var(--ui-text); display: flex; justify-content: space-around;">
+                        <span>Ściany: <b id="lbl-bim-wall-cnt" style="color: var(--bim-wall);">0</b></span>
+                        <span>Słupy: <b id="lbl-bim-col-cnt" style="color: var(--bim-column);">0</b></span>
+                        <span>Okna: <b id="lbl-bim-win-cnt" style="color: var(--bim-window);">0</b></span>
+                        <span>Drzwi: <b id="lbl-bim-door-cnt" style="color: var(--bim-door);">0</b></span>
+                        <span>Bramy: <b id="lbl-bim-garage-cnt" style="color: var(--bim-gate);">0</b></span>
+                        <span>Pokoje: <b id="lbl-bim-room-cnt" style="color: var(--bim-room);">0</b></span>
+                        <span>Meble: <b id="lbl-bim-furniture-cnt" style="color: var(--bim-furniture);">0</b></span>
                     </div>
                 </div>
             </div>
-            <div class="cad-modal-footer" style="padding: 10px 18px; border-top: 1px solid #2f3846; display: flex; justify-content: flex-end; gap: 10px;">
+            <div class="cad-modal-footer" style="padding: 10px 18px; border-top: 1px solid var(--ui-line); display: flex; justify-content: flex-end; gap: 10px;">
                 <button id="btn-cancel-auto-bim" class="cad-btn" style="padding: 6px 16px;">Anuluj</button>
-                <button id="btn-submit-auto-bim" class="cad-btn walkthrough-btn" style="padding: 7px 24px; font-weight: 600; font-size: 12px;">✅ Generuj Model 3D BIM</button>
+                <button id="btn-submit-auto-bim" class="cad-btn primary" style="padding: 7px 24px; font-weight: 600; font-size: 12px;">✅ Generuj Model 3D BIM</button>
             </div>
         </div>
     </div>

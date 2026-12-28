@@ -5,8 +5,8 @@
         Title="3DHomeBuildAndView — Projektowanie Domu 2D/3D (CAD/BIM), Meblowanie, Instalacje MEP i Wirtualny Spacer FPP"
         Width="1540" Height="920"
         WindowState="Maximized"
-        Background="#121418">
+        Background="#1e1e1e">
     <Grid>
-        <wv2:WebView2 x:Name="CadWebView" DefaultBackgroundColor="#121418" />
+        <wv2:WebView2 x:Name="CadWebView" DefaultBackgroundColor="#1e1e1e" />
     </Grid>
 </Window>
