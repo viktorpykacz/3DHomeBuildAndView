@@ -1,6 +1,6 @@
 # Kreator szafek: szafa, przedpokój, garderoba, umywalka
 
-Stan: kroki 2, 3 i 4 zrobione 2026-12-28. Krok 5 czeka.
+Stan: kroki 2–5 zrobione 2026-12-28.
 
 ## Wspólne
 - Przycisk „Szafki” z listą: Szafa, Zabudowa przedpokoju, Garderoba, Szafka pod umywalkę.

@@ -1401,6 +1401,8 @@
         .stats-room { padding: 0; background: none; border: none; color: var(--ui-accent); font: inherit; text-align: left; cursor: pointer; }
         #list-sun { max-height: 58vh; overflow-y: auto; }
         .joiner-box { width: min(1040px, 94vw); max-width: none; }
+        #joiner-tabs { margin-bottom: 14px; }
+        #joiner-tabs[hidden] { display: none; }
         #box-joiner { font-size: 12px; color: var(--ui-text); }
         #box-joiner h3 { margin: 18px 0 6px; font-size: 12px; font-weight: 600; color: var(--ui-text); }
         #box-joiner h3:first-child { margin-top: 0; }
@@ -2138,7 +2140,7 @@
                         <button class="ribbon-tool-btn lg" data-context="PV" data-tool="PLACE_PV" title="Panele fotowoltaiczne: kliknij połać, żeby wypełnić ją modułami"><svg class="ico" aria-hidden="true"><use href="#i-x-pv"/></svg><span class="ribbon-label">Panele PV</span></button>
                         <button class="ribbon-tool-btn lg" data-context="PAINT" data-tool="PAINT" title="Pomaluj ścianę, elewację, dach, okno albo drzwi"><svg class="ico" aria-hidden="true"><use href="#i-paint-roller"/></svg><span class="ribbon-label">Maluj</span></button>
                         <button id="btn-context-kitchen" class="ribbon-tool-btn lg" data-context="KITCHEN" title="Widok ściany kuchni: szerokości, kolejność i kolory szafek"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet-wall"/></svg><span class="ribbon-label">Kuchnia</span></button>
-                        <button id="btn-context-joiner" class="ribbon-tool-btn lg" data-context="JOINER" title="Sprawdzenie kuchni, lista formatek i okuć, karty szafek: PDF i CSV"><svg class="ico" aria-hidden="true"><use href="#i-clipboard"/></svg><span class="ribbon-label">Dla stolarza</span></button>
+                        <button id="btn-context-joiner" class="ribbon-tool-btn lg" data-context="JOINER" title="Sprawdzenie szafek i szaf, lista formatek i okuć, karty: PDF i CSV"><svg class="ico" aria-hidden="true"><use href="#i-clipboard"/></svg><span class="ribbon-label">Dla stolarza</span></button>
                         <button id="btn-context-cabinet" class="ribbon-tool-btn lg" data-context="CABINET" title="Podział frontu, szuflady, półki i okucia zaznaczonych szafek"><svg class="ico" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg><span class="ribbon-label">Urządź szafkę</span></button>
                         <button id="btn-context-wardrobe" class="ribbon-tool-btn lg" data-context="WARDROBE" title="Układ, wnętrze, drzwi i wygląd zaznaczonej szafy"><svg class="ico" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg><span class="ribbon-label">Urządź szafę</span></button>
                         <button id="btn-context-open" class="ribbon-tool-btn lg" data-context="OPEN_FRONTS" title="Otwórz albo zamknij zaznaczone szafki i szafy"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Otwórz / zamknij</span></button>
@@ -3357,10 +3359,13 @@
     <div id="cad-joiner-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="joiner-dialog-title">
         <div class="cad-modal-box joiner-box">
             <div class="cad-modal-header">
-                <div id="joiner-dialog-title" class="cad-modal-title">Kuchnia dla stolarza</div>
+                <div id="joiner-dialog-title" class="cad-modal-title">Dla stolarza</div>
                 <button id="btn-close-joiner-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
-            <div class="cad-modal-body"><div id="box-joiner"></div></div>
+            <div class="cad-modal-body">
+                <div id="joiner-tabs" class="dialog-tabs" role="tablist" aria-label="Komplet mebli"><button id="joiner-tab-kitchen" role="tab" data-joiner-tab="KITCHEN" aria-controls="box-joiner" aria-selected="true">Kuchnia</button><button id="joiner-tab-fitted" role="tab" data-joiner-tab="FITTED" aria-controls="box-joiner" aria-selected="false">Szafy i łazienka</button></div>
+                <div id="box-joiner" role="tabpanel" aria-labelledby="joiner-tab-kitchen"></div>
+            </div>
             <div class="cad-modal-footer">
                 <button id="btn-joiner-csv" class="cad-btn">Zapisz CSV</button>
                 <button id="btn-joiner-print" class="cad-btn primary">Arkusze PDF…</button>

@@ -8,7 +8,7 @@ const OWN = ['rename', 'delete'];
  * Gałęzie drzewa: [{ key, name, items: [{ kind, id, name, active, actions }] }].
  * current = { kind: 'floor' | 'model' | 'section', id } – to, co widać na ekranie; sheets = null, gdy arkuszy nie liczono.
  */
-export function browserTree({ floors, views = [], sections = [], sheets, variants, activeVariantId, hasKitchen = false, current }) {
+export function browserTree({ floors, views = [], sections = [], sheets, variants, activeVariantId, hasJoinery = false, current }) {
     const item = (kind, id, name, actions = [], active = current?.kind === kind && current.id === id) => ({ kind, id, name, actions, active });
     const saved = isWalk => views.filter(v => (v.mode === 'WALK') === isWalk).map(v => item('view', v.id, v.name, OWN));
     return [
@@ -16,7 +16,7 @@ export function browserTree({ floors, views = [], sections = [], sheets, variant
         { key: 'models', name: 'Widoki 3D', items: [item('model', undefined, 'Model'), ...saved(false)] },
         { key: 'walks', name: 'Spacery', items: saved(true) },
         { key: 'sections', name: 'Przekroje', items: sections.map(s => item('section', s.id, `${s.name}–${s.name}`, OWN)) },
-        { key: 'reports', name: 'Zestawienia', items: [...REPORTS, ...(hasKitchen ? [['context-joiner', 'Kuchnia dla stolarza']] : [])].map(([id, name]) => item('report', id, name)) },
+        { key: 'reports', name: 'Zestawienia', items: [...REPORTS, ...(hasJoinery ? [['context-joiner', 'Dla stolarza']] : [])].map(([id, name]) => item('report', id, name)) },
         { key: 'sheets', name: 'Arkusze', items: (sheets || []).map(s => item('sheet', s.id, s.name)) },
         { key: 'variants', name: 'Warianty', items: variants.map(v => item('variant', v.id, v.name, v.id === activeVariantId ? ['rename'] : OWN, v.id === activeVariantId)) }
     ];

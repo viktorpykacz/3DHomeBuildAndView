@@ -1,14 +1,18 @@
-// Dokumenty dla stolarza: formatki i okucia szafek kuchennych, numery szafek, odcinki cokołu, wycięcia w blacie i karty szafek.
+// Dokumenty dla stolarza: formatki i okucia szafek kuchennych i łazienkowych oraz szaf, numery szafek, odcinki cokołu, wycięcia w blacie i karty szafek.
 // Czyste funkcje bez DOM i Three.js (testy: tests/joiner.test.mjs). Wymiary w metrach, na listach w milimetrach.
-// Nic z tego nie jest zapisywane: wszystko wynika z szafek (cabinet.js).
-import { cabinetModel, cabinetZones, isCabinet } from './cabinet.js';
-import { HANDLES, frontHandles } from './furniture.js';
+// Nic z tego nie jest zapisywane: wszystko wynika z szafek (cabinet.js, vanity.js) i szaf (wardrobe.js).
+import { cabinetModel, cabinetZones, isBath, isCabinet } from './cabinet.js';
+import { HANDLES, frontHandles, isWardrobe } from './furniture.js';
 import { sinkBowl } from './kitchen-wall.js';
+import { SIPHON, basinsOf, readBath, vanityNotes } from './vanity.js';
+import { fullWardrobe, isDesigned, wardrobeModel, wardrobeNotes, wardrobeZones } from './wardrobe.js';
 
 export const JOINER_NOTE = 'Lista pomocnicza. Wymiary szuflad, luzy i liczbę zawiasów trzeba potwierdzić dla wybranych okuć, a wycięcia według szablonów urządzeń.';
 /** Grubości: korpus i fronty 18 mm, plecy z HDF na nakładkę, skrzynki szuflad ze sklejki. */
-const T = 0.018, HDF = 0.003, PLY = 0.012, FACE = 0.02, SHELF_GAP = 0.002, RAIL = 0.1;
+const T = 0.018, HDF = 0.003, PLY = 0.012, FACE = 0.02, SHELF_GAP = 0.002, RAIL = 0.1, SHEET = 2.75; // SHEET: użyteczna długość arkusza płyty
 const UNDER_TOP = ['kitchen_base', 'kitchen_drawers', 'kitchen_worktop', 'kitchen_island']; // wierzch zasłania blat, więc zamiast wieńca dwa trawersy
+/** Zapis łazienkowy szafki albo null. */
+const bathOf = (assetId, dims, config) => isBath(assetId) ? readBath(config?.bath, dims, assetId === 'bath_vanity') : null;
 const mm = v => Math.round(v * 1000);
 const DOOR_NAMES = { DRAWER: 'Front szuflady', PULL: 'Front wysuwany', LIFT: 'Front uchylny', DROP: 'Front zmywarki' };
 
@@ -31,11 +35,11 @@ const extent = parts => ({
 
 /**
  * Formatki szafki: [{ name, a, b, t, count, material, edges }], a × b to wymiary płyty, edges: długości oklejanych krawędzi jednej sztuki.
- * material: BODY, FRONT, HDF, PLY, GLASS, TOP. sides: odsłonięte boki ('L', 'R', 'LR'), które mają materiał frontów.
+ * material: BODY, FRONT, HDF, PLY, GLASS, TOP, a w szafach także MIRROR i PLINTH. sides: odsłonięte boki ('L', 'R', 'LR'), które mają materiał frontów.
  */
 export function cabinetBoards(assetId, dims, config, { sides = '' } = {}) {
     if (!isCabinet(assetId)) return [];
-    const model = cabinetModel(assetId, dims, config), all = cabinetZones(assetId, dims, config), zones = new Map(all.map(z => [z.id, z])), frame = carcasses(model, all), out = [];
+    const model = cabinetModel(assetId, dims, config), all = cabinetZones(assetId, dims, config), zones = new Map(all.map(z => [z.id, z])), frame = carcasses(model, all), out = [], bath = bathOf(assetId, dims, config);
     const add = (name, a, b, t, count, material, edges = []) => { if (count > 0 && a > 0.001 && b > 0.001) out.push({ name, a, b, t, count, material, edges }); };
     const face = (name, w, h) => add(name, h, w, T, 1, 'FRONT', [h, h, w, w]);
     if (assetId !== 'kitchen_dishwasher') frame.forEach((c, i) => {
@@ -44,7 +48,7 @@ export function cabinetBoards(assetId, dims, config, { sides = '' } = {}) {
         add('Bok', h, depth, T, 2 - seen, 'BODY', [h]);
         add('Bok widoczny', h, depth, T, seen, 'FRONT', [h]);
         add('Wieniec dolny', inner, depth, T, 1, 'BODY', [inner]);
-        if (UNDER_TOP.includes(assetId)) add('Trawers', inner, RAIL, T, 2, 'BODY', [inner]);
+        if (UNDER_TOP.includes(assetId) || (bath?.basin && bath.basin !== 'BOWL')) add('Trawers', inner, RAIL, T, 2, 'BODY', [inner]);
         else add('Wieniec górny', inner, depth, T, 1, 'BODY', [inner]);
         add('Przegroda pozioma', inner, depth, T, c.dividers, 'BODY', [inner]);
         add('Półka', inner - SHELF_GAP, depth - 0.02, T, c.shelves, 'BODY', [inner - SHELF_GAP]);
@@ -58,16 +62,15 @@ export function cabinetBoards(assetId, dims, config, { sides = '' } = {}) {
             if (pane) add('Szyba', pane.h + 0.014, pane.w + 0.014, 0.004, 1, 'GLASS');
         }
         if (part.crate && assetId !== 'kitchen_fridge') {
-            const { w, h, length, face: innerFace } = part.crate, wall = h - PLY;
-            add('Bok szuflady', length, wall, PLY, 2, 'PLY');
-            add('Przód i tył szuflady', w - 2 * PLY, wall, PLY, 2, 'PLY');
-            add('Dno szuflady', w, length, PLY, 1, 'PLY');
+            const { w, face: innerFace } = part.crate;
+            addCrate(add, part.crate);
             if (innerFace) add('Front szuflady wewnętrznej', w, innerFace, T, 1, 'BODY', [w, w, innerFace, innerFace]);
         }
     }
     const blind = model.blind.filter(p => p.mat === 'front');
     for (const p of blind) face([...zones.values()].some(z => z.front === 'BLIND' && Math.abs((z.x0 + z.x1) / 2 - p.x) < 0.001) ? 'Zaślepka' : 'Listwa przy sprzęcie', p.w, p.h);
     if (['kitchen_worktop', 'kitchen_island'].includes(assetId)) add('Blat', dims.x, dims.z, 0.04, 1, 'TOP', [dims.x]);
+    if (bath?.basin && bath.basin !== 'CERAMIC') add('Blat', dims.x, dims.z, bath.thickness, 1, 'TOP', [dims.x]);
     return merge(out);
 }
 
@@ -82,6 +85,10 @@ function merge(boards) {
 }
 const boardKey = (b, material) => [b.name, mm(b.a), mm(b.b), mm(b.t), material, b.edges.map(mm)].join('|');
 
+const PLINTH = 0.08; // cokół szafy, jak w wardrobe.js
+/** Haczyki na panelu, jak w modelu szafy. */
+const hookCount = w => Math.max(2, Math.min(10, Math.round(w / 0.16)));
+
 /** Zawiasy na skrzydło według wysokości. */
 const hinges = h => h <= 0.9 ? 2 : h <= 1.6 ? 3 : h <= 2 ? 4 : 5;
 
@@ -95,18 +102,106 @@ export function cabinetHardware(assetId, dims, config, { handle = 'NONE' } = {})
         const { front, fitting } = byId.get(part.zone), { h } = part.front.length ? extent(part.front) : { h: 0 };
         if (part.motion.kind === 'HINGE') add('Zawias', hinges(h));
         if (front === 'LIFT') add('Podnośnik frontu (komplet)');
-        if (front === 'PULL') add(`${fitting === 'BINS' ? 'Kosze na odpady' : 'Kosz cargo'} z prowadnicą ${mm(part.motion.dist)} mm`);
+        if (front === 'PULL') add(`${{ BINS: 'Kosze na odpady', LAUNDRY: 'Kosz na pranie' }[fitting] || 'Kosz cargo'} z prowadnicą ${mm(part.motion.dist)} mm`);
         if (part.crate) add(`Prowadnice szuflady ${mm(part.crate.length)} mm (para)`);
         if (part.motion.kind === 'SPIN') add('Karuzela narożna');
     }
     if (!isDevice) for (const z of zones) if (z.fitting === 'CORNER') add('Wysuw narożny (komplet)');
     for (const c of carcasses(model, zones)) {
         add('Podpórka półki', c.shelves * 4);
-        if (assetId === 'kitchen_wall') add('Zawieszka szafki', 2);
+        if (assetId === 'kitchen_wall' || bathOf(assetId, dims, config)?.mount === 'HUNG') add('Zawieszka szafki', 2);
         else if (assetId !== 'kitchen_dishwasher') add('Nóżka', c.x1 - c.x0 > 0.905 ? 6 : 4);
     }
     if (handle !== 'NONE') add(HANDLES[handle], frontHandles(assetId, dims, handle, config).length);
     return [...list].map(([name, count]) => ({ name, count }));
+}
+
+/** Formatki szafy, jak cabinetBoards. Korpus jak w modelu: wieńce na całą szerokość, między nimi boki i przegrody. Szafa sprzed kreatora liczy się po zamianie na kolumny. */
+export function wardrobeBoards(size, given, { sides = '' } = {}) {
+    const config = fullWardrobe(given, size), { frame: { inner, cells, pulls }, columns, moving } = wardrobeModel(size, config), zones = wardrobeZones(size, config), byId = new Map(zones.map(z => [z.id, z])), out = [];
+    const add = (name, a, b, t, count, material, edges = []) => { if (count > 0 && a > 0.001 && b > 0.001) out.push({ name, a, b, t, count, material, edges }); }, round = (a, b) => [a, a, b, b];
+    const face = (name, w, h) => add(name, h, w, T, 1, 'FRONT', round(h, w)), { x: w, y: h } = size, tall = h - PLINTH - 2 * T, depth = inner - HDF, seen = sides.length;
+    for (const name of ['Wieniec dolny', 'Wieniec górny']) add(name, w, depth, T, 1, 'BODY', [w]);
+    add('Bok', tall, depth, T, 2 - seen, 'BODY', [tall]);
+    add('Bok widoczny', tall, depth, T, seen, 'FRONT', [tall]);
+    add('Przegroda pionowa', tall, depth, T, cells.length - 1, 'BODY', [tall]);
+    add('Cokół', w - 0.02, PLINTH, T, 1, 'PLINTH', [w - 0.02]);
+    columns.forEach((c, i) => {
+        const { x0, x1, z1, dividers } = cells[i], wide = x1 - x0;
+        add('Plecy', h - PLINTH, c.x1 - c.x0, HDF, 1, 'HDF');
+        add('Półka stała', wide, z1 - HDF, T, dividers, 'BODY', [wide]);
+        for (const { kind, number, y0, y1 } of zones.filter(z => z.column === i)) {
+            if (kind === 'SHELVES') add('Półka', wide - SHELF_GAP, z1 - 0.02, T, number, 'BODY', [wide - SHELF_GAP]);
+            if (kind === 'SHOES') add('Półka na buty', wide - SHELF_GAP, z1 - 0.02, T, number - 1, 'BODY', [wide - SHELF_GAP]);
+            if (kind === 'HOOKS') face('Panel z wieszakami', wide, y1 - y0 - T);
+            if (kind === 'SEAT' && y1 - y0 > 0.16) face('Front siedziska', wide, y1 - y0 - 0.07);
+        }
+    });
+    for (const p of pulls) {
+        if (p.front.length) face(byId.get(p.zone).kind === 'FLAPS' ? 'Front klapy' : 'Front szuflady', p.front[0].w, p.front[0].h);
+        if (p.crate) addCrate(add, p.crate);
+    }
+    for (const p of moving.filter(m => ['HINGE', 'SHIFT'].includes(m.motion.kind))) {
+        const [leaf] = p.front;
+        face(p.motion.kind === 'SHIFT' ? 'Skrzydło przesuwne' : 'Drzwi', leaf.w, leaf.h);
+        if (leaf.mat === 'mirror') add('Lustro', leaf.h, leaf.w, 0.004, 1, 'MIRROR');
+    }
+    return merge(out);
+}
+
+function addCrate(add, { w, h, length }) {
+    add('Bok szuflady', length, h - PLY, PLY, 2, 'PLY');
+    add('Przód i tył szuflady', w - 2 * PLY, h - PLY, PLY, 2, 'PLY');
+    add('Dno szuflady', w, length, PLY, 1, 'PLY');
+}
+
+/** Okucia szafy, jak cabinetHardware. */
+export function wardrobeHardware(size, given, { handle = 'NONE' } = {}) {
+    const config = fullWardrobe(given, size), { frame: { cells, pulls }, moving } = wardrobeModel(size, config), list = new Map(), add = (name, count = 1) => { if (count > 0) list.set(name, (list.get(name) || 0) + count); };
+    const byId = new Map(wardrobeZones(size, config).map(z => [z.id, z]));
+    for (const p of moving.filter(m => m.motion.kind === 'HINGE')) add('Zawias', hinges(p.front[0].h));
+    const leaves = moving.filter(m => m.motion.kind === 'SHIFT').length;
+    if (leaves) add(`System drzwi przesuwnych, skrzydeł: ${leaves}, tor ${mm(size.x)} mm (komplet)`);
+    for (const z of byId.values()) {
+        const wide = mm(cells[z.column].x1 - cells[z.column].x0);
+        if (z.kind === 'RAIL' || z.kind === 'LONG') { add(`Drążek ${wide} mm`); add('Uchwyt drążka', 2); }
+        if (z.kind === 'LIFT') add(`Drążek opuszczany, światło ${wide} mm (komplet)`);
+        if (z.kind === 'SHELVES') add('Podpórka półki', z.number * 4);
+        if (z.kind === 'SHOES') add('Podpórka półki', (z.number - 1) * 4);
+        if (z.kind === 'HOOKS') add('Haczyk', hookCount(wide / 1000));
+        if (z.kind === 'SEAT') add(`Poduszka siedziska ${wide} × ${mm(cells[z.column].z1)} mm`);
+    }
+    for (const p of pulls) {
+        const { kind } = byId.get(p.zone), wide = mm(cells[p.column].x1 - cells[p.column].x0);
+        if (p.crate) add(`Prowadnice szuflady ${mm(p.crate.length)} mm (para)`);
+        if (kind === 'BASKETS') add(`Kosz wysuwany, światło ${wide} mm, z prowadnicą ${mm(p.motion.dist)} mm`);
+        if (kind === 'TROUSERS') add(`Wieszak na spodnie wysuwany, światło ${wide} mm`);
+        if (kind === 'FLAPS') add('Mechanizm klapy na buty (komplet)');
+    }
+    add('Nóżka', (cells.length + 1) * 2);
+    if (handle !== 'NONE') add(HANDLES[handle], frontHandles('wardrobe_built', size, handle, config).length);
+    return [...list].map(([name, count]) => ({ name, count }));
+}
+
+/** Uwagi na kartę szafy i szafki łazienkowej. corner jak w wardrobeNotes. */
+export function fittedNotes(assetId, size, config, corner = null) {
+    if (isWardrobe(assetId)) {
+        const long = [size.x > SHEET + 0.05 && 'szerokość', size.y - PLINTH > SHEET + 0.05 && 'wysokość'].filter(Boolean);
+        return [...wardrobeNotes(size, config, corner), !isDesigned(config) && 'Szafa sprzed kreatora: lista jest przybliżona. Otwórz „Urządź szafę” i wybierz wnętrze.',
+            long.length && `Płyta nie mieści się w arkuszu ${mm(SHEET)} mm (${long.join(' i ')}), szafę trzeba podzielić na moduły.`].filter(Boolean);
+    }
+    const drawers = cabinetZones(assetId, size, config).filter(z => z.siphons?.length && z.front === 'DRAWER').map(z => cabinetModel(assetId, size, config).moving.find(p => p.zone === z.id && p.crate));
+    return [...(assetId === 'bath_vanity' ? vanityNotes(size, config?.bath, cabinetZones(assetId, size, config)) : []),
+        drawers[0] && `Wycięcie na syfon w szufladzie pod umywalką: ${mm(SIPHON.half * 2)} × ${mm(drawers[0].crate.length * 0.65)} mm od tyłu.`].filter(Boolean);
+}
+
+/** Wycięcia w blacie szafki pod umywalkę, jak topCutouts: BASIN (misa wpuszczana), DRAIN (odpływ misy nablatowej), TAP (bateria stojąca). u od lewego końca blatu. */
+export function basinCutouts(dims, config) {
+    const b = readBath(config?.bath, dims, true), hole = (kind, u, v, r) => ({ kind, u0: u - r, u1: u + r, v0: v - r, v1: v + r });
+    if (b.basin === 'CERAMIC') return [];
+    return basinsOf(dims, b).flatMap(s => { const u = s.x + dims.x / 2; return [
+        b.basin === 'INSET' ? { kind: 'BASIN', u0: s.x0 + dims.x / 2, u1: s.x1 + dims.x / 2, v0: s.z0, v1: s.z1 } : hole('DRAIN', u, (s.z0 + s.z1) / 2, 0.0225),
+        ...(b.tap === 'TOP' ? [hole('TAP', u, 0.06, 0.0175)] : [])]; });
 }
 
 export const BOARD_COLUMNS = ['Element', 'Długość (mm)', 'Szerokość (mm)', 'Grubość (mm)', 'Materiał', 'Sztuk', 'Oklejane krawędzie (mm)', 'Szafki'];
@@ -205,9 +300,10 @@ function cardSvg({ numbers, title, assetId, size, config, boards, hardware, note
     out += text(x + 2, y + 5, fit(`${label}  ${title}`, 3.4, w * 0.68), 3.4, ' font-weight="600"') + text(x + w - 2, y + 5, `${mm(size.x)} × ${mm(size.y)} × ${mm(size.z)} mm`, 3, ' text-anchor="end"');
 
     // Widok z przodu i obok przekrój w tej samej skali
-    const zones = cabinetZones(assetId, size, config), model = cabinetModel(assetId, size, config), side = 7, k = Math.min((drawW - 24) / (size.x + size.z), (h - head - 15) / size.y);
+    const isWide = isWardrobe(assetId), full = isWide ? fullWardrobe(config, size) : config, zones = isWide ? wardrobeZones(size, full) : cabinetZones(assetId, size, config), model = isWide ? wardrobeModel(size, full) : cabinetModel(assetId, size, config), low = bathOf(assetId, size, config)?.mount === 'HUNG' ? zones[0].y0 : 0, side = 7, k = Math.min((drawW - 24) / (size.x + size.z), (h - head - 15) / size.y);
     const fx = x + 9, fy = y + h - 9, X = u => fx + (u + size.x / 2) * k, Y = v => fy - v * k, box = (a, b, c, d) => [[X(a), Y(c)], [X(b), Y(c)], [X(b), Y(d)], [X(a), Y(d)], [X(a), Y(c)]];
-    out += path([box(-size.x / 2, size.x / 2, 0, size.y), ...zones.map(z => box(z.x0, z.x1, z.y0, z.y1))], 0.2);
+    out += path([box(-size.x / 2, size.x / 2, low, size.y), ...zones.map(z => box(z.x0, z.x1, z.y0, z.y1))], 0.2);
+    if (isWide) out += path(zones.flatMap(z => insideMarks(z)).map(l => l.map(([u, v]) => [X(u), Y(v)])), 0.13, THIN);
     const dim = (s, tx, ty, turn = false) => text(tx, ty, s, 2.2, ` text-anchor="middle"${turn ? ` transform="rotate(-90 ${n2(tx)} ${n2(ty)})"` : ''}`);
     const first = zones.filter(z => z.index === 0);
     for (const z of first) out += dim(mm(z.x1 - z.x0), X((z.x0 + z.x1) / 2), fy + 3.4);
@@ -217,8 +313,8 @@ function cardSvg({ numbers, title, assetId, size, config, boards, hardware, note
     for (const z of heights) out += dim(mm(z.y1 - z.y0), fx - 1.2, Y((z.y0 + z.y1) / 2), true);
     if (heights.length > 1 || heights[0].y0 > 0.001) out += dim(mm(size.y), fx - 4.4, Y(size.y / 2), true);
     const sx = X(size.x / 2) + side, depth = size.z * k, z0 = p => sx + p * k;
-    out += path([[[sx, fy], [sx + depth, fy], [sx + depth, Y(size.y)], [sx, Y(size.y)], [sx, fy]], [[z0(size.z - FACE), Y(heights[0].y0)], [z0(size.z - FACE), Y(size.y)]]], 0.2);
-    const crates = model.moving.filter(p => p.crate).map(p => { const zs = p.inside.map(q => [q.z - q.d / 2, q.z + q.d / 2]).flat(), ys = p.inside.flatMap(q => [q.y, q.y + q.h]); return [Math.min(...zs), Math.max(...zs), Math.min(...ys), Math.max(...ys)]; });
+    out += path([[[sx, Y(low)], [sx + depth, Y(low)], [sx + depth, Y(size.y)], [sx, Y(size.y)], [sx, Y(low)]], [[z0(isWide ? model.frame.inner : size.z - FACE), Y(heights[0].y0)], [z0(isWide ? model.frame.inner : size.z - FACE), Y(size.y)]]], 0.2);
+    const crates = (isWide ? model.frame.pulls : model.moving).filter(p => p.crate).map(p => { const zs = p.inside.map(q => [q.z - q.d / 2, q.z + q.d / 2]).flat(), ys = p.inside.flatMap(q => [q.y, q.y + q.h]); return [Math.min(...zs), Math.max(...zs), Math.min(...ys), Math.max(...ys)]; });
     out += path(crates.map(([a, b, c, d]) => [[z0(a), Y(c)], [z0(b), Y(c)], [z0(b), Y(d)], [z0(a), Y(d)], [z0(a), Y(c)]]), 0.13, THIN, '1 0.6') + dim(mm(size.z), sx + depth / 2, fy + 3.4);
 
     // Formatki, okucia i uwagi
@@ -230,6 +326,14 @@ function cardSvg({ numbers, title, assetId, size, config, boards, hardware, note
         out += type === 'b' ? text(tx, ty, fit(v.name, fs, tw * 0.61), fs) + text(tx + tw * 0.62, ty, `${mm(v.a)} × ${mm(v.b)} × ${mm(v.t)}`, fs) + text(tx + tw, ty, v.count, fs, ' text-anchor="end"') : text(tx, ty, v, fs, ` fill-opacity="0.8"`);
     });
     return out;
+}
+
+/** Kreski wnętrza szafy na karcie: półki, podział szuflad i drążki. */
+function insideMarks({ kind, number, x0, x1, y0, y1 }) {
+    const flat = y => [[x0 + 0.02, y], [x1 - 0.02, y]], h = y1 - y0;
+    if (kind === 'RAIL' || kind === 'LONG' || kind === 'LIFT') return [flat(y1 - 0.08)];
+    if (kind === 'SHELVES') return Array.from({ length: number }, (_, i) => flat(y0 + h * (i + 1) / (number + 1)));
+    return ['DRAWERS', 'BASKETS', 'SHOES', 'FLAPS'].includes(kind) ? Array.from({ length: number - 1 }, (_, i) => flat(y0 + h * (i + 1) / number)) : [];
 }
 
 function wrap(s, max) {

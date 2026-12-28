@@ -226,6 +226,7 @@ function oldSection(kind, x0, x1, y0, y1, d) {
 /**
  * Bryły szafy, w układzie i z polami jak cabinetModel: body (zamknięta), shell (z wnętrzem), moving, isSeeThrough.
  * moving ma też clash (części, które się chowają, gdy ta się otwiera) i sweep (szuflady na drodze skrzydła); motion SHIFT { dist } to ruch w bok.
+ * frame (tylko nowa szafa): do formatek, inner to głębokość korpusu, cells: światło kolumn z liczbą półek dzielących, pulls: wszystko, co się wysuwa, także zablokowane.
  * blocked: numery kolumn, w których szuflady nie wyjdą, bo stoją na styku skrzydeł. hasDoors: false pokazuje samo wnętrze.
  */
 export function wardrobeModel(size, config, hasDoors = true) {
@@ -233,7 +234,7 @@ export function wardrobeModel(size, config, hasDoors = true) {
     const inner = doors === 'NONE' ? d : isSliding || isOld ? d - TRACK : d - DOOR - 0.002, isOpenFront = doors === 'NONE' || !hasDoors;
     const isBare = c => isOpenFront || (doors === 'HINGED' && !isOld && full.columns[c].open); // kolumna, przed którą nie ma drzwi
     const base = box('dark', 0, 0, inner / 2, w - 0.02, PLINTH, inner - 0.04), shell = [base, box('white', 0, h - T, inner / 2, w, T, inner), box('white', 0, PLINTH, inner / 2, w, T, inner), box('white', 0, PLINTH, 0.004, w, h - PLINTH, 0.008)];
-    const track = isSliding && hasDoors ? [box('metal', 0, h - 0.06, inner + 0.045, w, 0.06, 0.09)] : [], moving = [], columns = [], pulls = [], blocked = new Set();
+    const track = isSliding && hasDoors ? [box('metal', 0, h - 0.06, inner + 0.045, w, 0.06, 0.09)] : [], moving = [], columns = [], cells = [], pulls = [], blocked = new Set();
     // Korpus i wnętrze
     if (isOld) {
         const n = old.inside.length, step = (w - T) / n;
@@ -249,6 +250,7 @@ export function wardrobeModel(size, config, hasDoors = true) {
         for (const first of zones.filter(z => z.index === 0)) {
             const own = zones.filter(z => z.column === first.column), isFirst = !first.column, isLast = first.column === full.columns.length - 1, x0 = first.x0 + (isFirst ? T : T / 2), x1 = first.x1 - (isLast ? T : T / 2), z1 = isBare(first.column) ? inner : inner - 0.015;
             columns.push({ x0: first.x0, x1: first.x1 });
+            cells.push({ x0, x1, z1, dividers: own.filter((_, i) => i && own[i - 1].kind !== 'SEAT').length });
             if (isFirst) shell.push(span('white', x0 - T, x0, PLINTH + T, h - T, 0.008, inner));
             shell.push(span('white', x1, x1 + T, PLINTH + T, h - T, 0.008, inner));
             own.forEach((zone, i) => {
@@ -293,7 +295,7 @@ export function wardrobeModel(size, config, hasDoors = true) {
         }
     }
     const isSeeThrough = !isOld && columns.some((_, c) => isBare(c)), hull = isOld ? shell.filter(p => !pulls.some(q => q.inside.includes(p))) : [base, box('white', 0, PLINTH, inner / 2, w, h - PLINTH, inner)];
-    return { body: [...hull, ...track], shell: [...shell, ...track], isSeeThrough, moving: moving.map(({ column, ...p }) => p), blocked: [...blocked], columns };
+    return { body: [...hull, ...track], shell: [...shell, ...track], isSeeThrough, moving: moving.map(({ column, ...p }) => p), blocked: [...blocked], columns, ...(!isOld && { frame: { inner, cells, pulls } }) };
 }
 
 /** Bryły zamkniętej szafy: podgląd wstawiania, miniatury, powierzchnia frontów, szkic na rzucie. */
@@ -301,6 +303,9 @@ export function closedWardrobe(size, config) {
     const m = wardrobeModel(size, config);
     return m.isSeeThrough ? [...m.shell, ...m.moving.flatMap(p => p.behind.length ? p.front : [...p.front, ...p.inside])] : [...m.body, ...m.moving.flatMap(p => p.front)];
 }
+
+/** Czy zapis pochodzi z kreatora (kolumny ze strefami), a nie sprzed niego. */
+export const isDesigned = isNew;
 
 /** Fronty z uchwytem, jak handledFronts: drzwi uchylne, a bez drzwi szuflady. at: wysokość środka uchwytu. */
 export function wardrobeFronts(size, config) {

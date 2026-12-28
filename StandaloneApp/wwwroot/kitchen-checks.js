@@ -1,8 +1,9 @@
-// Kontrola kuchni: ruch frontów i szuflad, okap nad płytą, przejście przy otwartej zmywarce, gniazda i woda względem szafek.
+// Kontrola kuchni: ruch frontów i szuflad (także szaf i szafek łazienkowych), okap nad płytą, przejście przy otwartej zmywarce, gniazda i woda względem szafek.
 // Czyste funkcje bez DOM i Three.js (testy: tests/kitchen-checks.test.mjs). Progi są tylko w KITCHEN_RULES.
 import { rayToRect, rectsOverlap } from './checks.js';
 import { cabinetDevices, cabinetModel, isCabinet } from './cabinet.js';
-import { frontHandles } from './furniture.js';
+import { frontHandles, isWardrobe } from './furniture.js';
+import { wardrobeModel } from './wardrobe.js';
 
 /** Metry i stopnie: door – najmniejsze otwarcie drzwi, doorInner – gdy za nimi coś się wysuwa, hood / hoodGas – okap nad płytą,
  * dishwasher – przejście przed otwartą klapą, socket – gniazdo od zlewu i płyty, water – woda i odpływ od zlewu. */
@@ -25,21 +26,25 @@ const solidsOf = u => [
  * obstacles: ściany i inne meble [{ key, name, rect, y0, y1 }]. Każdy front porusza się sam, pozostałe są zamknięte. Najgorszy przypadek na szafkę i przeszkodę.
  */
 export function checkFrontMoves(units, obstacles) {
-    const cabinets = units.filter(u => isCabinet(u.assetId)), solids = [...obstacles, ...cabinets.flatMap(solidsOf)], worst = new Map();
+    const cabinets = units.filter(u => isCabinet(u.assetId) || isWardrobe(u.assetId)), solids = [...obstacles, ...cabinets.flatMap(solidsOf)], worst = new Map();
     for (const u of cabinets) {
-        const others = solids.filter(o => o.key !== u.key && Math.hypot(o.rect.cx - u.x, o.rect.cz - u.z) < Math.hypot(o.rect.w, o.rect.d) / 2 + 2.5), { moving } = cabinetModel(u.assetId, u.size, u.config);
+        const others = solids.filter(o => o.key !== u.key && Math.hypot(o.rect.cx - u.x, o.rect.cz - u.z) < Math.hypot(o.rect.w, o.rect.d) / 2 + 2.5), isCloset = isWardrobe(u.assetId), { moving } = isCloset ? wardrobeModel(u.size, u.config) : cabinetModel(u.assetId, u.size, u.config);
         const reach = Math.max(0, ...handleParts(u).map(p => p.z + p.d / 2 - u.size.z)), handled = new Set(moving.filter(p => p.front.length).map(p => p.id));
         const inner = new Set(moving.filter(p => p.motion.kind === 'SLIDE').flatMap(p => p.behind));
-        for (const part of moving.filter(p => p.front.length)) {
-            const x0 = Math.min(...part.front.map(q => q.x - q.w / 2)), x1 = Math.max(...part.front.map(q => q.x + q.w / 2)), y0 = u.y + Math.min(...part.front.map(q => q.y)), y1 = u.y + Math.max(...part.front.map(q => q.y + q.h)), d = u.size.z;
+        // W szafie zderzyć się może także to, co wysuwa się zza drzwi albo nie ma frontu
+        for (const part of moving.filter(p => p.front.length || isCloset)) {
+            const shape = part.front.length ? part.front : part.inside, x0 = Math.min(...shape.map(q => q.x - q.w / 2)), x1 = Math.max(...shape.map(q => q.x + q.w / 2)), y0 = u.y + Math.min(...shape.map(q => q.y)), y1 = u.y + Math.max(...shape.map(q => q.y + q.h)), d = u.size.z;
             const near = others.filter(o => o.y0 < y1 - 0.005 && o.y1 > y0 + 0.005), hit = rect => near.find(o => rectsOverlap(rect, o.rect, 0.005)), { kind, dist, angle } = part.motion;
             const own = reach && handled.has(part.id) ? reach : 0;
             let issue = null;
-            if (kind === 'SLIDE' || (kind === 'LIFT' && angle > 0)) { // szuflada, cargo, klapa zmywarki albo piekarnika
+            if (isCloset && kind === 'LIFT') { // klapa na buty i drążek opuszczany: łuk do przodu
+                const out = part.motion.z - d + (y1 - u.y - part.motion.y) * Math.sin(angle), o = out > 0.02 && hit(rectIn(u, x0, x1, d - 0.005, d + out));
+                if (o) issue = { o, part: 0.5, text: part.name === 'drążek' ? 'drążek nie opuści się do końca' : 'klapa na buty nie otworzy się do końca' };
+            } else if (kind === 'SLIDE' || (kind === 'LIFT' && angle > 0)) { // szuflada, cargo, klapa zmywarki albo piekarnika
                 const full = kind === 'SLIDE' ? dist : y1 - y0;
                 for (let s = STEP; s < full + STEP && !issue; s += STEP) {
                     const out = Math.min(s, full), o = hit(rectIn(u, x0, x1, d - 0.005, d + out + own));
-                    if (o) issue = { o, part: out / full, text: kind === 'SLIDE' ? `${part.name === 'szufladę' ? 'szuflada wysunie się' : 'front wysunie się'} tylko na ${cm(Math.max(0, out - STEP))} cm (z ${cm(full)} cm)` : `nie ma miejsca na opuszczenie ${{ zmywarkę: 'klapy zmywarki', piekarnik: 'drzwi piekarnika', mikrofalówkę: 'drzwi mikrofalówki' }[part.name] || 'klapy'} (${cm(full)} cm)` };
+                    if (o) issue = { o, part: out / full, text: kind === 'SLIDE' ? `${{ szufladę: 'szuflada wysunie się', kosz: 'kosz wysunie się', 'wieszak na spodnie': 'wieszak na spodnie wysunie się' }[part.name] || 'front wysunie się'} tylko na ${cm(Math.max(0, out - STEP))} cm (z ${cm(full)} cm)` : `nie ma miejsca na opuszczenie ${{ zmywarkę: 'klapy zmywarki', piekarnik: 'drzwi piekarnika', mikrofalówkę: 'drzwi mikrofalówki' }[part.name] || 'klapy'} (${cm(full)} cm)` };
                 }
             } else if (kind === 'HINGE') {
                 const isLeft = angle < 0, hinge = isLeft ? x0 : x1, length = x1 - x0, side = isLeft ? 1 : -1, need = inner.has(part.id) ? KITCHEN_RULES.doorInner : KITCHEN_RULES.door;

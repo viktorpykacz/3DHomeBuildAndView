@@ -3,7 +3,7 @@ import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, fitToWindow, frontHandles, furnitureParts, hasHandles, isWardrobe } from './furniture.js';
-import { WARDROBE_DOORS, WARDROBE_MIRRORS, WARDROBE_PRESETS, WARDROBE_ZONES, fullWardrobe, leafCount, newCloset, newHallway, newWardrobe, packWardrobe, wardrobeFronts, wardrobeModel, wardrobeNotes, wardrobeSides, wardrobeZones } from './wardrobe.js';
+import { WARDROBE_DOORS, WARDROBE_MIRRORS, WARDROBE_PRESETS, WARDROBE_ZONES, fullWardrobe, leafCount, newCloset, newHallway, newWardrobe, packWardrobe, wardrobeFronts, wardrobeModel, wardrobeNotes, wardrobeSides, wardrobeZones, isDesigned } from './wardrobe.js';
 import { BASINS, BASIN_PLACES, BATH_MOUNTS, TAPS, basinParts, basinsOf, readBath, refitColumns, rimHeight, vanityNotes, vanityPoints } from './vanity.js';
 import { CABINET_PRESETS, FITTING_NAMES, FRONTS, KITCHEN_INSIDE, cabinetDevices, cabinetModel, cabinetZones, fitDoors, fittingsFor, frontTarget, frontsFor, handledFronts, hasInterior, isAppliance, isBath, isCabinet, isDoor, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, sidePanels, toggleFront, underLight } from './cabinet.js';
 import { WIDTHS, addItem, isTall, kitchenLook, mergeItem, moveItem, removeItem as removeCabinet, setKind, setWidth, splitItem, splitWorktop, widthLimits } from './kitchen-wall.js';
@@ -86,7 +86,7 @@ import { MOULDINGS, PANEL_STYLES, assignFaces, baseboardRuns, joinRuns, moulding
 import { planeFaces, splitAcross } from './wall-plane.js';
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
 import { toDxf } from './dxf.js';
-import { BOARD_COLUMNS, CARDS_PER_PAGE, HARDWARE_COLUMNS, JOINER_NOTE, boardList, cabinetBoards, cabinetHardware, cardsSvg, edgeTotals, hardwareList, joinSpans, numberText, numberUnits, topCutouts } from './joiner.js';
+import { BOARD_COLUMNS, CARDS_PER_PAGE, HARDWARE_COLUMNS, JOINER_NOTE, boardList, cabinetBoards, cabinetHardware, cardsSvg, edgeTotals, hardwareList, joinSpans, numberText, numberUnits, topCutouts, basinCutouts, fittedNotes, wardrobeBoards, wardrobeHardware } from './joiner.js';
 import { KITCHEN_RULES, checkFrontMoves, checkHoods, checkKitchenPoints, checkOpenDishwasher } from './kitchen-checks.js';
 import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkPassages, checkRooms, checkSashes, checkSwings, checkWindows, rectsOverlap } from './checks.js';
 import { JOURNAL_KINDS, formatDate, isValidDate, journalSummary, photoSize, sortedEntries } from './journal.js';
@@ -6392,7 +6392,15 @@ function getProjectChecks() {
         for (const issue of checkKitchens(kitchens)) located.push({ ...issue, place: places.get(issue.key) });
 
         // Szafki kuchenne: ruch frontów, okap, zmywarka, gniazda i woda (krzesła i stoły można odsunąć)
-        const kitchenPieces = pieces.filter(p => p.assetId.startsWith('kitchen_')), byKey = new Map((floor.furnitures || []).map(f => [`furn:${f.id}`, f])), numbers = kitchenPieces.length ? cabinetNumbers() : new Map();
+        const kitchenPieces = pieces.filter(p => p.assetId.startsWith('kitchen_')), byKey = new Map((floor.furnitures || []).map(f => [`furn:${f.id}`, f])), fitted = pieces.some(p => isFitted(p.assetId)) ? fittedUnits().filter(u => u.floorIdx === floorIdx) : [];
+        if (fitted.length) { // szafy i szafki łazienkowe: ruch drzwi i szuflad oraz uwagi do układu
+            const numbers = fittedNumbers(), own = new Set(fitted.map(u => `furn:${u.id}`)), nameOf = u => `${fittedTitle(u.f)} nr ${numbers.get(u.id)}`, isInTop = id => KITCHEN_FIXTURE.test(id) || KITCHEN_TOP.test(id);
+            const units = fitted.map(u => ({ key: `furn:${u.id}`, name: nameOf(u), assetId: u.f.assetId, size: u.size, config: isWardrobe(u.f.assetId) ? u.f.wardrobe : u.f.cabinet, handle: u.f.handle, x: u.f.pos.x, z: u.f.pos.z, y: pieces.find(p => p.key === `furn:${u.id}`)?.y0 || 0, angle: u.f.rotY || 0 }));
+            const obstacles = [...wallRects.map(w => ({ ...w, name: 'ściana', y0: 0, y1: 3 })), ...pieces.filter(p => !own.has(p.key) && !SOFT.test(p.assetId) && !p.cat?.fitWindow && !MOVABLE.test(p.assetId) && !/^(dining_table|furniture_table_160)$/.test(p.assetId) && !isInTop(p.assetId)).map(p => ({ key: p.key, name: p.name, rect: p.rect, y0: p.y0, y1: p.y1 }))];
+            const notes = fitted.flatMap(u => (isWardrobe(u.f.assetId) ? (isDesigned(u.f.wardrobe) ? wardrobeNotes(u.size, u.f.wardrobe, u.corner) : []) : u.f.assetId === 'bath_vanity' ? vanityNotes(u.size, u.f.cabinet?.bath, cabinetZones(u.f.assetId, u.size, u.f.cabinet)) : []).map(text => ({ kind: 'FITTED', key: `furn:${u.id}`, message: `${nameOf(u)}: ${text}` })));
+            for (const issue of [...checkFrontMoves(units, obstacles).map(i => ({ ...i, kind: 'FITTED_MOVE' })), ...notes]) located.push({ ...issue, place: places.get(issue.key) });
+        }
+        const numbers = kitchenPieces.length ? cabinetNumbers() : new Map();
         if (kitchenPieces.length) {
             const units = kitchenPieces.filter(p => isCabinet(p.assetId) || p.assetId === 'kitchen_hood').map(p => {
                 const f = byKey.get(p.key), no = numbers.get(f.id), size = furnitureSize(f);
@@ -6422,7 +6430,7 @@ function getProjectChecks() {
     return located;
 }
 
-const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni', FRONT_MOVE: 'Otwieranie szafek kuchennych', HOOD: 'Okap nad płytą', DISHWASHER: 'Przejście przy zmywarce', KITCHEN_POINT: 'Gniazda i woda w kuchni', GAS: 'Instalacja gazowa', POWER: 'Zasilanie domu', WATER: 'Woda', SEWAGE: 'Kanalizacja', VENT: 'Wentylacja', AIRCON: 'Klimatyzacja', AUDIO: 'Kino i dźwięk', CLASH: 'Kolizje tras', SPACING: 'Odstępy w ziemi' };
+const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni', FRONT_MOVE: 'Otwieranie szafek kuchennych', FITTED_MOVE: 'Otwieranie szaf i szafek łazienkowych', FITTED: 'Układ szaf i szafek łazienkowych', HOOD: 'Okap nad płytą', DISHWASHER: 'Przejście przy zmywarce', KITCHEN_POINT: 'Gniazda i woda w kuchni', GAS: 'Instalacja gazowa', POWER: 'Zasilanie domu', WATER: 'Woda', SEWAGE: 'Kanalizacja', VENT: 'Wentylacja', AIRCON: 'Klimatyzacja', AUDIO: 'Kino i dźwięk', CLASH: 'Kolizje tras', SPACING: 'Odstępy w ziemi' };
 
 function renderChecksDialog() {
     const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -7725,9 +7733,9 @@ function contextState() {
     if (isWalkthroughFPP) return {};
     if (!item) return isSectionView() ? { type: 'SECTION', name: 'przekrój' } : {};
     const furniture = getActiveFloor().furnitures || [], hasFronts = list.every(i => i.type === 'FURNITURE' && furniture.find(f => f.id === i.id)?.assetId.startsWith('kitchen_'));
-    const hasCabinet = selectedCabinets().length > 0 || !!selectedVanity(), hasOpening = selectedCabinets(isOpenable).length > 0, hasWardrobe = !!selectedWardrobe(), hasKitchen = kitchenSeeds().length > 0;
-    if (list.length > 1) return { type: item.type, count: list.length, hasFronts, hasCabinet, hasOpening, hasWardrobe, hasKitchen, name: 'zaznaczone' };
-    const state = { type: item.type, hasFronts, hasCabinet, hasOpening, hasWardrobe, hasKitchen, name: SELECTION_LABELS[item.type] };
+    const hasCabinet = selectedCabinets().length > 0 || !!selectedVanity(), hasOpening = selectedCabinets(isOpenable).length > 0, hasWardrobe = !!selectedWardrobe(), hasKitchen = kitchenSeeds().length > 0, hasJoinery = hasKitchen || hasOpening;
+    if (list.length > 1) return { type: item.type, count: list.length, hasFronts, hasCabinet, hasOpening, hasWardrobe, hasKitchen, hasJoinery, name: 'zaznaczone' };
+    const state = { type: item.type, hasFronts, hasCabinet, hasOpening, hasWardrobe, hasKitchen, hasJoinery, name: SELECTION_LABELS[item.type] };
     if (item.type === 'MOULDING') { const found = findMoulding(item.id); if (found) state.name = MOULDINGS[found.part].name.toLowerCase(); }
     if (item.type === 'CEILING') { const found = findCeiling(item); if (found) Object.assign(state, { kind: found.kind, name: ceilingName(found.kind) }); }
     if (item.type === 'OPENING') { const op = selectedOpening(), wall = getActiveFloor().walls.find(w => w.id === item.wallId); state.isSliding = !!op && isSlidingOpening(wall, op); }
@@ -16533,7 +16541,16 @@ function kitchenWalls() {
     }).map((g, i) => ({ ...g, key: `kitchen:${g.floor.id}:${g.wall.id}:${Math.round(g.rotY * 100)}`, number: i + 1 }));
 }
 
-// ---- Kuchnia dla stolarza: numery szafek, formatki, okucia, blaty (joiner.js); nic nie jest zapisywane w projekcie ----
+// ---- Dla stolarza: numery szafek, formatki, okucia, blaty (joiner.js); nic nie jest zapisywane w projekcie ----
+// Dwa osobne komplety: kuchnia oraz szafy z szafkami łazienkowymi; numery drugiego idą dalej po kuchennych.
+const JOINERY = {
+    KITCHEN: { name: 'Kuchnia', file: 'kuchnia', sheet: 'joiner', many: 'szafek', columns: c => c },
+    FITTED: { name: 'Szafy i łazienka', file: 'szafy i łazienka', sheet: 'fitted', many: 'mebli', columns: c => c.map(t => ({ Szafka: 'Mebel', Szafki: 'Meble' }[t] || t)) }
+};
+const FITTED_NAMES = { bath_vanity: 'Szafka pod umywalkę', bath_tall: 'Słupek łazienkowy' };
+const isFitted = assetId => isWardrobe(assetId) || isBath(assetId);
+const hasFitted = () => projectData.floors.some(floor => (floor.furnitures || []).some(f => isFitted(f.assetId)));
+const joineryKinds = () => [hasCabinets() && 'KITCHEN', hasFitted() && 'FITTED'].filter(Boolean);
 const CABINET_NAMES = { kitchen_base: 'Szafka dolna', kitchen_drawers: 'Szafka dolna', kitchen_dishwasher: 'Zmywarka', kitchen_fridge: 'Słupek z lodówką', kitchen_tall: 'Szafka wysoka', kitchen_wall: 'Szafka wisząca', kitchen_worktop: 'Szafki z blatem', kitchen_island: 'Wyspa' };
 const CABINET_COLUMNS = ['Nr', 'Szafka', 'Miejsce', 'Szerokość (mm)', 'Wysokość (mm)', 'Głębokość (mm)', 'Fronty i wnętrze, od dołu'];
 const TOP_COLUMNS = ['Blat', 'Długość (mm)', 'Głębokość (mm)', 'Grubość (mm)', 'Materiał', 'Wycięcia: od lewej, od przodu, szerokość × głębokość (mm)'];
@@ -16550,6 +16567,32 @@ function kitchenUnits() {
 }
 const cabinetNumbers = () => numberUnits(kitchenUnits().filter(u => isCabinet(u.f.assetId)));
 
+/** Szafy i szafki łazienkowe domu, pokojami; ściany jednej garderoby po kolei, słupek razem z szafką. corner: narożnik garderoby jak w wardrobeNotes. */
+function fittedUnits() {
+    let group = 0;
+    return projectData.floors.flatMap((floor, floorIdx) => {
+        const own = (floor.furnitures || []).filter(f => isFitted(f.assetId)), rooms = own.length ? getRooms(floorIdx) : [], done = new Set();
+        const roomOf = f => { const [x, z] = furnitureCentre(f); return rooms.findIndex(r => polygonContains(r.outline, x, z)); }, place = new Map(own.map(f => [f, roomOf(f)]));
+        const unit = (f, corner = null) => { const frame = faceFrame(f.rotY || 0, 0); done.add(f); return { id: f.id, f, floor, floorIdx, group, place: rooms[place.get(f)]?.name || 'bez pomieszczenia', y: f.pos.y || 0, u: frame.u(f.pos), v: frame.v(f.pos), size: furnitureSize(f), corner }; };
+        return [...own].sort((a, b) => place.get(a) - place.get(b)).flatMap(f => {
+            if (done.has(f)) return [];
+            const set = isBath(f.assetId) ? [f, vanityBeside(f, own, f.assetId === 'bath_tall' ? 'bath_vanity' : 'bath_tall')].filter(o => o && !done.has(o)) : wardrobeSet(f, own);
+            if (isBath(f.assetId)) { group++; return set.map(o => unit(o)); }
+            return set.map((o, i) => { group++; const side = set[i + 1] ? wardrobeCorner(o, set[i + 1]) : 0; return unit(o, side ? { side, depth: furnitureSize(set[i + 1]).z } : null); });
+        });
+    });
+}
+function fittedNumbers(units = fittedUnits()) {
+    const before = cabinetNumbers().size;
+    return new Map([...numberUnits(units)].map(([id, no]) => [id, no + before]));
+}
+const fittedTitle = f => FITTED_NAMES[f.assetId] || (fullWardrobe(f.wardrobe, furnitureSize(f)).doors === 'NONE' ? 'Szafa bez drzwi' : 'Szafa');
+/** Wnętrze szafy w jednym wierszu, kolumnami i od dołu. */
+const wardrobeText = (f, size) => {
+    const config = fullWardrobe(f.wardrobe, size), zones = wardrobeZones(size, config);
+    return `${{ SLIDING: 'drzwi przesuwne', HINGED: 'drzwi uchylne', NONE: 'bez drzwi' }[config.doors]}: ${config.columns.map((_, i) => zones.filter(z => z.column === i).map(z => WARDROBE_ZONES[z.kind].name.toLowerCase() + (z.number ? ` (${z.number})` : '')).join(', ')).join(' | ')}`;
+};
+
 /** Wnętrze szafki w jednym wierszu, kolumnami i od dołu. */
 const cabinetText = (f, size) => cabinetZones(f.assetId, size, f.cabinet).map(z => [
     FRONTS[z.front].toLowerCase(), z.fitting !== 'NONE' && !['OVEN', 'MICRO', 'DROP'].includes(z.front) && FITTING_NAMES[z.fitting].toLowerCase(), z.inner && 'ukryta szuflada',
@@ -16557,14 +16600,20 @@ const cabinetText = (f, size) => cabinetZones(f.assetId, size, f.cabinet).map(z 
 ].filter(Boolean).join(', ')).join(' | ');
 
 /** Wszystko dla stolarza: cabinets (z numerem, formatkami i okuciami), tops, wiersze list. */
-function joinerData() {
-    const units = kitchenUnits(), numbers = numberUnits(units.filter(u => isCabinet(u.f.assetId))), looks = projectData.floors.map(floor => lookOfKitchen(floor.furnitures).sides);
+function joinerData(kind = 'KITCHEN') {
+    const isKitchen = kind === 'KITCHEN', units = isKitchen ? kitchenUnits() : fittedUnits(), numbers = isKitchen ? numberUnits(units.filter(u => isCabinet(u.f.assetId))) : fittedNumbers(units), looks = projectData.floors.map(floor => lookOfKitchen(floor.furnitures).sides);
     const nameIn = (options, id, missing) => options.find(([value]) => value === (id || ''))?.[1] || (id ? `kolor ${id}` : missing), fronts = frontOptions();
     const materialsOf = f => ({
-        BODY: `Płyta 18 mm, korpus: ${nameIn(BODY_COLORS, f.body, 'Biały')}`, FRONT: `Płyta 18 mm, fronty: ${nameIn(fronts, f.front, 'bez wybranego koloru')}`, HDF: 'HDF 3 mm', PLY: 'Sklejka 12 mm', GLASS: 'Szkło hartowane 4 mm',
+        BODY: `Płyta 18 mm, korpus: ${nameIn(BODY_COLORS, f.body, 'Biały')}`, FRONT: `Płyta 18 mm, fronty: ${nameIn(fronts, f.front, 'bez wybranego koloru')}`, HDF: 'HDF 3 mm', PLY: 'Sklejka 12 mm', GLASS: 'Szkło hartowane 4 mm', MIRROR: 'Lustro 4 mm',
         TOP: `Blat: ${nameIn(worktopOptions(), f.top, 'Dąb')}`, PLINTH: `Cokół: ${nameIn(PLINTH_COLORS, f.plinth, 'Czarny')}`
     });
     const cabinets = units.filter(u => numbers.has(u.id)).map(u => {
+        if (!isKitchen) {
+            const { f, size, corner } = u, isCloset = isWardrobe(f.assetId), config = isCloset ? f.wardrobe : f.cabinet, sides = f.sides ? 'LR' : '', handle = f.handle || 'NONE';
+            const boards = isCloset ? wardrobeBoards(size, config, { sides }) : cabinetBoards(f.assetId, size, config, { sides }), hardware = isCloset ? wardrobeHardware(size, config, { handle }) : cabinetHardware(f.assetId, size, config, { handle });
+            const notes = [`Korpus: ${nameIn(BODY_COLORS, f.body, 'Biały')}, fronty: ${nameIn(fronts, f.front, 'bez wybranego koloru')}.`, sides && 'Oba boki w kolorze frontów.', ...fittedNotes(f.assetId, size, config, corner), boards.some(b => b.material === 'PLY') && 'Wymiary szuflad potwierdź z systemem prowadnic.', hardware.some(h => /^System drzwi/.test(h.name)) && 'Wymiary skrzydeł potwierdź z systemem drzwi przesuwnych.'].filter(Boolean);
+            return { ...u, no: numbers.get(f.id), title: fittedTitle(f), sides, handle, notes, remarks: fittedNotes(f.assetId, size, config, corner), config, materials: materialsOf(f), boards, hardware };
+        }
         const { f, size } = u, sides = f.sides ? looks[u.floorIdx].get(f.id) || '' : '', devices = cabinetDevices(f.assetId, size, f.cabinet), handle = f.handle || 'NONE';
         const title = CABINET_NAMES[f.assetId] + (devices.length ? ` (${devices.map(d => DEVICE_NAMES[d.kind]).join(', ')})` : '');
         const boards = cabinetBoards(f.assetId, size, f.cabinet, { sides }), notes = [`${f.assetId === 'kitchen_dishwasher' ? 'Fronty' : `Korpus: ${nameIn(BODY_COLORS, f.body, 'Biały')}, fronty`}: ${nameIn(fronts, f.front, 'bez wybranego koloru')}.`, sides && `Bok w kolorze frontów: ${{ L: 'lewy', R: 'prawy', LR: 'lewy i prawy' }[sides]}.`, devices.some(d => d.kind === 'OVEN' || d.kind === 'MICROWAVE') && 'W plecach za sprzętem otwór wentylacyjny.', devices.length > 0 && 'Wnękę na sprzęt sprawdź z jego instrukcją.', boards.some(b => b.material === 'PLY') && 'Wymiary szuflad potwierdź z systemem prowadnic.'].filter(Boolean);
@@ -16579,10 +16628,11 @@ function joinerData() {
         if (f.assetId === 'kitchen_countertop') board(f, 'Blat', size.x, size.z, size.y, 'TOP', [size.x]);
     }
     const rows = new Map();
-    for (const u of cabinets.filter(c => c.y < 0.5)) { const key = `${u.group}:${Math.round((u.f.rotY || 0) * 100)}:${Math.round(u.v * 10)}:${u.f.plinth || ''}`; if (!rows.has(key)) rows.set(key, []); rows.get(key).push(u); }
-    for (const own of rows.values()) for (const [a, b] of joinSpans(own.map(u => [u.u - u.size.x / 2, u.u + u.size.x / 2]))) board(own[0].f, 'Cokół', b - a, 0.1, 0.018, 'PLINTH', [b - a]);
+    for (const u of cabinets.filter(c => c.y < 0.5 && (isKitchen || (isBath(c.f.assetId) && bathOf(c.f).mount === 'PLINTH')))) { const key = `${u.group}:${Math.round((u.f.rotY || 0) * 100)}:${Math.round(u.v * 10)}:${u.f.plinth || ''}`; if (!rows.has(key)) rows.set(key, []); rows.get(key).push(u); }
+    for (const own of rows.values()) for (const [a, b] of joinSpans(own.map(u => [u.u - u.size.x / 2, u.u + u.size.x / 2]))) board(own[0].f, 'Cokół', b - a, isKitchen ? 0.1 : 0.08, 0.018, 'PLINTH', [b - a]);
 
-    const tops = units.filter(u => u.f.assetId === 'kitchen_countertop').sort((a, b) => a.group - b.group || a.u - b.u).map((t, i) => {
+    const tops = !isKitchen ? cabinets.filter(c => c.f.assetId === 'bath_vanity' && bathOf(c.f).basin !== 'CERAMIC').map((c, i) => ({ no: i + 1, place: `${c.title.toLowerCase()} nr ${c.no}`, size: { x: c.size.x, y: bathOf(c.f).thickness, z: c.size.z }, material: c.materials.TOP.replace('Blat: ', ''), cuts: basinCutouts(c.size, c.config) }))
+        : units.filter(u => u.f.assetId === 'kitchen_countertop').sort((a, b) => a.group - b.group || a.u - b.u).map((t, i) => {
         const fixtures = units.filter(x => x.floorIdx === t.floorIdx && KITCHEN_FIXTURE.test(x.f.assetId) && isSameAngle(x.f.rotY || 0, t.f.rotY || 0) && x.v > t.v - 0.05 && x.v < t.v + t.size.z && Math.abs(x.y - t.y - t.size.y) < 0.05)
             .map(x => ({ kind: x.f.assetId === 'kitchen_sink' ? 'SINK' : 'HOB', u: x.u, v: x.v - t.v, width: x.size.x, depth: x.size.z, isUnder: !!x.f.under }));
         const u0 = t.u - t.size.x / 2;
@@ -16592,16 +16642,18 @@ function joinerData() {
     return { cabinets, tops, boards, edges: edgeTotals(boards), hardware: hardwareList(cabinets) };
 }
 
-const cutName = c => c.kind === 'HOB' ? 'płyta' : c.isUnder ? 'zlew podwieszany' : 'zlew';
-const cabinetRows = data => data.cabinets.map(c => [String(c.no), c.title, projectData.floors.length > 1 ? `${c.floor.name}, ${c.place}` : c.place, inMm(c.size.x), inMm(c.size.y), inMm(c.size.z), cabinetText(c.f, c.size)]);
-const topRows = data => data.tops.map(t => [String(t.no), inMm(t.size.x), inMm(t.size.z), inMm(t.size.y), t.material, t.cuts.map(c => `${cutName(c)}: ${inMm(c.u0)}, ${inMm(t.size.z - c.v1)}, ${inMm(c.u1 - c.u0)} × ${inMm(c.v1 - c.v0)}`).join('; ') || '–']);
+const HOLES = { TAP: 'bateria ø35', DRAIN: 'odpływ ø45' }; // otwory okrągłe
+const cutName = c => HOLES[c.kind] || (c.kind === 'BASIN' ? 'umywalka' : c.kind === 'HOB' ? 'płyta' : c.isUnder ? 'zlew podwieszany' : 'zlew');
+const cabinetRows = data => data.cabinets.map(c => [String(c.no), c.title, projectData.floors.length > 1 ? `${c.floor.name}, ${c.place}` : c.place, inMm(c.size.x), inMm(c.size.y), inMm(c.size.z), isWardrobe(c.f.assetId) ? wardrobeText(c.f, c.size) : cabinetText(c.f, c.size)]);
+const topRows = data => data.tops.map(t => [String(t.no), inMm(t.size.x), inMm(t.size.z), inMm(t.size.y), t.material, t.cuts.map(c => HOLES[c.kind] ? `${cutName(c)}, środek: ${inMm((c.u0 + c.u1) / 2)}, ${inMm(t.size.z - (c.v0 + c.v1) / 2)}` : `${cutName(c)}: ${inMm(c.u0)}, ${inMm(t.size.z - c.v1)}, ${inMm(c.u1 - c.u0)} × ${inMm(c.v1 - c.v0)}`).join('; ') || '–']);
 const hardwareRows = data => data.hardware.map(h => [h.name, String(h.count), numberText(h.units)]);
 const EDGE_COLUMNS = ['Materiał', 'Powierzchnia (m²)', 'Oklejanie (m)'];
 const edgeRows = data => data.edges.map(e => [e.material, e.area.toFixed(2).replace('.', ','), e.length.toFixed(1).replace('.', ',')]);
 
-function joinerTables(data = joinerData()) {
-    return [[['Kuchnia: szafki'], CABINET_COLUMNS, ...cabinetRows(data)], [['Kuchnia: formatki'], BOARD_COLUMNS, ...data.boards.map(r => r.cells)], [['Kuchnia: płyty i obrzeża bez zapasu'], EDGE_COLUMNS, ...edgeRows(data)],
-        [['Kuchnia: okucia'], HARDWARE_COLUMNS, ...hardwareRows(data)], ...(data.tops.length ? [[['Kuchnia: blaty'], TOP_COLUMNS, ...topRows(data)]] : []), [[JOINER_NOTE]]];
+function joinerTables(kind = 'KITCHEN', data = joinerData(kind)) {
+    const { name, many, columns } = JOINERY[kind];
+    return [[[`${name}: ${kind === 'KITCHEN' ? 'szafki' : 'meble'}`], columns(CABINET_COLUMNS), ...cabinetRows(data)], [[`${name}: formatki`], columns(BOARD_COLUMNS), ...data.boards.map(r => r.cells)], [[`${name}: płyty i obrzeża bez zapasu`], EDGE_COLUMNS, ...edgeRows(data)],
+        [[`${name}: okucia`], columns(HARDWARE_COLUMNS), ...hardwareRows(data)], ...(data.tops.length ? [[[`${name}: blaty`], TOP_COLUMNS, ...topRows(data)]] : []), [[JOINER_NOTE]]];
 }
 
 // Arkusze: rzut z numerami, blaty, listy i karty; ściany z numerami rysuje kitchenWallDrawing
@@ -16610,42 +16662,42 @@ const inPages = (list, size) => Array.from({ length: Math.ceil(list.length / siz
 /** Wiersze listy rozłożone po równo na kartki. */
 const listPages = rows => inPages(rows, Math.ceil(rows.length / Math.ceil(rows.length / JOINER_ROWS)));
 
-function joinerChoices() {
-    if (!hasCabinets()) return [];
-    const data = joinerData(), part = (i, all) => all.length > 1 ? ` (${i + 1})` : '', table = (title, tables) => () => ({ title, items: [], pad: NO_PAD, tables });
+function joinerChoices(kind = 'KITCHEN') {
+    if (!joineryKinds().includes(kind)) return [];
+    const { name: scope, file, sheet: prefix, many, columns } = JOINERY[kind], data = joinerData(kind), part = (i, all) => all.length > 1 ? ` (${i + 1})` : '', table = (title, tables) => () => ({ title, items: [], pad: NO_PAD, tables });
     const cards = new Map(); // jednakowe szafki mają wspólną kartę
     for (const c of data.cabinets) {
-        const key = JSON.stringify([c.f.assetId, c.size, c.f.cabinet, c.sides, c.handle, c.materials]);
-        if (cards.has(key)) cards.get(key).numbers.push(c.no); else cards.set(key, { numbers: [c.no], title: c.title, assetId: c.f.assetId, size: c.size, config: c.f.cabinet, boards: c.boards, hardware: c.hardware, notes: c.notes });
+        const key = JSON.stringify([c.f.assetId, c.size, c.f.cabinet, c.f.wardrobe, c.sides, c.handle, c.materials, kind === 'FITTED' && c.notes]);
+        if (cards.has(key)) cards.get(key).numbers.push(c.no); else cards.set(key, { numbers: [c.no], title: c.title, assetId: c.f.assetId, size: c.size, config: c.config || c.f.cabinet, boards: c.boards, hardware: c.hardware, notes: c.notes });
     }
-    const sheet = (id, name, make) => ({ id: `joiner:${id}`, name: `Kuchnia: ${name}`, file: `kuchnia ${name}`, make });
+    const sheet = (id, name, make) => ({ id: `${prefix}:${id}`, name: `${scope}: ${name}`, file: `${file} ${name}`, make });
     return [
-        ...[...new Set(data.cabinets.map(c => c.floorIdx))].map((floorIdx, i, all) => sheet(`plan:${projectData.floors[floorIdx].id}`, `rzut z numerami${all.length > 1 ? `, ${projectData.floors[floorIdx].name}` : ''}`, () => kitchenPlanDrawing(floorIdx, data))),
-        ...(data.tops.length ? [sheet('tops', 'blaty z wycięciami', () => kitchenTopsDrawing(data))] : []),
-        ...listPages(cabinetRows(data)).map((rows, i, all) => sheet(`cabinets:${i}`, `lista szafek${part(i, all)}`, table(`Kuchnia: lista szafek${part(i, all)}`, [fitTable('Szafki', CABINET_COLUMNS, rows)]))),
-        ...listPages(data.boards.map(r => r.cells)).map((rows, i, all) => sheet(`boards:${i}`, `lista formatek${part(i, all)}`, table(`Kuchnia: lista formatek${part(i, all)}`, [fitTable('Formatki. Wymiary szuflad, luzy i wycięcia stolarz potwierdza dla wybranych okuć i urządzeń.', BOARD_COLUMNS, rows)]))),
-        sheet('hardware', 'okucia i obrzeża', table('Kuchnia: okucia i obrzeża', [fitTable('Okucia (liczbę zawiasów i rodzaj prowadnic potwierdza stolarz)', HARDWARE_COLUMNS, hardwareRows(data)), fitTable('Płyty i obrzeża, bez zapasu na rozkrój', EDGE_COLUMNS, edgeRows(data))])),
-        ...inPages([...cards.values()], CARDS_PER_PAGE).map((own, i, all) => sheet(`cards:${i}`, `karty szafek${part(i, all)}`, () => ({ title: `Kuchnia: karty szafek${part(i, all)}`, items: [], pad: NO_PAD, figure: area => cardsSvg(area, own) })))
+        ...[...new Set(data.cabinets.map(c => c.floorIdx))].map((floorIdx, i, all) => sheet(`plan:${projectData.floors[floorIdx].id}`, `rzut z numerami${all.length > 1 ? `, ${projectData.floors[floorIdx].name}` : ''}`, () => kitchenPlanDrawing(floorIdx, data, kind))),
+        ...(data.tops.length ? [sheet('tops', 'blaty z wycięciami', () => kitchenTopsDrawing(data, scope))] : []),
+        ...listPages(cabinetRows(data)).map((rows, i, all) => sheet(`cabinets:${i}`, `lista ${many}${part(i, all)}`, table(`${scope}: lista ${many}${part(i, all)}`, [fitTable(kind === 'KITCHEN' ? 'Szafki' : 'Meble', columns(CABINET_COLUMNS), rows)]))),
+        ...listPages(data.boards.map(r => r.cells)).map((rows, i, all) => sheet(`boards:${i}`, `lista formatek${part(i, all)}`, table(`${scope}: lista formatek${part(i, all)}`, [fitTable('Formatki. Wymiary szuflad, luzy i wycięcia stolarz potwierdza dla wybranych okuć i urządzeń.', columns(BOARD_COLUMNS), rows)]))),
+        sheet('hardware', 'okucia i obrzeża', table(`${scope}: okucia i obrzeża`, [fitTable('Okucia (liczbę zawiasów i rodzaj prowadnic potwierdza stolarz)', columns(HARDWARE_COLUMNS), hardwareRows(data)), fitTable('Płyty i obrzeża, bez zapasu na rozkrój', EDGE_COLUMNS, edgeRows(data))])),
+        ...inPages([...cards.values()], CARDS_PER_PAGE).map((own, i, all) => sheet(`cards:${i}`, `karty ${many}${part(i, all)}`, () => ({ title: `${scope}: karty ${many}${part(i, all)}`, items: [], pad: NO_PAD, figure: area => cardsSvg(area, own) })))
     ];
 }
 
 /** Rzut kuchni: szafki dolne z numerami i szerokościami, wiszące przerywaną, ich numery przy ścianie. */
-function kitchenPlanDrawing(floorIdx, data) {
+function kitchenPlanDrawing(floorIdx, data, kind = 'KITCHEN') {
     const items = printedFloor(floorIdx, true).items.map(i => ({ ...i, framing: false })), own = data.cabinets.filter(c => c.floorIdx === floorIdx), ink = '#1b1f27', blue = '#1971c2', violet = '#7048e8';
     const frameFor = c => faceFrame(c.f.rotY || 0, c.v), corners = (c, frame) => [[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([s, k]) => { const p = frame.at(c.u + s * c.size.x / 2, k * c.size.z); return [p.x, p.z]; });
     for (const c of own) {
-        const frame = frameFor(c), row = c.y < 0.5 ? 0 : c.y <= TOP_ROW_FROM ? 1 : 2, color = [ink, blue, violet][row], isTall = c.size.y > 1.5, at = frame.at(c.u, row === 0 ? (isTall ? 0.42 : 0.46) : row === 1 ? 0.23 : 0.09);
+        const frame = frameFor(c), row = c.y < 0.5 ? 0 : c.y <= TOP_ROW_FROM ? 1 : 2, color = [ink, blue, violet][row], isTall = c.size.y > 1.5, at = frame.at(c.u, row === 0 ? (c.size.z < 0.5 ? c.size.z * 0.6 : isTall ? 0.42 : 0.46) : row === 1 ? 0.23 : 0.09);
         items.push({ type: 'lines', lines: [corners(c, frame)], closed: true, width: row ? 0.15 : 0.35, color, ...(row && { dash: [1.4, 0.9] }) });
         items.push({ type: 'text', x: at.x, y: at.z, rows: [String(c.no)], size: row ? 2 : 3, bold: !row, color });
         if (!row) { const [a, b] = [-1, 1].map(s => frame.at(c.u + s * c.size.x / 2, c.size.z)); items.push({ type: 'dimension', a: [a.x, a.z], b: [b.x, b.z], offsetMm: 5, label: inMm(c.size.x) }); }
     }
     const { x0, x1, y0, y1 } = itemBounds(items), square = [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]], isSmall = Math.max((x1 - x0) / 5.6, (y1 - y0) / 3.6) <= 1;
-    return { title: `Kuchnia: rzut z numerami, ${projectData.floors[floorIdx].name}`, items, scale: isSmall ? 25 : 50, pad: { left: 10, right: 10, top: 10, bottom: 10 },
-        legend: [['Szafki dolne i słupki', ink], ['Szafki wiszące', blue], ['Rząd pod sufitem', violet]].map(([text, color]) => ({ lines: square, color, rows: [text] })) };
+    return { title: `${JOINERY[kind].name}: rzut z numerami, ${projectData.floors[floorIdx].name}`, items, scale: isSmall ? 25 : 50, pad: { left: 10, right: 10, top: 10, bottom: 10 },
+        legend: (kind === 'KITCHEN' ? [['Szafki dolne i słupki', ink], ['Szafki wiszące', blue], ['Rząd pod sufitem', violet]] : [['Szafy i szafki łazienkowe', ink]]).map(([text, color]) => ({ lines: square, color, rows: [text] })) };
 }
 
 /** Blaty jeden pod drugim, widziane z góry, przodem w dół; wymiary w milimetrach. */
-function kitchenTopsDrawing(data) {
+function kitchenTopsDrawing(data, scope = 'Kuchnia') {
     const items = [], ink = '#1b1f27', thin = '#5c636e', box = (x0, x1, y0, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dim = (a, b, offsetMm) => ({ type: 'dimension', a, b, offsetMm, label: inMm(Math.hypot(a[0] - b[0], a[1] - b[1])) });
     let y = 0;
     for (const t of data.tops) {
@@ -16655,22 +16707,36 @@ function kitchenTopsDrawing(data) {
         let from = 0;
         for (const c of t.cuts) {
             const [v0, v1] = [y + c.v0, y + c.v1];
-            items.push({ type: 'area', polygons: [box(c.u0, c.u1, v0, v1)], fill: '#e9ecef', color: ink, width: 0.25 }, { type: 'text', x: (c.u0 + c.u1) / 2, y: (v0 + v1) / 2, rows: [cutName(c), 'wg szablonu'], size: 2, color: thin, maxWidth: c.u1 - c.u0 });
+            if (c.kind === 'TAP') { // za umywalką: poza łańcuchem wymiarów szerokości
+                items.push({ type: 'area', polygons: [box(c.u0, c.u1, v0, v1)], fill: '#e9ecef', color: ink, width: 0.25 }, { type: 'text', x: c.u1 + 0.02, y: (v0 + v1) / 2, anchor: 'start', rows: [cutName(c), `${inMm((c.v0 + c.v1) / 2)} od tyłu`], size: 1.8, color: thin });
+                continue;
+            }
+            items.push({ type: 'area', polygons: [box(c.u0, c.u1, v0, v1)], fill: '#e9ecef', color: ink, width: 0.25 }, { type: 'text', x: (c.u0 + c.u1) / 2, y: (v0 + v1) / 2, rows: HOLES[c.kind] ? [cutName(c)] : [cutName(c), 'wg szablonu'], size: 2, color: thin, ...(c.kind === 'DRAIN' ? { y: v0 - 0.03 } : { maxWidth: c.u1 - c.u0 }) });
             items.push(dim([from, y + d], [c.u0, y + d], 6), dim([c.u0, y + d], [c.u1, y + d], 6), dim([c.u1, v1], [c.u1, y + d], -3), dim([c.u1, v0], [c.u1, v1], -3));
             from = c.u1;
         }
         if (t.cuts.length) items.push(dim([from, y + d], [w, y + d], 6));
         y += d + 0.75;
     }
-    const isSmall = Math.max(...data.tops.map(t => t.size.x)) <= 5.8 && y <= 3.6;
-    return { title: 'Kuchnia: blaty z wycięciami', items, scale: isSmall ? 25 : 50, pad: { left: 8, right: 14, top: 8, bottom: 18 } };
+    const longest = Math.max(...data.tops.map(t => t.size.x)), isSmall = longest <= 5.8 && y <= 3.6, isTiny = scope !== 'Kuchnia' && longest <= 2.2 && y <= 1.4;
+    return { title: `${scope}: blaty z wycięciami`, items, scale: isTiny ? 10 : isSmall ? 25 : 50, pad: { left: 8, right: 14, top: 8, bottom: 18 } };
 }
 
-const KITCHEN_CHECKS = ['FRONT_MOVE', 'HOOD', 'DISHWASHER', 'KITCHEN_POINT', 'KITCHEN'];
-function openJoiner() {
+const JOINERY_CHECKS = { KITCHEN: ['FRONT_MOVE', 'HOOD', 'DISHWASHER', 'KITCHEN_POINT', 'KITCHEN'], FITTED: ['FITTED_MOVE', 'FITTED'] };
+let joinerKind = 'KITCHEN'; // komplet pokazany w oknie
+
+/** Okno „Dla stolarza”; bez podanego kompletu ten, do którego należy zaznaczony mebel. */
+function openJoiner(kind = null) {
     closeAllDropdownMenus();
-    if (!hasCabinets()) { setTelemetry('W projekcie nie ma szafek kuchennych.', true); return; }
-    const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className }), data = joinerData(), issues = getProjectChecks().filter(i => KITCHEN_CHECKS.includes(i.kind));
+    const kinds = joineryKinds(), chosen = selectionList().map(i => i.type === 'FURNITURE' && (getActiveFloor().furnitures || []).find(f => f.id === i.id)).filter(Boolean);
+    if (!kinds.length) { setTelemetry('W projekcie nie ma szafek ani szaf z kreatora.', true); return; }
+    joinerKind = [kind, chosen.some(f => isFitted(f.assetId)) && 'FITTED', ...kinds].find(k => kinds.includes(k));
+    const { many, columns } = JOINERY[joinerKind], tabs = document.getElementById('joiner-tabs');
+    tabs.hidden = kinds.length < 2;
+    for (const tab of tabs.children) { const isOn = tab.dataset.joinerTab === joinerKind; tab.setAttribute('aria-selected', isOn); tab.tabIndex = isOn ? 0 : -1; }
+    document.getElementById('box-joiner').setAttribute('aria-labelledby', `joiner-tab-${joinerKind.toLowerCase()}`);
+    const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className }), data = joinerData(joinerKind), issues = getProjectChecks().filter(i => JOINERY_CHECKS[joinerKind].includes(i.kind));
+    const remarks = data.cabinets.flatMap(c => (c.remarks || []).map(text => `${c.title} nr ${c.no}: ${text}`)).filter(text => !issues.some(i => i.message === text)); // to, czego nie ma w sprawdzeniu
     const row = (cells, tag) => { const r = el('tr'); r.append(...cells.map(c => el(tag, c))); return r; };
     const table = (title, head, rows) => { const t = el('table'), thead = el('thead'), tbody = el('tbody'); thead.append(row(head, 'th')); tbody.append(...rows.map(r => row(r, 'td'))); t.append(thead, tbody); return [el('h3', title), t]; };
     const dialog = document.getElementById('cad-joiner-dialog');
@@ -16682,20 +16748,25 @@ function openJoiner() {
             line.append(el('span', issue.message), button);
             return line;
         }) : [el('p', 'Nie znaleziono problemów.')]),
-        ...table(`Szafki (${data.cabinets.length})`, CABINET_COLUMNS, cabinetRows(data)), ...table(`Formatki (${data.boards.reduce((s, r) => s + r.count, 0)} szt.)`, BOARD_COLUMNS, data.boards.map(r => r.cells)),
-        ...table('Płyty i obrzeża, bez zapasu na rozkrój', EDGE_COLUMNS, edgeRows(data)), ...table('Okucia', HARDWARE_COLUMNS, hardwareRows(data)), ...(data.tops.length ? table('Blaty', TOP_COLUMNS, topRows(data)) : []), el('p', JOINER_NOTE)
+        ...(remarks.length ? [el('h3', 'Uwagi dla stolarza'), ...remarks.map(text => el('p', text))] : []),
+        ...table(`${joinerKind === 'KITCHEN' ? 'Szafki' : 'Meble'} (${data.cabinets.length})`, columns(CABINET_COLUMNS), cabinetRows(data)), ...table(`Formatki (${data.boards.reduce((s, r) => s + r.count, 0)} szt.)`, columns(BOARD_COLUMNS), data.boards.map(r => r.cells)),
+        ...table('Płyty i obrzeża, bez zapasu na rozkrój', EDGE_COLUMNS, edgeRows(data)), ...table('Okucia', columns(HARDWARE_COLUMNS), hardwareRows(data)), ...(data.tops.length ? table('Blaty', TOP_COLUMNS, topRows(data)) : []), el('p', JOINER_NOTE)
     );
     dialog.classList.add('show');
+}
+for (const tab of document.querySelectorAll('#joiner-tabs [role="tab"]')) {
+    tab.addEventListener('click', () => { openJoiner(tab.dataset.joinerTab); tab.focus(); });
+    tab.addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); (tab.nextElementSibling || tab.previousElementSibling).click(); } });
 }
 document.getElementById('btn-close-joiner-dialog').addEventListener('click', () => document.getElementById('cad-joiner-dialog').classList.remove('show'));
 document.getElementById('btn-joiner-csv').addEventListener('click', () => {
     const name = projectData.name || 'Nowy projekt';
-    postToHost({ type: 'EXPORT_CSV', purpose: 'KITCHEN', name, content: tablesToCsv([['Projekt', name]].map(r => [r]).concat(joinerTables())) });
+    postToHost({ type: 'EXPORT_CSV', purpose: joinerKind, name, content: tablesToCsv([['Projekt', name]].map(r => [r]).concat(joinerTables(joinerKind))) });
 });
 document.getElementById('btn-joiner-print').addEventListener('click', () => {
     document.getElementById('cad-joiner-dialog').classList.remove('show');
     openPrintDialog();
-    tickSheets(KITCHEN_SHEETS);
+    tickSheets(joinerKind === 'KITCHEN' ? KITCHEN_SHEETS : /^fitted:/);
 });
 
 /** Kreski otwierania strefy frontu: wierzchołek trójkąta po stronie zawiasów. */
@@ -16822,7 +16893,7 @@ const printChoices = () => [
     ...(projectData.floors.some((f, i) => getRooms(i).length) ? [{ id: 'finishes', name: 'Karta wykończeń', file: 'karta wykończeń', make: finishesDrawing }] : []),
     ...(interiorRows().length ? [{ id: 'interior', name: 'Sufity i boazeria', file: 'sufity i boazeria', make: interiorDrawing }] : []),
     ...kitchenWalls().map(g => ({ id: g.key, name: `Ściana kuchni ${g.number}: ${g.floor.name}`, file: `ściana kuchni ${g.number}`, make: () => kitchenWallDrawing(g) })),
-    ...joinerChoices()
+    ...joinerChoices(), ...joinerChoices('FITTED')
 ];
 
 const printSheet = (drawing, id, sheet = '') => buildSheet(drawing, {
@@ -20386,7 +20457,7 @@ document.getElementById('btn-export-stats').addEventListener('click', () => {
         const passages = passageList();
         if (passages.length) tables.push([PASSAGE_COLUMNS, ...passages]);
     }
-    if (hasCabinets()) tables.push(...joinerTables());
+    for (const kind of joineryKinds()) tables.push(...joinerTables(kind));
     postToHost({ type: 'EXPORT_CSV', name, content: statsToCsv(getBuildingStats(), name, getMepReport(), getMaterialReport(), tables) });
 });
 document.getElementById('btn-rooms').addEventListener('click', () => {
@@ -21090,7 +21161,7 @@ function renderBrowser() {
         : is2DOrthoMode ? { kind: 'floor', id: getActiveFloor().id }
             : isWallElevation2DMode ? null : { kind: 'model' };
     const tree = filterTree(browserTree({
-        floors: projectData.floors, views: projectData.views, sections: allSections(), sheets: withSheets ? printChoices() : null, hasKitchen: hasCabinets(),
+        floors: projectData.floors, views: projectData.views, sections: allSections(), sheets: withSheets ? printChoices() : null, hasJoinery: joineryKinds().length > 0,
         variants: variantList(projectData), activeVariantId: activeVariantId(projectData), current
     }), text);
     const make = (tag, className, content) => Object.assign(document.createElement(tag), { className, textContent: content });
