@@ -1,6 +1,6 @@
 # Interfejs, etap 4: jednolity wygląd
 
-Stan: projekt zaakceptowany 2026-12-28. Krok 1 (paleta, litery, przyciski, paski przewijania) zrobiony; krok 2 (menu pod prawym przyciskiem) zrobiony; krok 3 (okna i komunikaty) zrobiony; krok 4 (jasny motyw) do decyzji.
+Stan: projekt zaakceptowany 2026-12-28. Krok 1 (paleta, litery, przyciski, paski przewijania) zrobiony; krok 2 (menu pod prawym przyciskiem) zrobiony; krok 3 (okna i komunikaty) zrobiony; krok 4 (motyw jasny, ciemny i systemowy) zrobiony.
 
 ## Po co
 
@@ -90,10 +90,10 @@ Jeden wzór dla wszystkich 25 okien:
 - Okno importu rzutu dostaje ten sam wygląd; układ jego kroków się nie zmienia.
 - Komunikaty na dole tracą emotikony. Błąd rozpoznaje się po kolorze, jak dziś.
 
-## 4. Jasny motyw (na końcu, do wyboru)
+## 4. Motyw jasny, ciemny i systemowy
 
-- W menu „Plik”, obok „Otwieraj „Modyfikuj” po zaznaczeniu”: „Motyw: ciemny / jasny”. Pamięta go komputer, nie projekt.
-- Zmienia wstążkę, panele, okna i menu. Model 3D, rzut i wydruki wyglądają tak samo w obu motywach.
+- W menu „Plik”, nad działem „Program”: „Motyw” z przyciskami „Jasny”, „Ciemny” i „Systemowy” (taki jak w Windows, zmienia się razem z nim). Pamięta go komputer, nie projekt. Pasek tytułu okna idzie za motywem.
+- Zmienia wstążkę, panele, okna i menu. Model 3D, rzut i wydruki wyglądają tak samo w każdym motywie.
 - Po kroku 1 to głównie drugi zestaw wartości zmiennych i sprawdzenie, czy wszystko jest czytelne.
 
 ## Rozważone sposoby
@@ -114,7 +114,7 @@ Każdy krok działa samodzielnie i da się go osobno obejrzeć i zapisać.
    Sprawdzian: każdy rodzaj elementu z tabeli etapu 3, kilka elementów naraz, menu przy krawędzi okna.
 3. **Okna i komunikaty:** wzór okna, ikony zamiast emotikonów, napisy.
    Sprawdzian: każde z 25 okien otwarte i obejrzane, także przy 1100 px; test pilnuje, że w interfejsie nie ma emotikonów.
-4. **Jasny motyw** (jeśli go chcesz).
+4. **Motyw jasny, ciemny i systemowy.**
    Sprawdzian: każda karta wstążki i każde okno w obu motywach, kontrast tekstu co najmniej 4,5 : 1.
 
 ## Ryzyka

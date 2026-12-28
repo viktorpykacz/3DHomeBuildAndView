@@ -38,6 +38,18 @@ namespace HomeBuilderStandalone
             }
         }
 
+        private const int DwmUseImmersiveDarkMode = 20;
+
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        /// <summary>Pasek tytułu w motywie interfejsu; starszy Windows bez tej opcji zostawia go bez zmian.</summary>
+        private void SetTitleBarTheme(bool isDark)
+        {
+            int value = isDark ? 1 : 0;
+            DwmSetWindowAttribute(new System.Windows.Interop.WindowInteropHelper(this).Handle, DwmUseImmersiveDarkMode, ref value, sizeof(int));
+        }
+
         /// <summary>Po zwykłym zamknięciu autozapis jest zbędny. Po wymuszonym, gdy strona nie odpowiadała, zostaje.</summary>
         private void OnMainWindowClosed(object? sender, EventArgs e)
         {
@@ -272,6 +284,9 @@ namespace HomeBuilderStandalone
                 {
                     case "LOG_EVENT":
                         HandleLogEvent(root);
+                        break;
+                    case "THEME_CHANGED":
+                        SetTitleBarTheme(root.GetProperty("isDark").GetBoolean());
                         break;
                     case "OPEN_LOGS_FOLDER":
                         HandleOpenLogsFolder();

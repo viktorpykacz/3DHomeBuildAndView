@@ -11,6 +11,14 @@
         }
     }
     </script>
+    <script>
+        // Motyw przed pierwszym rysowaniem strony, żeby okno nie mignęło innym kolorem. Zwraca 'dark' albo 'light'.
+        window.applyTheme = () => {
+            const choice = localStorage.getItem('theme') || 'dark';
+            return document.documentElement.dataset.theme = choice === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : choice;
+        };
+        applyTheme();
+    </script>
     <style>
         * {
             box-sizing: border-box;
@@ -60,7 +68,7 @@
             --ui-strong: #fff;
             --ui-muted: #a3a3a3;
             --ui-accent: #3daee9;
-            --ui-accent-soft: rgba(61, 174, 233, 0.18);
+            --ui-accent-soft: rgba(61, 174, 233, 0.14);
             --ui-on-accent: #10222c;
             --ui-danger: #ff8787;
             --ui-danger-bg: #492226;
@@ -82,6 +90,7 @@
             --mark-hover: #e8590c;
             --mark-hover-bg: #ffe8cc;
             --mark-preview: #565d68;
+            --mark-sun: #fcc419;
             --hud-bg: rgba(16, 20, 28, 0.9);
             --hud-line: #4dabf7;
             --hud-text: #e7f5ff;
@@ -108,6 +117,39 @@
             --log-acceptance: #2f9e44;
             --log-note: #495057;
             --log-delivery: #e8590c;
+        }
+
+        :root[data-theme="light"] {
+            color-scheme: light;
+            --ui-bg-deep: #e4e6e9;
+            --ui-bg: #f3f4f5;
+            --ui-bg-raised: #fff;
+            --ui-hover: #dbe1e7;
+            --ui-line: #c6cace;
+            --ui-edge: #aeb4ba;
+            --ui-field: #fff;
+            --ui-field-line: #a3a9b0;
+            --ui-float: rgba(250, 250, 250, 0.96);
+            --ui-backdrop: rgba(20, 24, 28, 0.35);
+            --ui-shadow: rgba(0, 0, 0, 0.22);
+            --ui-text: #24282c;
+            --ui-strong: #0c0e10;
+            --ui-muted: #565d64;
+            --ui-accent: #0a629b;
+            --ui-accent-soft: rgba(10, 98, 155, 0.13);
+            --ui-on-accent: #fff;
+            --ui-danger: #b3261e;
+            --ui-danger-bg: #fce6e4;
+            --ui-danger-hover: #f6cdc9;
+            --ui-danger-line: #dd9c97;
+            --ui-danger-soft: rgba(179, 38, 30, 0.12);
+            --ui-warning: #7a5000;
+            --ui-warning-soft: rgba(200, 140, 0, 0.14);
+            --ui-warning-line: rgba(160, 110, 0, 0.45);
+            --ui-ok: #1c7030;
+            --ui-ok-soft: rgba(28, 112, 48, 0.1);
+            --ui-ok-line: rgba(28, 112, 48, 0.4);
+            --ui-shine: rgba(255, 255, 255, 0.5);
         }
 
         /* Ikony liniowe (sprite <symbol> na początku <body>) */
@@ -578,7 +620,7 @@
             height: 30px;
             min-width: 160px;
             padding: 0 8px;
-            background: var(--ui-bg-deep);
+            background: var(--ui-field);
             border: 1px solid var(--ui-field-line);
             border-radius: 3px;
             color: var(--ui-text);
@@ -602,7 +644,7 @@
         .ribbon-input-row input[type="number"],
         .opt-field input[type="number"],
         .opt-field select {
-            background: var(--ui-bg-deep);
+            background: var(--ui-field);
             border: 1px solid var(--ui-field-line);
             border-radius: 3px;
             color: var(--ui-strong);
@@ -763,6 +805,8 @@
         .view-menu .layer-grid { display: grid; grid-template-columns: 1fr 1fr; }
         .sun-menu { width: 300px; padding: 10px; }
         .sun-menu input[type=range] { width: 100%; margin: 6px 0; }
+        .theme-row { display: flex; gap: 4px; padding: 4px 8px 6px; }
+        .theme-row .cad-btn { flex: 1; justify-content: center; }
         .sun-menu-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
         .sun-menu-row .cad-btn { flex: 1; justify-content: center; }
 
@@ -817,6 +861,7 @@
             position: fixed;
             z-index: 1000;
             min-width: 210px;
+            outline: none;
             max-width: 320px;
             max-height: calc(100vh - 16px);
             overflow-y: auto;
@@ -1082,7 +1127,7 @@
         .side-properties.closed ~ .side-browser:not(.closed) { flex: 1; height: auto; }
         #side-split { flex: none; height: 5px; margin: -2px 0; z-index: 1; cursor: ns-resize; touch-action: none; }
         #side-split:hover { background: var(--ui-accent-soft); }
-        #browser-search { margin: 7px 8px 4px; padding: 4px 7px; background: var(--ui-bg-deep); border: 1px solid var(--ui-field-line); border-radius: 3px; color: var(--ui-strong); font: inherit; font-size: 12px; }
+        #browser-search { margin: 7px 8px 4px; padding: 4px 7px; background: var(--ui-field); border: 1px solid var(--ui-field-line); border-radius: 3px; color: var(--ui-strong); font: inherit; font-size: 12px; }
         #browser-search:focus-visible { outline: 1px solid var(--ui-accent); border-color: var(--ui-accent); }
         #browser-tree { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 6px; font-size: 12px; }
         #browser-tree button { display: block; width: 100%; padding: 2px 8px 2px 26px; border: 0; background: none; color: var(--ui-text); font: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
@@ -1137,13 +1182,13 @@
         #cube-ring { position: absolute; left: -54px; top: -54px; width: 108px; height: 108px; border-radius: 50%; border: 8px solid var(--cube-ring); outline: 1px solid var(--cube-line); pointer-events: none; }
         #cube-ring button { position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; margin: -10px; padding: 0; border: 0; border-radius: 50%; background: var(--cube-face); color: var(--cube-text); font: 600 11px inherit; font-size: 11px; font-weight: 600; pointer-events: auto; cursor: pointer; }
         #cube-ring button[data-bearing="0"] { color: var(--cube-north); }
-        #cube-ring button:hover { background: var(--ui-accent); color: var(--ui-strong); }
+        #cube-ring button:hover { background: var(--cube-hover); }
         #view-cube.flat { cursor: default; perspective: none; }
         #view-cube.flat #cube-body { top: 50%; }
         #view-cube.flat .cube-face { display: none; }
         #view-cube.flat #cube-ring { left: -42px; top: -42px; width: 84px; height: 84px; }
         #cube-home { position: absolute; left: -6px; top: -4px; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 3px; background: var(--cube-face); color: var(--cube-text); cursor: pointer; }
-        #cube-home:hover { background: var(--ui-hover); color: var(--ui-strong); }
+        #cube-home:hover { background: var(--cube-hover); }
         #cube-home .ico { width: 16px; height: 16px; }
 
         /* Bottom Status Bar */
@@ -1256,12 +1301,12 @@
         #list-rooms h3 { margin: 12px 6px 6px; font-size: 12px; font-weight: 600; color: var(--ui-text); }
         #list-rooms section:first-child h3 { margin-top: 0; }
         .finish-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
-        .finish-controls select { background: var(--ui-bg-deep); border: 1px solid var(--ui-field-line); border-radius: 3px; color: var(--ui-strong); padding: 2px 5px; font: inherit; max-width: 168px; }
-        .finish-controls input[type="color"] { width: 30px; height: 22px; padding: 1px; background: var(--ui-bg-deep); border: 1px solid var(--ui-field-line); border-radius: 3px; cursor: pointer; }
+        .finish-controls select { background: var(--ui-field); border: 1px solid var(--ui-field-line); border-radius: 3px; color: var(--ui-strong); padding: 2px 5px; font: inherit; max-width: 168px; }
+        .finish-controls input[type="color"] { width: 30px; height: 22px; padding: 1px; background: var(--ui-field); border: 1px solid var(--ui-field-line); border-radius: 3px; cursor: pointer; }
         .finish-controls :is(select, input):focus-visible { outline: 1px solid var(--ui-accent); border-color: var(--ui-accent); }
         .finish-swatch { flex: none; width: 34px; height: 22px; border: 1px solid var(--ui-field-line); border-radius: 3px; }
         .finish-swatch.empty { border-style: dashed; }
-        .finish-controls input[type="number"] { width: 46px; background: var(--ui-bg-deep); border: 1px solid var(--ui-field-line); border-radius: 3px; color: var(--ui-strong); padding: 2px 4px; font: inherit; }
+        .finish-controls input[type="number"] { width: 46px; background: var(--ui-field); border: 1px solid var(--ui-field-line); border-radius: 3px; color: var(--ui-strong); padding: 2px 4px; font: inherit; }
         .finish-turn { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
         #box-materials { max-height: 66vh; overflow-y: auto; padding-right: 12px; font-size: 12px; color: var(--ui-text); }
         #box-materials h3 { margin: 18px 0 8px; font-size: 12px; font-weight: 600; color: var(--ui-text); }
@@ -1341,7 +1386,7 @@
         #list-sun p { margin: 4px 6px; font-size: 12px; color: var(--ui-muted); }
         .sun-row { display: grid; grid-template-columns: 150px 1fr 190px 84px; gap: 10px; align-items: center; padding: 4px 6px; font-size: 12px; color: var(--ui-text); }
         .sun-bar { position: relative; height: 8px; border-radius: 3px; background: var(--ui-line); overflow: hidden; }
-        .sun-bar span { position: absolute; top: 0; bottom: 0; background: var(--ui-warning); }
+        .sun-bar span { position: absolute; top: 0; bottom: 0; background: var(--mark-sun); }
         .sun-total { text-align: right; font-variant-numeric: tabular-nums; }
         .sun-controls { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; color: var(--ui-text); }
         .sun-warning { margin: 0 0 8px; font-size: 12px; color: var(--ui-warning); }
@@ -2680,6 +2725,12 @@
             <button id="btn-export-glb" type="button" class="file-item" title="Cały dom jako model 3D GLB (glTF), z kolorami materiałów"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span>Model GLB</span></button>
             <button id="btn-export-obj" type="button" class="file-item" title="Cały dom jako model 3D OBJ z plikiem materiałów MTL"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span>Model OBJ</span></button>
             <button id="btn-export-usdz" type="button" class="file-item" title="Model do oglądania w AR na iPhonie (USDZ): cały dom, jedna kondygnacja albo same instalacje, w skali 1:1 lub jako makieta"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span>AR na iPhone…</span></button>
+            <div class="file-title">Motyw</div>
+            <div class="theme-row" role="group" aria-label="Motyw">
+                <button type="button" class="cad-btn" data-theme-choice="light">Jasny</button>
+                <button type="button" class="cad-btn" data-theme-choice="dark">Ciemny</button>
+                <button type="button" class="cad-btn" data-theme-choice="system" title="Taki, jaki jest ustawiony w Windows">Systemowy</button>
+            </div>
             <div class="file-title">Program</div>
             <button id="btn-auto-modify" type="button" class="file-item" role="menuitemcheckbox" title="Po zaznaczeniu elementu wstążka przechodzi na kartę „Modyfikuj”, a po odznaczeniu wraca"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span>Otwieraj „Modyfikuj” po zaznaczeniu</span></button>
             <button id="btn-open-logs" type="button" class="file-item" title="Otwórz folder z logami zdarzeń i błędów"><svg class="ico" aria-hidden="true"><use href="#i-scroll-text"/></svg><span>Folder z logami</span></button>
@@ -3139,8 +3190,8 @@
                 <div style="display: flex; align-items: center; gap: 16px;">
                     <input id="rng-place-north" type="range" min="-180" max="180" step="1" aria-label="Kierunek północy" style="flex: 1; accent-color: var(--ui-accent);" />
                     <svg viewBox="0 0 120 120" width="120" height="120" aria-hidden="true">
-                        <rect x="34" y="42" width="52" height="36" fill="#2c3342" stroke="#748094"/><text x="60" y="63" text-anchor="middle" font-size="9" fill="#adb5bd">RZUT</text>
-                        <g id="place-north-arrow"><path d="M60 14l7 14h-14z" fill="#ff6b6b"/><text x="60" y="11" text-anchor="middle" font-size="11" font-weight="700" fill="#ff6b6b">N</text></g>
+                        <rect x="34" y="42" width="52" height="36" fill="var(--ui-bg-raised)" stroke="var(--ui-field-line)"/><text x="60" y="63" text-anchor="middle" font-size="9" fill="var(--ui-muted)">RZUT</text>
+                        <g id="place-north-arrow"><path d="M60 14l7 14h-14z" fill="var(--ui-danger)"/><text x="60" y="11" text-anchor="middle" font-size="11" font-weight="700" fill="var(--ui-danger)">N</text></g>
                     </svg>
                 </div>
                 <p style="margin: 0; font-size: 12px; color: var(--ui-muted);">Kierunek północy znajdziesz na projekcie zagospodarowania działki albo na mapie. Wartość ujemna oznacza odchylenie w lewo. Dane zostają w pliku projektu.</p>
@@ -3315,7 +3366,7 @@
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
                         <div style="display: flex; align-items: center; gap: 10px;">
                             <span class="cad-modal-section">Podgląd geometrii CAD</span>
-                            <div style="font-size: 11px; display: flex; gap: 10px; background: var(--ui-field); padding: 3px 8px; border-radius: 3px; border: 1px solid var(--ui-line);">
+                            <div style="font-size: 11px; display: flex; gap: 10px; background: var(--bim-paper); padding: 3px 8px; border-radius: 3px; border: 1px solid var(--ui-line);">
                                 <span style="color: var(--bim-wall); font-weight: 600;">■ Ściany</span>
                                 <span style="color: var(--bim-column); font-weight: 600;">■ Słupy</span>
                                 <span style="color: var(--bim-window); font-weight: 600;">■ Okna</span>
@@ -3338,9 +3389,9 @@
                     <div id="bim-preview-container" style="flex: 1; background: var(--bim-paper); border: 1px solid var(--ui-line); border-radius: 5px; position: relative; overflow: hidden; cursor: grab; min-height: 0;">
                         <canvas id="canvas-bim-preview" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block;"></canvas>
                         <!-- Floating Hint -->
-                        <div style="position: absolute; bottom: 8px; left: 10px; right: 10px; pointer-events: none; display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--ui-muted); background: var(--hud-bg); padding: 4px 10px; border-radius: 3px;">
+                        <div style="position: absolute; bottom: 8px; left: 10px; right: 10px; pointer-events: none; display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--hud-text); background: var(--hud-bg); padding: 4px 10px; border-radius: 3px;">
                             <span>Kółko myszy: przybliżanie | Przeciąganie: przesuwanie</span>
-                            <span id="lbl-bim-cursor-pos" style="font-family: monospace; color: var(--ui-accent);"></span>
+                            <span id="lbl-bim-cursor-pos" style="font-family: monospace; color: var(--hud-line);"></span>
                         </div>
                     </div>
                 </div>
@@ -3454,7 +3505,7 @@
                     </div>
 
                     <!-- Detection Stats Summary -->
-                    <div id="box-bim-summary" style="background: var(--ui-ok-soft); border: 1px solid var(--ui-ok-line); border-radius: 5px; padding: 8px 12px; font-size: 11px; color: var(--ui-text); display: flex; justify-content: space-around;">
+                    <div id="box-bim-summary" style="background: var(--bim-paper); border: 1px solid var(--ui-ok-line); border-radius: 5px; padding: 8px 12px; font-size: 11px; color: var(--hud-text); display: flex; justify-content: space-around;">
                         <span>Ściany: <b id="lbl-bim-wall-cnt" style="color: var(--bim-wall);">0</b></span>
                         <span>Słupy: <b id="lbl-bim-col-cnt" style="color: var(--bim-column);">0</b></span>
                         <span>Okna: <b id="lbl-bim-win-cnt" style="color: var(--bim-window);">0</b></span>

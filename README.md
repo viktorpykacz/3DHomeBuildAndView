@@ -83,7 +83,7 @@
 ### 7. 🖥️ Interfejs Użytkownika (CAD Style)
 * **Wstążka (Ribbon UI):** Pogrupowane zakładki (*Architektura*, *Wnętrza & Meble*, *Instalacje*, *Otoczenie*, *Projekt*, *Widok & Światło*, *Modyfikuj*); „Wybierz” jest na każdej.
 * **Karta „Modyfikuj”:** przesuwanie, usuwanie, kopiowanie, lustra, obrót, szyk, wyrównanie oraz podział, przycięcie i odsunięcie ścian. Polecenia, które nie działają dla zaznaczenia, są wyszarzone, a dymek mówi dlaczego. Na końcu karty są polecenia zaznaczonego elementu (np. okno, drzwi i malowanie przy ścianie, bramy przy płocie). Karta otwiera się sama po zaznaczeniu i wraca po odznaczeniu; wyłącza się to w menu „Plik”.
-* **Menu „Plik”:** nowy projekt, otwieranie, ostatnio używane, zapis, kopie zapasowe, wydruk PDF, eksport i folder z logami w jednym miejscu.
+* **Menu „Plik”:** nowy projekt, otwieranie, ostatnio używane, zapis, kopie zapasowe, wydruk PDF, eksport, motyw (jasny, ciemny albo taki jak w Windows) i folder z logami w jednym miejscu.
 * **Pasek opcji (Options Bar):** Kontekstowy panel dostosowujący widoczne pola (grubość, wysokość, wykończenie) w zależności od aktywnego narzędzia lub zaznaczonego obiektu.
 * **Dolny pasek widoku:** Widok 3D / rzut 2D / elewacja ściany / przekrój, zoom, dopasowanie kadru do budynku, siatka, widoczność kondygnacji.
 * **Panel nawigacji:** Róża wiatrów / kompas, obrót i przesuwanie kamery.

@@ -7200,6 +7200,17 @@ function toggleVoidRail() {
     executeWithUndo('Balustrada wokół otworu', () => { const h = getActiveFloor().slabOpenings?.find(x => x.id === id); if (h) h.rail = h.rail === false; });
 }
 
+// ---- Motyw: jasny, ciemny albo taki jak w Windows (localStorage 'theme', kolory w :root w index.html) ----
+const themeButtons = [...document.querySelectorAll('[data-theme-choice]')];
+function syncTheme() {
+    const theme = window.applyTheme(), choice = localStorage.getItem('theme') || 'dark';
+    themeButtons.forEach(b => { b.classList.toggle('active', b.dataset.themeChoice === choice); b.setAttribute('aria-pressed', String(b.dataset.themeChoice === choice)); });
+    postToHost({ type: 'THEME_CHANGED', isDark: theme === 'dark' }); // pasek tytułu rysuje Windows
+}
+themeButtons.forEach(b => b.addEventListener('click', () => { localStorage.setItem('theme', b.dataset.themeChoice); syncTheme(); }));
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', syncTheme);
+syncTheme();
+
 const autoTabItem = document.getElementById('btn-auto-modify');
 autoTabItem.setAttribute('aria-checked', String(isAutoTab));
 autoTabItem.addEventListener('click', () => {

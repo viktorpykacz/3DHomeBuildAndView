@@ -6,8 +6,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 const html = readFileSync(new URL('../StandaloneApp/wwwroot/index.html', import.meta.url), 'utf8');
 const script = readFileSync(new URL('../StandaloneApp/wwwroot/app.js', import.meta.url), 'utf8');
 const css = html.slice(html.indexOf('<style>') + 7, html.indexOf('</style>'));
-const root = css.match(/:root \{[^}]*\}/)[0];
-const rules = css.replace(root, '').replace(/@media print \{[\s\S]*?\n        \}/, '').replace(/\/\*[\s\S]*?\*\//g, '');
+const root = css.match(/:root \{[^}]*\}/)[0], lightRoot = css.match(/:root\[data-theme="light"\] \{[^}]*\}/)?.[0] || '';
+const rules = css.replace(root, '').replace(lightRoot, '').replace(/@media print \{[\s\S]*?\n        \}/, '').replace(/\/\*[\s\S]*?\*\//g, '');
 const inline = [...html.slice(html.indexOf('</style>')).matchAll(/\sstyle="([^"]*)"/g)].map(m => m[1]);
 const styles = [...[...rules.matchAll(/\{([^{}]*)\}/g)].map(m => m[1]), ...inline];
 const values = property => [...new Set(styles.flatMap(s => [...s.matchAll(new RegExp(`(?:^|[\\s;])${property}:\\s*([^;]+)`, 'g'))].map(m => m[1].trim())))];
@@ -75,4 +75,26 @@ test('napisy: „Utwórz projekt”, a nie „Utwórz Projekt”; nagłówki oki
         .concat([...page.matchAll(/class="(?:ribbon-label|cad-modal-title|cad-modal-section|template-card-title)"[^>]*>(.*?)<\/(?:span|div)>/gs)].map(m => text(m[1])));
     assert.deepEqual(captions.filter(c => /\p{Ll} \(?\p{Lu}\p{Ll}{2,}/u.test(c)), []);
     assert.deepEqual([...page.matchAll(/class="cad-modal-(?:title|section)"[^>]*>(.*?)<\/(?:span|div)>/gs)].map(m => text(m[1])).filter(c => c.endsWith(':')), []);
+});
+
+// ---- Motywy ----
+
+const palette = block => Object.fromEntries([...block.matchAll(/(--ui-[\w-]+):\s*([^;]+);/g)].map(m => [m[1].slice(5), m[2].trim()]));
+const dark = palette(root), light = palette(lightRoot);
+const channels = c => c[0] === '#' ? [0, 1, 2].map(i => parseInt(c.length === 4 ? c[i + 1].repeat(2) : c.slice(1 + i * 2, 3 + i * 2), 16)).concat(1) : c.match(/[\d.]+/g).map(Number);
+const over = (top, under) => channels(top).slice(0, 3).map((v, i) => v * channels(top)[3] + channels(under)[i] * (1 - channels(top)[3]));
+const luminance = rgb => rgb.map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => { const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+test('jasny motyw zmienia każdy kolor motywu i tylko te kolory', () => {
+    assert.deepEqual(Object.keys(light).sort(), Object.keys(dark).sort());
+    assert.doesNotMatch(lightRoot, /--(mark|hud|cube|bim|log)-/);
+    assert.match(lightRoot, /color-scheme: light/);
+});
+
+for (const [name, colors] of [['ciemny', dark], ['jasny', light]]) test(`motyw ${name}: tekst ma kontrast co najmniej 4,5 : 1`, () => {
+    const pairs = [...['bg-deep', 'bg', 'bg-raised', 'float'].flatMap(b => ['text', 'strong', 'muted', 'accent'].map(t => [t, b])),
+        ['text', 'field'], ['strong', 'field'], ['text', 'hover'], ['strong', 'hover'], ['on-accent', 'accent'], ['danger', 'bg'], ['danger', 'bg-raised'], ['danger', 'danger-bg'], ['strong', 'danger-hover'], ['warning', 'bg'], ['warning', 'bg-deep'], ['ok', 'bg'], ['ok', 'bg-deep'], ['accent', 'accent-soft'], ['text', 'accent-soft'], ['text', 'warning-soft'], ['text', 'ok-soft']];
+    const weak = pairs.map(([t, b]) => [`${t} na ${b}`, contrast(channels(colors[t]).slice(0, 3), over(colors[b], colors.bg))]).filter(([, k]) => !(k >= 4.5)).map(([n, k]) => `${n}: ${k.toFixed(2)}`);
+    assert.deepEqual(weak, []);
 });
