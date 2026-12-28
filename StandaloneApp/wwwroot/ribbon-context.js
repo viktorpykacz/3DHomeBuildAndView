@@ -1,7 +1,7 @@
 // Karta „Modyfikuj”: które polecenia edycji działają dla zaznaczenia i dlaczego pozostałe są wyszarzone.
 // Czyste funkcje, bez DOM i Three.js.
 
-const FIXED = new Set(['ROOF', 'SECTION', 'ROOF_WINDOW', 'DORMER', 'GATE']); // te same rodzaje zostają na miejscu w moveItems
+const FIXED = new Set(['ROOF', 'SECTION', 'ROOF_WINDOW', 'DORMER', 'GATE', 'MOULDING']); // te same rodzaje zostają na miejscu w moveItems
 const NOT_ALONE = new Set(['STAIR', 'BALCONY', 'SLAB_OPENING', 'ROOF']);     // startMovingSelectedItem nie przesuwa ich pojedynczo
 const GROUP_MOVE = new Set(['NOTE', 'CHIMNEY']);                              // pojedyncze, ale przesuwane jak grupa
 
@@ -18,6 +18,7 @@ function moveBlock(items, isSection) {
     if (!item) return NONE;
     if (items.length > 1 || GROUP_MOVE.has(item.type)) return isSection ? FROM_PLAN : items.some(canTransform) ? '' : 'Tych elementów nie przesuwa się w grupie';
     if (item.type === 'GATE') return 'Bramę przeciąga się myszą wzdłuż płotu';
+    if (item.type === 'MOULDING') return 'Listwa trzyma się ściany: usuń ją i kliknij inną ścianę';
     if (item.isStrip) return 'Opaska zawsze biegnie wzdłuż ścian';
     return NOT_ALONE.has(item.type) ? 'Tego elementu nie przesuwa się pojedynczo' : '';
 }
@@ -52,6 +53,7 @@ const SINGLE = {
     SLAB_OPENING: () => ['VOID_RAIL'],
     PAVING: s => ({ FENCE: ['GATE_SWING', 'GATE_SLIDING', 'GATE_WICKET'], PLOT: ['PLOT_DIALOG', 'PLOT_FENCE'], LIMIT: ['PLOT_DIALOG'] }[s.kind] || [s.canRaise && 'PAVING_TOP']),
     GATE: () => ['GATE_FLIP'],
+    MOULDING: () => ['MOULDING_ROOM', 'MOULDING_HOUSE'],
     SECTION: () => ['SECTION_VIEW', 'SECTION_FLIP', 'SECTION_PRINT'],
     DIMENSION: () => ['DIMENSION_POINTS']
 };

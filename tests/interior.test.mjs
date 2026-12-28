@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { baseboardRuns, insetOutline, readInterior, runsLength, INTERIOR_DEFAULTS } from '../StandaloneApp/wwwroot/interior.js';
+import { assignFaces, onWalls, baseboardRuns, insetOutline, mouldingAt, putMoulding, readInterior, putHouseMoulding, runsLength, INTERIOR_DEFAULTS } from '../StandaloneApp/wwwroot/interior.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
 const room = [[0, 0], [5, 0], [5, 4], [0, 4]];
@@ -96,4 +96,78 @@ test('ustawienia boazerii i belek w granicach', async () => {
     assert.equal(set.beams, 0.4);
     assert.equal(set.beamColor, '#8a5a35');
     assert.equal(readInterior({}).beams, 0);
+});
+
+test('kolor listew: osobny dla podłogowej i sufitowej, bez niego wspólny kolor', () => {
+    const old = readInterior({ color: '#112233' });
+    assert.deepEqual([old.baseColor, old.crownColor], ['#112233', '#112233']);
+    const own = readInterior({ color: '#112233', baseColor: '#445566' });
+    assert.deepEqual([own.baseColor, own.crownColor], ['#445566', '#112233']);
+    // Pokój ze wspólnym kolorem wygrywa z kolorem listwy domu, a pokój z samą wysokością go nie zmienia
+    assert.equal(readInterior({ baseColor: '#445566' }, { color: '#aabbcc' }).baseColor, '#aabbcc');
+    assert.equal(readInterior({ baseColor: '#445566' }, { base: 0.1 }).baseColor, '#445566');
+});
+
+const face = (id, a, b, n) => ({ id, a, b, n });
+
+test('odcinki listew dostają lico ściany, a suma długości się nie zmienia', () => {
+    const faces = [face('s1', [0, 0], [2, 0], [0, 1]), face('s2', [5, 0], [2, 0], [0, 1]), face('e', [5, 0.1], [5, 3.9], [-1, 0]), face('n', [0, 4], [5, 4], [0, -1]), face('w', [0, 0], [0, 4], [1, 0])];
+    const runs = baseboardRuns(room, [{ x: 1, z: -0.12, width: 0.9 }]), parts = assignFaces(runs, faces);
+    near(runsLength(parts), runsLength(runs));
+    const lengths = Object.fromEntries(faces.map(f => [f.id, runsLength(parts.filter(p => p.face === f))]));
+    near(lengths.s1, 1.1); near(lengths.s2, 3); near(lengths.e, 4); near(lengths.n, 5); near(lengths.w, 4);
+});
+
+test('odcinek bez ściany nie dostaje lica, a lico drugiej strony ściany się nie liczy', () => {
+    const parts = assignFaces(baseboardRuns(room), [face('s', [0, 0], [2, 0], [0, 1]), face('obok', [0, -0.12], [5, -0.12], [0, -1])]);
+    near(runsLength(parts.filter(p => p.face)), 2);
+    near(runsLength(parts.filter(p => !p.face)), 16);
+});
+
+test('listwa na jednej ścianie: wyjątek, zmiana, usunięcie i powrót do ustawień pokoju', () => {
+    const set = readInterior({ base: 0.08 }), span = { side: 1, u0: 0, u1: 3 };
+    assert.deepEqual(mouldingAt(undefined, span, 'BASE', set), { height: 0.08, color: set.baseColor });
+    let list = putMoulding(undefined, span, 'BASE', { height: 0.12, color: '#112233' });
+    list = putMoulding(list, span, 'CROWN', { height: 0.06, color: '#ffffff' });
+    list = putMoulding(list, { side: -1, u0: 0, u1: 3 }, 'BASE', { height: 0.2, color: '#ffffff' });
+    list = putMoulding(list, { side: 1, u0: 3.1, u1: 5 }, 'BASE', { height: 0.05, color: '#ffffff' });
+    assert.deepEqual(mouldingAt(list, span, 'BASE', set), { height: 0.12, color: '#112233' });
+    list = putMoulding(list, span, 'BASE', { height: 0 });
+    assert.equal(list.length, 4, 'zmiana zastępuje wpis');
+    assert.equal(mouldingAt(list, span, 'BASE', set).height, 0);
+    assert.equal(mouldingAt(list, span, 'CROWN', set).height, 0.06);
+    list = putMoulding(list, span, 'BASE', null);
+    assert.equal(mouldingAt(list, span, 'BASE', set).height, 0.08);
+    assert.equal(putMoulding([{ side: 1, at: 1, part: 'BASE', height: 0 }], span, 'BASE', null), undefined);
+});
+
+test('listwa w całym domu zastępuje wyjątki pokoi i ścian tego rodzaju, reszta zostaje', () => {
+    const project = {
+        interior: { drop: 0.1, color: '#111111' },
+        floors: [{
+            finishes: { rooms: [{ x: 1, z: 1, interior: { base: 0.2, crown: 0.05, color: '#222222' } }, { x: 3, z: 1, floors: { id: 'tiles' } }, { x: 5, z: 1, interior: { base: 0.2 } }] },
+            walls: [{ mouldings: [{ side: 1, at: 1, part: 'BASE', height: 0 }, { side: 1, at: 1, part: 'CROWN', height: 0.1 }] }, { mouldings: [{ side: 1, at: 1, part: 'BASE', height: 0 }] }, {}]
+        }]
+    };
+    putHouseMoulding(project, 'BASE', { height: 0.12, color: '#333333' });
+    const [floor] = project.floors, rooms = floor.finishes.rooms;
+    for (const r of rooms) { const set = readInterior(project.interior, r.interior); assert.deepEqual([set.base, set.baseColor], [0.12, '#333333']); }
+    const first = readInterior(project.interior, rooms[0].interior);
+    assert.deepEqual([first.crown, first.crownColor, first.drop], [0.05, '#222222', 0.1]);
+    assert.deepEqual(floor.walls[0].mouldings.map(m => m.part), ['CROWN']);
+    assert.ok(!('mouldings' in floor.walls[1]));
+    assert.equal(rooms.length, 2, 'pusty wpis pokoju znika');
+});
+
+test('listwa nie biegnie przez otwartą podłogę, a koniec ścianki idzie z sąsiednią listwą', () => {
+    const run = (a, b, nx, nz) => ({ a, b, nx, nz, length: Math.hypot(b[0] - a[0], b[1] - a[1]) });
+    const wallFace = { id: 'w' };
+    const parts = [
+        { ...run([0, 0], [2, 0], 0, 1), face: wallFace },
+        { ...run([2, 0], [2, -0.12], 1, 0), face: null },     // koniec ścianki 12 cm
+        { ...run([2, -0.12], [6, -0.12], 0, 1), face: null }  // przejście do sąsiedniego pokoju
+    ];
+    const isWall = (x, z) => x < 2 && z < 0 && z > -0.12;
+    const kept = onWalls(parts, isWall);
+    assert.deepEqual(kept.map(p => [p.length.toFixed(2), p.face]), [['2.00', wallFace], ['0.12', wallFace]]);
 });

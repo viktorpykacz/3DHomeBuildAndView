@@ -384,6 +384,11 @@ export function carryFinishes(oldWalls, newWalls) {
             if (found) (found.f.wall.finishes ||= []).push({ ...item, side: found.f.side, at: found.u, ...carryOrigin(item, found.f) });
             else lost++;
         }
+        for (const item of wall.mouldings || []) {
+            const found = find(item.side, item.at);
+            if (found) (found.f.wall.mouldings ||= []).push({ ...item, side: found.f.side, at: found.u });
+            else lost++;
+        }
         for (const field of wall.fields || []) {
             const found = find(field.side, (field.u0 + field.u1) / 2);
             if (!found) { lost++; continue; }

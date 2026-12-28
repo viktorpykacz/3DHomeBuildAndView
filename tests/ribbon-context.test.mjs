@@ -28,7 +28,7 @@ test('drzwi i punkt na ścianie: przesuwanie wzdłuż ściany, reszta razem ze �
 
 test('elementy, które się nie przesuwają pojedynczo', () => {
     for (const type of ['STAIR', 'BALCONY', 'SLAB_OPENING']) assert.equal(enabled({ items: [{ type, canCopy: true }] }), 'ARRAY COPY DELETE MIRROR ROTATE');
-    for (const type of ['ROOF', 'GATE']) assert.equal(enabled({ items: [{ type }] }), 'DELETE');
+    for (const type of ['ROOF', 'GATE', 'MOULDING']) assert.equal(enabled({ items: [{ type }] }), 'DELETE');
     for (const type of ['ROOF_WINDOW', 'DORMER', 'SECTION']) assert.equal(enabled({ items: [{ type }] }), 'DELETE MOVE');
     assert.equal(enabled({ items: [{ type: 'PAVING', canCopy: false, isStrip: true }] }), 'DELETE');
     assert.equal(enabled({ items: [{ type: 'CHIMNEY' }] }), 'DELETE MIRROR MOVE ROTATE');
@@ -57,6 +57,7 @@ test('polecenia dla każdego rodzaju elementu', () => {
     assert.equal(commands({ type: 'OPENING' }), 'ELEVATION PAINT');
     assert.equal(commands({ type: 'SLAB_OPENING' }), 'VOID_RAIL');
     assert.equal(commands({ type: 'GATE' }), 'GATE_FLIP');
+    assert.equal(commands({ type: 'MOULDING' }), 'MOULDING_ROOM MOULDING_HOUSE');
     assert.equal(commands({ type: 'DIMENSION' }), 'DIMENSION_POINTS');
     assert.equal(commands({ type: 'SECTION' }), 'SECTION_VIEW SECTION_FLIP SECTION_PRINT');
 });

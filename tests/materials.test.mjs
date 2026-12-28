@@ -228,7 +228,7 @@ test('strona ściany dzieli się tam, gdzie zmienia się pokój', () => {
 test('ponowny import przenosi materiały na ściany w tym samym miejscu, także odwrócone', () => {
     const finish = { id: 'boards', color: '#b9793f', size: '10' };
     const old = [{
-        start: { x: 0, z: 0 }, end: { x: 10, z: 0 }, thickness: 0.4, finishes: [{ side: 1, at: 2, finish }],
+        start: { x: 0, z: 0 }, end: { x: 10, z: 0 }, thickness: 0.4, finishes: [{ side: 1, at: 2, finish }], mouldings: [{ side: 1, at: 2, part: 'BASE', height: 0 }],
         fields: [{ side: -1, u0: 3, u1: 5, y0: 0, y1: 2, finish }], openings: [{ type: 'DOOR', dist: 8, finish }]
     }];
     const fresh = [{ start: { x: 10, z: 0.02 }, end: { x: -1, z: 0.02 }, thickness: 0.4, openings: [{ type: 'WINDOW', dist: 2 }, { type: 'DOOR', dist: 2.05 }] }];
@@ -236,6 +236,7 @@ test('ponowny import przenosi materiały na ściany w tym samym miejscu, także 
     const [w] = fresh;
     assert.equal(w.finishes[0].side, -1);
     near(w.finishes[0].at, 8);
+    assert.deepEqual([w.mouldings[0].side, Math.round(w.mouldings[0].at * 1000), w.mouldings[0].part], [-1, 8000, 'BASE']);
     assert.equal(w.fields[0].side, 1);
     near(w.fields[0].u0, 5);
     near(w.fields[0].u1, 7);
@@ -244,7 +245,7 @@ test('ponowny import przenosi materiały na ściany w tym samym miejscu, także 
     const wall = openings => [{ start: { x: 0, z: 0 }, end: { x: 10, z: 0 }, thickness: 0.4, openings }];
     assert.equal(carryFinishes(wall([gable]), wall([plan])), 0);
     assert.deepEqual(plan, { type: 'WINDOW', dist: 3.1, width: 6.5, height: 1.5, sill: 0, flip: true, toRoof: true });
-    assert.equal(carryFinishes(old, [{ start: { x: 0, z: 5 }, end: { x: 10, z: 5 }, thickness: 0.4 }]), 3);
+    assert.equal(carryFinishes(old, [{ start: { x: 0, z: 5 }, end: { x: 10, z: 5 }, thickness: 0.4 }]), 4);
 });
 
 test('zestawienie sumuje jednakowe materiały i zachowuje sumy miejsc', () => {

@@ -50,5 +50,6 @@ export function isolateItems(project, items) {
     return { hidden: new Set(projectItems(project).filter(i => !kept.has(itemKey(i)) && !kept.has(i.host)).map(itemKey)), kept, rest: true };
 }
 
-/** Liczba ukrytych elementów; okna ukryte razem ze ścianą się nie liczą. */
-export const countHidden = (state, project) => projectItems(project).filter(i => state.hidden.has(itemKey(i)) && !state.hidden.has(i.host)).length;
+/** Liczba ukrytych elementów; okna ukryte razem ze ścianą się nie liczą. Listew nie ma na liście elementów, bo wynikają ze ścian i pokoi. */
+export const countHidden = (state, project) => projectItems(project).filter(i => state.hidden.has(itemKey(i)) && !state.hidden.has(i.host)).length
+    + [...state.hidden].filter(key => key.startsWith('MOULDING:')).length;

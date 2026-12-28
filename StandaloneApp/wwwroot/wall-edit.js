@@ -89,7 +89,7 @@ function keepContents(before, after) {
         const half = o.width / 2;
         if (o.dist + half > length + 1e-6 || o.dist - half < -1e-6) o.dist = round(Math.max(half, Math.min(length - half, o.dist)));
     }
-    for (const f of wall.finishes || []) if (typeof f.at === 'number') f.at = back(f.at);
+    for (const f of [...(wall.finishes || []), ...(wall.mouldings || [])]) if (typeof f.at === 'number') f.at = back(f.at);
     for (const f of [...(wall.finishes || []), ...(wall.fields || [])]) if (f.origin) f.origin.u = back(f.origin.u);
     for (const f of wall.fields || []) {
         if (typeof f.u0 === 'number') { f.u0 = back(f.u0); f.u1 = back(f.u1); }
@@ -226,24 +226,24 @@ export function splitWall(walls, id, at, newId) {
         if (o.dist <= at) first.openings.push(structuredClone(o));
         else { const c = shiftOrigin(o, at); c.dist = round(c.dist - at); second.openings.push(c); }
     }
-    if (wall.finishes) {
-        first.finishes = [];
-        second.finishes = [];
-        for (const f of wall.finishes) {
+    for (const key of ['finishes', 'mouldings']) if (wall[key]) { // listwy na ścianie dzielą się jak jej kolory
+        first[key] = [];
+        second[key] = [];
+        for (const f of wall[key]) {
             if (typeof f.at === 'number') {
-                if (f.at <= at) first.finishes.push(structuredClone(f));
-                else { const c = shiftOrigin(f, at); c.at = round(c.at - at); second.finishes.push(c); }
+                if (f.at <= at) first[key].push(structuredClone(f));
+                else { const c = shiftOrigin(f, at); c.at = round(c.at - at); second[key].push(c); }
             } else {
-                first.finishes.push(structuredClone(f));
-                second.finishes.push(shiftOrigin(f, at));
+                first[key].push(structuredClone(f));
+                second[key].push(shiftOrigin(f, at));
             }
         }
     }
     // Kolor strony bez wpisu w tej części przechodzi z drugiej: podział w obrębie pokoju nie może zostawić połowy bez farby
-    for (const [piece, other, shift, length] of [[first, second, -at, at], [second, first, at, total - at]]) {
-        for (const f of (wall.finishes ? other.finishes.filter(f => typeof f.at === 'number') : [])) {
-            if (piece.finishes.some(p => p.side === f.side)) continue;
-            piece.finishes.push({ ...shiftOrigin(f, shift), at: round(length / 2) });
+    for (const key of ['finishes', 'mouldings']) for (const [piece, other, shift, length] of [[first, second, -at, at], [second, first, at, total - at]]) {
+        for (const f of (wall[key] ? other[key].filter(f => typeof f.at === 'number') : [])) {
+            if (piece[key].some(p => p.side === f.side && p.part === f.part)) continue;
+            piece[key].push({ ...shiftOrigin(f, shift), at: round(length / 2) });
         }
     }
     if (wall.fields) {

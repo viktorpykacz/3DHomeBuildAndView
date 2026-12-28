@@ -3,18 +3,22 @@
 // Czyste funkcje bez DOM i Three.js (testy: tests/interior.test.mjs). Obrys pokoju to [[x, z], ...] po licach ścian, w metrach.
 
 /** Domyślne ustawienia wnętrza: wysokości listew i obniżenie sufitu w metrach (0 = brak). */
-export const INTERIOR_DEFAULTS = { base: 0.08, crown: 0, drop: 0, led: false, color: '#f2f2f2', wainscot: 0, panel: 'BOARD', panelColor: '#d9cdb8', beams: 0, beamColor: '#8a5a35' };
+export const INTERIOR_DEFAULTS = { base: 0.08, crown: 0, drop: 0, led: false, color: '#f2f2f2', baseColor: '#f2f2f2', crownColor: '#f2f2f2', wainscot: 0, panel: 'BOARD', panelColor: '#d9cdb8', beams: 0, beamColor: '#8a5a35' };
 export const PANEL_STYLES = { BOARD: 'pełna, z listwą', FRAMES: 'ramki sztukaterii z listwą' };
 const HEX = /^#[0-9a-f]{6}$/i;
 
 /** Ustawienia pokoju: domyślne, nadpisane ustawieniami domu, potem pokoju; wartości przycięte do rozsądnych granic. */
 export function readInterior(...layers) {
     const out = { ...INTERIOR_DEFAULTS };
-    for (const layer of layers) if (layer) Object.assign(out, layer);
+    for (const layer of layers) if (layer) {
+        if (layer.color) { delete out.baseColor; delete out.crownColor; } // wspólny kolor bliższej warstwy zastępuje kolory listew z dalszej
+        Object.assign(out, layer);
+    }
     const clamp = (v, max) => Math.max(0, Math.min(max, Number(v) || 0));
+    const color = HEX.test(out.color) ? out.color.toLowerCase() : INTERIOR_DEFAULTS.color, own = c => HEX.test(c) ? c.toLowerCase() : color;
     return {
         base: clamp(out.base, 0.3), crown: clamp(out.crown, 0.3), drop: clamp(out.drop, 0.6), led: !!out.led && clamp(out.drop, 0.6) > 0,
-        color: HEX.test(out.color) ? out.color.toLowerCase() : INTERIOR_DEFAULTS.color,
+        color, baseColor: own(out.baseColor), crownColor: own(out.crownColor),
         wainscot: clamp(out.wainscot, 1.8), panel: PANEL_STYLES[out.panel] ? out.panel : 'BOARD',
         panelColor: HEX.test(out.panelColor) ? out.panelColor.toLowerCase() : INTERIOR_DEFAULTS.panelColor,
         beams: out.beams > 0 ? Math.max(0.4, Math.min(3, Number(out.beams))) : 0,
@@ -79,6 +83,90 @@ export function insetOutline(outline, d) {
 }
 
 const subRun = (r, s, e) => ({ a: [r.a[0] + (r.b[0] - r.a[0]) * s / r.length, r.a[1] + (r.b[1] - r.a[1]) * s / r.length], b: [r.a[0] + (r.b[0] - r.a[0]) * e / r.length, r.a[1] + (r.b[1] - r.a[1]) * e / r.length], nx: r.nx, nz: r.nz, length: e - s });
+
+// ---- Listwy na wybranych ścianach: wyjątki leżą przy ścianie, wall.mouldings [{ side, at, part, height, color }] ----
+/** Rodzaje listew: pola ustawień pokoju i domu, nazwa. */
+export const MOULDINGS = {
+    BASE: { height: 'base', color: 'baseColor', name: 'Listwa podłogowa' },
+    CROWN: { height: 'crown', color: 'crownColor', name: 'Listwa sufitowa' }
+};
+
+/**
+ * Odcinki listew podzielone między lica ścian: te same odcinki z polem face (lico z listy albo null, gdy przy boku pokoju nie ma ściany).
+ * faces: [{ a: [x, z], b: [x, z], n: [x, z] }], n do wnętrza pokoju; obrys z planu może leżeć do reach od lica. Narożniki należą do najbliższego lica.
+ */
+export function assignFaces(runs, faces, reach = 0.2) {
+    return runs.flatMap(r => {
+        const ux = (r.b[0] - r.a[0]) / r.length, uz = (r.b[1] - r.a[1]) / r.length;
+        const own = faces.filter(f => f.n[0] * r.nx + f.n[1] * r.nz > 0.99 && Math.abs((f.a[0] - r.a[0]) * r.nx + (f.a[1] - r.a[1]) * r.nz) < reach).map(face => {
+            const [from, to] = [face.a, face.b].map(p => (p[0] - r.a[0]) * ux + (p[1] - r.a[1]) * uz).sort((x, y) => x - y);
+            return { face, from, to };
+        }).filter(f => f.to > 0.001 && f.from < r.length - 0.001).sort((x, y) => x.from - y.from);
+        if (!own.length) return [{ ...r, face: null }];
+        const out = [], CORNER = 0.6, add = (s, e, face) => { if (e - s > 0.001) out.push({ ...subRun(r, s, e), face }); };
+        let at = 0;
+        own.forEach((f, i) => {
+            const next = own[i + 1], gap = next ? next.from - f.to : r.length - f.to;
+            const start = Math.max(at, f.from - at < CORNER ? at : f.from), end = Math.min(r.length, next ? (gap < CORNER ? f.to + gap / 2 : f.to) : gap < CORNER ? r.length : f.to);
+            add(at, start, null);
+            add(start, end, f.face);
+            at = Math.max(at, end);
+        });
+        add(at, r.length, null);
+        return out;
+    });
+}
+
+/**
+ * Odcinki, za którymi stoi ściana. Granica pokoi na otwartej podłodze nie ma listwy; koniec ścianki bez własnego lica
+ * dostaje lico stykającej się z nim listwy. isWall(x, z): czy punkt leży w ścianie.
+ */
+export function onWalls(parts, isWall) {
+    const touches = (p, q) => [p.a, p.b].some(s => [q.a, q.b].some(t => Math.hypot(s[0] - t[0], s[1] - t[1]) < 0.02));
+    return parts.flatMap(p => {
+        if (p.face) return [p];
+        if (!isWall((p.a[0] + p.b[0]) / 2 - p.nx * 0.05, (p.a[1] + p.b[1]) / 2 - p.nz * 0.05)) return [];
+        return [{ ...p, face: parts.find(q => q.face && touches(p, q))?.face || null }];
+    });
+}
+
+const inSpan = (m, { side, u0, u1 }, part) => m.side === side && m.part === part && m.at >= u0 - 1e-6 && m.at <= u1 + 1e-6;
+
+/** Listwa na odcinku lica { side, u0, u1 }: { height, color }, z wyjątku ściany albo z ustawień pokoju; height 0 = bez listwy. */
+export function mouldingAt(list, span, part, set) {
+    const own = (list || []).findLast(m => inSpan(m, span, part)), base = { height: set[MOULDINGS[part].height], color: set[MOULDINGS[part].color] };
+    if (!own) return base;
+    return { height: Math.max(0, Math.min(0.3, Number(own.height) || 0)), color: HEX.test(own.color) ? own.color.toLowerCase() : base.color };
+}
+
+/** Lista wyjątków z nową listwą na odcinku; value null usuwa wyjątek (wraca ustawienie pokoju). Pusta lista to undefined. */
+export function putMoulding(list, span, part, value) {
+    const next = (list || []).filter(m => !inSpan(m, span, part));
+    if (value) next.push({ side: span.side, at: Math.round((span.u0 + span.u1) * 500) / 1000, part, ...value });
+    return next.length ? next : undefined;
+}
+
+/** Listwa w całym domu: ustawienie domu zastępuje wyjątki pokoi i ścian tego rodzaju; drugi rodzaj i sufity zostają. */
+export function putHouseMoulding(project, part, { height, color }) {
+    const { height: h, color: c } = MOULDINGS[part];
+    project.interior = { ...project.interior, [h]: height, [c]: color };
+    for (const floor of project.floors) {
+        for (const wall of floor.walls) {
+            const rest = (wall.mouldings || []).filter(m => m.part !== part);
+            if (rest.length) wall.mouldings = rest;
+            else delete wall.mouldings;
+        }
+        const rooms = floor.finishes?.rooms;
+        if (!rooms) continue;
+        for (const r of rooms) if (r.interior) {
+            const { [h]: height0, [c]: color0, ...rest } = r.interior;
+            if (rest.color) rest[c] = color; // wspólny kolor pokoju nie może przykryć koloru domu
+            if (Object.keys(rest).length) r.interior = rest;
+            else delete r.interior;
+        }
+        floor.finishes.rooms = rooms.filter(r => r.floors || r.walls || r.interior);
+    }
+}
 
 /**
  * Boazeria wzdłuż odcinków listew: [{ r, y0, y1, depth }] jak listwy (r to odcinek, n do wnętrza).

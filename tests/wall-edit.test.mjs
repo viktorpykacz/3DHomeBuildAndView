@@ -77,9 +77,11 @@ test('okno zostaje w tym samym miejscu domu, gdy zmienia się początek ściany'
     const list = house();
     list[0].openings = [{ id: 'o', dist: 2, width: 1 }];
     list[0].finishes = [{ at: 1 }];
+    list[0].mouldings = [{ side: 1, at: 1, part: 'BASE', height: 0 }];
     const a = get(moveWall(list, 'd', { x: -1, z: 0 }), 'a');
     assert.equal(a.openings[0].dist, 3);
     assert.equal(a.finishes[0].at, 2);
+    assert.equal(a.mouldings[0].at, 2);
     assert.equal(list[0].openings[0].dist, 2, 'dane wejściowe bez zmian');
 });
 
@@ -248,4 +250,8 @@ test('podział w obrębie pokoju zostawia kolor na obu częściach, a część z
     const two = splitWall([wall('a', 0, 0, 6, 0, { finishes: [paint(1, 'white'), paint(5, 'blue')] })], 'a', 3, 'a2');
     assert.deepEqual(get(two.walls, 'a').finishes.map(f => f.finish.id), ['white']);
     assert.deepEqual(get(two.walls, 'a2').finishes.map(f => f.finish.id), ['blue']);
+    // Listwy: każdy rodzaj osobno, obie części zachowują wyjątek ściany
+    const three = splitWall([wall('a', 0, 0, 6, 0, { mouldings: [{ side: 1, at: 1, part: 'BASE', height: 0 }, { side: 1, at: 5, part: 'CROWN', height: 0.06 }] })], 'a', 3, 'a2');
+    for (const id of ['a', 'a2']) assert.deepEqual(get(three.walls, id).mouldings.map(m => [m.part, m.at]).sort(), id === 'a' ? [['BASE', 1], ['CROWN', 1.5]] : [['BASE', 1.5], ['CROWN', 2]]);
+    assert.ok(!get(two.walls, 'a').mouldings);
 });

@@ -156,7 +156,7 @@ import { alignShifts, canTurn, itemsTransform, mirrorAcross } from '../Standalon
 test('moveItems: lustro odwraca ścianę, żeby drzwi otwierały się na odbitą stronę', () => {
     const floor = {
         walls: [{ id: 'w1', start: { x: 1, z: 0 }, end: { x: 5, z: 0 }, openings: [{ id: 'd1', type: 'DOOR', dist: 1, width: 0.9, flip: false }],
-            finishes: [{ side: 1, at: 0.5, finish: { id: 'PAINT' } }], mep: [{ id: 'm1', worldPos: { x: 2, y: 0.3, z: 0.1 }, normal: { x: 0, y: 0, z: 1 } }] }],
+            finishes: [{ side: 1, at: 0.5, finish: { id: 'PAINT' } }], mouldings: [{ side: 1, at: 1, part: 'BASE', height: 0 }], mep: [{ id: 'm1', worldPos: { x: 2, y: 0.3, z: 0.1 }, normal: { x: 0, y: 0, z: 1 } }] }],
         furnitures: [{ id: 'f1', pos: { x: 2, y: 0, z: 1 }, rotY: Math.PI / 2 }],
         stairs: [{ id: 's1', x0: 1, z0: 1, x1: 2, z1: 4, entry: 'E', turn: 'LEFT' }],
         dimensions: [{ id: 'd', a: { x: 1, y: 0, z: 0 }, b: { x: 5, y: 0, z: 0 }, offset: 0.5 }]
@@ -167,6 +167,7 @@ test('moveItems: lustro odwraca ścianę, żeby drzwi otwierały się na odbitą
     const w = floor.walls[0];
     assert.deepEqual([w.start, w.end], [{ x: -5, z: 0 }, { x: -1, z: 0 }]);
     assert.deepEqual([w.openings[0].dist, w.openings[0].flip, w.finishes[0].at, w.finishes[0].side], [3, true, 3.5, 1]);
+    assert.deepEqual([w.mouldings[0].at, w.mouldings[0].side], [3, 1]);
     assert.deepEqual(w.mep[0].worldPos, { x: -2, y: 0.3, z: 0.1 });
     assert.ok(Math.abs(floor.furnitures[0].rotY - Math.PI * 1.5) < 1e-9, 'mebel patrzący w +x patrzy w −x');
     assert.deepEqual([floor.stairs[0].x0, floor.stairs[0].x1, floor.stairs[0].entry, floor.stairs[0].turn], [-2, -1, 'W', 'RIGHT']);

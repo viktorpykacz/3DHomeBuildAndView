@@ -72,3 +72,11 @@ test('usunięte elementy nie liczą się jako ukryte', () => {
     later.chimneys = [];
     assert.equal(countHidden(state, later), 0);
 });
+
+test('listwa wisi na ścianie, a ukryta osobno liczy się w liczniku', () => {
+    const moulding = { type: 'MOULDING', id: 'BASE|w1|1|500', host: 'WALL:w1' };
+    assert.ok(isHidden(hideItems(NOTHING_HIDDEN, [{ type: 'WALL', id: 'w1' }]), moulding));
+    const state = hideItems(NOTHING_HIDDEN, [moulding]);
+    assert.ok(isHidden(state, moulding));
+    assert.equal(countHidden(state, project()), 1);
+});
