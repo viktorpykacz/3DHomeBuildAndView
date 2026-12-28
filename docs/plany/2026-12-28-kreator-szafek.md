@@ -1,6 +1,6 @@
 # Kreator szafek: szafa, przedpokój, garderoba, umywalka
 
-Stan: krok 2 zrobiony 2026-12-28. Kroki 3–5 czekają.
+Stan: kroki 2 i 3 zrobione 2026-12-28. Kroki 4 i 5 czekają.
 
 ## Wspólne
 - Przycisk „Szafki” z listą: Szafa, Zabudowa przedpokoju, Garderoba, Szafka pod umywalkę.
@@ -13,8 +13,11 @@ Stan: krok 2 zrobiony 2026-12-28. Kroki 3–5 czekają.
 - Drzwi, szuflady i kosze otwierają się w oknie, w 3D i w spacerze.
 - Szafa wnękowa sprzed kreatora wygląda jak dotąd, dopóki nie zmieni się jej wnętrze albo drzwi. Zwykłą szafę (także z rzutu) „Urządź szafę” zamienia na szafę z wnętrzem.
 
-## Krok 3. Przedpokój i garderoba
-- Siedzisko, wieszaki, buty, układy L i U.
+## Krok 3. Przedpokój i garderoba (zrobione)
+- Nowe części: siedzisko, panel z wieszakami, półki na buty, szafka uchylna na buty; przy drzwiach uchylnych każda kolumna może być bez drzwi.
+- Zabudowa przedpokoju: szafy z drzwiami i otwarta część z siedziskiem przy jednej ścianie.
+- Garderoba bez drzwi przy jednej, dwóch (L) lub trzech (U) ścianach; wspólna wysokość, głębokość i wygląd, osobne wnętrze każdej ściany.
+- W narożniku ściana 1 dochodzi do rogu, a następna zaczyna się przed nią. Narożna kolumna ma drążki lub półki i co najmniej 35 cm dojścia.
 
 ## Krok 4. Szafka pod umywalkę
 - Umywalki, wycięcie na syfon, słupek, punkty wody.

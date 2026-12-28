@@ -63,7 +63,7 @@ SINGLE.CEILING_LIGHT = SINGLE.MEP;
 
 /** Polecenia (data-context przycisków) dla zaznaczenia: type, count i cechy elementu; bez nich pusta lista. */
 export function contextCommands(s) {
-    if (s.count > 1) return [s.hasKitchen && 'KITCHEN', s.hasKitchen && 'JOINER', s.hasCabinet && 'CABINET', s.hasOpening && 'OPEN_FRONTS', s.hasFronts && 'FRONTS', 'HIDE', 'ISOLATE'].filter(Boolean);
+    if (s.count > 1) return [s.hasKitchen && 'KITCHEN', s.hasKitchen && 'JOINER', s.hasCabinet && 'CABINET', s.hasWardrobe && 'WARDROBE', s.hasOpening && 'OPEN_FRONTS', s.hasFronts && 'FRONTS', 'HIDE', 'ISOLATE'].filter(Boolean);
     return (SINGLE[s.type]?.(s) || []).filter(Boolean);
 }
 

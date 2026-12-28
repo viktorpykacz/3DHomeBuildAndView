@@ -1541,6 +1541,8 @@
         <symbol id="i-sofa" viewBox="0 0 24 24"><path d="M20 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v3" /> <path d="M2 16a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0z" /> <path d="M4 18v2" /> <path d="M20 18v2" /> <path d="M12 4v9" /></symbol>
         <symbol id="i-x-island" viewBox="0 0 24 24"><path d="M2 7h20v3H2zM4 10v7h16v-7M10 10v7M15 10v7M7 17v4M17 17v4"/></symbol>
         <symbol id="i-x-wardrobe" viewBox="0 0 24 24"><path d="M4 3h16v16H4zM12 3v16M6 19v2M18 19v2M10 10v3M14 10v3"/></symbol>
+        <symbol id="i-x-bench" viewBox="0 0 24 24"><path d="M3 3h18v18M3 3v18M3 14h18M5 14v7M19 14v7M8 6v3M12 6v3M16 6v3"/></symbol>
+        <symbol id="i-x-closet" viewBox="0 0 24 24"><path d="M3 3h18v18h-6V9H9v12H3zM3 9h6M15 9h6M9 3v6M15 3v6M3 15h6M15 15h6"/></symbol>
         <symbol id="i-x-cabinet" viewBox="0 0 24 24"><path d="M3 5h18M4 5v14h16V5M12 5v14M6 19v2M18 19v2M10 10v3M14 10v3"/></symbol>
         <symbol id="i-x-sink" viewBox="0 0 24 24"><path d="M2 12h20M4 12v2a6 6 0 0 0 6 6h4a6 6 0 0 0 6-6v-2M12 12V6a2.5 2.5 0 0 1 5 0v1"/></symbol>
         <symbol id="i-x-cabinet-wall" viewBox="0 0 24 24"><path d="M2 3h20M4 6h16v10H4zM12 6v10M10 11v2M14 11v2M7 3v3M17 3v3"/></symbol>
@@ -1772,7 +1774,7 @@
                         <button id="btn-furniture-catalog" class="ribbon-tool-btn lg" title="Wszystkie meble i wyposażenie, z podglądem"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Katalog mebli</span></button>
                         <button id="tool-furniture" class="ribbon-tool-btn lg" data-tool="PLACE_FURNITURE" title="Aktywuj wstawianie wyposażenia"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Wstaw mebel</span></button>
                         <button id="tool-kitchen" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Nowa kuchnia: zabudowa przy ścianie albo wyspa. Kliknij początek i koniec albo wpisz długość"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Kuchnia ▾</span></button>
-                        <button id="tool-wardrobe" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Nowa szafa: kliknij na ścianie początek i koniec albo wpisz długość"><svg class="ico" aria-hidden="true"><use href="#i-x-wardrobe"/></svg><span class="ribbon-label">Szafki ▾</span></button>
+                        <button id="tool-wardrobe" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Nowa szafa, zabudowa przedpokoju albo garderoba: kliknij na ścianie początek i koniec albo wpisz długość"><svg class="ico" aria-hidden="true"><use href="#i-x-wardrobe"/></svg><span class="ribbon-label">Szafki ▾</span></button>
                         <button id="btn-kitchen-front" class="ribbon-tool-btn lg" title="Kolor frontów i uchwyty zaznaczonych szafek albo całej kuchni na tym piętrze"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Fronty</span></button>
                         <div class="ribbon-btn-column">
                             <button id="btn-open-fronts" class="ribbon-tool-btn sm" title="Kliknięcie w widoku 3D otwiera drzwiczki i szuflady zamiast zaznaczać" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Otwieraj fronty</span></button>
@@ -2439,8 +2441,8 @@
 
             <!-- Section Options -->
             <div id="opt-wardrobe" class="cad-opt-group">
-                <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-wardrobe"/></svg>SZAFA</span>
-                <span class="opt-hint">LPM na ścianie: początek, drugi LPM: koniec na tej samej ścianie lub wpisz długość i Enter | Shift: bez przyciągania | Esc: anuluj</span>
+                <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-wardrobe"/></svg><span id="wardrobe-badge">SZAFA</span></span>
+                <span id="wardrobe-hint" class="opt-hint"></span>
             </div>
             <div id="opt-kitchen" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg>KUCHNIA</span>
@@ -3120,8 +3122,10 @@
                         <span id="wardrobe-notes" class="opt-hint" role="status"></span>
                     </div>
                     <div class="cabinet-column">
+                        <div class="form-row"><label for="wardrobe-arm">Ściana</label><select id="wardrobe-arm" class="dark-input"></select></div>
                         <div id="wardrobe-tabs" class="dialog-tabs" role="tablist" aria-label="Ustawienia szafy"><button id="wardrobe-tab-layout" role="tab" data-wardrobe-tab="LAYOUT" aria-controls="wardrobe-panel-layout" aria-selected="true">Układ</button><button id="wardrobe-tab-inside" role="tab" data-wardrobe-tab="INSIDE" aria-controls="wardrobe-panel-inside" aria-selected="false">Wnętrze</button><button id="wardrobe-tab-style" role="tab" data-wardrobe-tab="STYLE" aria-controls="wardrobe-panel-style" aria-selected="false">Wygląd</button></div>
                         <div id="wardrobe-panel-layout" class="cabinet-column" role="tabpanel" aria-labelledby="wardrobe-tab-layout">
+                            <div class="form-row"><label for="wardrobe-shape">Kształt</label><select id="wardrobe-shape" class="dark-input"></select></div>
                             <div class="form-row"><label for="wardrobe-width">Szerokość [cm]</label><input id="wardrobe-width" class="dark-input" type="number" min="40" max="800" step="1" /></div>
                             <div class="form-row"><label for="wardrobe-height">Wysokość [cm]</label><input id="wardrobe-height" class="dark-input" type="number" min="50" max="300" step="1" /></div>
                             <div class="form-row"><label for="wardrobe-depth">Głębokość [cm]</label><input id="wardrobe-depth" class="dark-input" type="number" min="35" max="90" step="1" /></div>
@@ -3134,6 +3138,7 @@
                             <div id="wardrobe-column-title" class="cad-modal-section"></div>
                             <div class="form-row"><label for="wardrobe-preset">Gotowe wnętrze</label><select id="wardrobe-preset" class="dark-input"></select></div>
                             <div class="form-row"><label for="wardrobe-column-width">Szerokość [cm]</label><input id="wardrobe-column-width" class="dark-input" type="number" min="8" max="300" step="1" /></div>
+                            <div class="form-row"><label for="wardrobe-bare-column">Bez drzwi</label><input id="wardrobe-bare-column" type="checkbox" /></div>
                             <div class="form-row"><label for="wardrobe-hinge">Zawiasy</label><select id="wardrobe-hinge" class="dark-input"></select></div>
                             <div id="wardrobe-zone-title" class="cad-modal-section"></div>
                             <div class="form-row"><label for="wardrobe-kind">Co w niej jest</label><select id="wardrobe-kind" class="dark-input"></select></div>

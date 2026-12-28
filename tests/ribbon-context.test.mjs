@@ -75,6 +75,7 @@ test('meble: fronty tylko dla szafek kuchennych', () => {
     assert.equal(commands({ type: 'FURNITURE', hasFronts: true }), 'FRONTS');
     assert.equal(commands({ type: 'FURNITURE', hasFronts: true, hasCabinet: true, hasOpening: true, hasKitchen: true }), 'KITCHEN JOINER CABINET OPEN_FRONTS FRONTS');
     assert.equal(commands({ type: 'FURNITURE', hasWardrobe: true, hasOpening: true }), 'WARDROBE OPEN_FRONTS');
+    assert.equal(commands({ type: 'FURNITURE', count: 2, hasWardrobe: true, hasOpening: true }), 'WARDROBE OPEN_FRONTS HIDE ISOLATE');
 });
 
 test('dach płaski nie ma okien dachowych ani lukarn', () => {

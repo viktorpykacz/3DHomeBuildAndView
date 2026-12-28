@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { frontTarget, openReach, toggleFront } from '../StandaloneApp/wwwroot/cabinet.js';
-import { WARDROBE_PRESETS, WARDROBE_ZONES, bestColumns, closedWardrobe, fullWardrobe, mirrorWardrobe, newWardrobe, packWardrobe, wardrobeFronts, wardrobeModel, wardrobeNotes, wardrobeZones } from '../StandaloneApp/wwwroot/wardrobe.js';
+import { WARDROBE_PRESETS, WARDROBE_ZONES, bestColumns, closedWardrobe, fullWardrobe, mirrorWardrobe, newCloset, newHallway, newWardrobe, packWardrobe, wardrobeFronts, wardrobeModel, wardrobeNotes, wardrobeZones } from '../StandaloneApp/wwwroot/wardrobe.js';
 import { frontHandles, furnitureParts } from '../StandaloneApp/wwwroot/furniture.js';
 
 const near = (a, b, msg = '') => assert.ok(Math.abs(a - b) < 1e-6, `${msg}: ${a} != ${b}`);
@@ -119,4 +119,44 @@ test('zamknięta nowa szafa to jedna bryła z drzwiami', () => {
     const parts = closedWardrobe(SIZE, newWardrobe(2.4, 2.6));
     assert.ok(parts.length < 8, `${parts.length}`);
     near(parts.filter(p => p.mat === 'front').length, 2);
+});
+
+test('przedpokój: ławka bez drzwi obok szafy z drzwiami', () => {
+    const config = newHallway(2.2, 2.6), size = { x: 2.2, y: 2.6, z: 0.6 }, m = wardrobeModel(size, config), full = fullWardrobe(config, size), open = full.columns.findIndex(c => c.open);
+    assert.ok(open >= 0 && full.columns.some(c => !c.open));
+    assert.deepEqual(full.columns[open].zones.map(z => z.kind), ['SHOES', 'SEAT', 'HOOKS', 'OPEN']);
+    assert.ok(!m.moving.some(p => p.id === `D${open}` || p.id.startsWith(`D${open}.`)), 'nad ławką nie ma drzwi');
+    assert.ok(m.isSeeThrough);
+    assert.deepEqual(fullWardrobe(packWardrobe(config, size), size), full);
+    // nad siedziskiem nie ma półki
+    const seat = wardrobeZones(size, config).find(z => z.kind === 'SEAT');
+    assert.ok(!m.shell.some(p => p.mat === 'white' && p.h < 0.03 && Math.abs(p.y + p.h / 2 - seat.y1) < 0.02 && p.x > seat.x0 && p.x < seat.x1));
+    for (const x of [0.6, 1, 1.05, 1.3, 1.7, 2.2, 3.4, 5]) for (const z of [0.35, 0.45, 0.6]) assert.deepEqual(wardrobeNotes({ x, y: 2.6, z }, newHallway(x, 2.6, 'HINGED', z)), [], `${x} × ${z}`);
+});
+
+test('szuflady za drzwiami nie liczą się do frontów, a w kolumnie bez drzwi tak', () => {
+    const size = { x: 1.2, y: 2.4, z: 0.6 }, fronts = config => closedWardrobe(size, config).filter(p => p.mat === 'front').length;
+    assert.equal(fronts({ doors: 'HINGED', columns: [{ open: true, ...drawers }, drawers] }), 3 + 1);
+    const handles = frontHandles('wardrobe_built', size, 'BAR', { doors: 'HINGED', columns: [{ open: true, ...drawers }, drawers] });
+    assert.equal(handles.length, 4);
+});
+
+test('szafka uchylna na buty: klapy odchylają się do przodu i mają uchwyty', () => {
+    const size = { x: 0.6, y: 1.2, z: 0.35 }, config = { doors: 'NONE', columns: [column({ kind: 'FLAPS', count: 2 })] }, flaps = wardrobeModel(size, config).moving;
+    assert.equal(flaps.length, 2);
+    for (const f of flaps) { assert.equal(f.motion.kind, 'LIFT'); assert.ok(f.motion.angle > 0.3 && f.motion.y <= f.front[0].y + 1e-6); }
+    assert.equal(frontHandles('wardrobe_built', size, 'KNOB', config).length || frontHandles('wardrobe_built', size, 'BAR', config).length, 2);
+});
+
+test('garderoba w narożniku: do ostatniej kolumny zostaje dojście i nic się z niej nie wysuwa', () => {
+    for (const z of [0.4, 0.5, 0.6]) for (const side of [1, -1]) for (const x of [1.4, 2, 2.6, 3.5, 5]) {
+        const size = { x, y: 2.6, z }, corner = { side, depth: z }, config = newCloset(x, 2.6, corner), m = wardrobeModel(size, config), c = side > 0 ? m.columns.length - 1 : 0;
+        assert.equal(config.doors, 'NONE');
+        assert.ok(m.columns[c].x1 - m.columns[c].x0 - z >= 0.349, `${x}`);
+        assert.ok(!m.moving.some(p => p.id.startsWith(`${c}.`)));
+        assert.deepEqual(wardrobeNotes(size, config, corner).filter(n => !n.startsWith('W środku')), [], `${x} ${side} ${z}`);
+    }
+    const bad = { doors: 'NONE', columns: [drawers, { width: 0.6, ...drawers }] };
+    assert.match(wardrobeNotes({ x: 2, y: 2.6, z: 0.5 }, bad, { side: 1, depth: 0.5 }).join(' '), /narożnik/);
+    assert.match(wardrobeNotes({ x: 2, y: 2.6, z: 0.5 }, { ...bad, doors: 'HINGED' }, { side: 1, depth: 0.5 }).join(' '), /[Dd]rzwi/);
 });

@@ -3,7 +3,7 @@ import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, fitToWindow, frontHandles, furnitureParts, hasHandles, isWardrobe } from './furniture.js';
-import { WARDROBE_DOORS, WARDROBE_MIRRORS, WARDROBE_PRESETS, WARDROBE_ZONES, fullWardrobe, leafCount, newWardrobe, packWardrobe, wardrobeFronts, wardrobeModel, wardrobeNotes, wardrobeSides, wardrobeZones } from './wardrobe.js';
+import { WARDROBE_DOORS, WARDROBE_MIRRORS, WARDROBE_PRESETS, WARDROBE_ZONES, fullWardrobe, leafCount, newCloset, newHallway, newWardrobe, packWardrobe, wardrobeFronts, wardrobeModel, wardrobeNotes, wardrobeSides, wardrobeZones } from './wardrobe.js';
 import { CABINET_PRESETS, FITTING_NAMES, FRONTS, KITCHEN_INSIDE, cabinetDevices, cabinetModel, cabinetZones, fitDoors, fittingsFor, frontTarget, frontsFor, handledFronts, hasInterior, isAppliance, isCabinet, isDoor, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, sidePanels, toggleFront, underLight } from './cabinet.js';
 import { WIDTHS, addItem, isTall, kitchenLook, mergeItem, moveItem, removeItem as removeCabinet, setKind, setWidth, splitItem, splitWorktop, widthLimits } from './kitchen-wall.js';
 import { fitKitchen, islandSpot, planIsland, snapPoint, wallReach } from './kitchen.js';
@@ -7725,7 +7725,7 @@ function contextState() {
     if (!item) return isSectionView() ? { type: 'SECTION', name: 'przekrój' } : {};
     const furniture = getActiveFloor().furnitures || [], hasFronts = list.every(i => i.type === 'FURNITURE' && furniture.find(f => f.id === i.id)?.assetId.startsWith('kitchen_'));
     const hasCabinet = selectedCabinets().length > 0, hasOpening = selectedCabinets(isOpenable).length > 0, hasWardrobe = !!selectedWardrobe(), hasKitchen = kitchenSeeds().length > 0;
-    if (list.length > 1) return { type: item.type, count: list.length, hasFronts, hasCabinet, hasOpening, hasKitchen, name: 'zaznaczone' };
+    if (list.length > 1) return { type: item.type, count: list.length, hasFronts, hasCabinet, hasOpening, hasWardrobe, hasKitchen, name: 'zaznaczone' };
     const state = { type: item.type, hasFronts, hasCabinet, hasOpening, hasWardrobe, hasKitchen, name: SELECTION_LABELS[item.type] };
     if (item.type === 'MOULDING') { const found = findMoulding(item.id); if (found) state.name = MOULDINGS[found.part].name.toLowerCase(); }
     if (item.type === 'CEILING') { const found = findCeiling(item); if (found) Object.assign(state, { kind: found.kind, name: ceilingName(found.kind) }); }
@@ -8087,9 +8087,9 @@ function straightRun(start, pick, size) {
     return { a: kitchenRun(start, pointOnFace(start, isLeft ? start.u - size : start.u + size)) };
 }
 
-/** Ramiona kuchni od kitchenStart do `pick` (albo o wpisanej długości): { a, b? } albo { error }. */
-function kitchenRuns(pick) {
-    const start = kitchenStart, size = typedSize ? parseSize(typedSize)?.length : null;
+/** Ramiona kuchni (albo garderoby) od start do `pick` (albo o wpisanej długości): { a, b? } albo { error }. */
+function kitchenRuns(pick, start = kitchenStart) {
+    const size = typedSize ? parseSize(typedSize)?.length : null;
     if (typedSize && !size) return { error: 'wpisz długość w metrach, np. 3,2.' };
     const straight = straightRun(start, pick, size);
     if (straight) return straight;
@@ -8499,84 +8499,169 @@ function frontMaterial(color) {
 // ---- Kreator szaf (wardrobe.js): dwa kliknięcia na ścianie i jedno okno z zakładkami ----
 
 let wardrobeStart = null; // pierwszy punkt szafy na ścianie
-let wardrobeEditor = null; // { floor, isNew, isFresh (wnętrze z propozycji), furn (kopia), original, config, isChanged, isOwn, zone, tab, isBare, opened, preview, anchor, room }
-const WARDROBE_DEPTH = 0.65, WARDROBE_LIMITS = { width: [0.4, 8], height: [0.5, 3], depth: [0.35, 0.9] };
+let wardrobeEditor = null; // { floor, tool, isNew, layout, tab, isBare, opened, preview, arms, arm } i pola wybranej ściany z ARM_FIELDS
+const WARDROBE_LIMITS = { width: [0.4, 8], height: [0.5, 3], depth: [0.35, 0.9] };
+/** Narzędzia z listy „Szafki”; hasCorners: drugi punkt może leżeć na sąsiedniej ścianie. */
+const WARDROBE_TOOLS = {
+    DRAW_WARDROBE: { name: 'Szafa', title: 'Nowa szafa', what: 'szafę', of: 'szafy', depth: 0.65, doors: 'SLIDING' },
+    DRAW_HALLWAY: { name: 'Przedpokój', title: 'Nowa zabudowa przedpokoju', what: 'zabudowę', of: 'zabudowy', depth: 0.6, doors: 'HINGED' },
+    DRAW_CLOSET: { name: 'Garderoba', title: 'Nowa garderoba', what: 'garderobę', of: 'garderoby', depth: 0.5, doors: 'NONE', hasCorners: true }
+};
+/** Pola osobne dla każdej ściany: mebel (kopia), dawny zapis, wnętrze, isFresh: z propozycji, isOwn: zmienione ręcznie, anchor: bok stojący w miejscu (−1 lewy, 1 prawy),
+ * room: miejsce od niego wzdłuż ściany, isFixed: szerokość wynika z pokoju, corner: { side, depth } szafy stojącej przed końcem tej. */
+const ARM_FIELDS = ['furn', 'original', 'config', 'isFresh', 'isChanged', 'isOwn', 'zone', 'anchor', 'room', 'isFixed', 'corner'];
 let wardrobeStyle = { front: '#f1f3f5' }; // ostatnio wybrany wygląd, do zamknięcia programu
 
-/** Odcinek ściany od wardrobeStart do `pick` albo { error }. */
-function wardrobeRun(pick) {
-    const size = typedSize ? parseSize(typedSize)?.length : null;
+/** Odcinki ścian od wardrobeStart do `pick`: { a, b? } albo { error }. */
+function wardrobeRuns(pick) {
+    const { hasCorners, name } = WARDROBE_TOOLS[activeTool], size = typedSize ? parseSize(typedSize)?.length : null, [min] = WARDROBE_LIMITS.width;
     if (typedSize && !size) return { error: 'wpisz długość w metrach, np. 2,4.' };
-    const run = straightRun(wardrobeStart, pick, size) || { error: 'koniec musi leżeć na tej samej ścianie.' };
-    return !run.error && run.a.length < WARDROBE_LIMITS.width[0] ? { error: `szafa ma co najmniej ${metres(WARDROBE_LIMITS.width[0])}.` } : run;
+    const runs = hasCorners ? kitchenRuns(pick, wardrobeStart) : straightRun(wardrobeStart, pick, size) || { error: 'koniec musi leżeć na tej samej ścianie.' };
+    if (!runs.error && runs.a.length < min) return { error: `${name.toLowerCase()} ma co najmniej ${metres(min)}.` };
+    return runs.b && runs.b.length < WARDROBE_TOOLS[activeTool].depth + min ? { error: `na drugiej ścianie potrzeba co najmniej ${metres(WARDROBE_TOOLS[activeTool].depth + min)}.` } : runs;
 }
 
 function previewWardrobe(clientX, clientY, isFree) {
-    const pick = kitchenPick(clientX, clientY, isFree), elevation = getActiveFloor().elevationY;
-    const block = (material, { x, z }, a, n, from, to, height, depth) => {
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.max(to - from, 0.02), height, depth), material), mid = (from + to) / 2;
-        mesh.position.set(x + a.x * mid + n.x * depth / 2, elevation + height / 2, z + a.z * mid + n.z * depth / 2);
+    const pick = kitchenPick(clientX, clientY, isFree), elevation = getActiveFloor().elevationY, { name, of, depth } = WARDROBE_TOOLS[activeTool];
+    const block = (material, { x, z }, a, n, from, to, height, deep) => {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.max(to - from, 0.02), height, deep), material), mid = (from + to) / 2;
+        mesh.position.set(x + a.x * mid + n.x * deep / 2, elevation + height / 2, z + a.z * mid + n.z * deep / 2);
         mesh.rotation.y = Math.atan2(n.x, n.z);
         previewGroup.add(mesh);
     };
-    const edge = p => block(kitchenEdge, p.point, p.frame.a, p.n, -0.01, 0.01, 2.4, WARDROBE_DEPTH + 0.1);
+    const edge = p => block(kitchenEdge, p.point, p.frame.a, p.n, -0.01, 0.01, 2.4, depth + 0.1);
     if (wardrobeStart) edge(wardrobeStart);
     if (!pick) return;
     const place = pick.name ? ` (${pick.name})` : '';
     if (!wardrobeStart) {
         const { reach, u } = pick, sides = [reach.fromCorner && `z lewej ${metres(u - reach.from)}`, reach.toCorner && `z prawej ${metres(reach.to - u)}`].filter(Boolean).join(', ');
         edge(pick);
-        showFloatingBadge(clientX, clientY, `Początek szafy${place}${sides ? ` | do narożnika: ${sides}` : ''}`);
+        showFloatingBadge(clientX, clientY, `Początek ${of}${place}${sides ? ` | do narożnika: ${sides}` : ''}`);
         return;
     }
-    const typed = typedSize ? `${typedSize}▏ (Enter) | ` : '', { a: run, error } = wardrobeRun(pick);
-    if (error) { showFloatingBadge(clientX, clientY, `${typed}Szafa: ${error}`); return; }
-    block(MAT.previewValid, run.origin, run.a, run.n, 0, run.length, 2.4, WARDROBE_DEPTH);
-    showFloatingBadge(clientX, clientY, `${typed}Szafa: ${metres(run.length)}${typed ? '' : place}`);
+    const typed = typedSize ? `${typedSize}▏ (Enter) | ` : '', { a, b, error } = wardrobeRuns(pick);
+    if (error) { showFloatingBadge(clientX, clientY, `${typed}${name}: ${error}`); return; }
+    block(MAT.previewValid, a.origin, a.a, a.n, 0, a.length, 2.4, depth);
+    if (b) block(MAT.previewValid, b.origin, b.a, b.n, depth, b.length, 2.4, depth);
+    showFloatingBadge(clientX, clientY, `${typed}${name}: ${metres(a.length)}${b ? ` + ${metres(b.length)}` : ''}${typed ? '' : place}`);
 }
 
 function clickWardrobe(clientX, clientY, isFree) {
-    const pick = kitchenPick(clientX, clientY, isFree);
-    if (!pick) { setTelemetry('Szafa: kliknij lico ściany.', true); return; }
-    if (!wardrobeStart) { wardrobeStart = pick; setTelemetry('Szafa: kliknij koniec na tej samej ścianie albo wpisz długość i naciśnij Enter. Shift: bez przyciągania. Esc: anuluj.'); return; }
-    const { a: run, error } = wardrobeRun(pick);
-    if (error) { setTelemetry(`Szafa: ${error}`, true); return; }
-    const { reach, u } = wardrobeStart, half = run.length / 2, center = { x: run.origin.x + run.a.x * half, z: run.origin.z + run.a.z * half }, floor = getActiveFloor();
-    const ceiling = kitchenCeiling(floor, run.wall, center.x + run.n.x * 0.3, center.z + run.n.z * 0.3), [low, high] = WARDROBE_LIMITS.height;
-    const size = { x: run.length, y: Math.max(low, Math.min(high, Math.floor((ceiling - 0.02) * 100 + 1e-6) / 100)), z: WARDROBE_DEPTH };
-    const furn = { id: nextId('furn'), assetId: 'wardrobe_built', wallId: run.wall.id, rotY: run.rotY, hazard: false, pos: { x: roundMm(center.x), y: 0, z: roundMm(center.z) }, customSize: size, ...wardrobeStyle };
+    const pick = kitchenPick(clientX, clientY, isFree), tool = activeTool, { name, what, hasCorners } = WARDROBE_TOOLS[tool];
+    if (!pick) { setTelemetry(`${name}: kliknij lico ściany.`, true); return; }
+    if (!wardrobeStart) { wardrobeStart = pick; setTelemetry(`${name}: kliknij koniec na tej samej ${hasCorners ? 'albo sąsiedniej ' : ''}ścianie albo wpisz długość i naciśnij Enter. Shift: bez przyciągania. Esc: anuluj.`); return; }
+    const runs = wardrobeRuns(pick);
+    if (runs.error) { setTelemetry(`${name}: ${runs.error}`, true); return; }
+    const layout = kitchenLayout(wardrobeStart, runs, pick);
     wardrobeStart = null;
     typedSize = '';
     clearPreviews();
-    openWardrobe(furn, { isNew: true, anchor: run.isFromRight ? 1 : -1, room: run.isFromRight ? u - reach.from : reach.to - u });
-    setTelemetry('Ustaw szafę w oknie i kliknij „Wstaw szafę”.');
+    openWardrobe({ tool, layout, arms: newArms(tool, layout) });
+    setTelemetry(`Ustaw ${what} w oknie i kliknij „Wstaw ${what}”.`);
+}
+
+/** Miejsca szaf na ścianach układu: pierwsza dochodzi do narożnika, następna zaczyna się przed jej licem. */
+function wardrobePlaces(layout, depth) {
+    const { first, dir, corner, start, second, third, shape, lengths } = layout, rooms = layoutRoom(layout);
+    if (shape === 'ONE') return [{ face: first, from: start, to: start + dir * lengths.ONE, anchor: -dir, room: rooms.A }];
+    const min = depth + WARDROBE_LIMITS.width[0], next = (arm, length, room, isLast) => ({ face: arm.face, from: arm.near + arm.dir * depth, to: arm.near + arm.dir * (isLast ? Math.min(room, Math.max(min, length)) : room), anchor: -arm.dir, room: room - depth, isFixed: !isLast, corner: isLast ? null : { side: arm.dir, depth } });
+    return [{ face: first, from: start, to: corner, anchor: dir, room: rooms.A, corner: { side: dir, depth } }, next(second, lengths.B, rooms.B, shape === 'L'), ...(shape === 'U' ? [next(third, lengths.C, rooms.C, true)] : [])];
+}
+
+/** Kształty, na które jest miejsce. */
+function wardrobeShapes(layout, depth) {
+    const [min] = WARDROBE_LIMITS.width, rooms = layoutRoom({ ...layout, shape: 'U' }), hasL = layout.second && rooms.B >= depth + min && Math.abs(layout.corner - layout.start) >= min;
+    return [['ONE', 'Jedna ściana'], ...(hasL ? [['L', 'Dwie ściany (L)']] : []), ...(hasL && layout.third && rooms.C >= depth + min ? [['U', 'Trzy ściany (U)']] : [])];
+}
+
+/** Szafy nowego układu; `like` to poprzednie, z których zostaje wygląd, wysokość i głębokość. */
+function newArms(tool, layout, like = null) {
+    const floor = getActiveFloor(), { depth: usual, doors } = WARDROBE_TOOLS[tool], depth = like ? like.customSize.z : usual, [low, high] = WARDROBE_LIMITS.height;
+    const look = like ? Object.fromEntries(LOOK_KEYS.filter(k => like[k]).map(k => [k, like[k]])) : wardrobeStyle, places = wardrobePlaces(layout, depth);
+    const at = place => pointOnFace(place.face, (place.from + place.to) / 2).point;
+    const ceiling = Math.min(...places.map(p => { const { x, z } = at(p); return kitchenCeiling(floor, p.face.wall, x + p.face.n.x * 0.3, z + p.face.n.z * 0.3); }));
+    const y = like ? like.customSize.y : Math.max(low, Math.min(high, Math.floor((ceiling - 0.02) * 100 + 1e-6) / 100));
+    return places.map((p, i) => {
+        const { x, z } = at(p), customSize = { x: roundMm(Math.abs(p.to - p.from)), y, z: depth };
+        const furn = { id: nextId('furn'), assetId: 'wardrobe_built', wallId: p.face.wall.id, rotY: p.face.frame.rotY, hazard: false, pos: { x: roundMm(x), y: 0, z: roundMm(z) }, customSize, ...look };
+        return { furn, isFresh: true, anchor: p.anchor, room: p.room, isFixed: !!p.isFixed, corner: p.corner || null, config: proposedWardrobe(tool, customSize, { doors, corner: p.corner, from: i }) };
+    });
+}
+
+/** Wnętrze, od którego zaczyna okno. */
+function proposedWardrobe(tool, { x, y, z }, { doors, leaves, corner, from = 0 }) {
+    if (tool === 'DRAW_HALLWAY' && doors !== 'SLIDING') return newHallway(x, y, doors, z);
+    if (tool === 'DRAW_CLOSET' && doors === 'NONE') return newCloset(x, y, corner, from);
+    return newWardrobe(x, y, doors, leaves);
 }
 
 /** Zaznaczona szafa: z kreatora albo zwykła (np. z rzutu), którą „Urządź szafę” zamienia na taką z wnętrzem. */
-const selectedWardrobe = () => selectionList().length === 1 && selectedItem?.type === 'FURNITURE' && getActiveFloor().furnitures.find(f => f.id === selectedItem.id && (isWardrobe(f.assetId) || f.assetId === 'wardrobe')) || null;
+function selectedWardrobe() {
+    const list = selectionList(), all = getActiveFloor().furnitures || [], chosen = list.map(i => i.type === 'FURNITURE' && all.find(f => f.id === i.id && (isWardrobe(f.assetId) || f.assetId === 'wardrobe'))), [first] = chosen;
+    return first && chosen.every(Boolean) && (list.length === 1 || chosen.every(f => wardrobeSet(first, all).includes(f))) ? first : null; // kilka ścian jednej garderoby to też jedna szafa
+}
+
+/** Bok szafy `f` (1 prawy, −1 lewy), przed którym stoi w narożniku szafa `next`, albo 0. */
+function wardrobeCorner(f, next) {
+    if (Math.abs(Math.cos((f.rotY || 0) - (next.rotY || 0))) > 0.02) return 0;
+    const own = faceFrame(f.rotY || 0, 0), frame = faceFrame(f.rotY || 0, own.v(f.pos)), [u0, u1, v0] = footprintIn(frame, next), [a0, a1] = footprintIn(frame, f), back = faceFrame(next.rotY || 0, 0).n;
+    if (Math.abs(v0 - furnitureSize(f).z) > 0.02) return 0;
+    const isFacingLeft = back.x * frame.a.x + back.z * frame.a.z < 0;
+    return isFacingLeft && Math.abs(u1 - a1) < 0.02 ? 1 : !isFacingLeft && Math.abs(u0 - a0) < 0.02 ? -1 : 0;
+}
+
+/** Stojąca garderoba z kilku ścian, w kolejności od tej, która dochodzi do narożnika; nic o tym nie jest zapisane w projekcie. */
+function wardrobeSet(furn, furnitures) {
+    const others = furnitures.filter(f => isWardrobe(f.assetId) && Math.abs((f.pos.y || 0) - (furn.pos.y || 0)) < 0.01), set = [furn];
+    if (!isWardrobe(furn.assetId)) return set;
+    for (let f; (f = others.find(o => !set.includes(o) && wardrobeCorner(o, set[0])));) set.unshift(f);
+    for (let f; (f = others.find(o => !set.includes(o) && wardrobeCorner(set.at(-1), o)));) set.push(f);
+    return set;
+}
 
 function configureWardrobe() {
     const furn = selectedWardrobe();
     if (!furn) { setTelemetry('Zaznacz szafę.', true); return; }
-    openWardrobe({ ...(isWardrobe(furn.assetId) ? {} : wardrobeStyle), ...structuredClone(furn), assetId: 'wardrobe_built', customSize: { ...furnitureSize(furn) } }, { isFresh: !isWardrobe(furn.assetId) });
+    const set = wardrobeSet(furn, getActiveFloor().furnitures), sides = set.map((f, i) => set[i + 1] ? wardrobeCorner(f, set[i + 1]) : 0);
+    openWardrobe({ tool: 'DRAW_WARDROBE', arm: set.indexOf(furn), arms: set.map((f, i) => {
+        const isFresh = !isWardrobe(f.assetId), customSize = { ...furnitureSize(f) }, isAtCorner = i > 0 && wardrobeCorner(set[i - 1], f), near = isAtCorner && faceFrame(f.rotY || 0, 0), before = set[i - 1];
+        const anchor = i ? (near.u(before.pos) > near.u(f.pos) ? 1 : -1) : sides[0] || -1; // przy narożniku nic się nie rusza
+        return { furn: { ...(isFresh ? wardrobeStyle : {}), ...structuredClone(f), assetId: 'wardrobe_built', customSize }, original: f.wardrobe, isFresh, config: isFresh ? newWardrobe(customSize.x, customSize.y) : null,
+            anchor, room: Infinity, isFixed: i > 0 && !!sides[i], corner: sides[i] ? { side: sides[i], depth: furnitureSize(set[i + 1]).z } : null };
+    }) });
 }
 
-/** anchor: bok, który stoi w miejscu przy zmianie szerokości (−1 lewy, 1 prawy), room: ile miejsca jest od niego wzdłuż ściany. */
-function openWardrobe(furn, { isNew = false, isFresh = isNew, anchor = -1, room = Infinity } = {}) {
-    const size = furn.customSize;
-    wardrobeEditor = { floor: getActiveFloor(), isNew, furn, original: furn.wardrobe, config: isFresh ? newWardrobe(size.x, size.y) : null, isFresh, isChanged: isFresh, isOwn: false, zone: '0.0', tab: 'LAYOUT', isBare: false, opened: new Map(), preview: null, anchor, room };
+function openWardrobe({ tool, arms, arm = 0, layout = null }) {
+    const ed = wardrobeEditor = { floor: getActiveFloor(), tool, layout, isNew: !!layout, tab: 'LAYOUT', isBare: false, opened: new Map(), preview: null, arm, arms };
+    for (const a of arms) Object.assign(a, { isChanged: a.isFresh, isOwn: false, zone: '0.0' });
+    for (const key of ARM_FIELDS) Object.defineProperty(ed, key, { get: () => ed.arms[ed.arm][key], set: value => { ed.arms[ed.arm][key] = value; } });
     document.getElementById('cad-wardrobe-dialog').classList.add('show');
-    document.getElementById('wardrobe-ok').textContent = isNew ? 'Wstaw szafę' : 'Zastosuj';
-    wardrobeEditor.preview = createCabinetPreview(document.getElementById('wardrobe-preview'), {
-        size: () => wardrobeEditor.furn.customSize,
-        build: () => createCabinet(drawnWardrobe(), wardrobeEditor.furn.customSize, wardrobeEditor.opened, 'podgląd', !wardrobeEditor.isBare)
-    });
+    document.getElementById('wardrobe-ok').textContent = ed.isNew ? `Wstaw ${WARDROBE_TOOLS[tool].what}` : 'Zastosuj';
+    ed.preview = createCabinetPreview(document.getElementById('wardrobe-preview'), { size: () => wardrobeScene().size, build: buildWardrobePreview, yaw: () => ed.arms.length === 2 ? -0.6 * ed.arms[0].corner.side : ed.arms.length === 3 ? 0 : 0.55 });
     renderWardrobe();
 }
 
+/** Układ podglądu: patrzymy na środkową ścianę, a przy dwóch na pierwszą. */
+function wardrobeScene() {
+    const { arms } = wardrobeEditor, { furn } = arms[arms.length === 3 ? 1 : 0], own = faceFrame(furn.rotY || 0, 0), frame = faceFrame(furn.rotY || 0, own.v(furn.pos)), spans = arms.map(a => footprintIn(frame, a.furn));
+    const u0 = Math.min(...spans.map(s => s[0])), u1 = Math.max(...spans.map(s => s[1])), v0 = Math.min(...spans.map(s => s[2])), v1 = Math.max(...spans.map(s => s[3]));
+    return { frame, u: (u0 + u1) / 2, v: v0, size: { x: u1 - u0, y: furn.customSize.y, z: arms.length > 1 ? (v1 - v0) / 2 : v1 - v0 } };
+}
+function buildWardrobePreview() {
+    const { arms, opened, isBare } = wardrobeEditor, { frame, u, v } = wardrobeScene(), group = new THREE.Group();
+    const made = arms.map((a, i) => {
+        const one = createCabinet(drawnWardrobe(a), a.furn.customSize, opened, `podgląd${i}`, !isBare);
+        one.group.position.set(frame.u(a.furn.pos) - u, 0, frame.v(a.furn.pos) - v);
+        one.group.rotation.y = (a.furn.rotY || 0) - frame.rotY;
+        group.add(one.group);
+        return one;
+    });
+    return { group, states: new Map(made.flatMap((m, i) => [...m.states].map(([id, s]) => [`${i}:${id}`, s]))), setAll: isOpen => made.forEach(m => m.setAll(isOpen)) };
+}
+
 /** Mebel z ustawieniami okna; dawna szafa zostaje przy swoim zapisie, dopóki nie zmieni się jej wnętrze albo drzwi. */
-function drawnWardrobe() {
-    const { furn, config, original, isChanged } = wardrobeEditor, { wardrobe, ...rest } = furn, own = isChanged ? packWardrobe(config, furn.customSize) : original;
+function drawnWardrobe({ furn, config, original, isChanged }) {
+    const { wardrobe, ...rest } = furn, own = isChanged ? packWardrobe(config, furn.customSize) : original;
     return own ? { ...rest, wardrobe: own } : rest;
 }
 
@@ -8586,20 +8671,21 @@ function closeWardrobe() {
     wardrobeEditor = null;
 }
 
+const LOOK_KEYS = ['front', 'body', 'plinth', 'handle', 'handleColor', 'sides'];
 function applyWardrobe() {
-    const { floor, isNew } = wardrobeEditor, made = structuredClone(drawnWardrobe());
-    wardrobeStyle = Object.fromEntries(['front', 'body', 'plinth', 'handle', 'handleColor', 'sides'].filter(k => made[k]).map(k => [k, made[k]]));
+    const { floor, isNew, tool, arms } = wardrobeEditor, made = arms.map(a => structuredClone(drawnWardrobe(a)));
+    wardrobeStyle = Object.fromEntries(LOOK_KEYS.filter(k => made[0][k]).map(k => [k, made[0][k]]));
     closeWardrobe();
-    for (const key of [...openFronts.keys()]) if (key.startsWith(`${made.id}:`)) openFronts.delete(key);
-    executeWithUndo(isNew ? 'Wstaw szafę' : 'Szafa', () => {
-        const list = projectData.floors.find(f => f.id === floor.id).furnitures ||= [], at = list.findIndex(f => f.id === made.id);
-        if (at < 0) list.push(made); else list[at] = made;
+    for (const key of [...openFronts.keys()]) if (made.some(f => key.startsWith(`${f.id}:`))) openFronts.delete(key);
+    executeWithUndo(isNew ? `Wstaw ${WARDROBE_TOOLS[tool].what}` : 'Szafa', () => {
+        const list = projectData.floors.find(f => f.id === floor.id).furnitures ||= [];
+        for (const f of made) { const at = list.findIndex(x => x.id === f.id); if (at < 0) list.push(f); else list[at] = f; }
     });
     if (isNew) selectTool('SELECT');
-    setSelection([{ type: 'FURNITURE', id: made.id }]);
+    setSelection(made.map(f => ({ type: 'FURNITURE', id: f.id })));
     rebuildEntireScene();
     updateActiveToolSummary();
-    setTelemetry(`${isNew ? 'Wstawiono szafę' : 'Zmieniono szafę'} ${metres(made.customSize.x)}. Drzwi otwiera „Otwórz / zamknij” na karcie „Modyfikuj”, a w spacerze klawisz E.`);
+    setTelemetry(`${isNew ? `Wstawiono ${WARDROBE_TOOLS[tool].what}` : 'Zmieniono szafę'}: ${made.map(f => metres(f.customSize.x)).join(' + ')}. Drzwi i szuflady otwiera „Otwórz / zamknij” na karcie „Modyfikuj”, a w spacerze klawisz E.`);
 }
 
 /** Widok szafy z przodu: kolumny i strefy z wymiarami; kliknięcie wybiera strefę. */
@@ -8616,9 +8702,9 @@ function renderWardrobeFront(zones) {
         const across = y => make('line', { x1: (z.x0 + 0.03) * k, x2: (z.x1 - 0.03) * k, y1: -y * k, y2: -y * k }, g);
         if (z.kind === 'SHELVES') for (let i = 1; i <= z.number; i++) across(z.y0 + h * i / (z.number + 1));
         else if (z.number) for (let i = 1; i < z.number; i++) across(z.y0 + h * i / z.number);
-        else if (z.kind !== 'OPEN') across(z.y1 - Math.min(0.08, h / 3));
-        const short = { RAIL: 'drążek', LONG: 'długie', LIFT: 'opuszczany', SHELVES: countOf(z.number, ['półka', 'półki', 'półek']), DRAWERS: `${z.number} szufl.`, BASKETS: countOf(z.number, ['kosz', 'kosze', 'koszy']), TROUSERS: 'spodnie', OPEN: '' }[z.kind];
-        const rows = [cm(h), short].filter(t => t && t.length * font * 0.5 < w * k).slice(0, Math.max(1, Math.floor(h * k / (font * 1.25))));
+        else if (!['OPEN', 'SEAT'].includes(z.kind)) across(z.y1 - Math.min(0.08, h / 3));
+        const short = { RAIL: 'drążek', LONG: 'długie', LIFT: 'opuszczany', SHELVES: countOf(z.number, ['półka', 'półki', 'półek']), DRAWERS: `${z.number} szufl.`, BASKETS: countOf(z.number, ['kosz', 'kosze', 'koszy']), TROUSERS: 'spodnie', HOOKS: 'wieszaki', SEAT: 'siedzisko', SHOES: 'buty', FLAPS: countOf(z.number, ['klapa', 'klapy', 'klap']), OPEN: '' }[z.kind];
+        const rows = [cm(h), short].filter(t => t && t.length * font * 0.5 < w * k && h * k > font).slice(0, Math.max(1, Math.floor(h * k / (font * 1.25))));
         rows.forEach((text, i) => { make('text', { x: (z.x0 + z.x1) / 2 * k, y: -(z.y0 + z.y1) / 2 * k + font * (0.35 + (i - (rows.length - 1) / 2) * 1.2), 'font-size': i ? font * 0.85 : font, 'text-anchor': 'middle' }, g).textContent = text; });
         const choose = () => { wardrobeEditor.zone = z.id; wardrobeEditor.tab = 'INSIDE'; renderWardrobe(false); };
         g.addEventListener('click', choose);
@@ -8633,12 +8719,19 @@ function renderWardrobe(isChanged = true) {
     const { config } = ed, zones = wardrobeZones(size, config), current = zones.find(z => z.id === ed.zone) || zones[0], column = config.columns[current.column], zone = column.zones[current.index], kind = WARDROBE_ZONES[zone.kind];
     ed.zone = current.id;
     const fill = (id, options, value) => { byId(id).replaceChildren(...options.map(([v, name]) => new Option(name, v))); byId(id).value = value; }, show = (id, isShown) => { byId(id).closest('.form-row').hidden = !isShown; };
-    byId('dialog-title').textContent = `${ed.isNew ? 'Nowa szafa' : 'Szafa'} ${text(size.x)} × ${text(size.y)} × ${text(size.z)} cm`;
+    const isSet = ed.arms.length > 1;
+    fill('arm', ed.arms.map((a, i) => [String(i), `${i + 1} z ${ed.arms.length} (${text(a.furn.customSize.x)} cm)`]), String(ed.arm));
+    show('arm', isSet);
+    fill('shape', ed.isNew ? wardrobeShapes(ed.layout, size.z) : [], ed.layout?.shape);
+    show('shape', ed.isNew && !!WARDROBE_TOOLS[ed.tool].hasCorners);
+    byId('width').disabled = !!ed.isFixed;
+    byId('dialog-title').textContent = `${ed.isNew ? WARDROBE_TOOLS[ed.tool].title : isSet ? 'Garderoba' : 'Szafa'}${isSet ? `, ściana ${ed.arm + 1}:` : ''} ${text(size.x)} × ${text(size.y)} × ${text(size.z)} cm`;
     // Układ
     for (const [id, key, axis] of [['width', 'width', 'x'], ['height', 'height', 'y'], ['depth', 'depth', 'z']]) byId(id).value = cm(size[axis]);
     fill('doors', Object.entries(WARDROBE_DOORS), config.doors);
     fill('leaves', [2, 3, 4, 5, 6, 7, 8].map(n => [String(n), `${n} (po ${Math.round((size.x / n + 0.03) * 100)} cm)`]), String(config.leaves));
     show('leaves', config.doors === 'SLIDING');
+    show('doors', !isSet || config.doors !== 'NONE');
     fill('columns', Array.from({ length: 16 }, (_, i) => [String(i + 1), `${i + 1} (po ${Math.round(size.x / (i + 1) * 100)} cm)`]), String(config.columns.length));
     byId('even').disabled = !config.columns.some(c => c.width);
     // Wnętrze
@@ -8648,7 +8741,9 @@ function renderWardrobe(isChanged = true) {
     byId('column-width').placeholder = `sama (${text(current.x1 - current.x0)})`;
     show('column-width', config.columns.length > 1);
     fill('hinge', [['LEFT', 'Z lewej'], ['RIGHT', 'Z prawej']], column.hinge);
-    show('hinge', config.doors === 'HINGED' && current.x1 - current.x0 <= 0.605);
+    byId('bare-column').checked = column.open;
+    show('bare-column', config.doors === 'HINGED');
+    show('hinge', config.doors === 'HINGED' && !column.open && current.x1 - current.x0 <= 0.605);
     byId('zone-title').textContent = `Część ${current.index + 1} z ${column.zones.length} od dołu`;
     fill('kind', Object.entries(WARDROBE_ZONES).map(([id, z]) => [id, z.name]), zone.kind);
     byId('zone-height').value = zone.height ? cm(zone.height) : '';
@@ -8680,7 +8775,7 @@ function renderWardrobe(isChanged = true) {
     byId('bare').setAttribute('aria-pressed', ed.isBare);
     byId('bare').textContent = ed.isBare ? 'Pokaż drzwi' : 'Ukryj drzwi';
     byId('bare').disabled = config.doors === 'NONE';
-    byId('notes').textContent = wardrobeNotes(size, ed.isChanged ? config : ed.original).join(' ');
+    byId('notes').textContent = ed.arms.flatMap((a, i) => wardrobeNotes(a.furn.customSize, a.isChanged ? a.config : a.original, a.corner).map(note => isSet ? `Ściana ${i + 1}: ${note}` : note)).join(' ');
     renderWardrobeFront(zones);
     if (isChanged) ed.preview.show();
 }
@@ -8692,25 +8787,45 @@ function initWardrobeEditor() {
     const mark = () => { wardrobeEditor.isChanged = true; wardrobeEditor.opened.clear(); };
     /** Zmiana wnętrza: od tej chwili układ kolumn jest użytkownika i nie zmienia się sam. */
     const inside = (id, type, edit) => on(id, type, input => { mark(); wardrobeEditor.isOwn = true; edit(place(), input); });
-    /** Nowa szafa bez ręcznych zmian dostaje najlepszą liczbę kolumn. */
-    const propose = () => {
-        const ed = wardrobeEditor, { doors, mirror, leaves } = ed.config, { x, y } = ed.furn.customSize;
-        if (ed.isFresh && !ed.isOwn) ed.config = { ...newWardrobe(x, y, doors, leaves), mirror };
+    /** Ściana nowej szafy bez ręcznych zmian dostaje najlepszy podział. */
+    const propose = () => wardrobeEditor.arms.forEach((a, from) => {
+        if (a.isFresh && !a.isOwn) a.config = { ...proposedWardrobe(wardrobeEditor.tool, a.furn.customSize, { ...a.config, corner: a.corner, from }), mirror: a.config.mirror };
+    });
+    /** Zmienia szerokość ściany tak, że bok `still` (−1 lewy, 1 prawy) zostaje na miejscu. */
+    const widen = (arm, value, still) => {
+        const { furn } = arm, by = -still * (value - furn.customSize.x) / 2, turn = furn.rotY || 0;
+        furn.customSize = { ...furn.customSize, x: roundMm(value) };
+        furn.pos = { ...furn.pos, x: roundMm(furn.pos.x + Math.cos(turn) * by), z: roundMm(furn.pos.z - Math.sin(turn) * by) };
+    };
+    /** Wspólna głębokość ścian garderoby: następna ściana odsuwa się od narożnika o tyle, o ile pogłębiła się poprzednia. */
+    const deepen = value => {
+        const { arms } = wardrobeEditor, by = arms.map((_, i) => i ? value - arms[i - 1].furn.customSize.z : 0);
+        if (arms.some((a, i) => a.furn.customSize.x - by[i] < WARDROBE_LIMITS.width[0])) return;
+        arms.forEach((a, i) => { if (by[i]) { widen(a, a.furn.customSize.x - by[i], -a.anchor); a.room -= by[i]; } });
+        for (const a of arms) { a.furn.customSize = { ...a.furn.customSize, z: value }; if (a.corner) a.corner = { ...a.corner, depth: value }; }
     };
     const resize = (id, key, axis) => on(id, 'change', input => {
         const ed = wardrobeEditor, { furn } = ed, old = furn.customSize[axis], [min, max] = WARDROBE_LIMITS[key], value = Math.max(min, Math.min(axis === 'x' ? Math.min(max, Math.floor(ed.room * 1000 + 1e-6) / 1000) : max, number(input) || old));
         ed.opened.clear();
-        furn.customSize = { ...furn.customSize, [axis]: value };
-        if (axis === 'x') { // wskazany bok zostaje na miejscu
-            const by = -ed.anchor * (value - old) / 2;
-            furn.pos = { ...furn.pos, x: roundMm(furn.pos.x + Math.cos(furn.rotY || 0) * by), z: roundMm(furn.pos.z - Math.sin(furn.rotY || 0) * by) };
+        if (axis === 'x') {
+            widen(ed.arms[ed.arm], value, ed.anchor);
             if (ed.isFresh) ed.config.leaves = leafCount(value);
-        }
+        } else if (axis === 'z') deepen(value);
+        else for (const a of ed.arms) a.furn.customSize = { ...a.furn.customSize, y: value };
         propose();
     });
     resize('width', 'width', 'x');
     resize('height', 'height', 'y');
     resize('depth', 'depth', 'z');
+    on('arm', 'change', input => { wardrobeEditor.arm = Number(input.value); });
+    on('shape', 'change', input => {
+        const ed = wardrobeEditor;
+        ed.layout.shape = input.value;
+        ed.opened.clear();
+        const arms = newArms(ed.tool, ed.layout, ed.arms[0].furn);
+        ed.arms = arms.map(a => ({ ...a, isChanged: true, isOwn: false, zone: '0.0' }));
+        ed.arm = 0;
+    });
     on('doors', 'change', input => { mark(); wardrobeEditor.config.doors = input.value; propose(); });
     on('leaves', 'change', input => { mark(); wardrobeEditor.config.leaves = Number(input.value); propose(); });
     on('columns', 'change', input => {
@@ -8729,12 +8844,19 @@ function initWardrobeEditor() {
     });
     inside('column-width', 'change', ({ column }, input) => { column.width = number(input); });
     inside('hinge', 'change', ({ column }, input) => { column.hinge = input.value; });
-    inside('kind', 'change', ({ zones, index }, input) => { Object.assign(zones[index], { kind: input.value, count: 0 }); });
+    inside('bare-column', 'change', ({ column }, input) => { column.open = input.checked; });
+    inside('kind', 'change', ({ zones, index }, input) => {
+        const zone = zones[index], usual = kind => WARDROBE_ZONES[kind].height || null;
+        Object.assign(zone, { height: usual(input.value) || (zone.height === usual(zone.kind) ? null : zone.height), kind: input.value, count: 0 });
+    });
     inside('zone-height', 'change', ({ zones, index }, input) => { zones[index].height = number(input); });
     inside('count', 'change', ({ zones, index }, input) => { zones[index].count = Number(input.value) || 0; });
-    inside('add', 'click', ({ zones, index, c }) => { zones.splice(index + 1, 0, { ...zones[index], height: null }); wardrobeEditor.zone = `${c}.${index + 1}`; });
+    inside('add', 'click', ({ zones, index, c }) => { zones.splice(index + 1, 0, { ...zones[index], height: null, ...(zones[index].kind === 'SEAT' && { kind: 'OPEN' }) }); wardrobeEditor.zone = `${c}.${index + 1}`; });
     inside('remove', 'click', ({ zones, index, c }) => { zones.splice(index, 1); wardrobeEditor.zone = `${c}.${Math.max(0, index - 1)}`; });
-    const look = (id, key, off) => on(id, 'change', input => { const { furn } = wardrobeEditor, value = input.type === 'checkbox' ? input.checked : input.value; if (value && value !== off) furn[key] = value; else delete furn[key]; if (key === 'handle') wardrobeEditor.isChanged = true; });
+    const look = (id, key, off) => on(id, 'change', input => {
+        const value = input.type === 'checkbox' ? input.checked : input.value;
+        for (const arm of wardrobeEditor.arms) { if (value && value !== off) arm.furn[key] = value; else delete arm.furn[key]; if (key === 'handle') arm.isChanged = true; }
+    });
     look('front-color', 'front');
     look('body', 'body');
     look('plinth', 'plinth');
@@ -10470,7 +10592,7 @@ function spreadMoulding(isHouse) {
 }
 
 // Listy narzędzi pod przyciskami „Kuchnia” i „Szafki”
-for (const [id, list] of [['kitchen', [['Zabudowa przy ścianie', 'początek i koniec', 'i-x-cabinet', 'DRAW_KITCHEN'], ['Wyspa', 'początek i koniec', 'i-x-island', 'DRAW_ISLAND']]], ['wardrobe', [['Szafa', 'początek i koniec', 'i-x-wardrobe', 'DRAW_WARDROBE']]]]) {
+for (const [id, list] of [['kitchen', [['Zabudowa przy ścianie', 'początek i koniec', 'i-x-cabinet', 'DRAW_KITCHEN'], ['Wyspa', 'początek i koniec', 'i-x-island', 'DRAW_ISLAND']]], ['wardrobe', [['Szafa', 'początek i koniec', 'i-x-wardrobe', 'DRAW_WARDROBE'], ['Zabudowa przedpokoju', 'szafa i ławka', 'i-x-bench', 'DRAW_HALLWAY'], ['Garderoba', 'jedna, dwie lub trzy ściany', 'i-x-closet', 'DRAW_CLOSET']]]]) {
     const menu = Object.assign(document.createElement('div'), { id: `menu-${id}`, className: 'dropdown-panel mep-menu' });
     menu.setAttribute('role', 'menu');
     for (const [label, note, icon, tool] of list) {
@@ -11215,7 +11337,7 @@ function commitWall(end) {
 
 /** Cyfry w trakcie rysowania ściany. Zwraca true, gdy klawisz został zużyty. */
 function handleSizeKey(e) {
-    const isIsland = activeTool === 'DRAW_ISLAND' && islandStart, isWard = activeTool === 'DRAW_WARDROBE' && wardrobeStart, isKitchen = isIsland || isWard || (activeTool === 'DRAW_KITCHEN' && kitchenStart);
+    const isIsland = activeTool === 'DRAW_ISLAND' && islandStart, isWard = WARDROBE_TOOLS[activeTool] && wardrobeStart, isKitchen = isIsland || isWard || (activeTool === 'DRAW_KITCHEN' && kitchenStart);
     if (!isKitchen && (activeTool !== 'DRAW_WALL' || !wallChainStart) || isWalkthroughFPP || e.ctrlKey || e.metaKey || e.altKey) return false;
     if (/^[0-9.,xX*]$/.test(e.key)) typedSize += e.key.toLowerCase();
     else if (e.key === 'Backspace' && typedSize) typedSize = typedSize.slice(0, -1);
@@ -11319,7 +11441,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     if (activeTool === 'MAP_PICK') { previewMapPick(clientX, clientY); return; }
     if (activeTool === 'DRAW_KITCHEN') { previewKitchen(clientX, clientY, shiftHeld); return; }
     if (activeTool === 'DRAW_ISLAND') { previewIsland(clientX, clientY, shiftHeld); return; }
-    if (activeTool === 'DRAW_WARDROBE') { previewWardrobe(clientX, clientY, shiftHeld); return; }
+    if (WARDROBE_TOOLS[activeTool]) { previewWardrobe(clientX, clientY, shiftHeld); return; }
     if (activeTool === 'MIRROR_AXIS') { previewMirrorAxis(clientX, clientY, shiftHeld); return; }
     if (activeTool === 'PLACE_NOTE' && noteArrow) { previewNoteArrow(clientX, clientY); return; }
     if (activeTool === 'TILE') { previewTile(clientX, clientY); return; }
@@ -17467,7 +17589,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         clickIsland(clientX, clientY, shiftHeld);
         return;
     }
-    if (activeTool === 'DRAW_WARDROBE') {
+    if (WARDROBE_TOOLS[activeTool]) {
         clickWardrobe(clientX, clientY, shiftHeld);
         return;
     }
@@ -19200,7 +19322,11 @@ function updateActiveToolSummary() {
     const isDimensionActive = activeTool === 'DRAW_DIMENSION' || sel?.type === 'DIMENSION';
     const isNoteActive = activeTool === 'PLACE_NOTE' || sel?.type === 'NOTE';
     const isKitchenActive = activeTool === 'DRAW_KITCHEN' || activeTool === 'DRAW_ISLAND';
-    const isWardrobeActive = activeTool === 'DRAW_WARDROBE';
+    const isWardrobeActive = !!WARDROBE_TOOLS[activeTool];
+    if (isWardrobeActive) {
+        document.getElementById('wardrobe-badge').textContent = WARDROBE_TOOLS[activeTool].name.toUpperCase();
+        document.getElementById('wardrobe-hint').textContent = `LPM na ścianie: początek, drugi LPM: koniec na tej samej ${WARDROBE_TOOLS[activeTool].hasCorners ? 'albo sąsiedniej ' : ''}ścianie lub wpisz długość i Enter | Shift: bez przyciągania | Esc: anuluj`;
+    }
     document.getElementById('opt-wardrobe').classList.toggle('active', isWardrobeActive);
     document.getElementById('tool-wardrobe').classList.toggle('active', isWardrobeActive);
     const isTileActive = activeTool === 'TILE';
@@ -19369,7 +19495,9 @@ function updateActiveToolSummary() {
             summaryEl.textContent = 'Wyspa';
             break;
         case 'DRAW_WARDROBE':
-            summaryEl.textContent = 'Szafa';
+        case 'DRAW_HALLWAY':
+        case 'DRAW_CLOSET':
+            summaryEl.textContent = WARDROBE_TOOLS[activeTool].name;
             break;
         case 'CEILING':
             summaryEl.textContent = CEILING_KINDS[ceilingDraft.kind];
@@ -19730,8 +19858,8 @@ function selectTool(toolName) {
         setTelemetry('Kuchnia: kliknij na ścianie początek zabudowy.');
     } else if (toolName === 'DRAW_ISLAND') {
         setTelemetry('Wyspa: kliknij początek jej krawędzi od strony przejścia. R: fronty z drugiej strony.');
-    } else if (toolName === 'DRAW_WARDROBE') {
-        setTelemetry('Szafa: kliknij na ścianie jej początek.');
+    } else if (WARDROBE_TOOLS[toolName]) {
+        setTelemetry(`${WARDROBE_TOOLS[toolName].name}: kliknij na ścianie początek.`);
     } else if (toolName === 'MOULDING') {
         if (selectionList().length) { setSelection([]); rebuildEntireScene(); }
         setTelemetry(`${MOULDINGS[mouldingDraft.part].name}: kliknij ścianę w pokoju (Shift + kliknięcie: cały pokój, Esc: zakończ). Wysokość i kolor są w panelu „Właściwości”.`);
