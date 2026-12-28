@@ -309,3 +309,9 @@ test('obrót grupy zmienia kąt skrzynek w gruncie', () => {
     moveItems(floor, [], floor.mepPoints.map(p => ({ type: 'MEP', id: p.id })), { quarter: 1, c: { x: 0, z: 0 } });
     assert.deepEqual(floor.mepPoints.map(p => p.angle), [90, 90]);
 });
+
+test('odbicie mebla z wnętrzem zamienia strony zawiasów', () => {
+    const cabinet = { columns: [{ zones: [{ front: 'LEFT' }] }] }, floor = { walls: [], furnitures: [{ id: 'f', pos: { x: 1, y: 0, z: 0 }, rotY: 0, cabinet }] };
+    moveItems(floor, [], [{ type: 'FURNITURE', id: 'f' }], { mirror: 'X', c: { x: 0, z: 0 } });
+    assert.equal(floor.furnitures[0].cabinet.columns[0].zones[0].front, 'RIGHT');
+});

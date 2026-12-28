@@ -1,8 +1,10 @@
 // Katalog mebli i wyposażenia oraz ich modele złożone z prostych brył.
-// Moduł bez zależności (DOM, Three.js), testy: node --test "tests/*.test.mjs"
+// Czyste funkcje bez DOM i Three.js, testy: node --test "tests/*.test.mjs"
 //
 // Układ lokalny mebla: początek w środku tylnej krawędzi na podłodze, x w szerokość (-w/2..w/2),
 // y w górę (0..h), z od tyłu do przodu (0..d). Każdy model wypełnia podany wymiar, a nie skaluje się z grubościami.
+
+import { closedParts, handledFronts, isCabinet } from './cabinet.js';
 
 const item = (group, name, x, y, z, extra = {}) => ({
     group, name, size: { x, y, z }, mountY: 0, snapWall: true, hazard: false, hasDoor: false, ...extra
@@ -110,23 +112,13 @@ function cabinet(w, h, d, { y = 0, module = 0.6, plinth = 0, rows = 1, front = '
 }
 
 const MODELS = {
-    kitchen_worktop: (w, h, d) => [...cabinet(w, h - 0.04, d - 0.02, { plinth: 0.1 }), box('wood', 0, h - 0.04, d / 2, w, 0.04, d)],
-    kitchen_base: (w, h, d) => cabinet(w, h, d, { plinth: 0.1, module: w }),
-    kitchen_drawers: (w, h, d) => cabinet(w, h, d, { plinth: 0.1, module: w, rows: 3 }),
     kitchen_countertop: (w, h, d) => [box('wood', 0, 0, d / 2, w, h, d)],
-    kitchen_dishwasher: (w, h, d) => cabinet(w, h, d, { plinth: 0.1, module: w }),
-    kitchen_fridge: (w, h, d) => cabinet(w, h, d, { plinth: 0.1, module: w, rows: 2 }),
     kitchen_hood: (w, h, d) => {
         const body = Math.min(0.08, h * 0.25), chimney = Math.min(0.26, d * 0.55);
         return [box('inox', 0, 0, d / 2, w, body, d), box('inox', 0, body, chimney / 2, w * 0.45, h - body, chimney)];
     },
     kitchen_filler: (w, h, d) => [box('front', 0, 0, d / 2, w, h, d)],
     kitchen_upstand: (w, h, d) => [box('wood', 0, 0, d / 2, w, h, d)],
-    kitchen_island: (w, h, d) => [ // blat wystaje z tyłu, nad miejscami siedzącymi
-        ...cabinet(w - 0.04, h - 0.04, d * 0.7, { plinth: 0.1 }).map(p => ({ ...p, z: p.z + d * 0.3 - 0.01 })), box('wood', 0, h - 0.04, d / 2, w, 0.04, d)
-    ],
-    kitchen_tall: (w, h, d) => cabinet(w, h, d, { plinth: 0.1, rows: 2 }),
-    kitchen_wall: (w, h, d) => cabinet(w, h, d),
     kitchen_sink: (w, h, d) => [
         box('inox', 0, 0, d / 2, w, 0.012, d), box('dark', -w * 0.2, 0.012, d * 0.55, w * 0.45, 0.004, d * 0.7),
         box('inox', -w * 0.2, 0.012, d * 0.1, 0.03, h - 0.012, 0.03), box('inox', -w * 0.2, h - 0.03, d * 0.1 + 0.1, 0.025, 0.025, 0.2)
@@ -328,36 +320,29 @@ function sofa(w, h, d, sides) {
 
 /** Bryły modelu o podanym wymiarze albo null, gdy mebel nie ma tu swojego opisu. */
 export function furnitureParts(assetId, { x: w, y: h, z: d }, options = null) {
+    if (isCabinet(assetId)) return closedParts(assetId, { x: w, y: h, z: d }, options);
     return MODELS[assetId] ? MODELS[assetId](w, h, d, options).filter(p => Math.min(p.w, p.h, p.d) > 0.0005) : null;
 }
 
 // ---- Uchwyty frontów kuchni, zapisane w meblu jako handle i handleColor ----
 export const HANDLES = { NONE: 'Bez uchwytów', BAR: 'Relingi', KNOB: 'Gałki', EDGE: 'Listwy na krawędzi frontu' };
 export const HANDLE_COLORS = { inox: ['Stal', '#ced4da'], black: ['Czarne', '#22262a'], brass: ['Mosiądz', '#b08d4a'], white: ['Białe', '#f1f3f5'] };
-/** Które meble mają uchwyty: DRAWER poziomo u góry frontu, DOOR pionowo przy krawędzi bez zawiasów. */
-const HANDLED = { kitchen_worktop: 'DOOR', kitchen_base: 'DOOR', kitchen_drawers: 'DRAWER', kitchen_dishwasher: 'DRAWER', kitchen_fridge: 'DOOR', kitchen_island: 'DOOR', kitchen_tall: 'DOOR', kitchen_wall: 'DOOR' };
-export const hasHandles = assetId => !!HANDLED[assetId];
+export const hasHandles = isCabinet;
 
-/** Uchwyty [[bryły uchwytu], ...], po jednym na front. Skrzydła parami otwierają się od środka, pojedyncze ma uchwyt z prawej. */
-export function frontHandles(assetId, size, type) {
-    const kind = HANDLED[assetId];
-    if (!kind || !HANDLES[type] || type === 'NONE') return [];
-    const fronts = furnitureParts(assetId, size).filter(p => p.mat === 'front');
-    const columns = [...new Set(fronts.map(p => p.x))].sort((a, b) => a - b);
-    return fronts.map(p => {
-        const face = p.z + p.d / 2, low = assetId === 'kitchen_wall' || p.y > 0.5 && kind === 'DOOR'; // wiszące i górne skrzydła słupków: uchwyt na dole
-        const part = (x, y, z, w, h, d) => box('handle', x, y, face + z, w, h, d);
-        if (type === 'EDGE') return [part(p.x, low ? p.y : p.y + p.h - 0.02, 0.009, p.w, 0.02, 0.018)];
-        const i = columns.indexOf(p.x), side = i % 2 ? -1 : 1;
-        const across = kind === 'DRAWER';
+/** Uchwyty [[bryły uchwytu], ...], po jednym na front: na szufladach poziomo u góry, na drzwiach przy krawędzi bez zawiasów. */
+export function frontHandles(assetId, size, type, config = null) {
+    if (!isCabinet(assetId) || !HANDLES[type] || type === 'NONE') return [];
+    return handledFronts(assetId, size, config).map(({ part: p, across, isLow, side }) => {
+        const face = p.z + p.d / 2, part = (x, y, z, w, h, d) => box('handle', x, y, face + z, w, h, d);
+        if (type === 'EDGE') return [part(p.x, isLow ? p.y : p.y + p.h - 0.02, 0.009, p.w, 0.02, 0.018)];
         const x = across ? p.x : p.x + side * Math.max(0, p.w / 2 - 0.04);
-        if (type === 'KNOB') return [part(x, low ? p.y + 0.04 : p.y + p.h - 0.07, 0.013, 0.028, 0.028, 0.026)];
+        if (type === 'KNOB') return [part(x, isLow ? p.y + 0.04 : p.y + p.h - 0.07, 0.013, 0.028, 0.028, 0.026)];
         const length = across ? Math.min(0.32, p.w * 0.6) : Math.min(0.2, p.h * 0.6), bar = 0.012, gap = 0.028;
         if (across) {
-            const y = p.y + p.h - 0.05;
+            const y = isLow ? p.y + 0.038 : p.y + p.h - 0.05;
             return [part(x, y, gap, length, bar, bar), ...[-1, 1].map(s => part(x + s * (length / 2 - 0.02), y, gap / 2, 0.01, bar, gap))];
         }
-        const y = low ? p.y + 0.04 : p.y + p.h - 0.04 - length;
+        const y = isLow ? p.y + 0.04 : p.y + p.h - 0.04 - length;
         return [part(x, y, gap, bar, length, bar), ...[0.015, length - 0.025].map(o => part(x, y + o, gap / 2, bar, 0.01, gap))];
     });
 }

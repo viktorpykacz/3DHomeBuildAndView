@@ -4,6 +4,8 @@
 // Element: { type, id, wallId? } (wallId występuje tylko dla OPENING).
 // Kształt na rzucie: { key, points: [[x, z], ...], closed }, prostokąt: { x0, z0, x1, z1 }.
 
+import { mirrorCabinet } from './cabinet.js';
+
 const EPS = 1e-12;
 
 /** Zwraca jednoznaczny klucz elementu w postaci `${type}:${id}`. */
@@ -186,6 +188,7 @@ export function moveItems(floor, areas, items, move, chimneys = []) {
     each(floor.furnitures, 'FURNITURE', f => {
         f.pos = t.point(f.pos);
         if (t.mirrored || move.angle || move.quarter) f.rotY = normalAngle(t.yaw(f.rotY || 0));
+        if (t.mirrored && f.cabinet) f.cabinet = mirrorCabinet(f.cabinet);
         if (f.wallId && !wallIds.has(f.wallId)) f.wallId = null;
     });
     each(floor.columns, 'COLUMN', c => {
