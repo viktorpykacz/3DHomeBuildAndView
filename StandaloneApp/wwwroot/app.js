@@ -322,14 +322,14 @@ const CATALOG_ITEMS = {
     ...FURNITURE,
     ...Object.fromEntries(Object.entries(GARDEN).map(([id, e]) => [id, { ...e, mountY: 0, snapWall: false, hazard: false, hasDoor: false }])),
     ...plantCatalog(0),
-    cabinet_base_60: { name: 'Szafka Dolna 60 cm', size: { x: 0.60, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: false, hasDoor: true },
-    cabinet_sink_80: { name: 'Szafka ze Zlewem 80 cm', size: { x: 0.80, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: true, hasDoor: true },
+    cabinet_base_60: { name: 'Szafka dolna 60 cm', size: { x: 0.60, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: false, hasDoor: true },
+    cabinet_sink_80: { name: 'Szafka ze zlewem 80 cm', size: { x: 0.80, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: true, hasDoor: true },
     appliance_dishwasher_60: { name: 'Zmywarka 60 cm AGD', size: { x: 0.60, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: true, hasDoor: true },
-    cabinet_wall_60: { name: 'Szafka Wisząca 60 cm', size: { x: 0.60, y: 0.72, z: 0.35 }, mountY: 1.45, snapWall: true, hazard: false, hasDoor: true },
+    cabinet_wall_60: { name: 'Szafka wisząca 60 cm', size: { x: 0.60, y: 0.72, z: 0.35 }, mountY: 1.45, snapWall: true, hazard: false, hasDoor: true },
     appliance_fridge_60: { name: 'Lodówka 60×200 cm', size: { x: 0.60, y: 2.00, z: 0.65 }, mountY: 0.0, snapWall: true, hazard: false, hasDoor: true },
-    furniture_sofa_220: { name: 'Sofa Salonowa 220 cm', size: { x: 2.20, y: 0.82, z: 0.95 }, mountY: 0.0, snapWall: true, hazard: false, hasDoor: false },
-    furniture_table_160: { name: 'Stół Jadalniany 160×90', size: { x: 1.60, y: 0.76, z: 0.90 }, mountY: 0.0, snapWall: false, hazard: false, hasDoor: false },
-    custom_glb: { name: 'Własny Model 3D (.GLB)', size: { x: 0.60, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: false, hasDoor: false }
+    furniture_sofa_220: { name: 'Sofa salonowa 220 cm', size: { x: 2.20, y: 0.82, z: 0.95 }, mountY: 0.0, snapWall: true, hazard: false, hasDoor: false },
+    furniture_table_160: { name: 'Stół jadalniany 160×90', size: { x: 1.60, y: 0.76, z: 0.90 }, mountY: 0.0, snapWall: false, hazard: false, hasDoor: false },
+    custom_glb: { name: 'Własny model 3D (.GLB)', size: { x: 0.60, y: 0.85, z: 0.60 }, mountY: 0.0, snapWall: true, hazard: false, hasDoor: false }
 };
 
 // ============================================================================
@@ -1178,7 +1178,7 @@ function commitWalls(label, walls) {
     if (JSON.stringify(walls) === JSON.stringify(getActiveFloor().walls)) return;
     executeWithUndo(label, () => { getActiveFloor().walls = walls; });
     updateActiveToolSummary();
-    setTelemetry(`✅ ${label}.`);
+    setTelemetry(`${label}.`);
 }
 
 /** Układa uchwyty i wymiary na ekranie; wywoływane po każdym narysowaniu klatki. */
@@ -2177,7 +2177,7 @@ function renderLevelsDialog(focusId = null) {
 }
 
 document.getElementById('btn-terrain-levels').addEventListener('click', () => openLevelsDialog());
-document.getElementById('btn-close-levels-dialog').addEventListener('click', () => { editedLevelId = null; document.getElementById('cad-levels-dialog').classList.remove('show'); rebuildEntireScene(); });
+['btn-close-levels-dialog', 'btn-done-levels-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => { editedLevelId = null; document.getElementById('cad-levels-dialog').classList.remove('show'); rebuildEntireScene(); }));
 document.getElementById('btn-levels-pick').addEventListener('click', startLevelPick);
 document.getElementById('btn-levels-clear').addEventListener('click', () => changeLevels('Usuń rzędne terenu', () => []));
 
@@ -2293,7 +2293,7 @@ function renderMapDialog() {
 }
 
 document.getElementById('btn-site-map').addEventListener('click', openMapDialog);
-document.getElementById('btn-close-map-dialog').addEventListener('click', () => document.getElementById('cad-map-dialog').classList.remove('show'));
+['btn-close-map-dialog', 'btn-done-map-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('cad-map-dialog').classList.remove('show')));
 document.getElementById('btn-map-load').addEventListener('click', () => postToHost({ type: 'OPEN_BLUEPRINT_IMAGE', purpose: 'MAP' }));
 document.getElementById('btn-map-scale').addEventListener('click', () => startMapPick('SCALE'));
 document.getElementById('btn-map-move').addEventListener('click', () => startMapPick('MOVE'));
@@ -8009,10 +8009,10 @@ function renderMaterialLibrary(materials) {
         caption.textContent = `${m.name} ${Math.round(m.width * 100)}×${Math.round(m.height * 100)}`;
         caption.title = [m.name, m.code, m.where.map(p => PLACE_NAMES[p]).join(', ')].filter(Boolean).join(' | ');
         caption.style.cssText = 'overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
-        const remove = Object.assign(document.createElement('button'), { textContent: '✕', title: 'Usuń z biblioteki (w projektach, które go używają, zostaje)' });
-        remove.style.cssText = 'position: absolute; top: 2px; right: 2px; padding: 0 5px; font-size: 11px;';
+        const remove = Object.assign(document.createElement('button'), { innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-x"/></svg>', title: 'Usuń z biblioteki (w projektach, które go używają, zostaje)' });
+        remove.style.cssText = 'position: absolute; top: 2px; right: 2px; padding: 2px;';
         remove.className = 'cad-btn';
-        remove.addEventListener('click', () => { if (confirm(`Usunąć „${m.name}” z biblioteki? Projekty, które go używają, zachowają swoją kopię.`)) postToHost({ type: 'DELETE_MATERIAL', id: m.id }); });
+        remove.addEventListener('click', () => { askDelete(`Usunąć „${m.name}” z biblioteki? Projekty, które go używają, zachowają swoją kopię.`, () => postToHost({ type: 'DELETE_MATERIAL', id: m.id }), false); });
         const edit = Object.assign(document.createElement('button'), { textContent: 'Edytuj', title: `Zmień „${m.name}”`, className: 'cad-btn' });
         edit.style.cssText = 'width: 100%; padding: 1px 0; font-size: 11px; justify-content: center;';
         edit.addEventListener('click', () => editCustomMaterial(m));
@@ -9052,7 +9052,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
             previewGroup.add(pGroup);
 
             const cat = CATALOG_ITEMS[movingObject.furnRef.assetId] || { name: 'Mebel' };
-            setTelemetry(`✥ Przesuwanie: ${cat.name} | ${snap.edgeSnapped ? '[PRZYCIĄGNIĘTO BOK-DO-BOKU]' : snap.wallId ? '[PRZYCIĄGNIĘTO DO ŚCIANY]' : '[WOLNOSTOJĄCY | R = Obróć]'} (Kliknij LPM, aby postawić, Esc = anuluj)`);
+            setTelemetry(`Przesuwanie: ${cat.name} | ${snap.edgeSnapped ? 'przyciągnięto bok do boku' : snap.wallId ? 'przyciągnięto do ściany' : 'wolnostojący, R = obróć'} (Kliknij LPM, aby postawić, Esc = anuluj)`);
             return;
         }
 
@@ -9085,7 +9085,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
             const leftDist = Math.max(0, along - op.width * 0.5);
             const rightDist = Math.max(0, wallLen - (along + op.width * 0.5));
             showFloatingBadge(clientX, clientY, `L: ${leftDist.toFixed(2)}m | P: ${rightDist.toFixed(2)}m`);
-            setTelemetry(`✥ Przesuwanie stolarki (${op.type === 'DOOR' ? 'Drzwi' : 'Okno'}): Od lewej = ${leftDist.toFixed(2)} m | Od prawej = ${rightDist.toFixed(2)} m (LPM = zatwierdź, Esc = anuluj)`);
+            setTelemetry(`Przesuwanie stolarki (${op.type === 'DOOR' ? 'Drzwi' : 'Okno'}): Od lewej = ${leftDist.toFixed(2)} m | Od prawej = ${rightDist.toFixed(2)} m (LPM = zatwierdź, Esc = anuluj)`);
             movingObject.currentWallId = wall.id;
             movingObject.currentAlong = along;
             movingObject.valid = valid;
@@ -9122,7 +9122,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
                 mesh.position.y = getActiveFloor().elevationY;
                 previewGroup.add(mesh);
             });
-            setTelemetry(`✥ Przesuwanie ściany: ΔX = ${delta.x.toFixed(2)} m, ΔZ = ${delta.z.toFixed(2)} m (LPM: zatwierdź, Esc: anuluj)`);
+            setTelemetry(`Przesuwanie ściany: ΔX = ${delta.x.toFixed(2)} m, ΔZ = ${delta.z.toFixed(2)} m (LPM: zatwierdź, Esc: anuluj)`);
             return;
         }
 
@@ -9136,7 +9136,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
             const previewCol = createColumn3DInstance({ ...c, pos: { x: snapX, z: snapZ } }, getActiveFloor().defaultHeight);
             previewCol.position.set(snapX, getActiveFloor().elevationY, snapZ);
             previewGroup.add(previewCol);
-            setTelemetry(`✥ Przesuwanie słupa: X = ${snapX.toFixed(2)} m, Z = ${snapZ.toFixed(2)} m (LPM = postaw, Esc = anuluj)`);
+            setTelemetry(`Przesuwanie słupa: X = ${snapX.toFixed(2)} m, Z = ${snapZ.toFixed(2)} m (LPM = postaw, Esc = anuluj)`);
             return;
         }
     }
@@ -9201,7 +9201,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         holder.rotation.y = snap.rotY;
         previewGroup.add(holder);
 
-        setTelemetry(`Mebel: ${cat.name} | ${snap.fitted ? `[DOPASOWANO DO OKNA ${Math.round(snap.size.x * 100)}×${Math.round(snap.size.y * 100)} cm]` : snap.edgeSnapped ? '[PRZYCIĄGNIĘTO BOK-DO-BOKU (Edge-to-Edge)]' : snap.wallId ? '[PRZYCIĄGNIĘTO TYŁEM DO ŚCIANY]' : '[WOLNOSTOJĄCY | R = Obróć]'}`);
+        setTelemetry(`Mebel: ${cat.name} | ${snap.fitted ? `[DOPASOWANO DO OKNA ${Math.round(snap.size.x * 100)}×${Math.round(snap.size.y * 100)} cm]` : snap.edgeSnapped ? 'przyciągnięto bok do boku' : snap.wallId ? 'przyciągnięto tyłem do ściany' : 'wolnostojący, R = obróć'}`);
         return;
     }
 
@@ -9234,7 +9234,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         const mesh = new THREE.Mesh(geom, MAT.previewValid);
         mesh.position.set(snapX, floor.elevationY + colH * 0.5, snapZ);
         previewGroup.add(mesh);
-        setTelemetry(`🏛️ Wstawianie słupa: ${Math.round(colW * 100)}×${Math.round(colD * 100)} cm | Poz: X=${snapX.toFixed(2)}m, Z=${snapZ.toFixed(2)}m (LPM = wstaw)`);
+        setTelemetry(`Wstawianie słupa: ${Math.round(colW * 100)}×${Math.round(colD * 100)} cm | Poz: X=${snapX.toFixed(2)}m, Z=${snapZ.toFixed(2)}m (LPM = wstaw)`);
         return;
     }
 }
@@ -9979,7 +9979,7 @@ function addSwitchKeys(solid, mep, floorIdx, count) {
                 isRoomLightingOn = lampRefs.size ? [...lampRefs.values()].some(l => l.on) : on;
                 switchTilts.forEach(update => update());
                 playSwitchClickSound();
-                setTelemetry(lamps.length || !lampRefs.size ? `Włącznik${which}: ${on ? 'światło zapalone' : 'światło zgaszone'}. Lampy: ${lamps.length}.` : `Ten klawisz${which} nie ma połączonej lampy. Połączysz go narzędziem „Łącz Obwód”.`);
+                setTelemetry(lamps.length || !lampRefs.size ? `Włącznik${which}: ${on ? 'światło zapalone' : 'światło zgaszone'}. Lampy: ${lamps.length}.` : `Ten klawisz${which} nie ma połączonej lampy. Połączysz go narzędziem „Łącz obwód”.`);
             }
         };
         for (const mesh of [hitBox, rocker]) {
@@ -14958,11 +14958,11 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         if (!pt) return;
         if (!calibrationPtA) {
             calibrationPtA = pt;
-            setTelemetry('Kalibracja Rzutu 2D: Kliknij drugi punkt na linii wymiarowej rzutu.');
+            setTelemetry('Kalibracja rzutu: Kliknij drugi punkt na linii wymiarowej rzutu.');
         } else {
             calibrationPtB = pt;
             const d = dist2D(calibrationPtA, calibrationPtB);
-            setTelemetry(`Zmierzono odcinek (${d.toFixed(2)} jedn.). Wpisz wymiar rzeczywisty (m) po lewej i kliknij "Zatwierdź Skalę".`);
+            setTelemetry(`Zmierzono odcinek (${d.toFixed(2)} jedn.). Wpisz wymiar rzeczywisty (m) po lewej i kliknij "Zatwierdź skalę".`);
         }
         return;
     }
@@ -15203,6 +15203,8 @@ const MENU_ITEMS = {
     DELETE: { icon: 'i-trash-2', label: 'Usuń', key: 'Del', isDanger: true, run: () => requestDeleteSelectedItemWithConfirm() }
 };
 
+const OPENING_NAMES = { WINDOW: 'okno', DOOR: 'drzwi', GARAGE_DOOR: 'brama garażowa' };
+
 /** Pozycja menu z przycisku wstążki: ta sama ikona, nazwa i działanie. */
 function ribbonMenuItem(command) {
     const button = contextButtons.find(b => b.dataset.context === command);
@@ -15213,7 +15215,7 @@ function openElementMenu(x, y) {
     const list = selectionList(), [item] = list, furniture = item.type === 'FURNITURE' && getActiveFloor().furnitures?.find(f => f.id === item.id);
     const opening = item.type === 'OPENING' && findWallById(item.wallId)?.wall.openings.find(o => o.id === item.id);
     const title = list.length > 1 ? countOf(list.length)
-        : (furniture && CATALOG_ITEMS[furniture.assetId]?.name) || (opening && { WINDOW: 'okno', DOOR: 'drzwi', GARAGE_DOOR: 'brama garażowa' }[opening.type])
+        : (furniture && CATALOG_ITEMS[furniture.assetId]?.name) || (opening && OPENING_NAMES[opening.type])
         || (item.type === 'GATE' && GATE_TYPES[selectedGate()?.gate.kind]?.name) || contextState().name;
     syncRibbonContext(); // nazwy przycisków, np. „Wróć na plan”, muszą pasować do nowego zaznaczenia
     const groups = menuGroups({ commands: contextCommands(contextState()), blocks: currentBlocks(), canTurn: list.length === 1 && !!furniture, canHide: activeTool === 'SELECT' });
@@ -15278,7 +15280,7 @@ function startMovingSelectedItem() {
         freeFurnitureYaw = furn.rotY || 0;
         selectTool('MOVE_OBJECT');
         rebuildEntireScene();
-        setTelemetry(`✥ Przesuwanie mebla: "${cat.name}". Kliknij LPM w nowym miejscu (R = obróć o 45°, Esc = anuluj).`);
+        setTelemetry(`Przesuwanie mebla: "${cat.name}". Kliknij LPM w nowym miejscu (R = obróć o 45°, Esc = anuluj).`);
     } else if (item.type === 'OPENING') {
         const w = floor.walls.find(x => x.id === item.wallId);
         const op = w?.openings?.find(x => x.id === item.id);
@@ -15295,7 +15297,7 @@ function startMovingSelectedItem() {
         };
         selectTool('MOVE_OBJECT');
         rebuildEntireScene();
-        setTelemetry(`✥ Przesuwanie stolarki (${op.type === 'DOOR' ? 'Drzwi' : 'Okno'}). Najedź na ścianę i kliknij LPM, aby zatwierdzić (Esc = anuluj).`);
+        setTelemetry(`Przesuwanie stolarki (${op.type === 'DOOR' ? 'Drzwi' : 'Okno'}). Najedź na ścianę i kliknij LPM, aby zatwierdzić (Esc = anuluj).`);
     } else if (isMepItem(item)) {
         startMovingMep(item.id);
     } else if (item.type === 'HEATING_FIELD') {
@@ -15319,14 +15321,14 @@ function startMovingSelectedItem() {
         };
         selectTool('MOVE_OBJECT');
         rebuildEntireScene();
-        setTelemetry(`✥ Przesuwanie ściany. Przesuń kursor i kliknij LPM, aby zatwierdzić nowe położenie (Esc = anuluj).`);
+        setTelemetry(`Przesuwanie ściany. Przesuń kursor i kliknij LPM, aby zatwierdzić nowe położenie (Esc = anuluj).`);
     } else if (ROOF_ITEMS[item.type]) {
         const found = selectedRoofItem();
         if (!found) return;
         movingObject = { type: item.type, id: item.id, item: { ...found.item } };
         selectTool('MOVE_OBJECT');
         rebuildEntireScene();
-        setTelemetry(`✥ Przesuwanie: ${ROOF_ITEMS[item.type].name}. Kliknij LPM w nowym miejscu na połaci (Esc = anuluj).`);
+        setTelemetry(`Przesuwanie: ${ROOF_ITEMS[item.type].name}. Kliknij LPM w nowym miejscu na połaci (Esc = anuluj).`);
     } else if (item.type === 'DIMENSION') {
         const dimension = selectedDimension();
         if (!dimension) return;
@@ -15334,7 +15336,7 @@ function startMovingSelectedItem() {
         movingObject = { type: 'DIMENSION', id: item.id, dimension: { ...dimension } };
         selectTool('MOVE_OBJECT');
         rebuildEntireScene();
-        setTelemetry('✥ Przesuwanie linii wymiarowej. Kliknij LPM tam, gdzie ma przebiegać (Esc = anuluj).');
+        setTelemetry('Przesuwanie linii wymiarowej. Kliknij LPM tam, gdzie ma przebiegać (Esc = anuluj).');
     } else if (item.type === 'COLUMN') {
         const c = floor.columns?.find(x => x.id === item.id);
         if (!c) return;
@@ -15347,7 +15349,7 @@ function startMovingSelectedItem() {
         };
         selectTool('MOVE_OBJECT');
         rebuildEntireScene();
-        setTelemetry(`✥ Przesuwanie słupa. Kliknij LPM w nowym miejscu na rzucie (Esc = anuluj).`);
+        setTelemetry(`Przesuwanie słupa. Kliknij LPM w nowym miejscu na rzucie (Esc = anuluj).`);
     }
 }
 
@@ -15508,22 +15510,29 @@ function commitMovingObject(clientX, clientY) {
     }
 }
 
+let deleteAction = null;
+
+/** Wspólne okno potwierdzenia usuwania; run wykonuje się po „Usuń”. */
+function askDelete(message, run, canUndo = true) {
+    deleteAction = run;
+    document.getElementById('confirm-dialog-undo').hidden = !canUndo;
+    document.getElementById('confirm-dialog-msg').textContent = message;
+    document.getElementById('cad-confirm-dialog').classList.add('show');
+}
+
 function requestDeleteSelectedItemWithConfirm() {
     if (!selectedItem) {
         setTelemetry('Brak zaznaczonego obiektu do usunięcia.', true);
         return;
     }
-    const dialog = document.getElementById('cad-confirm-dialog');
-    const msgEl = document.getElementById('confirm-dialog-msg');
     if (selectionList().length > 1) {
         const list = selectionList(), parts = selectionSummary(list, SELECTION_NAMES).replace(/^Zaznaczono \d+: /, '');
-        if (msgEl) msgEl.textContent = `Czy na pewno chcesz usunąć zaznaczone elementy (${list.length}): ${parts}?`;
-        if (dialog) dialog.classList.add('show');
+        askDelete(`Czy na pewno chcesz usunąć zaznaczone elementy (${list.length}): ${parts}?`, deleteSelectedItem);
         return;
     }
     let itemLabel = selectedItem.type;
     if (selectedItem.type === 'WALL') itemLabel = 'Ściana';
-    else if (selectedItem.type === 'OPENING') itemLabel = 'Stolarka otworowa (Okno / Drzwi)';
+    else if (selectedItem.type === 'OPENING') itemLabel = OPENING_NAMES[findWallById(selectedItem.wallId)?.wall.openings.find(o => o.id === selectedItem.id)?.type] || 'okno lub drzwi';
     else if (selectedItem.type === 'FURNITURE') {
         const f = getActiveFloor().furnitures?.find(x => x.id === selectedItem.id);
         const cat = f ? CATALOG_ITEMS[f.assetId] : null;
@@ -15553,8 +15562,7 @@ function requestDeleteSelectedItemWithConfirm() {
     } else if (ROOF_ITEMS[selectedItem.type]) {
         itemLabel = selectedItem.type === 'DORMER' ? 'Lukarna' : 'Okno dachowe';
     }
-    if (msgEl) msgEl.textContent = `Czy na pewno chcesz usunąć obiekt: ${itemLabel} (ID: ${selectedItem.id})?`;
-    if (dialog) dialog.classList.add('show');
+    askDelete(`Czy na pewno chcesz usunąć obiekt: ${itemLabel}?`, deleteSelectedItem);
 }
 
 /** Usuwa jeden element z danych piętra albo projektu. */
@@ -15884,7 +15892,7 @@ function enterWallElevation2D() {
     camOrbit.target.set(midX, midY, midZ);
     elevationNormal.set(n.x, 0, n.z).normalize();
     updateCameraTransform();
-    setTelemetry('Widok 2D Rozwinięcia Ściany (Brak przesłaniania) | Do innych widoków wrócisz kartami nad rysunkiem.');
+    setTelemetry('Widok ściany | Do innych widoków wrócisz kartami nad rysunkiem.');
 }
 
 /** Widok zaznaczonej ściany (albo ściany zaznaczonego okna) od strony, z której patrzy kamera. */
@@ -15971,7 +15979,7 @@ function toggleWalkthroughFPP() {
         perspCamera.updateProjectionMatrix();
         standBeforeHouse();
         lockPointer();
-        setTelemetry(`TRYB SPACERU FPP | Ruch: WASD + Shift | Interakcja (Włączniki / Drzwi / Szafki): LPM lub E | Piętro: klawisze ${projectData.floors.map((f, i) => `[${i + 1}] ${f.name}`).join(' / ')} | Wyjście: Tab`);
+        setTelemetry(`Spacer | Ruch: WASD + Shift | Włączniki, drzwi i szafki: LPM lub E | Piętro: klawisze ${projectData.floors.map((f, i) => `[${i + 1}] ${f.name}`).join(' / ')} | Wyjście: Tab`);
     } else {
         if (document.pointerLockElement) document.exitPointerLock();
         isRoomLightingOn = true;
@@ -16485,7 +16493,7 @@ function updateActiveToolSummary() {
                 countByType(list).forEach(({ type, count }) => {
                     const row = selInfo.appendChild(Object.assign(document.createElement('span'), { className: 'sel-row' }));
                     row.append(chip(`${(SELECTION_NAMES[type] || [type, type, type])[1]}: ${count}`, 'Zostaw zaznaczone tylko ten rodzaj', () => keep(list.filter(i => i.type === type))),
-                        chip('✕', 'Ujmij ten rodzaj z zaznaczenia', () => keep(list.filter(i => i.type !== type))));
+                        Object.assign(chip('', 'Ujmij ten rodzaj z zaznaczenia', () => keep(list.filter(i => i.type !== type))), { innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-x"/></svg>' }));
                 });
             } else selInfo.textContent = selectedItem ? `Zaznaczono: ${(selectedPaving() ? pavingName(selectedPaving()).toLowerCase() : SELECTION_LABELS[selectedItem.type]) || selectedItem.type} [${selectedItem.id.slice(0, 8)}]` : 'Brak zaznaczenia';
         }
@@ -16514,7 +16522,7 @@ function updateActiveToolSummary() {
             summaryEl.textContent = 'Odsunięcie ściany';
             break;
         case 'CALIBRATE':
-            summaryEl.textContent = 'Kalibracja Rzutu 2D';
+            summaryEl.textContent = 'Kalibracja rzutu';
             break;
         case 'LEVEL_PICK':
             summaryEl.textContent = 'Rzędne terenu';
@@ -16565,7 +16573,7 @@ function updateActiveToolSummary() {
             summaryEl.textContent = 'Punkty trasy rury';
             break;
         case 'LINK_MEP':
-            summaryEl.textContent = 'Łączenie Włącznik → Lampa';
+            summaryEl.textContent = 'Łączenie włącznika z lampą';
             break;
         case 'PLACE_CHIMNEY':
             summaryEl.textContent = 'Komin';
@@ -16619,7 +16627,7 @@ function updateActiveToolSummary() {
             summaryEl.textContent = { PATH: 'Ścieżka', TERRACE: 'Taras', STEPS: 'Schody do drzwi', RAMP: 'Pochylnia', COVER: 'Zadaszenie', PLOT: 'Granice działki', LIMIT: 'Linia zabudowy', FENCE: 'Ogrodzenie', GATE: GATE_TYPES[gateKind].name, HEDGE: PLANTS[hedgeAsset].name }[pavingMode] || 'Nawierzchnia';
             break;
         case 'MOVE_OBJECT':
-            summaryEl.textContent = 'Przesuwanie Obiektu';
+            summaryEl.textContent = 'Przesuwanie obiektu';
             break;
         case 'SELECT':
             summaryEl.textContent = selectedItem ? `Zaznaczono: ${(selectedPaving() ? pavingName(selectedPaving()).toLowerCase() : SELECTION_LABELS[selectedItem.type]) || selectedItem.type}` : isSectionView() ? `Przekrój ${viewedSection().name}` : 'Wybierz / Nawiguj';
@@ -16886,9 +16894,9 @@ function selectTool(toolName) {
     });
 
     if (toolName === 'SELECT') {
-        setTelemetry('Gotowy | Tryb: Wybierz i Nawiguj 3D (Przeciągnij LPM = Obrót kamery, Kliknij LPM = Zaznacz obiekt)');
+        setTelemetry('Gotowy | Tryb: Wybierz (kliknij obiekt, aby go zaznaczyć, przeciągnij, aby obrócić kamerę)');
     } else if (toolName === 'DRAW_WALL') {
-        setTelemetry('Narzędzie: Rysowanie Ścian (LPM: postaw narożnik, wpisz długość i Enter, PPM/Esc: zakończ łańcuch, Shift: kąt 45°)');
+        setTelemetry('Narzędzie: Rysowanie ścian (LPM: postaw narożnik, wpisz długość i Enter, PPM/Esc: zakończ łańcuch, Shift: kąt 45°)');
     } else if (WALL_EDIT_TOOLS.includes(toolName)) {
         ensurePlanView();
         if (selectionList().length) { setSelection([]); rebuildEntireScene(); }
@@ -16953,11 +16961,11 @@ function selectTool(toolName) {
     } else if (toolName === 'DRAW_SLAB_OPENING') {
         setTelemetry(`Narzędzie: Otwór w stropie (LPM: dwa przeciwległe narożniki, Esc: zakończ) | Piętro: ${getActiveFloor().name}`);
     } else if (toolName === 'PLACE_COLUMN') {
-        setTelemetry('Narzędzie: Wstawianie Słupa / Podpory (LPM: postaw słup, Esc: zakończ)');
+        setTelemetry('Narzędzie: Wstawianie słupa (LPM: postaw słup, Esc: zakończ)');
     } else if (toolName === 'PLACE_GARAGE_DOOR') {
-        setTelemetry('Narzędzie: Wstawianie Bramy Garażowej (LPM: osadź na ścianie, Esc: zakończ)');
+        setTelemetry('Narzędzie: Wstawianie bramy garażowej (LPM: osadź na ścianie, Esc: zakończ)');
     } else if (toolName === 'MOVE_OBJECT') {
-        setTelemetry('Tryb: Przesuwanie Obiektu (LPM: zatwierdź nowe położenie, Esc: anuluj, R: obróć mebel)');
+        setTelemetry('Tryb: Przesuwanie obiektu (LPM: zatwierdź nowe położenie, Esc: anuluj, R: obróć mebel)');
     }
 
     syncOpeningOptions();
@@ -18246,7 +18254,7 @@ function showCadProgressModal(fileName, isPdf) {
     }
     if (spinnerEl) spinnerEl.style.display = 'inline-block';
     if (footerEl) footerEl.style.display = 'none';
-    if (titleEl) titleEl.textContent = isPdf ? 'Analiza Wektorowa Rzutu CAD (Auto-BIM)' : 'Wczytywanie Rzutu';
+    if (titleEl) titleEl.textContent = isPdf ? 'Analiza rzutu' : 'Wczytywanie rzutu';
 }
 
 function updateCadProgressModal(percent, phase, detail) {
@@ -18302,7 +18310,7 @@ function showCadProgressError(errorMessage) {
     if (spinnerEl) spinnerEl.style.display = 'none';
     if (footerEl) footerEl.style.display = 'flex';
 
-    setTelemetry(`❌ Błąd analizy rzutu: ${errorMessage}`, true);
+    setTelemetry(`Błąd analizy rzutu: ${errorMessage}`, true);
 }
 
 let isBlueprintParsingActive = false;
@@ -18651,7 +18659,7 @@ function initContextMenuAndModals() {
     // 2. Delete Confirmation Modal Dialog
     const confirmDialog = document.getElementById('cad-confirm-dialog');
     document.getElementById('confirm-dialog-ok')?.addEventListener('click', () => {
-        deleteSelectedItem();
+        deleteAction?.();
         confirmDialog?.classList.remove('show');
     });
 
@@ -18691,7 +18699,7 @@ function initContextMenuAndModals() {
 
     document.getElementById('btn-submit-new-project')?.addEventListener('click', async () => {
         if (!await confirmLosingChanges('Utworzenie nowego projektu')) return;
-        const name = document.getElementById('inp-new-proj-name')?.value.trim() || 'Nowy_Projekt_1';
+        const name = document.getElementById('inp-new-proj-name')?.value.trim() || 'Nowy projekt';
         const wallH = Math.max(2.0, Math.min(4.5, parseFloat(document.getElementById('inp-new-proj-height')?.value) || 2.75));
         const numFloors = parseInt(document.getElementById('sel-new-proj-floors')?.value, 10) || 1;
 
@@ -18746,7 +18754,7 @@ function initContextMenuAndModals() {
     });
 
     document.getElementById('btn-submit-custom-furn')?.addEventListener('click', () => {
-        const name = document.getElementById('inp-custom-furn-name')?.value.trim() || 'Szafka_Custom';
+        const name = document.getElementById('inp-custom-furn-name')?.value.trim() || 'Szafka';
         const type = document.getElementById('sel-custom-furn-type')?.value || 'base';
         const w = Math.max(0.20, Math.min(6.00, parseFloat(document.getElementById('inp-custom-furn-w')?.value) || 1.20));
         const d = Math.max(0.20, Math.min(3.00, parseFloat(document.getElementById('inp-custom-furn-d')?.value) || 0.60));
@@ -19335,7 +19343,7 @@ function initAutoBimModal() {
         // Ściany i otwory na wybranym piętrze, z możliwością cofnięcia
         let placedWindows = 0, loosePoints = [], lostFinishes = 0;
         selectedItem = null;
-        executeWithUndo(`Import Rzutu PDF Auto-BIM (${currentPdfFileName || 'PDF'})`, () => {
+        executeWithUndo(`Import rzutu (${currentPdfFileName || 'PDF'})`, () => {
             if (target === 'new') {
                 const isAttic = /poddasz|attic|dachgeschoss/i.test(currentPdfFileName || '') && !projectData.floors.some(f => f.name === 'Poddasze');
                 appendFloor(isAttic ? { name: 'Poddasze' } : {});
@@ -19425,7 +19433,7 @@ function initAutoBimModal() {
         let totalOps = 0;
         fl.walls.forEach(w => totalOps += (w.openings || []).length);
         const colCnt = (fl.columns || []).length;
-        setTelemetry(`✅ ${fl.name}: wygenerowano model 3D BIM ze skalą 1:${Math.round(100 * sFactor / currentBimBaseScale100)}: ${fl.walls.length} ścian, ${colCnt} słupów, ${totalOps} otworów stolarki, ${furnitureToImport().length} mebli, ${currentBimRooms.length} pomieszczeń! (Wysokość: ${wallHeight.toFixed(2)} m)${placedWindows ? ` | Okna w połaci: ${placedWindows}` : ''}${plannedRoofWindowCount() ? ` | Okna dachowe czekające na dach: ${plannedRoofWindowCount()}` : ''}${loosePoints.length ? ` | Punkty instalacji bez ściany, do przesunięcia: ${loosePoints.length}` : ''}${lostFinishes ? ` | Materiały bez ściany, do pomalowania od nowa: ${lostFinishes}` : ''}`);
+        setTelemetry(`${fl.name}: wygenerowano model 3D BIM ze skalą 1:${Math.round(100 * sFactor / currentBimBaseScale100)}: ${fl.walls.length} ścian, ${colCnt} słupów, ${totalOps} otworów stolarki, ${furnitureToImport().length} mebli, ${currentBimRooms.length} pomieszczeń! (Wysokość: ${wallHeight.toFixed(2)} m)${placedWindows ? ` | Okna w połaci: ${placedWindows}` : ''}${plannedRoofWindowCount() ? ` | Okna dachowe czekające na dach: ${plannedRoofWindowCount()}` : ''}${loosePoints.length ? ` | Punkty instalacji bez ściany, do przesunięcia: ${loosePoints.length}` : ''}${lostFinishes ? ` | Materiały bez ściany, do pomalowania od nowa: ${lostFinishes}` : ''}`);
     });
 }
 
@@ -19435,7 +19443,7 @@ function openAutoBimModal() {
     if (!modal) return;
 
     const fnEl = document.getElementById('lbl-bim-filename');
-    if (fnEl) fnEl.textContent = currentPdfFileName ? `[${currentPdfFileName}]` : '';
+    if (fnEl) fnEl.textContent = currentPdfFileName || '';
 
     const selWall = document.getElementById('sel-bim-wall-layer');
     const selWin = document.getElementById('sel-bim-win-layer');
@@ -19456,7 +19464,7 @@ function openAutoBimModal() {
             const segCnt = l.segmentCount || l.SegmentCount || 0;
             const opt = document.createElement('option');
             opt.value = tag;
-            const isRec = tag === recommendedTag ? ' ★ (Zalecana)' : '';
+            const isRec = tag === recommendedTag ? ' (zalecana)' : '';
             opt.textContent = `${name} [${segCnt} linii]${isRec}`;
             selectEl.appendChild(opt);
         });

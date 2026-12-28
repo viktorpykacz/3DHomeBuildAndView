@@ -615,7 +615,7 @@ namespace HomeBuilderStandalone
         {
             var dialog = new OpenFileDialog
             {
-                Title = "Wczytaj Projekt Domu BIM (JSON)",
+                Title = "Wczytaj projekt domu (JSON)",
                 Filter = "Projekt 3DHomeBuildAndView (*.json)|*.json|Wszystkie pliki (*.*)|*.*"
             };
 
@@ -640,7 +640,7 @@ namespace HomeBuilderStandalone
                 Filter = "Obrazy (*.png;*.jpg;*.jpeg)|*.png;*.jpg;*.jpeg"
             } : new OpenFileDialog
             {
-                Title = "Wybierz Rzut Architektoniczny (PDF / DXF / PNG / JPG / BMP)",
+                Title = "Wybierz rzut architektoniczny (PDF / DXF / PNG / JPG / BMP)",
                 Filter = "Wszystkie Rzuty i Pliki (*.pdf;*.dxf;*.png;*.jpg;*.jpeg;*.bmp;*.*)|*.pdf;*.dxf;*.png;*.jpg;*.jpeg;*.bmp;*.*|Pliki PDF CAD (*.pdf)|*.pdf|Rysunki DXF (*.dxf)|*.dxf|Obrazy (*.png;*.jpg;*.jpeg;*.bmp)|*.png;*.jpg;*.jpeg;*.bmp|Wszystkie pliki (*.*)|*.*"
             };
 
@@ -814,7 +814,7 @@ namespace HomeBuilderStandalone
         {
             var dialog = new OpenFileDialog
             {
-                Title = "Importuj Własny Model 3D Mebla (.glb / .gltf)",
+                Title = "Importuj własny model 3D mebla (.glb / .gltf)",
                 Filter = "Modele 3D glTF/GLB (*.glb;*.gltf)|*.glb;*.gltf"
             };
 

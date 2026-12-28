@@ -1,7 +1,7 @@
 // Wygląd interfejsu: kolory tylko w zmiennych, wspólne wielkości liter i zaokrąglenia
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 
 const html = readFileSync(new URL('../StandaloneApp/wwwroot/index.html', import.meta.url), 'utf8');
 const script = readFileSync(new URL('../StandaloneApp/wwwroot/app.js', import.meta.url), 'utf8');
@@ -32,4 +32,47 @@ test('wielkości liter: 11, 12 i 14 px, a 24 px tylko dla dużych liczb i ikon',
 
 test('zaokrąglenia: 3 px pola i przyciski, 5 px okna i menu, koła', () => {
     assert.deepEqual(values('border-radius').filter(v => !['3px', '5px', '50%'].includes(v)), []);
+});
+
+// ---- Wzór okna i napisy ----
+
+const page = html.slice(html.indexOf('</style>'));
+const text = markup => markup.replace(/\s*<[^>]*>\s*/g, '|').replace(/\s+/g, ' ').replace(/^\|+|\|+$/g, '').trim();
+const dialogs = page.split(/(?=<div id="[\w-]+" class="cad-modal-backdrop"|<dialog )/).slice(1).map(part => ({ id: part.match(/id="([\w-]+)"/)[1], part }));
+
+test('w interfejsie i komunikatach nie ma emotikonów', () => {
+    const emoji = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{26FF}\u{2705}\u{2715}\u{2716}\u{2725}\u{274C}\u{2753}-\u{2757}\u{2795}-\u{2797}\u{23E9}-\u{23FF}\u{26F6}\u{27F2}\u{27F3}\u{FE0F}]/u;
+    const folder = new URL('../StandaloneApp/', import.meta.url);
+    const files = ['wwwroot/', ''].flatMap(dir => readdirSync(new URL(dir, folder)).filter(f => /\.(js|html|cs|xaml)$/.test(f)).map(f => dir + f));
+    const found = files.flatMap(f => readFileSync(new URL(f, folder), 'utf8').split('\n').flatMap((l, i) => emoji.test(l) ? [`${f}:${i + 1}`] : []));
+    assert.deepEqual(found, []);
+});
+
+test('każde okno ma podpisany tytuł bez własnego wyglądu i zamykanie ikoną', () => {
+    const wrong = dialogs.filter(({ part }) => {
+        const label = part.match(/aria-labelledby="([\w-]+)"/)?.[1], close = part.match(/<button[^>]*class="cad-modal-close"[^>]*>.*?<\/button>/s)?.[0];
+        return !label || !part.includes(`id="${label}"`) || /class="cad-modal-(header|title|footer)"[^>]*style="(?!display: none;?")/.test(part) || (close && !(close.includes('#i-x"') && close.includes('aria-label')));
+    });
+    assert.ok(dialogs.length > 25);
+    assert.deepEqual(wrong.map(d => d.id), []);
+});
+
+test('przyciski na dole okna: bez własnego wyglądu, główny albo usuwający ostatni', () => {
+    const wrong = dialogs.filter(({ part }) => {
+        const footer = part.match(/class="cad-modal-footer"[^>]*>(.*?)<\/div>/s)?.[1];
+        const buttons = [...(footer || '').matchAll(/<button[^>]*>/g)].map(m => m[0]), main = buttons.findIndex(b => b.includes('primary'));
+        return buttons.some(b => /style="(?!display: none;?")/.test(b)) || (main >= 0 && main !== buttons.length - 1);
+    });
+    assert.deepEqual(wrong.map(d => d.id), []);
+});
+
+test('tło za oknem nie jest rozmyte', () => {
+    assert.deepEqual(styles.filter(s => s.includes('backdrop-filter')), []);
+});
+
+test('napisy: „Utwórz projekt”, a nie „Utwórz Projekt”; nagłówki okien bez dwukropka', () => {
+    const captions = [...page.matchAll(/<(button|option|h2|h3|legend)\b[^>]*>(.*?)<\/\1>/gs)].map(m => text(m[2]))
+        .concat([...page.matchAll(/class="(?:ribbon-label|cad-modal-title|cad-modal-section|template-card-title)"[^>]*>(.*?)<\/(?:span|div)>/gs)].map(m => text(m[1])));
+    assert.deepEqual(captions.filter(c => /\p{Ll} \(?\p{Lu}\p{Ll}{2,}/u.test(c)), []);
+    assert.deepEqual([...page.matchAll(/class="cad-modal-(?:title|section)"[^>]*>(.*?)<\/(?:span|div)>/gs)].map(m => text(m[1])).filter(c => c.endsWith(':')), []);
 });

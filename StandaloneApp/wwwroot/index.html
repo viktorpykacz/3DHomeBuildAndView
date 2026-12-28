@@ -54,7 +54,7 @@
             --ui-field: #1e1e1e;
             --ui-field-line: #565656;
             --ui-float: rgba(38, 38, 38, 0.95);
-            --ui-backdrop: rgba(10, 10, 10, 0.7);
+            --ui-backdrop: rgba(10, 10, 10, 0.5);
             --ui-shadow: rgba(0, 0, 0, 0.45);
             --ui-text: #e8e8e8;
             --ui-strong: #fff;
@@ -683,6 +683,7 @@
             margin-left: 4px; padding: 1px 6px; border: 1px solid var(--ui-line); border-radius: 3px;
             background: transparent; color: inherit; font: inherit; font-size: 11px; cursor: pointer;
         }
+        .sel-chip .ico { width: 12px; height: 12px; display: block; }
         .sel-chip:hover { background: var(--ui-accent-soft); }
         .opt-hint {
             margin-left: auto;
@@ -853,11 +854,11 @@
             inset: 0;
             z-index: 2000;
             background: var(--ui-backdrop);
-            backdrop-filter: blur(4px);
             display: none;
             align-items: center;
             justify-content: center;
         }
+        #cad-confirm-dialog { z-index: 2010; } /* pyta także nad innym oknem */
         .cad-modal-backdrop.show {
             display: flex;
         }
@@ -898,27 +899,34 @@
             justify-content: space-between;
         }
         .cad-modal-title {
-            font-size: 12px;
-            font-weight: 700;
-            color: var(--ui-text);
+            min-width: 0;
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--ui-strong);
             display: flex;
             align-items: center;
             gap: 6px;
         }
         .cad-modal-close {
-            background: transparent;
-            border: none;
-            color: var(--ui-muted);
-            font-size: 14px;
-            cursor: pointer;
-            padding: 2px 6px;
+            display: flex;
+            flex-shrink: 0;
+            padding: 4px;
+            border: 0;
             border-radius: 3px;
+            background: transparent;
+            color: var(--ui-muted);
+            cursor: pointer;
         }
+        .cad-modal-close .ico { width: 16px; height: 16px; }
         .cad-modal-close:hover {
             background: var(--ui-hover);
             color: var(--ui-strong);
         }
         .cad-modal-header, .cad-modal-footer { flex-shrink: 0; }
+        .cad-modal-footer .cad-btn { min-height: 28px; padding: 4px 16px; }
+        .cad-modal-section { font-size: 11px; font-weight: 600; color: var(--ui-muted); text-transform: uppercase; letter-spacing: 0.4px; }
+        .cad-modal-body .form-row { display: grid; grid-template-columns: 220px 1fr; align-items: center; gap: 8px; }
+        .cad-modal-body .form-row > * { justify-self: start; }
         .cad-modal-body {
             min-height: 0;
             overflow-y: auto;
@@ -992,6 +1000,7 @@
             cursor: pointer;
             transition: all 0.12s ease;
             gap: 4px;
+            color: var(--ui-muted);
         }
         .template-card:hover {
             background: var(--ui-hover);
@@ -1002,10 +1011,8 @@
             border-color: var(--ui-accent);
             box-shadow: 0 0 0 1px var(--ui-accent);
         }
-        .template-card-icon {
-            font-size: 24px;
-            margin-bottom: 2px;
-        }
+        .template-card .ico { width: 24px; height: 24px; stroke-width: 1.5; }
+        .template-card.active .ico { color: var(--ui-accent); }
         .template-card-title {
             font-size: 11px;
             font-weight: 600;
@@ -1357,7 +1364,6 @@
         #cad-plot-dialog dd { margin: 0; color: var(--ui-strong); }
         #cad-plot-dialog dd.bad { color: var(--ui-danger); }
         #cad-plot-dialog .plot-note { color: var(--ui-muted); font-size: 12px; }
-        #cad-place-dialog .form-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: 12px; color: var(--ui-text); }
         .dark-input { background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px; }
         .stats-room:hover, .stats-room:focus-visible { text-decoration: underline; }
         #lbl-stats-status { flex: 1; min-width: 0; font-size: 11px; color: var(--ui-muted); overflow-wrap: anywhere; }
@@ -1472,6 +1478,7 @@
         <symbol id="i-x-dimension" viewBox="0 0 24 24"><path d="M3 8v12M21 8v12M3 14h18M1.5 15.5l3-3M19.5 15.5l3-3M9 8h6"/></symbol>
         <symbol id="i-x-room-size" viewBox="0 0 24 24"><path d="M3 3h18v18H3zM6 14h12M8 12l-2 2 2 2M16 12l2 2-2 2M11 6v12M9 8l2-2 2 2M9 16l2 2 2-2"/></symbol>
         <symbol id="i-ruler" viewBox="0 0 24 24"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.41 2.41 0 0 1 0-3.4l2.6-2.6a2.41 2.41 0 0 1 3.4 0Z" /> <path d="m14.5 12.5 2-2" /> <path d="m11.5 9.5 2-2" /> <path d="m8.5 6.5 2-2" /> <path d="m17.5 15.5 2-2" /></symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12" /></symbol>
         <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
         <symbol id="i-footprints" viewBox="0 0 24 24"><path d="M4 16v-2.38C4 11.5 2.97 10.5 3 8c.03-2.72 1.49-6 4.5-6C9.37 2 10 3.8 10 5.5c0 3.11-2 5.66-2 8.68V16a2 2 0 1 1-4 0" /> <path d="M20 20v-2.38c0-2.12 1.03-3.12 1-5.62-.03-2.72-1.49-6-4.5-6C14.63 6 14 7.8 14 9.5c0 3.11 2 5.66 2 8.68V20a2 2 0 1 0 4 0" /> <path d="M16 17h4" /> <path d="M4 13h4" /></symbol>
         <symbol id="i-sunrise" viewBox="0 0 24 24"><path d="M12 3v6" /> <path d="M16 17a4 4 0 0 0-8 0" /> <path d="m19.07 9.93-1.41 1.41" /> <path d="M2 17h2" /> <path d="M20 17h2" /> <path d="M22 21H2" /> <path d="m4.93 9.93 1.41 1.41" /> <path d="m9 6 3-3 3 3" /></symbol>
@@ -1666,11 +1673,11 @@
                     <div class="ribbon-panel-content">
                         <button id="btn-rooms" class="ribbon-tool-btn lg" title="Lista pomieszczeń z powierzchnią; tu zmienisz ich nazwy"><svg class="ico" aria-hidden="true"><use href="#i-x-rooms"/></svg><span class="ribbon-label">Pomieszczenia</span></button>
                         <button id="btn-furniture-catalog" class="ribbon-tool-btn lg" title="Wszystkie meble i wyposażenie, z podglądem"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Katalog mebli</span></button>
-                        <button id="tool-furniture" class="ribbon-tool-btn lg" data-tool="PLACE_FURNITURE" title="Aktywuj wstawianie wyposażenia"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Wstaw Mebel</span></button>
+                        <button id="tool-furniture" class="ribbon-tool-btn lg" data-tool="PLACE_FURNITURE" title="Aktywuj wstawianie wyposażenia"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Wstaw mebel</span></button>
                         <button id="tool-kitchen" class="ribbon-tool-btn lg" data-tool="DRAW_KITCHEN" title="Zabudowa kuchenna wzdłuż ściany: kliknij początek i koniec ciągu"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Kuchnia</span></button>
                         <button id="btn-kitchen-front" class="ribbon-tool-btn lg" title="Kolor frontów i uchwyty zaznaczonych szafek albo całej kuchni na tym piętrze"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Fronty</span></button>
                         <div class="ribbon-btn-column">
-                            <button class="ribbon-tool-btn sm catalog-btn active" data-catalog="cabinet_base_60" title="Szafka dolna stojąca 60 cm"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Szafka Dolna 60</span></button>
+                            <button class="ribbon-tool-btn sm catalog-btn active" data-catalog="cabinet_base_60" title="Szafka dolna stojąca 60 cm"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Szafka dolna 60</span></button>
                             <button class="ribbon-tool-btn sm catalog-btn" data-catalog="cabinet_sink_80" title="Szafka zlewozmywakowa 80 cm"><svg class="ico" aria-hidden="true"><use href="#i-x-sink"/></svg><span class="ribbon-label">Zlew 80 cm</span></button>
                         </div>
                         <div class="ribbon-btn-column">
@@ -1711,7 +1718,7 @@
                 <!-- Panel: Własne Zasoby & GLB -->
                 <div class="ribbon-panel" data-collapse="3" data-name="Własne modele">
                     <div class="ribbon-panel-content">
-                        <button id="btn-create-custom-furniture" class="ribbon-tool-btn lg" title="Kreator własnej szafki lub mebla o dowolnych wymiarach"><svg class="ico" aria-hidden="true"><use href="#i-package-plus"/></svg><span class="ribbon-label">Własny Mebel</span></button>
+                        <button id="btn-create-custom-furniture" class="ribbon-tool-btn lg" title="Kreator własnej szafki lub mebla o dowolnych wymiarach"><svg class="ico" aria-hidden="true"><use href="#i-package-plus"/></svg><span class="ribbon-label">Własny mebel</span></button>
                         <button id="btn-import-glb" class="ribbon-tool-btn lg" title="Wgraj własny model 3D w formacie GLB / GLTF"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span class="ribbon-label">Wgraj GLB</span></button>
                     </div>
                     <div class="ribbon-panel-footer">WŁASNE MODELE 3D</div>
@@ -1730,7 +1737,7 @@
 
                 <div class="ribbon-panel">
                     <div class="ribbon-panel-content">
-                        <button id="tool-link-mep" class="ribbon-tool-btn lg" data-tool="LINK_MEP" title="Połącz włącznik z lampami"><svg class="ico" aria-hidden="true"><use href="#i-cable"/></svg><span class="ribbon-label">Łącz Obwód</span></button>
+                        <button id="tool-link-mep" class="ribbon-tool-btn lg" data-tool="LINK_MEP" title="Połącz włącznik z lampami"><svg class="ico" aria-hidden="true"><use href="#i-cable"/></svg><span class="ribbon-label">Łącz obwód</span></button>
                     </div>
                     <div class="ribbon-panel-footer">NARZĘDZIA</div>
                 </div>
@@ -1822,14 +1829,14 @@
                 <!-- Panel: Podkład 2D -->
                 <div class="ribbon-panel" data-collapse="2" data-name="Podkład">
                     <div class="ribbon-panel-content">
-                        <button id="btn-load-blueprint" class="ribbon-tool-btn lg" title="Wgraj plik graficzny rzutu budynku (PNG / JPG)"><svg class="ico" aria-hidden="true"><use href="#i-map"/></svg><span class="ribbon-label">Wgraj Rzut</span></button>
+                        <button id="btn-load-blueprint" class="ribbon-tool-btn lg" title="Wgraj plik graficzny rzutu budynku (PNG / JPG)"><svg class="ico" aria-hidden="true"><use href="#i-map"/></svg><span class="ribbon-label">Wgraj rzut</span></button>
                         <button id="tool-calibrate" class="ribbon-tool-btn lg" data-tool="CALIBRATE" title="Skaluj podkład klikając 2 punkty o znanym wymiarze"><svg class="ico" aria-hidden="true"><use href="#i-ruler"/></svg><span class="ribbon-label">Kalibruj</span></button>
                         <div class="ribbon-inputs-column">
                             <div class="ribbon-input-row">
                                 <label for="inp-calibrate-meters">Wymiar (m):</label>
                                 <input id="inp-calibrate-meters" type="number" step="0.1" min="0.1" max="100" value="5.00" style="width:55px;" />
                             </div>
-                            <button id="btn-confirm-scale" class="ribbon-tool-btn sm" title="Zatwierdź zadaną skalę rzutu"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span class="ribbon-label">Zatwierdź Skalę</span></button>
+                            <button id="btn-confirm-scale" class="ribbon-tool-btn sm" title="Zatwierdź zadaną skalę rzutu"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span class="ribbon-label">Zatwierdź skalę</span></button>
                         </div>
                     </div>
                     <div class="ribbon-panel-footer">PODKŁAD ARCHITEKTONICZNY</div>
@@ -2693,7 +2700,7 @@
 
     <!-- Bottom Telemetry & Status Bar -->
     <div id="bottom-statusbar">
-        <div id="telemetry-text">Gotowy | Tryb: Wybierz i Nawiguj (Kliknij obiekt aby zaznaczyć, przeciągnij LPM/PPM aby obrócić widok 3D)</div>
+        <div id="telemetry-text">Gotowy | Tryb: Wybierz (kliknij obiekt, aby go zaznaczyć, przeciągnij, aby obrócić widok 3D)</div>
         <button id="hidden-status" type="button" title="Pokaż wszystkie elementy (Alt+H)" hidden></button>
         <div id="history-status" style="color:var(--ui-muted);">Nawigacja: LPM / PPM = Obrót 3D | ŚPM = Przesuwanie | Rolka = Zoom | Tab = Spacer FPP</div>
     </div>
@@ -2712,9 +2719,9 @@
             <p id="unsaved-dialog-msg" style="line-height: 1.5; color: var(--ui-text); margin: 0;"></p>
         </div>
         <div class="cad-modal-footer">
-            <button type="button" value="cancel" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
-            <button type="button" value="discard" class="cad-btn danger-btn" style="padding: 5px 12px;">Nie zapisuj</button>
-            <button type="button" value="save" class="cad-btn primary" style="padding: 5px 16px;" autofocus>Zapisz</button>
+            <button type="button" value="cancel" class="cad-btn">Anuluj</button>
+            <button type="button" value="discard" class="cad-btn danger-btn">Nie zapisuj</button>
+            <button type="button" value="save" class="cad-btn primary" autofocus>Zapisz</button>
         </div>
     </dialog>
 
@@ -2727,9 +2734,9 @@
             <p id="recovery-dialog-msg" style="line-height: 1.5; color: var(--ui-text); margin: 0;"></p>
         </div>
         <div class="cad-modal-footer">
-            <button type="button" value="later" class="cad-btn" style="padding: 5px 12px;">Zapytaj później</button>
-            <button type="button" value="discard" class="cad-btn danger-btn" style="padding: 5px 12px;">Usuń autozapis</button>
-            <button type="button" value="recover" class="cad-btn primary" style="padding: 5px 16px;" autofocus>Odzyskaj</button>
+            <button type="button" value="later" class="cad-btn">Zapytaj później</button>
+            <button type="button" value="discard" class="cad-btn danger-btn">Usuń autozapis</button>
+            <button type="button" value="recover" class="cad-btn primary" autofocus>Odzyskaj</button>
         </div>
     </dialog>
 
@@ -2738,7 +2745,7 @@
         <div class="cad-modal-box" style="width: min(1240px, 96vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="print-dialog-title" class="cad-modal-title">Wydruk do PDF</div>
-                <button id="btn-close-print-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-print-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body print-body">
                 <div class="print-settings">
@@ -2769,8 +2776,8 @@
             </div>
             <div class="cad-modal-footer">
                 <span id="lbl-print-status" role="status"></span>
-                <button id="btn-done-print-dialog" class="cad-btn" style="padding: 5px 16px;">Zamknij</button>
-                <button id="btn-save-pdf" class="cad-btn primary" style="padding: 5px 16px;">Zapisz PDF…</button>
+                <button id="btn-done-print-dialog" class="cad-btn">Zamknij</button>
+                <button id="btn-save-pdf" class="cad-btn primary">Zapisz PDF…</button>
             </div>
         </div>
     </div>
@@ -2780,52 +2787,52 @@
         <div class="cad-modal-box" style="max-width: 520px; width: 92vw;">
             <div class="cad-modal-header">
                 <div id="backups-dialog-title" class="cad-modal-title">Kopie zapasowe</div>
-                <button id="btn-close-backups-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-backups-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body"><div id="list-backups"></div></div>
             <div class="cad-modal-footer">
-                <button id="btn-done-backups-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-backups-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>
 
     <!-- Confirm Action Modal Dialog -->
-    <div id="cad-confirm-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
+    <div id="cad-confirm-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title">
         <div class="cad-modal-box" style="max-width: 420px;">
             <div class="cad-modal-header">
-                <div class="cad-modal-title"><span>⚠️</span> <span>Potwierdzenie Usunięcia</span></div>
-                <button id="confirm-dialog-close-btn" class="cad-modal-close" title="Zamknij">✕</button>
+                <div id="confirm-dialog-title" class="cad-modal-title">Usunąć?</div>
+                <button id="confirm-dialog-close-btn" class="cad-modal-close" aria-label="Zamknij" title="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body">
                 <p id="confirm-dialog-msg" style="line-height: 1.5; color: var(--ui-text);">Czy na pewno chcesz usunąć ten obiekt?</p>
-                <p style="font-size: 11px; color: var(--ui-muted);">Operację można w każdej chwili cofnąć za pomocą skrótu klawiszowego Ctrl+Z.</p>
+                <p id="confirm-dialog-undo" style="font-size: 11px; color: var(--ui-muted);">Można to cofnąć skrótem Ctrl+Z.</p>
             </div>
             <div class="cad-modal-footer">
-                <button id="confirm-dialog-cancel" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
-                <button id="confirm-dialog-ok" class="cad-btn danger-btn" style="padding: 5px 14px; font-weight: 600;">🗑️ Usuń Obiekt</button>
+                <button id="confirm-dialog-cancel" class="cad-btn">Anuluj</button>
+                <button id="confirm-dialog-ok" class="cad-btn danger-btn">Usuń</button>
             </div>
         </div>
     </div>
 
-    <div id="cad-values-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
+    <div id="cad-values-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="values-dialog-title">
         <div class="cad-modal-box" style="max-width: 400px;">
             <div class="cad-modal-header">
-                <div class="cad-modal-title"><span id="values-dialog-title"></span></div>
-                <button id="values-dialog-close" class="cad-modal-close" title="Zamknij">✕</button>
+                <div id="values-dialog-title" class="cad-modal-title"></div>
+                <button id="values-dialog-close" class="cad-modal-close" aria-label="Zamknij" title="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div id="values-dialog-fields" class="cad-modal-body" style="display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center;"></div>
             <div class="cad-modal-footer">
-                <button id="values-dialog-cancel" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
-                <button id="values-dialog-ok" class="cad-btn primary" style="padding: 5px 14px; font-weight: 600;">OK</button>
+                <button id="values-dialog-cancel" class="cad-btn">Anuluj</button>
+                <button id="values-dialog-ok" class="cad-btn primary">OK</button>
             </div>
         </div>
     </div>
 
-    <div id="material-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
+    <div id="material-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="material-dialog-title">
         <div class="cad-modal-box" style="max-width: 1060px; width: 96vw;">
             <div class="cad-modal-header">
-                <div class="cad-modal-title">Własne materiały ze zrzutów ekranu</div>
-                <button id="material-close" class="cad-modal-close" title="Zamknij">✕</button>
+                <div id="material-dialog-title" class="cad-modal-title">Własne materiały ze zrzutów ekranu</div>
+                <button id="material-close" class="cad-modal-close" aria-label="Zamknij" title="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body" style="display: grid; grid-template-columns: 640px 1fr; gap: 14px;">
                 <div>
@@ -2852,12 +2859,12 @@
             </div>
             <div style="padding: 0 16px 8px;">
                 <div class="opt-hint" style="margin-bottom: 4px;">Biblioteka (wspólna dla wszystkich projektów; materiał użyty w projekcie zapisuje się też w pliku projektu):</div>
-                <div id="material-library" style="display: flex; flex-wrap: wrap; gap: 8px; max-height: 150px; overflow: auto;"></div>
+                <div id="material-library" style="display: flex; flex-wrap: wrap; gap: 8px; max-height: 150px; overflow: auto; font-size: 12px;"></div>
             </div>
             <div class="cad-modal-footer">
-                <button id="material-cancel" class="cad-btn" style="padding: 5px 12px;">Zamknij</button>
-                <button id="material-new" class="cad-btn" style="padding: 5px 12px; display: none;">Nowy materiał</button>
-                <button id="material-save" class="cad-btn primary" style="padding: 5px 14px; font-weight: 600;">Zapisz w bibliotece</button>
+                <button id="material-cancel" class="cad-btn">Zamknij</button>
+                <button id="material-new" class="cad-btn" style="display: none;">Nowy materiał</button>
+                <button id="material-save" class="cad-btn primary">Zapisz w bibliotece</button>
             </div>
         </div>
     </div>
@@ -2867,7 +2874,7 @@
         <div class="cad-modal-box" style="max-width: 600px; width: 92vw;">
             <div class="cad-modal-header">
                 <div id="floors-dialog-title" class="cad-modal-title">Kondygnacje</div>
-                <button id="btn-close-floors-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-floors-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body">
                 <div>
@@ -2880,7 +2887,7 @@
                 </div>
             </div>
             <div class="cad-modal-footer">
-                <button id="btn-done-floors-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-floors-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2890,7 +2897,7 @@
         <div class="cad-modal-box" style="width: min(900px, 94vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="journal-dialog-title" class="cad-modal-title">Dziennik budowy</div>
-                <button id="btn-close-journal-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-journal-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body">
                 <div class="journal-toolbar">
@@ -2902,7 +2909,7 @@
             </div>
             <div class="cad-modal-footer">
                 <button id="btn-journal-hide" class="cad-btn">Ukryj znaczniki</button>
-                <button id="btn-done-journal-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-journal-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2911,11 +2918,11 @@
         <div class="cad-modal-box" style="width: min(860px, 94vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="variants-dialog-title" class="cad-modal-title">Porównanie wariantów</div>
-                <button id="btn-close-variants-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-variants-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body"><div id="box-variants"></div></div>
             <div class="cad-modal-footer">
-                <button id="btn-done-variants-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-variants-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2923,12 +2930,12 @@
         <div class="cad-modal-box" style="width: min(760px, 94vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="checks-dialog-title" class="cad-modal-title">Kontrola projektu</div>
-                <button id="btn-close-checks-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-checks-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body"><div id="box-checks"></div></div>
             <div class="cad-modal-footer">
                 <button id="btn-hide-check-marks" class="cad-btn">Ukryj znaczniki</button>
-                <button id="btn-done-checks-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-checks-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2936,12 +2943,12 @@
         <div class="cad-modal-box" style="width: min(720px, 94vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="vent-dialog-title" class="cad-modal-title">Bilans powietrza (rekuperacja)</div>
-                <button id="btn-close-vent-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-vent-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body"><div id="box-vent"></div></div>
             <div class="cad-modal-footer">
-                <button id="btn-vent-terminals" class="cad-btn" style="padding: 5px 16px;">Dodaj brakujące anemostaty</button>
-                <button id="btn-done-vent-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-vent-terminals" class="cad-btn">Dodaj brakujące anemostaty</button>
+                <button id="btn-done-vent-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2950,12 +2957,12 @@
         <div class="cad-modal-box" style="width: min(720px, 94vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="cinema-dialog-title" class="cad-modal-title">Kino domowe</div>
-                <button id="btn-close-cinema-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-cinema-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body"><div id="box-cinema"></div></div>
             <div class="cad-modal-footer">
-                <button id="btn-cinema-speakers" class="cad-btn" style="padding: 5px 16px;">Dodaj brakujące głośniki</button>
-                <button id="btn-done-cinema-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-cinema-speakers" class="cad-btn">Dodaj brakujące głośniki</button>
+                <button id="btn-done-cinema-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2964,13 +2971,13 @@
         <div class="cad-modal-box" style="width: min(860px, 94vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="stats-dialog-title" class="cad-modal-title">Statystyki</div>
-                <button id="btn-close-stats-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-stats-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body"><div id="box-stats"></div></div>
             <div class="cad-modal-footer">
                 <span id="lbl-stats-status" role="status"></span>
-                <button id="btn-export-stats" class="cad-btn" style="padding: 5px 16px;">Eksportuj do CSV</button>
-                <button id="btn-done-stats-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-export-stats" class="cad-btn">Eksportuj do CSV</button>
+                <button id="btn-done-stats-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2980,11 +2987,11 @@
         <div class="cad-modal-box" style="width: min(1000px, 96vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="energy-dialog-title" class="cad-modal-title">Bilans energii</div>
-                <button id="btn-close-energy-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-energy-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body"><div id="box-energy"><div id="box-energy-inputs"></div><div id="box-energy-results"></div></div></div>
             <div class="cad-modal-footer">
-                <button id="btn-done-energy-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-energy-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>
@@ -2995,12 +3002,12 @@
         <div class="cad-modal-box" style="width: min(940px, 94vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="materials-dialog-title" class="cad-modal-title">Materiały i kolory</div>
-                <button id="btn-close-materials-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-materials-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body"><div id="box-materials"></div></div>
             <div class="cad-modal-footer">
                 <span class="materials-hint">Jedną ścianę albo jej część pomalujesz narzędziem „Maluj”. Powierzchnie są w „Statystykach”.</span>
-                <button id="btn-done-materials-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-materials-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>
@@ -3008,11 +3015,11 @@
         <div class="cad-modal-box" style="max-width: 560px; width: 92vw;">
             <div class="cad-modal-header">
                 <div id="rooms-dialog-title" class="cad-modal-title">Pomieszczenia</div>
-                <button id="btn-close-rooms-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-rooms-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body"><div id="list-rooms"></div></div>
             <div class="cad-modal-footer">
-                <button id="btn-done-rooms-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button>
+                <button id="btn-done-rooms-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>
@@ -3022,7 +3029,7 @@
         <div class="cad-modal-box" style="max-width: 760px; width: 94vw;">
             <div class="cad-modal-header">
                 <div id="sun-dialog-title" class="cad-modal-title">Słońce w pokojach</div>
-                <button id="btn-close-sun-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-sun-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body">
                 <div class="sun-controls">
@@ -3037,7 +3044,7 @@
                 <div id="list-sun"></div>
                 <p style="margin: 10px 6px 0; font-size: 11px; color: var(--ui-muted);">Godziny, w których słońce pada na co najmniej 0,1 m² szyby przy bezchmurnym niebie. Uwzględnia dach, ściany, balkon i lukarnę, a pomija drzewa i sąsiednie domy. Dokładność to ok. 10 minut.</p>
             </div>
-            <div class="cad-modal-footer"><button id="btn-done-sun-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button></div>
+            <div class="cad-modal-footer"><button id="btn-done-sun-dialog" class="cad-btn primary">Gotowe</button></div>
         </div>
     </div>
 
@@ -3046,7 +3053,7 @@
         <div class="cad-modal-box" style="width: min(560px, 94vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="levels-dialog-title" class="cad-modal-title">Rzędne terenu</div>
-                <button id="btn-close-levels-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-levels-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body">
                 <p>Wysokości terenu w punktach, w metrach względem podłogi parteru (±0,00), na przykład z mapy do celów projektowych. Między punktami teren rozpina się z trójkątów; z jedną rzędną jest płaski. Dom stoi na najniższym miejscu terenu przy ścianach parteru.</p>
@@ -3057,13 +3064,14 @@
                     <button id="btn-levels-clear" class="cad-btn">Usuń wszystkie</button>
                 </div>
             </div>
+            <div class="cad-modal-footer"><button id="btn-done-levels-dialog" class="cad-btn primary">Gotowe</button></div>
         </div>
     </div>
     <div id="cad-map-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="map-dialog-title">
         <div class="cad-modal-box" style="width: min(520px, 94vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="map-dialog-title" class="cad-modal-title">Mapa działki</div>
-                <button id="btn-close-map-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-map-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body">
                 <p>Zapisz z Geoportalu albo innej mapy zrzut ekranu z działką i wczytaj go tutaj. Ustaw skalę dwoma kliknięciami na odcinku o znanej długości, na przykład na podziałce mapy, a potem obrysuj granice przyciskiem „Granice”. Mapa jest widoczna na planie kondygnacji stojącej na terenie.</p>
@@ -3079,16 +3087,17 @@
                     <button id="btn-map-move" class="cad-btn" title="Kliknij punkt na mapie, a potem miejsce, w które ma trafić">Przesuń</button>
                     <button id="btn-map-remove" class="cad-btn">Usuń mapę</button>
                 </div>
-                <label for="inp-map-turn">Obrót (°):</label> <input id="inp-map-turn" class="dark-input" type="number" step="0.5" style="width: 70px;">
-                <label for="inp-map-opacity" style="margin-left: 14px;">Widoczność:</label> <input id="inp-map-opacity" type="range" min="20" max="100" step="5" style="width: 120px; vertical-align: middle;">
+                <div class="form-row"><label for="inp-map-turn">Obrót (°):</label><input id="inp-map-turn" class="dark-input" type="number" step="0.5" style="width: 100px;"></div>
+                <div class="form-row"><label for="inp-map-opacity">Widoczność:</label><input id="inp-map-opacity" type="range" min="20" max="100" step="5" style="width: 200px;"></div>
             </div>
+            <div class="cad-modal-footer"><button id="btn-done-map-dialog" class="cad-btn primary">Gotowe</button></div>
         </div>
     </div>
     <div id="cad-plot-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="plot-dialog-title">
         <div class="cad-modal-box" style="width: min(820px, 94vw); max-width: none;">
             <div class="cad-modal-header">
                 <div id="plot-dialog-title" class="cad-modal-title">Działka</div>
-                <button id="btn-close-plot-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-plot-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body">
                 <p id="box-plot-empty">Nie ma jeszcze granic działki. Wczytają się razem z rzutem PDF, jeśli są na nim narysowane, albo narysujesz je przyciskiem „Granice”.</p>
@@ -3113,14 +3122,14 @@
                     </div>
                 </div>
             </div>
-            <div class="cad-modal-footer"><button id="btn-done-plot-dialog" class="cad-btn primary" style="padding: 5px 16px;">Gotowe</button></div>
+            <div class="cad-modal-footer"><button id="btn-done-plot-dialog" class="cad-btn primary">Gotowe</button></div>
         </div>
     </div>
     <div id="cad-place-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="place-dialog-title">
         <div class="cad-modal-box" style="max-width: 460px; width: 92vw;">
             <div class="cad-modal-header">
                 <div id="place-dialog-title" class="cad-modal-title">Miejsce i północ</div>
-                <button id="btn-close-place-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij">✕</button>
+                <button id="btn-close-place-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body">
                 <div class="form-row"><label for="sel-place-city">Najbliższe miasto:</label><select id="sel-place-city" class="dark-input" style="width: 190px;"></select></div>
@@ -3138,59 +3147,58 @@
                 <p id="lbl-place-error" class="sun-warning" style="display: none;">Podaj współrzędne w Polsce (szerokość 49–55, długość 14–24,5) i kąt od −180 do 180.</p>
             </div>
             <div class="cad-modal-footer">
-                <button id="btn-cancel-place-dialog" class="cad-btn" style="padding: 5px 16px;">Anuluj</button>
-                <button id="btn-save-place-dialog" class="cad-btn primary" style="padding: 5px 16px;">Zapisz</button>
+                <button id="btn-cancel-place-dialog" class="cad-btn">Anuluj</button>
+                <button id="btn-save-place-dialog" class="cad-btn primary">Zapisz</button>
             </div>
         </div>
     </div>
 
     <!-- New Project Wizard Modal Dialog -->
-    <div id="cad-new-project-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
+    <div id="cad-new-project-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-project-dialog-title">
         <div class="cad-modal-box">
             <div class="cad-modal-header">
-                <div class="cad-modal-title"><span>📄</span> <span>Kreator Nowego Projektu BIM</span></div>
-                <button id="btn-close-new-project-modal" class="cad-modal-close" title="Zamknij">✕</button>
+                <div id="new-project-dialog-title" class="cad-modal-title">Nowy projekt</div>
+                <button id="btn-close-new-project-modal" class="cad-modal-close" aria-label="Zamknij" title="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body">
-                <span style="font-size: 11px; font-weight: 600; color: var(--ui-accent); text-transform: uppercase;">1. Wybierz szablon startowy:</span>
+                <span class="cad-modal-section">Szablon</span>
                 <div class="template-cards-grid">
-                    <div class="template-card active" data-template="blank">
-                        <span class="template-card-icon">📐</span>
-                        <span class="template-card-title">Czysty Projekt</span>
-                        <span class="template-card-desc">Pusta rzutnia robocza</span>
-                    </div>
-                    <div class="template-card" data-template="perimeter">
-                        <span class="template-card-icon">🧱</span>
+                    <button type="button" class="template-card active" data-template="blank">
+                        <svg class="ico" aria-hidden="true"><use href="#i-file-plus"/></svg>
+                        <span class="template-card-title">Czysty projekt</span>
+                        <span class="template-card-desc">Bez ścian</span>
+                    </button>
+                    <button type="button" class="template-card" data-template="perimeter">
+                        <svg class="ico" aria-hidden="true"><use href="#i-x-plan"/></svg>
                         <span class="template-card-title">Obrys 8×10 m</span>
                         <span class="template-card-desc">4 ściany nośne 80 m²</span>
-                    </div>
-                    <div class="template-card" data-template="starter">
-                        <span class="template-card-icon">🏠</span>
-                        <span class="template-card-title">Dom Parterowy</span>
+                    </button>
+                    <button type="button" class="template-card" data-template="starter">
+                        <svg class="ico" aria-hidden="true"><use href="#i-house"/></svg>
+                        <span class="template-card-title">Dom parterowy</span>
                         <span class="template-card-desc">Gotowy układ z meblami</span>
-                    </div>
+                    </button>
                 </div>
 
-                <span style="font-size: 11px; font-weight: 600; color: var(--ui-accent); text-transform: uppercase; margin-top: 6px;">2. Parametry projektu:</span>
                 <div class="form-row">
-                    <span>Nazwa projektu:</span>
-                    <input id="inp-new-proj-name" type="text" value="Nowy_Projekt_1" style="width: 180px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
+                    <label for="inp-new-proj-name">Nazwa projektu:</label>
+                    <input id="inp-new-proj-name" type="text" value="Nowy projekt" class="dark-input" style="width: 180px;" />
                 </div>
                 <div class="form-row">
-                    <span>Wysokość kondygnacji (m):</span>
-                    <input id="inp-new-proj-height" type="number" step="0.05" min="2.0" max="4.5" value="2.75" style="width: 100px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
+                    <label for="inp-new-proj-height">Wysokość kondygnacji (m):</label>
+                    <input id="inp-new-proj-height" type="number" step="0.05" min="2.0" max="4.5" value="2.75" class="dark-input" style="width: 100px;" />
                 </div>
                 <div class="form-row">
-                    <span>Kondygnacje początkowe:</span>
-                    <select id="sel-new-proj-floors" style="width: 140px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;">
-                        <option value="1">1 (Tylko Parter)</option>
-                        <option value="2" selected>2 (Parter + Piętro)</option>
+                    <label for="sel-new-proj-floors">Kondygnacje:</label>
+                    <select id="sel-new-proj-floors" class="dark-input" style="width: 140px;">
+                        <option value="1">1 (parter)</option>
+                        <option value="2" selected>2 (parter i piętro)</option>
                     </select>
                 </div>
             </div>
             <div class="cad-modal-footer">
-                <button id="btn-cancel-new-project" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
-                <button id="btn-submit-new-project" class="cad-btn primary" style="padding: 5px 16px;">✅ Utwórz Projekt</button>
+                <button id="btn-cancel-new-project" class="cad-btn">Anuluj</button>
+                <button id="btn-submit-new-project" class="cad-btn primary">Utwórz</button>
             </div>
         </div>
     </div>
@@ -3200,70 +3208,70 @@
         <div class="cad-modal-box" style="width: min(900px, 94vw); max-width: none;">
             <div class="cad-modal-header">
                 <div class="cad-modal-title" id="lbl-furniture-catalog">Katalog mebli</div>
-                <button id="btn-close-furniture-catalog" class="cad-modal-close" title="Zamknij">✕</button>
+                <button id="btn-close-furniture-catalog" class="cad-modal-close" aria-label="Zamknij" title="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div id="box-furniture-catalog" class="cad-modal-body"></div>
         </div>
     </div>
 
     <!-- Custom Furniture Creator Modal Dialog -->
-    <div id="cad-custom-furniture-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
+    <div id="cad-custom-furniture-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="custom-furniture-dialog-title">
         <div class="cad-modal-box">
             <div class="cad-modal-header">
-                <div class="cad-modal-title"><span>➕</span> <span>Kreator Własnego Mebla / Szafki</span></div>
-                <button id="btn-close-custom-furn-modal" class="cad-modal-close" title="Zamknij">✕</button>
+                <div id="custom-furniture-dialog-title" class="cad-modal-title">Własny mebel</div>
+                <button id="btn-close-custom-furn-modal" class="cad-modal-close" aria-label="Zamknij" title="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body">
                 <div class="form-row">
-                    <span>Nazwa mebla:</span>
-                    <input id="inp-custom-furn-name" type="text" value="Szafka_Custom_120" style="width: 200px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
+                    <label for="inp-custom-furn-name">Nazwa mebla:</label>
+                    <input id="inp-custom-furn-name" type="text" value="Szafka 120" class="dark-input" style="width: 200px;" />
                 </div>
                 <div class="form-row">
-                    <span>Kategoria montażu:</span>
-                    <select id="sel-custom-furn-type" style="width: 200px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;">
-                        <option value="base" selected>🗄️ Zabudowa stojąca (podłoga 0.0m)</option>
-                        <option value="wall">🗄️ Zabudowa wisząca (wysokość 1.45m)</option>
-                        <option value="free">🛋️ Mebel wolnostojący (pokój)</option>
+                    <label for="sel-custom-furn-type">Rodzaj:</label>
+                    <select id="sel-custom-furn-type" class="dark-input" style="width: 230px;">
+                        <option value="base" selected>Zabudowa stojąca (na podłodze)</option>
+                        <option value="wall">Zabudowa wisząca (1,45 m)</option>
+                        <option value="free">Mebel wolnostojący</option>
                     </select>
                 </div>
                 <div class="form-row">
-                    <span>Szerokość X (m):</span>
-                    <input id="inp-custom-furn-w" type="number" step="0.05" min="0.20" max="6.00" value="1.20" style="width: 100px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
+                    <label for="inp-custom-furn-w">Szerokość (m):</label>
+                    <input id="inp-custom-furn-w" type="number" step="0.05" min="0.20" max="6.00" value="1.20" class="dark-input" style="width: 100px;" />
                 </div>
                 <div class="form-row">
-                    <span>Głębokość Z (m):</span>
-                    <input id="inp-custom-furn-d" type="number" step="0.05" min="0.20" max="3.00" value="0.60" style="width: 100px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
+                    <label for="inp-custom-furn-d">Głębokość (m):</label>
+                    <input id="inp-custom-furn-d" type="number" step="0.05" min="0.20" max="3.00" value="0.60" class="dark-input" style="width: 100px;" />
                 </div>
                 <div class="form-row">
-                    <span>Wysokość Y (m):</span>
-                    <input id="inp-custom-furn-h" type="number" step="0.05" min="0.20" max="3.20" value="0.85" style="width: 100px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;" />
+                    <label for="inp-custom-furn-h">Wysokość (m):</label>
+                    <input id="inp-custom-furn-h" type="number" step="0.05" min="0.20" max="3.20" value="0.85" class="dark-input" style="width: 100px;" />
                 </div>
                 <div class="form-row">
-                    <span>Wykończenie / Kolor:</span>
-                    <select id="sel-custom-furn-mat" style="width: 200px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px;">
-                        <option value="wood" selected>🌳 Dąb Naturalny (Drewno)</option>
-                        <option value="white">⚪ Biel Alpejska (Mat)</option>
-                        <option value="anthracite">⚫ Antracyt Grafit (Mat)</option>
-                        <option value="steel">⚙️ Stal Nierdzewna / AGD</option>
+                    <label for="sel-custom-furn-mat">Wykończenie:</label>
+                    <select id="sel-custom-furn-mat" class="dark-input" style="width: 200px;">
+                        <option value="wood" selected>Dąb naturalny</option>
+                        <option value="white">Biel (mat)</option>
+                        <option value="anthracite">Antracyt (mat)</option>
+                        <option value="steel">Stal nierdzewna</option>
                     </select>
                 </div>
             </div>
             <div class="cad-modal-footer">
-                <button id="btn-cancel-custom-furn" class="cad-btn" style="padding: 5px 12px;">Anuluj</button>
-                <button id="btn-submit-custom-furn" class="cad-btn primary" style="padding: 5px 16px;">✅ Utwórz i Wstaw</button>
+                <button id="btn-cancel-custom-furn" class="cad-btn">Anuluj</button>
+                <button id="btn-submit-custom-furn" class="cad-btn primary">Utwórz i wstaw</button>
             </div>
         </div>
     </div>
 
     <!-- CAD Analysis Progress Modal Dialog -->
-    <div id="cad-progress-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
-        <div class="cad-modal-box" style="max-width: 480px; width: 90%; padding: 0; border: 1px solid var(--ui-line); box-shadow: 0 20px 50px var(--ui-shadow); background: var(--ui-bg);">
-            <div class="cad-modal-header" style="background: var(--ui-field); border-bottom: 1px solid var(--ui-line); padding: 12px 18px; display: flex; justify-content: space-between; align-items: center;">
-                <div class="cad-modal-title" style="font-size: 12px; font-weight: 700; color: var(--ui-accent); display: flex; align-items: center; gap: 8px;">
+    <div id="cad-progress-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="cad-progress-title">
+        <div class="cad-modal-box">
+            <div class="cad-modal-header">
+                <div class="cad-modal-title">
                     <span id="cad-progress-spinner" class="cad-progress-spinner"></span>
-                    <span id="cad-progress-title">Analiza Wektorowa Rzutu CAD (Auto-BIM)</span>
+                    <span id="cad-progress-title">Analiza rzutu</span>
                 </div>
-                <button id="btn-close-cad-progress" class="cad-modal-close" title="Zamknij (Esc)">✕</button>
+                <button id="btn-close-cad-progress" class="cad-modal-close" aria-label="Zamknij" title="Zamknij (Esc)"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body" style="padding: 22px 20px; display: flex; flex-direction: column; gap: 14px;">
                 <div style="display: flex; justify-content: space-between; align-items: flex-end; gap: 12px;">
@@ -3285,29 +3293,28 @@
                     Odczytywanie nagłówków pliku PDF i struktury arkusza...
                 </div>
             </div>
-            <div id="cad-progress-footer" class="cad-modal-footer" style="display: none; padding: 10px 18px;">
-                <button id="btn-close-progress-modal" class="cad-btn" style="padding: 5px 14px;">Zamknij</button>
+            <div id="cad-progress-footer" class="cad-modal-footer" style="display: none;">
+                <button id="btn-close-progress-modal" class="cad-btn">Zamknij</button>
             </div>
         </div>
     </div>
 
     <!-- Auto-BIM PDF CAD Importer Modal Dialog -->
-    <div id="cad-auto-bim-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true">
+    <div id="cad-auto-bim-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="auto-bim-dialog-title">
         <div class="cad-modal-box" style="max-width: 1320px; width: 95vw; height: 88vh; max-height: 88vh; display: flex; flex-direction: column;">
-            <div class="cad-modal-header" style="padding: 10px 18px; border-bottom: 1px solid var(--ui-line);">
-                <div class="cad-modal-title" style="display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 14px;">📐</span>
-                    <span style="font-weight: 700; font-size: 14px; color: var(--ui-strong);">Inteligentny Import Rzutu PDF (Auto-BIM)</span>
-                    <span id="lbl-bim-filename" style="font-size: 12px; color: var(--ui-accent); font-weight: 500; background: var(--ui-accent-soft); padding: 2px 8px; border-radius: 3px;"></span>
+            <div class="cad-modal-header">
+                <div class="cad-modal-title">
+                    <span id="auto-bim-dialog-title">Import rzutu</span>
+                    <span id="lbl-bim-filename" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 400; color: var(--ui-muted);"></span>
                 </div>
-                <button id="btn-close-auto-bim-modal" class="cad-modal-close" title="Zamknij (Esc)">✕</button>
+                <button id="btn-close-auto-bim-modal" class="cad-modal-close" aria-label="Zamknij" title="Zamknij (Esc)"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
             </div>
             <div class="cad-modal-body" style="flex: 1; padding: 12px 18px; display: flex; flex-direction: row; gap: 16px; align-items: stretch; overflow: hidden; min-height: 0;">
                 <!-- Left: 2D Interactive Preview Canvas with Pan & Zoom -->
                 <div style="flex: 1.8; display: flex; flex-direction: column; gap: 8px; min-width: 0;">
                     <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
                         <div style="display: flex; align-items: center; gap: 10px;">
-                            <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase; letter-spacing: 0.5px;">Podgląd geometrii CAD:</span>
+                            <span class="cad-modal-section">Podgląd geometrii CAD</span>
                             <div style="font-size: 11px; display: flex; gap: 10px; background: var(--ui-field); padding: 3px 8px; border-radius: 3px; border: 1px solid var(--ui-line);">
                                 <span style="color: var(--bim-wall); font-weight: 600;">■ Ściany</span>
                                 <span style="color: var(--bim-column); font-weight: 600;">■ Słupy</span>
@@ -3320,19 +3327,19 @@
                         </div>
                         <!-- Zoom & Pan Controls -->
                         <div style="display: flex; align-items: center; gap: 4px;">
-                            <button id="btn-bim-zoom-in" class="cad-btn" title="Przybliż (Kółko myszy w górę)" style="padding: 3px 9px; font-size: 12px; font-weight: bold;">🔍 +</button>
-                            <button id="btn-bim-zoom-out" class="cad-btn" title="Oddal (Kółko myszy w dół)" style="padding: 3px 9px; font-size: 12px; font-weight: bold;">🔍 −</button>
-                            <button id="btn-bim-fit-building" class="cad-btn" title="Dopasuj widok do obrysu budynku" style="padding: 3px 9px; font-size: 11px;">⟲ Budynek</button>
-                            <button id="btn-bim-fit-all" class="cad-btn" title="Pokaż cały arkusz PDF" style="padding: 3px 9px; font-size: 11px;">⛶ Cały arkusz</button>
-                            <button id="btn-bim-rotate" class="cad-btn" title="Obróć rzut o 90° zgodnie z zegarem, gdy arkusz leży bokiem względem pozostałych pięter" style="padding: 3px 9px; font-size: 11px;">⟳ Obróć o 90°</button>
+                            <button id="btn-bim-zoom-in" class="cad-btn" title="Przybliż (kółko myszy w górę)" aria-label="Przybliż"><svg class="ico" aria-hidden="true"><use href="#i-zoom-in"/></svg></button>
+                            <button id="btn-bim-zoom-out" class="cad-btn" title="Oddal (kółko myszy w dół)" aria-label="Oddal"><svg class="ico" aria-hidden="true"><use href="#i-zoom-out"/></svg></button>
+                            <button id="btn-bim-fit-building" class="cad-btn" title="Dopasuj widok do obrysu budynku"><svg class="ico" aria-hidden="true"><use href="#i-house"/></svg>Budynek</button>
+                            <button id="btn-bim-fit-all" class="cad-btn" title="Pokaż cały arkusz PDF"><svg class="ico" aria-hidden="true"><use href="#i-maximize"/></svg>Cały arkusz</button>
+                            <button id="btn-bim-rotate" class="cad-btn" title="Obróć rzut o 90° zgodnie z zegarem, gdy arkusz leży bokiem względem pozostałych pięter"><svg class="ico" aria-hidden="true"><use href="#i-rotate-cw"/></svg>Obróć o 90°</button>
                             <span id="lbl-bim-zoom-pct" style="font-size: 11px; color: var(--ui-muted); min-width: 42px; text-align: right; font-family: monospace;">100%</span>
                         </div>
                     </div>
                     <div id="bim-preview-container" style="flex: 1; background: var(--bim-paper); border: 1px solid var(--ui-line); border-radius: 5px; position: relative; overflow: hidden; cursor: grab; min-height: 0;">
                         <canvas id="canvas-bim-preview" style="position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block;"></canvas>
                         <!-- Floating Hint -->
-                        <div style="position: absolute; bottom: 8px; left: 10px; right: 10px; pointer-events: none; display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--ui-muted); background: var(--hud-bg); padding: 4px 10px; border-radius: 3px; backdrop-filter: blur(4px);">
-                            <span>🖱️ Przewijaj kółkiem myszy = Zoom | Przeciągaj LPM / ŚPM = Przesuwanie (Pan)</span>
+                        <div style="position: absolute; bottom: 8px; left: 10px; right: 10px; pointer-events: none; display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--ui-muted); background: var(--hud-bg); padding: 4px 10px; border-radius: 3px;">
+                            <span>Kółko myszy: przybliżanie | Przeciąganie: przesuwanie</span>
                             <span id="lbl-bim-cursor-pos" style="font-family: monospace; color: var(--ui-accent);"></span>
                         </div>
                     </div>
@@ -3340,33 +3347,33 @@
 
                 <!-- Right: Universal Layer Mappings & Settings -->
                 <div style="flex: 1; max-width: 420px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; padding-right: 4px;">
-                    <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase;">1. Przypisanie warstw CAD:</span>
+                    <span class="cad-modal-section">1. Przypisanie warstw CAD</span>
                     <div style="background: var(--ui-bg-deep); border: 1px solid var(--ui-line); border-radius: 5px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
                         <div>
-                            <div style="font-size: 11px; margin-bottom: 3px; color: var(--ui-text);">🧱 Warstwa Ścian:</div>
-                            <select id="sel-bim-wall-layer" style="width: 100%; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 5px 8px; border-radius: 3px; font-size: 11px;"></select>
+                            <div style="font-size: 11px; margin-bottom: 3px; color: var(--ui-text);">Warstwa ścian:</div>
+                            <select id="sel-bim-wall-layer" class="dark-input" style="width: 100%;"></select>
                         </div>
                         <div>
-                            <div style="font-size: 11px; margin-bottom: 3px; color: var(--ui-text);">🪟 Warstwa Okien:</div>
-                            <select id="sel-bim-win-layer" style="width: 100%; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 5px 8px; border-radius: 3px; font-size: 11px;"></select>
+                            <div style="font-size: 11px; margin-bottom: 3px; color: var(--ui-text);">Warstwa okien:</div>
+                            <select id="sel-bim-win-layer" class="dark-input" style="width: 100%;"></select>
                         </div>
                         <div>
-                            <div style="font-size: 11px; margin-bottom: 3px; color: var(--ui-text);">🚪 Warstwa Drzwi:</div>
-                            <select id="sel-bim-door-layer" style="width: 100%; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 5px 8px; border-radius: 3px; font-size: 11px;"></select>
+                            <div style="font-size: 11px; margin-bottom: 3px; color: var(--ui-text);">Warstwa drzwi:</div>
+                            <select id="sel-bim-door-layer" class="dark-input" style="width: 100%;"></select>
                         </div>
                     </div>
 
-                    <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase;">2. Skala rysunku i kalibracja wymiarów:</span>
+                    <span class="cad-modal-section">2. Skala rysunku i kalibracja wymiarów</span>
                     <div style="background: var(--ui-bg-deep); border: 1px solid var(--ui-line); border-radius: 5px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
                         <div style="display: flex; justify-content: space-between; align-items: center;">
                             <span style="font-size: 11px; color: var(--ui-text);">Skala z projektu:</span>
-                            <select id="sel-bim-scale" style="width: 175px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-accent); font-weight: 600; padding: 4px 6px; border-radius: 3px; font-size: 11px;">
+                            <select id="sel-bim-scale" class="dark-input" style="width: 175px;">
                                 <option value="1:100" selected>1:100 (1 cm = 1 m)</option>
                                 <option value="1:50">1:50 (2 cm = 1 m)</option>
                                 <option value="1:75">1:75 (1.33 cm = 1 m)</option>
                                 <option value="1:200">1:200 (0.5 cm = 1 m)</option>
-                                <option value="1:20">1:20 (Detal)</option>
-                                <option value="1:500">1:500 (Sytuacja)</option>
+                                <option value="1:20">1:20 (detal)</option>
+                                <option value="1:500">1:500 (sytuacja)</option>
                                 <option value="custom">Własna skala...</option>
                             </select>
                         </div>
@@ -3377,13 +3384,13 @@
                         <div id="row-custom-scale-width" style="display: flex; justify-content: space-between; align-items: center; border-top: 1px dashed var(--ui-line); padding-top: 6px;">
                             <span style="font-size: 11px; color: var(--ui-text);" title="Wpisz znaną szerokość budynku ze zwymiarowanego rzutu, aby przeskalować model co do milimetra">Kalibracja szerokością (m):</span>
                             <div style="display: flex; align-items: center; gap: 4px;">
-                                <input id="inp-bim-calibrate-width" type="number" step="0.05" min="1.0" max="250.0" value="18.82" style="width: 80px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 3px 6px; border-radius: 3px; font-size: 11px; text-align: center;" />
+                                <input id="inp-bim-calibrate-width" type="number" step="0.05" min="1.0" max="250.0" value="18.82" class="dark-input" style="width: 80px; text-align: center;" />
                                 <span style="font-size: 11px; color: var(--ui-muted);">m</span>
                             </div>
                         </div>
                     </div>
 
-                    <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase;">3. Piętro i parametry ścian:</span>
+                    <span class="cad-modal-section">3. Piętro i parametry ścian</span>
                     <div style="background: var(--ui-bg-deep); border: 1px solid var(--ui-line); border-radius: 5px; padding: 10px; display: flex; flex-direction: column; gap: 8px;">
                         <div class="bim-field">
                             <label for="sel-bim-target-floor">Wstaw na piętro:</label>
@@ -3412,22 +3419,22 @@
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center;">
                             <span style="font-size: 11px; color: var(--ui-text);">Wysokość ścian (m):</span>
-                            <input id="inp-bim-wall-height" type="number" step="0.05" min="1.80" max="6.00" value="2.75" style="width: 85px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px; text-align: center;" />
+                            <input id="inp-bim-wall-height" type="number" step="0.05" min="1.80" max="6.00" value="2.75" class="dark-input" style="width: 85px; text-align: center;" />
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center;">
                             <span style="font-size: 11px; color: var(--ui-text);">Domyślna grubość ściany:</span>
-                            <select id="sel-bim-wall-thickness" style="width: 140px; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 5px; border-radius: 3px; font-size: 11px;">
-                                <option value="auto" selected>Z projektu (Wykryte grubości)</option>
-                                <option value="0.44">44 cm (Zewnętrzna)</option>
-                                <option value="0.24">24 cm (Nośna/Konstrukcyjna)</option>
-                                <option value="0.25">25 cm (Nośna ceramika)</option>
-                                <option value="0.18">18 cm (Konstrukcyjna)</option>
-                                <option value="0.12">12 cm (Działowa)</option>
+                            <select id="sel-bim-wall-thickness" class="dark-input" style="width: 215px;">
+                                <option value="auto" selected>Z projektu (wykryte grubości)</option>
+                                <option value="0.44">44 cm (zewnętrzna)</option>
+                                <option value="0.24">24 cm (nośna)</option>
+                                <option value="0.25">25 cm (nośna ceramika)</option>
+                                <option value="0.18">18 cm (konstrukcyjna)</option>
+                                <option value="0.12">12 cm (działowa)</option>
                             </select>
                         </div>
                     </div>
 
-                    <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase;">4. Rozpoznane otwory (m):</span>
+                    <span class="cad-modal-section">4. Rozpoznane otwory (m)</span>
                     <div id="box-bim-openings">
                         <div class="bim-opening-row bim-opening-head">
                             <span>Nr</span><span>Typ</span><span>Szer.</span><span>Wys.</span><span>Parapet</span>
@@ -3437,7 +3444,7 @@
                     </div>
                     <div id="lbl-bim-warnings" role="status"></div>
 
-                    <span style="font-size: 11px; font-weight: 700; color: var(--ui-accent); text-transform: uppercase;">5. Rozpoznane meble (m):</span>
+                    <span class="cad-modal-section">5. Rozpoznane meble (m)</span>
                     <div id="box-bim-furniture">
                         <label class="bim-furniture-switch"><input id="chk-bim-furniture" type="checkbox" checked />Importuj meble</label>
                         <label class="bim-furniture-layer">Warstwa mebli:<select id="sel-bim-furniture-layer"></select></label>
@@ -3458,9 +3465,9 @@
                     </div>
                 </div>
             </div>
-            <div class="cad-modal-footer" style="padding: 10px 18px; border-top: 1px solid var(--ui-line); display: flex; justify-content: flex-end; gap: 10px;">
-                <button id="btn-cancel-auto-bim" class="cad-btn" style="padding: 6px 16px;">Anuluj</button>
-                <button id="btn-submit-auto-bim" class="cad-btn primary" style="padding: 7px 24px; font-weight: 600; font-size: 12px;">✅ Generuj Model 3D BIM</button>
+            <div class="cad-modal-footer">
+                <button id="btn-cancel-auto-bim" class="cad-btn">Anuluj</button>
+                <button id="btn-submit-auto-bim" class="cad-btn primary">Utwórz model 3D</button>
             </div>
         </div>
     </div>

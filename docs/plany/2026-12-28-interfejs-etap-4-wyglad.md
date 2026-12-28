@@ -1,6 +1,6 @@
 # Interfejs, etap 4: jednolity wygląd
 
-Stan: projekt zaakceptowany 2026-12-28. Krok 1 (paleta, litery, przyciski, paski przewijania) zrobiony; krok 2 (menu pod prawym przyciskiem) zrobiony; kroki 3–4 niezaczęte.
+Stan: projekt zaakceptowany 2026-12-28. Krok 1 (paleta, litery, przyciski, paski przewijania) zrobiony; krok 2 (menu pod prawym przyciskiem) zrobiony; krok 3 (okna i komunikaty) zrobiony; krok 4 (jasny motyw) do decyzji.
 
 ## Po co
 

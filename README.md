@@ -65,7 +65,7 @@
 * **Podłogówka:** pole rysowane dwoma narożnikami, samo kończy się na ścianach pokoju i podaje powierzchnię.
 * **Warstwy na planie:** każda instalacja ma własny kolor i symbole, włączane osobno.
 * **Zestawienie:** w „Statystykach” liczba punktów na kondygnację oraz lista według pokoju z wysokością i odległością od narożnika, także w CSV.
-* **Obwody:** *Łącz Obwód* łączy włącznik z lampami, działa w spacerze. Włącznik podwójny ma dwa osobne klawisze.
+* **Obwody:** *Łącz obwód* łączy włącznik z lampami, działa w spacerze. Włącznik podwójny ma dwa osobne klawisze.
 * Program nie dobiera przekrojów, mocy ani zabezpieczeń i nie rysuje tras przewodów i rur.
 
 ### 5. 🛋️ Wyposażenie i Meble Parametryczne
