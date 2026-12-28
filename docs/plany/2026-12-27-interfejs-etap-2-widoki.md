@@ -1,6 +1,6 @@
 # Interfejs, etap 2: karty widoków, pasek widoku i kostka widoku
 
-Stan: projekt zaakceptowany 2026-12-27. Krok 1 (karty widoków) zrobiony; zostały kostka widoku, pasek widoku i ukrywanie elementów.
+Stan: projekt zaakceptowany 2026-12-27. Kroki 1 (karty widoków) i 2 (kostka widoku) zrobione; zostały pasek widoku i ukrywanie elementów. Kostka stoi równolegle do ścian domu, a strony świata pokazują napisy i pierścień.
 
 ## Po co
 

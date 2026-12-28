@@ -83,7 +83,7 @@
         }
         #cad-ribbon-container button:focus-visible,
         #view-toolbar button:focus-visible,
-        #bottom-left-hud button:focus-visible {
+        #view-cube button:focus-visible {
             outline: 2px solid var(--ui-accent);
             outline-offset: -2px;
         }
@@ -611,8 +611,7 @@
            ========================================================================== */
         #view-toolbar {
             position: absolute;
-            /* Wyśrodkowany w tym, co zostaje między panelem nawigacji a prawą krawędzią */
-            left: calc(var(--side-width, 0px) + 296px);
+            left: calc(var(--side-width, 0px) + 12px); /* wyśrodkowany w polu rysunku */
             right: 12px;
             width: max-content;
             margin: 0 auto;
@@ -1014,221 +1013,27 @@
         #side-resizer { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; cursor: ew-resize; touch-action: none; }
         #side-resizer:hover { background: var(--ui-accent-soft); }
 
-        #bottom-left-hud {
-            position: absolute;
-            left: calc(var(--side-width, 0px) + 14px);
-            bottom: 42px;
-            z-index: 15;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            max-width: 340px;
-        }
+        /* Kostka widoku: klik w ścianę, krawędź albo narożnik ustawia kamerę, przeciąganie obraca */
+        #view-cube { position: absolute; top: calc(var(--ribbon-height, 150px) + 36px); right: 14px; width: 124px; height: 124px; z-index: 15; perspective: 520px; pointer-events: none; cursor: grab; touch-action: none; user-select: none; }
+        #view-cube[hidden] { display: none; }
+        #view-cube:active { cursor: grabbing; }
+        .cube-face, #cube-home { pointer-events: auto; } /* obok kostki klika się w rysunek */
+        #cube-body { position: absolute; left: 50%; top: 46%; transform-style: preserve-3d; }
+        .cube-face { position: absolute; left: -29px; top: -29px; width: 58px; height: 58px; display: grid; grid-template: 12px 1fr 12px / 12px 1fr 12px; background: rgba(58, 58, 58, 0.94); box-shadow: inset 0 0 0 1px #8a8a8a; backface-visibility: hidden; }
+        .cube-face span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; font-weight: 600; color: #eee; pointer-events: none; }
+        .cube-face div:hover { background: rgba(74, 176, 238, 0.55); }
+        #cube-ring { position: absolute; left: -54px; top: -54px; width: 108px; height: 108px; border-radius: 50%; border: 8px solid rgba(38, 38, 38, 0.78); outline: 1px solid rgba(140, 140, 140, 0.6); pointer-events: none; }
+        #cube-ring button { position: absolute; left: 50%; top: 50%; width: 20px; height: 20px; margin: -10px; padding: 0; border: 0; border-radius: 50%; background: rgba(38, 38, 38, 0.95); color: #ddd; font: 600 11px inherit; font-size: 11px; font-weight: 600; pointer-events: auto; cursor: pointer; }
+        #cube-ring button[data-bearing="0"] { color: #ff6b6b; }
+        #cube-ring button:hover { background: var(--ui-accent); color: #fff; }
+        #view-cube.flat { cursor: default; perspective: none; }
+        #view-cube.flat #cube-body { top: 50%; }
+        #view-cube.flat .cube-face { display: none; }
+        #view-cube.flat #cube-ring { left: -42px; top: -42px; width: 84px; height: 84px; }
+        #cube-home { position: absolute; left: -6px; top: -4px; width: 26px; height: 26px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 4px; background: rgba(38, 38, 38, 0.92); color: #ddd; cursor: pointer; }
+        #cube-home:hover { background: var(--ui-hover); color: #fff; }
+        #cube-home .ico { width: 16px; height: 16px; }
 
-        .hud-card {
-            background: rgba(38, 38, 38, 0.95);
-            border: 1px solid transparent;
-            border-radius: 5px;
-            padding: 10px;
-            backdrop-filter: blur(10px);
-            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
-        }
-
-        .hud-card-header {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            margin-bottom: 8px;
-            font-size: 10.5px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.6px;
-            color: var(--ui-muted);
-        }
-
-        #hud-body-content.collapsed {
-            display: none;
-        }
-        .hud-card:has(> #hud-body-content.collapsed) .hud-card-header {
-            gap: 12px;
-            margin-bottom: 0;
-        }
-
-        /* Compass + Pan/Zoom Row */
-        .nav-controls-row {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-
-        /* Circular Interactive 3D Compass */
-        .compass-wrap {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 5px;
-        }
-        .compass-outer {
-            position: relative;
-            width: 88px;
-            height: 88px;
-            border-radius: 50%;
-            background: radial-gradient(circle, #3a3a3a 0%, #242424 75%);
-            border: 2px solid #555;
-            box-shadow: inset 0 0 10px rgba(0,0,0,0.7), 0 2px 8px rgba(0,0,0,0.4);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-        }
-        #compass-dial {
-            position: absolute;
-            inset: 0;
-            border-radius: 50%;
-            transition: transform 0.08s linear;
-        }
-        /* North/South Needle inside Dial */
-        .compass-needle-n {
-            position: absolute;
-            top: 16px;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 0;
-            height: 0;
-            border-left: 5px solid transparent;
-            border-right: 5px solid transparent;
-            border-bottom: 22px solid #ff6b6b;
-            pointer-events: none;
-            opacity: 0.85;
-        }
-        .compass-needle-s {
-            position: absolute;
-            bottom: 16px;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 0;
-            height: 0;
-            border-left: 5px solid transparent;
-            border-right: 5px solid transparent;
-            border-top: 22px solid #748ffc;
-            pointer-events: none;
-            opacity: 0.65;
-        }
-        .compass-dir-btn {
-            position: absolute;
-            width: 22px;
-            height: 22px;
-            border-radius: 50%;
-            border: 1px solid transparent;
-            background: rgba(30, 30, 30, 0.85);
-            color: #e8e8e8;
-            font-size: 10px;
-            font-weight: 800;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: all 0.12s ease;
-            padding: 0;
-        }
-        .compass-dir-btn:hover {
-            background: var(--ui-accent);
-            color: #fff;
-            border-color: var(--ui-accent);
-            transform: scale(1.12);
-        }
-        .compass-dir-btn.dir-n {
-            top: 2px;
-            left: 50%;
-            transform: translateX(-50%);
-            color: #ff6b6b;
-            border-color: rgba(255, 107, 107, 0.4);
-        }
-        .compass-dir-btn.dir-s {
-            bottom: 2px;
-            left: 50%;
-            transform: translateX(-50%);
-        }
-        .compass-dir-btn.dir-e {
-            right: 2px;
-            top: 50%;
-            transform: translateY(-50%);
-        }
-        .compass-dir-btn.dir-w {
-            left: 2px;
-            top: 50%;
-            transform: translateY(-50%);
-        }
-
-        #compass-center-btn {
-            position: relative;
-            z-index: 3;
-            width: 32px;
-            height: 32px;
-            border-radius: 50%;
-            background: #3a3a3a;
-            border: 1px solid #5f5f5f;
-            color: var(--ui-accent);
-            font-size: 10px;
-            font-weight: 800;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            box-shadow: 0 2px 6px rgba(0,0,0,0.5);
-        }
-        #compass-center-btn:hover {
-            background: var(--ui-accent);
-            color: #fff;
-            border-color: var(--ui-accent);
-        }
-
-        .compass-orbit-row {
-            display: flex;
-            gap: 3px;
-        }
-        .mini-nav-btn {
-            background: transparent;
-            color: var(--ui-text);
-            border: 1px solid transparent;
-            border-radius: 5px;
-            padding: 4px 7px;
-            font-size: 11px;
-            font-weight: 600;
-            cursor: pointer;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            transition: all 0.12s ease;
-        }
-        .mini-nav-btn:hover {
-            background: var(--ui-hover);
-            border-color: transparent;
-            color: #fff;
-        }
-        .mini-nav-btn.active {
-            background: var(--ui-accent);
-            border-color: var(--ui-accent);
-            color: #fff;
-        }
-
-        /* D-Pad Pan & Zoom Grid */
-        .pan-zoom-wrap {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-        .pan-dpad {
-            display: grid;
-            grid-template-columns: repeat(3, 28px);
-            grid-template-rows: repeat(3, 28px);
-            gap: 3px;
-        }
-        .pan-dpad .mini-nav-btn {
-            width: 28px;
-            height: 28px;
-            padding: 0;
-            font-size: 12px;
-        }
         /* Bottom Status Bar */
         #bottom-statusbar {
             position: absolute;
@@ -2016,15 +1821,7 @@
                 <!-- Panel: Zapisane widoki i zrzut -->
                 <div class="ribbon-panel" data-collapse="5" data-name="Widoki">
                     <div class="ribbon-panel-content">
-                        <div class="ribbon-inputs-column">
-                            <div class="ribbon-input-row">
-                                <select id="sel-saved-view" style="width: 150px;" aria-label="Zapisane widoki" title="Przejdź do zapisanego widoku kamery"></select>
-                            </div>
-                            <div class="ribbon-btn-row">
-                                <button id="btn-save-view" class="ribbon-tool-btn sm" title="Zapisz bieżący widok 3D albo miejsce w spacerze pod nazwą"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg><span class="ribbon-label">Zapisz widok</span></button>
-                                <button id="btn-delete-view" class="ribbon-tool-btn sm" title="Usuń wybrany zapisany widok"><svg class="ico" aria-hidden="true"><use href="#i-trash-2"/></svg><span class="ribbon-label">Usuń</span></button>
-                            </div>
-                        </div>
+                        <button id="btn-save-view" class="ribbon-tool-btn lg" title="Zapisz bieżący widok 3D albo miejsce w spacerze pod nazwą. Zapisane widoki są w przeglądarce projektu"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg><span class="ribbon-label">Zapisz widok</span></button>
                         <button id="btn-hq-shot" class="ribbon-tool-btn lg" title="Zrzut w wysokiej jakości: obraz liczony w podwójnej rozdzielczości z dokładniejszymi cieniami, zapis do PNG"><svg class="ico" aria-hidden="true"><use href="#i-x-camera"/></svg><span class="ribbon-label">Zrzut HQ</span></button>
                         <button id="btn-panorama" class="ribbon-tool-btn lg" title="Panorama 360° z miejsca kamery (najlepiej ze spaceru): obraz 2:1 do przeglądarek panoram"><svg class="ico" aria-hidden="true"><use href="#i-x-camera"/></svg><span class="ribbon-label">Panorama 360°</span></button>
                         <button id="btn-flythrough" class="ribbon-tool-btn lg" title="Przelot kamery: obrót wokół domu albo przejście przez zapisane widoki ze spaceru, z nagraniem filmu"><svg class="ico" aria-hidden="true"><use href="#i-video"/></svg><span class="ribbon-label">Nagraj przelot</span></button>
@@ -2676,57 +2473,11 @@
         <span id="cat-btn-environment" style="display:none;"></span>
     </header>
 
-    <!-- ==========================================================================
-         BOTTOM-LEFT HUD: INTERACTIVE COMPASS & CAMERA PAN
-         ========================================================================== -->
-    <aside id="bottom-left-hud" aria-label="Kompas i sterowanie kamerą">
-        <div class="hud-card">
-            <div class="hud-card-header">
-                <span>Nawigacja</span>
-                <button id="btn-toggle-hud-body" class="mini-nav-btn" style="padding:1px 6px; font-size:10px;" title="Zwiń / Rozwiń panel nawigacji">—</button>
-            </div>
-
-            <div id="hud-body-content">
-                <div class="nav-controls-row">
-                    <!-- Interactive Rotating Compass Rose -->
-                    <div class="compass-wrap">
-                        <div class="compass-outer" title="Kliknij N / S / E / W aby obrócić kamerę z wybranej strony świata, lub środek aby przełączyć 2D/3D">
-                            <div id="compass-dial">
-                                <div class="compass-needle-n"></div>
-                                <div class="compass-needle-s"></div>
-                                <button class="compass-dir-btn dir-n" data-compass-dir="N" title="Widok z Północy (N)">N</button>
-                                <button class="compass-dir-btn dir-e" data-compass-dir="E" title="Widok ze Wschodu (E)">E</button>
-                                <button class="compass-dir-btn dir-s" data-compass-dir="S" title="Widok z Południa (S)">S</button>
-                                <button class="compass-dir-btn dir-w" data-compass-dir="W" title="Widok z Zachodu (W)">W</button>
-                            </div>
-                            <button id="compass-center-btn" title="Przełącz kamerę: 3D Orbit / 2D Rzut z góry">3D</button>
-                        </div>
-                        <div class="compass-orbit-row">
-                            <button id="nav-orbit-left" class="mini-nav-btn" title="Obróć widok w lewo o 30°"><svg class="ico" aria-hidden="true"><use href="#i-rotate-ccw"/></svg></button>
-                            <button id="nav-tilt-up" class="mini-nav-btn" title="Unieś kamerę wyżej"><svg class="ico" aria-hidden="true"><use href="#i-chevron-up"/></svg></button>
-                            <button id="nav-tilt-down" class="mini-nav-btn" title="Opuść kamerę niżej"><svg class="ico" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
-                            <button id="nav-orbit-right" class="mini-nav-btn" title="Obróć widok w prawo o 30°"><svg class="ico" aria-hidden="true"><use href="#i-rotate-cw"/></svg></button>
-                        </div>
-                    </div>
-
-                    <!-- Camera Pan D-Pad + Zoom Controls -->
-                    <div class="pan-zoom-wrap">
-                        <div class="pan-dpad" title="Przesuwanie widoku kamery (Pan)">
-                            <div></div>
-                            <button id="nav-pan-up" class="mini-nav-btn" title="Przesuń widok w przód / w górę"><svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
-                            <div></div>
-                            <button id="nav-pan-left" class="mini-nav-btn" title="Przesuń widok w lewo"><svg class="ico" aria-hidden="true"><use href="#i-arrow-left"/></svg></button>
-                            <button id="nav-pan-reset" class="mini-nav-btn" title="Wyśrodkuj kamerę na budynku (Reset)"><svg class="ico" aria-hidden="true"><use href="#i-crosshair"/></svg></button>
-                            <button id="nav-pan-right" class="mini-nav-btn" title="Przesuń widok w prawo"><svg class="ico" aria-hidden="true"><use href="#i-arrow-right"/></svg></button>
-                            <div></div>
-                            <button id="nav-pan-down" class="mini-nav-btn" title="Przesuń widok w tył / w dół"><svg class="ico" aria-hidden="true"><use href="#i-arrow-down"/></svg></button>
-                            <div></div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </aside>
+    <!-- Kostka widoku; ściany i pola dorysowuje app.js (view-cube.js) -->
+    <div id="view-cube" role="group" aria-label="Kostka widoku">
+        <div id="cube-body"><div id="cube-ring"></div></div>
+        <button id="cube-home" type="button" title="Cały budynek w widoku domyślnym"><svg class="ico" aria-hidden="true"><use href="#i-house"/></svg></button>
+    </div>
 
     <div id="view-tabs" role="tablist" aria-label="Otwarte widoki"></div>
 

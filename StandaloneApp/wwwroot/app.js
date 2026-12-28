@@ -81,6 +81,7 @@ import { toDxf } from './dxf.js';
 import { CHECK_RULES, checkDoors, checkFronts, checkKitchens, checkPassages, checkRooms, checkSashes, checkSwings, checkWindows } from './checks.js';
 import { JOURNAL_KINDS, formatDate, isValidDate, journalSummary, photoSize, sortedEntries } from './journal.js';
 import { browserTree, filterTree } from './browser-tree.js';
+import { SIDES_OF_CUBE, cubeCells, cubeView, ringTurn, sideLabels, turnTo } from './view-cube.js';
 import { closeTab, pruneTabs, rememberTab, tabCamera } from './view-tabs.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
@@ -357,7 +358,7 @@ function layoutView() {
     view = viewRect(window.innerWidth, window.innerHeight, width);
     document.documentElement.style.setProperty('--side-width', `${width}px`);
     document.getElementById('side-panel').hidden = !width;
-    document.getElementById('view-tabs').hidden = isSideAway;
+    document.getElementById('view-tabs').hidden = document.getElementById('view-cube').hidden = isSideAway;
 }
 layoutView();
 
@@ -3105,7 +3106,6 @@ function rebuildEntireScene() {
     currentKnees = collectKneeWindows();
     currentRoofFaces = roofFaces(expandRoofs(roofsWithoutMoving()));
     syncFloorUI();
-    renderSavedViews();
     renderVariants();
     scheduleBrowser();
     queueViewTabs();
@@ -10769,7 +10769,7 @@ const sunNorth = () => projectData.north ?? 0;
 const sunDate = () => projectData.sunDate || `${new Date().getFullYear()}-06-21`;
 
 function syncSunUI() {
-    syncHudNavigationUI(); // kompas zależy od kierunku północy
+    syncHudNavigationUI(); // kostka pokazuje kierunek północy
     const times = sunTimes(sunDate(), sunPlace());
     document.getElementById('lbl-sun-times').textContent = times ? `${formatHour(times.rise)} – ${formatHour(times.set)}` : 'bez wschodu i zachodu';
     document.querySelectorAll('.sun-date-input').forEach(input => { if (document.activeElement !== input) input.value = sunDate(); });
@@ -12791,12 +12791,6 @@ function initVariants() {
     ['btn-close-variants-dialog', 'btn-done-variants-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('cad-variants-dialog').classList.remove('show')));
 }
 
-function renderSavedViews() {
-    const select = document.getElementById('sel-saved-view'), views = projectData.views || [];
-    select.replaceChildren(new Option(views.length ? 'Zapisane widoki…' : 'Brak zapisanych widoków', ''), ...views.map(v => new Option(`${v.name}${v.mode === 'WALK' ? ' (spacer)' : ''}`, v.id)));
-    document.getElementById('btn-delete-view').disabled = !views.length;
-}
-
 async function saveView() {
     const view = currentView();
     if (!view) { setTelemetry('Widok zapisuje się w 3D albo w spacerze, nie w rzucie ani przekroju.', true); return; }
@@ -12804,23 +12798,11 @@ async function saveView() {
     const name = values?.name;
     if (!name?.trim()) return;
     executeWithUndo(`Zapisz widok: ${name.trim()}`, () => { projectData.views = [...(projectData.views || []), { id: `view_${Date.now().toString(36)}`, name: name.trim().slice(0, 60), ...view }]; });
-    renderSavedViews();
     setTelemetry(`Dodano widok „${name.trim()}”. Zapisz projekt (Ctrl+S), żeby został na stałe.`);
 }
 
 function initSavedViews() {
-    const select = document.getElementById('sel-saved-view');
-    select.addEventListener('change', () => {
-        const view = (projectData.views || []).find(v => v.id === select.value);
-        if (view) { showView(view); setTelemetry(`Widok: ${view.name}`); }
-    });
     document.getElementById('btn-save-view').addEventListener('click', saveView);
-    document.getElementById('btn-delete-view').addEventListener('click', () => {
-        const view = (projectData.views || []).find(v => v.id === select.value);
-        if (!view) { setTelemetry('Wybierz z listy widok do usunięcia.', true); return; }
-        executeWithUndo(`Usuń widok: ${view.name}`, () => { projectData.views = projectData.views.filter(v => v !== view); });
-        renderSavedViews();
-    });
     document.getElementById('btn-hq-shot').addEventListener('click', highQualityShot);
     document.getElementById('btn-panorama').addEventListener('click', panoramaShot);
     document.getElementById('btn-flythrough').addEventListener('click', flyThrough);
@@ -12831,7 +12813,6 @@ function initSavedViews() {
     document.getElementById('btn-export-glb').addEventListener('click', () => exportModel('glb'));
     document.getElementById('btn-export-usdz').addEventListener('click', exportUsdz);
     document.getElementById('btn-export-obj').addEventListener('click', () => exportModel('obj'));
-    renderSavedViews();
 }
 
 // ---- Eksport: rzut DXF, model GLB i OBJ ----
@@ -15466,23 +15447,7 @@ function updateCameraTransform() {
 }
 
 function syncHudNavigationUI() {
-    const compassDial = document.getElementById('compass-dial');
-    if (compassDial) {
-        const deg = (is2DOrthoMode ? 0 : (camOrbit.yaw * 180) / Math.PI) + sunNorth();
-        compassDial.style.transform = `rotate(${deg.toFixed(1)}deg)`;
-        compassDial.querySelectorAll('.compass-dir-btn').forEach(btn => {
-            if (btn.classList.contains('dir-n') || btn.classList.contains('dir-s')) {
-                btn.style.transform = `translateX(-50%) rotate(${(-deg).toFixed(1)}deg)`;
-            } else {
-                btn.style.transform = `translateY(-50%) rotate(${(-deg).toFixed(1)}deg)`;
-            }
-        });
-    }
-
-    const centerBtn = document.getElementById('compass-center-btn');
-    if (centerBtn) {
-        centerBtn.textContent = (is2DOrthoMode || isWallElevation2DMode) ? '2D' : '3D';
-    }
+    syncViewCube();
 
     const camBtn = document.getElementById('btn-toggle-cam');
     if (camBtn) {
@@ -15598,6 +15563,86 @@ function resetViewTabs() {
     if (camOrbit.pitch > 1.35) camOrbit.pitch = 0.68;
 }
 
+// ---- Kostka widoku (view-cube.js): HTML i CSS 3D, poza sceną ----
+const cubeBody = document.getElementById('cube-body'), cubeRing = document.getElementById('cube-ring'), viewCube = document.getElementById('view-cube');
+const cubeLabels = {};
+let cubeTurn = 0; // rośnie, gdy trwający obrót ma się przerwać
+
+for (const [face, { rx, ry }] of Object.entries(SIDES_OF_CUBE)) {
+    const side = cubeBody.appendChild(Object.assign(document.createElement('div'), { className: 'cube-face' }));
+    side.style.transform = `rotateY(${ry}deg) rotateX(${rx}deg) translateZ(29px)`;
+    for (const { dir } of cubeCells(face)) side.appendChild(document.createElement('div')).dataset.dir = dir.join();
+    cubeLabels[face] = side.appendChild(document.createElement('span'));
+}
+cubeLabels.TOP.textContent = 'Góra';
+for (const [name, bearing, title] of [['N', 0, 'z północy'], ['E', 90, 'ze wschodu'], ['S', 180, 'z południa'], ['W', 270, 'z zachodu']]) {
+    const button = cubeRing.appendChild(Object.assign(document.createElement('button'), { type: 'button', textContent: name, title: `Widok 3D ${title}` }));
+    button.dataset.bearing = bearing;
+    button.addEventListener('click', () => {
+        const angle = THREE.MathUtils.degToRad(bearing + sunNorth());
+        lookFrom([Math.sin(angle), 0.6, -Math.cos(angle)]);
+    });
+}
+
+function syncViewCube() {
+    const isFlat = is2DOrthoMode || isWallElevation2DMode, deg = THREE.MathUtils.radToDeg;
+    const look = isSectionView() ? sectionFrame(viewedSection()).look : isWallElevation2DMode ? { x: -elevationNormal.x, z: -elevationNormal.z } : null;
+    const turn = isFlat ? ringTurn(sunNorth(), look) : sunNorth();
+    viewCube.classList.toggle('flat', isFlat);
+    cubeBody.style.transform = isFlat ? 'none' : `rotateX(${-deg(camOrbit.pitch)}deg) rotateY(${-deg(camOrbit.yaw)}deg)`;
+    cubeRing.style.transform = `${isFlat ? '' : 'translateY(33px) rotateX(90deg) '}rotateZ(${turn}deg)`;
+    const upright = -(turn + (isFlat ? 0 : deg(camOrbit.yaw))), radius = isFlat ? 38 : 50;
+    for (const button of cubeRing.children) button.style.transform = `rotate(${button.dataset.bearing}deg) translateY(${-radius}px) rotate(${upright - button.dataset.bearing}deg)`;
+    for (const [side, name] of Object.entries(sideLabels(projectData.north ?? null))) if (cubeLabels[side].textContent !== name) cubeLabels[side].textContent = name;
+}
+
+/** Obraca kamerę 3D tak, żeby patrzyła z kierunku dir; środek i odległość zostają. */
+function lookFrom(dir) {
+    if (viewKey() !== 'model') openView('model');
+    const from = { yaw: camOrbit.yaw, pitch: camOrbit.pitch }, to = cubeView(dir), yaw = turnTo(from.yaw, to.yaw), id = ++cubeTurn, start = performance.now();
+    const duration = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 260;
+    const step = () => {
+        if (id !== cubeTurn || viewKey() !== 'model') return;
+        const t = duration ? Math.min(1, (performance.now() - start) / duration) : 1, k = t * t * (3 - 2 * t);
+        camOrbit.yaw = from.yaw + (yaw - from.yaw) * k;
+        camOrbit.pitch = from.pitch + (to.pitch - from.pitch) * k;
+        updateCameraTransform();
+        wakeRenderer();
+        if (t < 1) requestAnimationFrame(step);
+    };
+    step();
+}
+
+/** Domyślna izometria z całym budynkiem w kadrze. */
+function homeView() {
+    if (viewKey() !== 'model') openView('model');
+    camOrbit.yaw = Math.PI * 0.25;
+    camOrbit.pitch = 0.68;
+    resetCameraCenterFit();
+    setTelemetry('Widok: cały budynek, izometria');
+}
+
+window.addEventListener('pointerdown', () => { cubeTurn++; }, true);
+canvas.addEventListener('wheel', () => { cubeTurn++; }, { passive: true });
+document.getElementById('cube-home').addEventListener('click', homeView);
+viewCube.addEventListener('pointerdown', e => {
+    if (e.button !== 0 || e.target.closest('button') || viewCube.classList.contains('flat')) return;
+    const { dir } = e.target.dataset, from = { x: e.clientX, y: e.clientY, yaw: camOrbit.yaw, pitch: camOrbit.pitch };
+    let isDragged = false;
+    viewCube.setPointerCapture(e.pointerId);
+    const move = m => {
+        const dx = m.clientX - from.x, dy = m.clientY - from.y;
+        if (!isDragged && Math.hypot(dx, dy) < 4) return;
+        isDragged = true;
+        camOrbit.yaw = from.yaw - dx * 0.014;
+        camOrbit.pitch = Math.max(0.15, Math.min(1.48, from.pitch + dy * 0.014));
+        updateCameraTransform();
+    };
+    viewCube.addEventListener('pointermove', move);
+    viewCube.addEventListener('lostpointercapture', () => viewCube.removeEventListener('pointermove', move), { once: true });
+    viewCube.addEventListener('pointerup', () => { if (!isDragged && dir) lookFrom(dir.split(',').map(Number)); }, { once: true });
+});
+
 function enterWallElevation2D() {
     const floor = getActiveFloor();
     const w = lastHoveredWallInfo?.wall || floor.walls[0];
@@ -15616,7 +15661,7 @@ function enterWallElevation2D() {
     camOrbit.target.set(midX, midY, midZ);
     elevationNormal.set(n.x, 0, n.z).normalize();
     updateCameraTransform();
-    setTelemetry('Widok 2D Rozwinięcia Ściany (Brak przesłaniania) | Kliknij "3D" na kompasie lub "Widok: 2D Ściana", aby wrócić do 3D Orbit.');
+    setTelemetry('Widok 2D Rozwinięcia Ściany (Brak przesłaniania) | Do innych widoków wrócisz kartami nad rysunkiem.');
 }
 
 function closeAllDropdownMenus() {
@@ -15666,9 +15711,6 @@ function toggleWalkthroughFPP() {
 
     const hudEl = document.getElementById('walkthrough-hud');
     if (hudEl) hudEl.style.display = isWalkthroughFPP ? 'flex' : 'none';
-
-    const bottomLeftHud = document.getElementById('bottom-left-hud');
-    if (bottomLeftHud) bottomLeftHud.style.display = isWalkthroughFPP ? 'none' : 'flex';
 
     const viewToolbar = document.getElementById('view-toolbar');
     if (viewToolbar) viewToolbar.style.display = isWalkthroughFPP ? 'none' : '';
@@ -16881,22 +16923,8 @@ document.getElementById('btn-toggle-cam').addEventListener('click', () => {
 });
 
 // ============================================================================
-// 11. BOTTOM-LEFT HUD & VIEW TOOLBAR: COMPASS, CAMERA PAN/ZOOM/FIT
+// 11. PASEK WIDOKU: POWIĘKSZENIE, DOPASOWANIE, PRZEŁĄCZNIKI
 // ============================================================================
-function panCameraByScreenOffset(stepRight, stepUp) {
-    const panAmount = (is2DOrthoMode || isWallElevation2DMode) ? camOrbit.orthoScale * 0.18 : camOrbit.distance * 0.10;
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(activeCamera.quaternion);
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(activeCamera.quaternion);
-    camOrbit.target.addScaledVector(right, stepRight * panAmount);
-    if (isWallElevation2DMode) {
-        camOrbit.target.addScaledVector(up, stepUp * panAmount);
-    } else {
-        const forwardPlanar = new THREE.Vector3(up.x, 0, up.z).normalize();
-        camOrbit.target.addScaledVector(forwardPlanar, stepUp * panAmount);
-    }
-    updateCameraTransform();
-}
-
 function zoomCameraByFactor(factor) {
     if (is2DOrthoMode || isWallElevation2DMode) {
         camOrbit.orthoScale = Math.max(1.2, Math.min(zoomLimits.orthoScale, camOrbit.orthoScale * factor));
@@ -16987,59 +17015,6 @@ function resetCameraCenterFit() {
     setTelemetry('Dopasowano widok kamery do budynku.');
 }
 
-// Cardinal Directions on Compass (N, E, S, W)
-document.querySelectorAll('[data-compass-dir]').forEach(btn => {
-    btn.addEventListener('click', e => {
-        e.stopPropagation();
-        const dir = btn.dataset.compassDir;
-        isWallElevation2DMode = false;
-        is2DOrthoMode = false;
-        if (camOrbit.pitch < 0.25 || camOrbit.pitch > 1.2) camOrbit.pitch = 0.55;
-        camOrbit.yaw = { N: Math.PI, S: 0, E: Math.PI / 2, W: -Math.PI / 2 }[dir] - sunNorth() * Math.PI / 180;
-        updateCameraTransform();
-        setTelemetry(`Kompas: Ustawiono widok z kierunku ${dir} (3D Orbit).`);
-    });
-});
-
-// Compass Center Button (2D / 3D Toggle)
-document.getElementById('compass-center-btn')?.addEventListener('click', e => {
-    e.stopPropagation();
-    openView(viewKey() === 'model' ? planKey() : 'model');
-});
-
-// Orbit & Pitch Step Buttons around Compass
-document.getElementById('nav-orbit-left')?.addEventListener('click', () => {
-    is2DOrthoMode = false;
-    isWallElevation2DMode = false;
-    camOrbit.yaw -= Math.PI / 8;
-    updateCameraTransform();
-});
-document.getElementById('nav-orbit-right')?.addEventListener('click', () => {
-    is2DOrthoMode = false;
-    isWallElevation2DMode = false;
-    camOrbit.yaw += Math.PI / 8;
-    updateCameraTransform();
-});
-document.getElementById('nav-tilt-up')?.addEventListener('click', () => {
-    is2DOrthoMode = false;
-    isWallElevation2DMode = false;
-    camOrbit.pitch = Math.min(1.46, camOrbit.pitch + 0.14);
-    updateCameraTransform();
-});
-document.getElementById('nav-tilt-down')?.addEventListener('click', () => {
-    is2DOrthoMode = false;
-    isWallElevation2DMode = false;
-    camOrbit.pitch = Math.max(0.18, camOrbit.pitch - 0.14);
-    updateCameraTransform();
-});
-
-// Pan D-Pad Buttons
-document.getElementById('nav-pan-up')?.addEventListener('click', () => panCameraByScreenOffset(0, 1));
-document.getElementById('nav-pan-down')?.addEventListener('click', () => panCameraByScreenOffset(0, -1));
-document.getElementById('nav-pan-left')?.addEventListener('click', () => panCameraByScreenOffset(-1, 0));
-document.getElementById('nav-pan-right')?.addEventListener('click', () => panCameraByScreenOffset(1, 0));
-document.getElementById('nav-pan-reset')?.addEventListener('click', resetCameraCenterFit);
-
 // Zoom Buttons
 document.getElementById('nav-zoom-in')?.addEventListener('click', () => zoomCameraByFactor(0.84));
 document.getElementById('nav-zoom-out')?.addEventListener('click', () => zoomCameraByFactor(1.19));
@@ -17072,12 +17047,7 @@ document.getElementById('btn-toggle-view-toolbar')?.addEventListener('click', ()
 });
 document.getElementById('qs-view-iso')?.addEventListener('click', () => {
     if (viewKey() !== 'model' && tabCamera(viewTabs, 'model')) { openView('model'); return; } // drugi klik ustawia izometrię
-    is2DOrthoMode = false;
-    isWallElevation2DMode = false;
-    camOrbit.yaw = Math.PI * 0.25;
-    camOrbit.pitch = 0.68;
-    resetCameraCenterFit();
-    setTelemetry('Widok: Izometria 3D (Domyślny kąt kamery)');
+    homeView();
 });
 document.getElementById('qs-view-top')?.addEventListener('click', () => {
     openView(is2DOrthoMode ? 'model' : planKey());
@@ -17089,15 +17059,6 @@ document.getElementById('qs-full-house')?.addEventListener('click', () => {
     syncAllFloorsButtonUI();
     rebuildEntireScene();
     setTelemetry(turnOn ? 'Widok wszystkich kondygnacji budynku' : 'Widok aktywnej kondygnacji');
-});
-
-// Collapse/Expand Bottom-Left HUD Body
-document.getElementById('btn-toggle-hud-body')?.addEventListener('click', e => {
-    e.stopPropagation();
-    const body = document.getElementById('hud-body-content');
-    if (!body) return;
-    const isCollapsed = body.classList.toggle('collapsed');
-    e.currentTarget.textContent = isCollapsed ? '+' : '−';
 });
 
 document.getElementById('btn-walkthrough').addEventListener('click', () => {
