@@ -203,6 +203,7 @@
             padding: 0 8px;
         }
         .ribbon-tabs-list {
+            flex: 1;
             display: flex;
             align-items: stretch;
             min-width: 0;
@@ -409,13 +410,26 @@
         }
         .dropdown-panel { display: none; }
         .dropdown-panel.show { display: block; }
-        #btn-recent { width: 18px; margin-left: -4px; }
-        #btn-recent .ico { width: 14px; height: 14px; }
-        #menu-recent {
+        #btn-file {
+            flex-shrink: 0;
+            margin: 4px 8px 4px 0;
+            padding: 0 16px;
+            border: none;
+            border-radius: 4px;
+            background: var(--ui-accent);
+            color: #10222c;
+            font-family: inherit;
+            font-size: 12px;
+            font-weight: 600;
+            letter-spacing: 0.4px;
+            cursor: pointer;
+        }
+        #btn-file:hover, #btn-file.open { filter: brightness(1.12); }
+        #menu-file {
             position: fixed;
             z-index: 1200;
-            width: 380px;
-            max-height: 70vh;
+            width: 640px;
+            max-width: calc(100vw - 16px);
             overflow-y: auto;
             padding: 6px;
             background: var(--ui-bg-raised);
@@ -423,7 +437,26 @@
             border-radius: 6px;
             box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
         }
-        .recent-title, .recent-empty { padding: 4px 8px 6px; color: var(--ui-muted); font-size: 12px; }
+        #menu-file.show { display: grid; grid-template-columns: 260px minmax(0, 1fr); }
+        .file-recent { padding-left: 6px; margin-left: 6px; border-left: 1px solid var(--ui-line); }
+        .file-title, .recent-empty { padding: 6px 8px 4px; color: var(--ui-muted); font-size: 12px; }
+        .file-item {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            width: 100%;
+            padding: 6px 8px;
+            border: none;
+            border-radius: 4px;
+            background: transparent;
+            color: var(--ui-text);
+            font-family: inherit;
+            font-size: 13px;
+            text-align: left;
+            cursor: pointer;
+        }
+        .file-item:hover, .file-item:focus-visible { background: var(--ui-hover); }
+        .file-item kbd { margin-left: auto; color: var(--ui-muted); font-family: inherit; font-size: 11px; }
         .recent-item {
             display: block;
             width: 100%;
@@ -441,7 +474,6 @@
         .recent-item strong, .recent-item small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .recent-item strong { font-size: 13px; font-weight: 600; }
         .recent-item small { margin-top: 2px; color: var(--ui-muted); font-size: 11px; }
-        #btn-recent-other { margin-top: 4px; border-top: 1px solid var(--ui-line); border-radius: 0 0 4px 4px; font-size: 13px; }
         .mep-menu {
             position: fixed;
             z-index: 1200;
@@ -1433,17 +1465,10 @@
                     <span class="cad-logo-title">3DHome</span>
                 </div>
                 <div class="qat-divider"></div>
-                <button id="btn-new-project" class="qat-btn" title="Nowy projekt BIM (Ctrl+N)"><svg class="ico" aria-hidden="true"><use href="#i-file-plus"/></svg></button>
                 <button id="btn-save" class="qat-btn" title="Zapisz projekt (Ctrl+S)"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg></button>
-                <button id="btn-save-as" class="qat-btn" title="Zapisz jako: wybierz nowy plik (Ctrl+Shift+S)"><svg class="ico" aria-hidden="true"><use href="#i-save-all"/></svg></button>
-                <button id="btn-load" class="qat-btn" title="Wczytaj projekt BIM z pliku JSON (Ctrl+O)"><svg class="ico" aria-hidden="true"><use href="#i-folder-open"/></svg></button>
-                <button id="btn-recent" class="qat-btn" data-dropdown-toggle="menu-recent" title="Ostatnio używane projekty" aria-label="Ostatnio używane projekty"><svg class="ico" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
                 <div class="qat-divider"></div>
                 <button id="btn-undo" class="qat-btn" disabled title="Cofnij ostatnią operację (Ctrl+Z)"><svg class="ico" aria-hidden="true"><use href="#i-undo-2"/></svg></button>
                 <button id="btn-redo" class="qat-btn" disabled title="Ponów cofniętą operację (Ctrl+Y)"><svg class="ico" aria-hidden="true"><use href="#i-redo-2"/></svg></button>
-                <div class="qat-divider"></div>
-                <button id="btn-toggle-cam-qat" class="qat-btn" title="Widok 3D Orbit / 2D Płaski rzut z góry"><svg class="ico" aria-hidden="true"><use href="#i-video"/></svg></button>
-                <button id="btn-open-logs" class="qat-btn" title="Otwórz folder z logami zdarzeń i błędów (logs)"><svg class="ico" aria-hidden="true"><use href="#i-scroll-text"/></svg></button>
             </div>
             <div class="qat-center">
                 <span class="cad-project-title"><strong id="lbl-project-name">Nowy projekt</strong> · <span id="qat-floor-name">Parter (0.0m)</span></span>
@@ -1461,12 +1486,13 @@
 
         <!-- 2. Ribbon Tabs Strip -->
         <div id="cad-ribbon-tabs-strip">
+            <button id="btn-file" type="button" data-dropdown-toggle="menu-file" aria-haspopup="true" aria-expanded="false" title="Nowy, otwieranie, zapis, wydruk i eksport projektu">PLIK</button>
             <div class="ribbon-tabs-list" role="tablist">
                 <button class="ribbon-tab-btn active" data-tab="tab-arch" role="tab" aria-selected="true">ARCHITEKTURA</button>
                 <button class="ribbon-tab-btn" data-tab="tab-interior" role="tab" aria-selected="false">WNĘTRZA & MEBLE</button>
                 <button class="ribbon-tab-btn" data-tab="tab-mep" role="tab" aria-selected="false">INSTALACJE</button>
                 <button class="ribbon-tab-btn" data-tab="tab-outdoor" role="tab" aria-selected="false">OTOCZENIE</button>
-                <button class="ribbon-tab-btn" data-tab="tab-insert" role="tab" aria-selected="false">WSTAW / PODKŁAD</button>
+                <button class="ribbon-tab-btn" data-tab="tab-insert" role="tab" aria-selected="false">PROJEKT</button>
                 <button class="ribbon-tab-btn" data-tab="tab-view" role="tab" aria-selected="false">WIDOK & ŚWIATŁO</button>
             </div>
             <div class="ribbon-tabs-right">
@@ -1782,15 +1808,9 @@
 
                 <div class="ribbon-divider"></div>
 
-                <!-- Panel: Pliki Projektu & Statystyki -->
-                <div class="ribbon-panel" data-name="Projekt">
+                <!-- Panel: Zestawienia i kontrola -->
+                <div class="ribbon-panel" data-name="Zestawienia">
                     <div class="ribbon-panel-content">
-                        <button id="btn-new-ribbon" class="ribbon-tool-btn lg" title="Kreator nowego projektu CAD/BIM"><svg class="ico" aria-hidden="true"><use href="#i-file-plus"/></svg><span class="ribbon-label">Nowy Projekt</span></button>
-                        <button id="btn-save-ribbon" class="ribbon-tool-btn lg" title="Zapisz do pliku, na którym pracujesz (Ctrl+S)"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg><span class="ribbon-label">Zapisz</span></button>
-                        <button id="btn-save-as-ribbon" class="ribbon-tool-btn lg" title="Zapisz jako: wybierz nowy plik (Ctrl+Shift+S)"><svg class="ico" aria-hidden="true"><use href="#i-save-all"/></svg><span class="ribbon-label">Zapisz jako</span></button>
-                        <button id="btn-load-ribbon" class="ribbon-tool-btn lg" title="Wczytaj projekt BIM z pliku JSON"><svg class="ico" aria-hidden="true"><use href="#i-folder-open"/></svg><span class="ribbon-label">Wczytaj BIM</span></button>
-                        <button id="btn-print" class="ribbon-tool-btn lg" title="Rzut piętra, instalacje i przekrój w skali, zapisane do pliku PDF"><svg class="ico" aria-hidden="true"><use href="#i-printer"/></svg><span class="ribbon-label">Wydruk PDF</span></button>
-                        <button id="btn-backups" class="ribbon-tool-btn lg" title="Poprzednie wersje zapisanych projektów (10 ostatnich dla każdego)"><svg class="ico" aria-hidden="true"><use href="#i-history"/></svg><span class="ribbon-label">Kopie</span></button>
                         <button id="btn-stats" class="ribbon-tool-btn lg" title="Powierzchnie, ściany, okna i drzwi: cały dom, piętra i pomieszczenia"><svg class="ico" aria-hidden="true"><use href="#i-chart-column"/></svg><span class="ribbon-label">Statystyki</span></button>
                         <button id="btn-energy" class="ribbon-tool-btn lg" title="Bilans energii: produkcja z paneli i zużycie domu po miesiącach, magazyn i falownik"><svg class="ico" aria-hidden="true"><use href="#i-x-pv"/></svg><span class="ribbon-label">Energia</span></button>
                         <button id="btn-checks" class="ribbon-tool-btn lg" title="Kontrola projektu: doświetlenie pokoi, wysokość, szerokość drzwi, meble w polu otwierania drzwi"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span class="ribbon-label">Kontrola</span></button>
@@ -1800,7 +1820,7 @@
                             <div id="lbl-floor-stats">Parter | Ściany: 7 | Meble: 8 | Pow. obrysu: 28.2 m²</div>
                         </div>
                     </div>
-                    <div class="ribbon-panel-footer">PROJEKT & STATYSTYKI</div>
+                    <div class="ribbon-panel-footer">ZESTAWIENIA I KONTROLA</div>
                 </div>
                 <div class="ribbon-panel" data-collapse="1">
                     <div class="ribbon-panel-content">
@@ -1822,18 +1842,6 @@
 
             <!-- TAB 6: WIDOK & ŚWIATŁO -->
             <div id="tab-view" class="ribbon-tab-panel" role="tabpanel">
-                <!-- Panel: Kamery -->
-                <div class="ribbon-panel" data-collapse="4" data-name="Kamery">
-                    <div class="ribbon-panel-content">
-                        <button id="btn-toggle-cam" class="ribbon-tool-btn lg" title="Przełącz widok: 3D Orbit / 2D Płaski rzut z góry"><svg class="ico" aria-hidden="true"><use href="#i-video"/></svg><span class="ribbon-label">Widok 3D Orbit</span></button>
-                        <button id="btn-start-fpp-side" class="ribbon-tool-btn lg" title="Włącz wirtualny spacer pierwszoosobowy (Tab)"><svg class="ico" aria-hidden="true"><use href="#i-footprints"/></svg><span class="ribbon-label">Spacer FPP</span></button>
-                        <button id="btn-wall-elevation-2d-env" class="ribbon-tool-btn lg" title="Widok 2D rozwinięcia ściany (Klawisz V)"><svg class="ico" aria-hidden="true"><use href="#i-x-elevation"/></svg><span class="ribbon-label">Ściana 2D (V)</span></button>
-                    </div>
-                    <div class="ribbon-panel-footer">KAMERY PROJEKTOWE</div>
-                </div>
-
-                <div class="ribbon-divider"></div>
-
                 <!-- Panel: Zapisane widoki i zrzut -->
                 <div class="ribbon-panel" data-collapse="5" data-name="Widoki">
                     <div class="ribbon-panel-content">
@@ -1844,23 +1852,6 @@
                         <button id="btn-light-scenes" class="ribbon-tool-btn lg" title="Sceny światła: zapisz, które lampy domu albo pokoju są zapalone, i włączaj je jednym kliknięciem"><svg class="ico" aria-hidden="true"><use href="#i-lamp-ceiling"/></svg><span class="ribbon-label">Sceny światła</span></button>
                     </div>
                     <div class="ribbon-panel-footer">WIDOKI I ZRZUTY</div>
-                </div>
-
-                <div class="ribbon-divider"></div>
-
-                <!-- Panel: Eksport -->
-                <div class="ribbon-panel" data-collapse="1">
-                    <div class="ribbon-panel-content">
-                        <div class="ribbon-btn-column">
-                            <button id="btn-export-dxf" class="ribbon-tool-btn sm" title="Rzut aktywnej kondygnacji do DXF (milimetry, warstwy: ściany, stolarka, meble, wymiary, opisy)"><svg class="ico" aria-hidden="true"><use href="#i-x-plan"/></svg><span class="ribbon-label">Rzut DXF</span></button>
-                            <button id="btn-export-glb" class="ribbon-tool-btn sm" title="Cały dom jako model 3D GLB (glTF), z kolorami materiałów"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span class="ribbon-label">Model GLB</span></button>
-                            <button id="btn-export-usdz" class="ribbon-tool-btn sm" title="Model do oglądania w AR na iPhonie (USDZ): cały dom, jedna kondygnacja albo same instalacje, w skali 1:1 lub jako makieta"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span class="ribbon-label">AR na iPhone</span></button>
-                        </div>
-                        <div class="ribbon-btn-column">
-                            <button id="btn-export-obj" class="ribbon-tool-btn sm" title="Cały dom jako model 3D OBJ z plikiem materiałów MTL"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span class="ribbon-label">Model OBJ</span></button>
-                        </div>
-                    </div>
-                    <div class="ribbon-panel-footer">EKSPORT</div>
                 </div>
 
                 <div class="ribbon-divider"></div>
@@ -2571,10 +2562,28 @@
     </div>
 
     <!-- Walkthrough Crosshair & Interaction Prompt -->
-    <div id="menu-recent" class="dropdown-panel" role="group" aria-label="Ostatnio używane projekty">
-        <div class="recent-title">Ostatnio używane</div>
-        <div id="list-recent"></div>
-        <button id="btn-recent-other" class="recent-item">Otwórz inny plik…</button>
+    <div id="menu-file" class="dropdown-panel" role="group" aria-label="Plik">
+        <div class="file-commands">
+            <div class="file-title">Projekt</div>
+            <button id="btn-new-project" type="button" class="file-item" title="Nowy projekt"><svg class="ico" aria-hidden="true"><use href="#i-file-plus"/></svg><span>Nowy…</span><kbd>Ctrl+N</kbd></button>
+            <button id="btn-load" type="button" class="file-item" title="Otwórz projekt z pliku JSON"><svg class="ico" aria-hidden="true"><use href="#i-folder-open"/></svg><span>Otwórz…</span><kbd>Ctrl+O</kbd></button>
+            <button id="btn-file-save" type="button" class="file-item" title="Zapisz do pliku, na którym pracujesz"><svg class="ico" aria-hidden="true"><use href="#i-save"/></svg><span>Zapisz</span><kbd>Ctrl+S</kbd></button>
+            <button id="btn-save-as" type="button" class="file-item" title="Zapisz jako: wybierz nowy plik"><svg class="ico" aria-hidden="true"><use href="#i-save-all"/></svg><span>Zapisz jako…</span><kbd>Ctrl+Shift+S</kbd></button>
+            <button id="btn-backups" type="button" class="file-item" title="Poprzednie wersje zapisanych projektów (10 ostatnich dla każdego)"><svg class="ico" aria-hidden="true"><use href="#i-history"/></svg><span>Kopie zapasowe…</span></button>
+            <div class="file-title">Wydruk</div>
+            <button id="btn-print" type="button" class="file-item" title="Rzut piętra, instalacje i przekrój w skali, zapisane do pliku PDF"><svg class="ico" aria-hidden="true"><use href="#i-printer"/></svg><span>Wydruk PDF…</span></button>
+            <div class="file-title">Eksport</div>
+            <button id="btn-export-dxf" type="button" class="file-item" title="Rzut aktywnej kondygnacji do DXF (milimetry, warstwy: ściany, stolarka, meble, wymiary, opisy)"><svg class="ico" aria-hidden="true"><use href="#i-x-plan"/></svg><span>Rzut DXF</span></button>
+            <button id="btn-export-glb" type="button" class="file-item" title="Cały dom jako model 3D GLB (glTF), z kolorami materiałów"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span>Model GLB</span></button>
+            <button id="btn-export-obj" type="button" class="file-item" title="Cały dom jako model 3D OBJ z plikiem materiałów MTL"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span>Model OBJ</span></button>
+            <button id="btn-export-usdz" type="button" class="file-item" title="Model do oglądania w AR na iPhonie (USDZ): cały dom, jedna kondygnacja albo same instalacje, w skali 1:1 lub jako makieta"><svg class="ico" aria-hidden="true"><use href="#i-box"/></svg><span>AR na iPhone…</span></button>
+            <div class="file-title">Program</div>
+            <button id="btn-open-logs" type="button" class="file-item" title="Otwórz folder z logami zdarzeń i błędów"><svg class="ico" aria-hidden="true"><use href="#i-scroll-text"/></svg><span>Folder z logami</span></button>
+        </div>
+        <div class="file-recent">
+            <div class="file-title">Ostatnio używane</div>
+            <div id="list-recent"></div>
+        </div>
     </div>
     <div id="walkthrough-hud">
         <div id="crosshair-dot"></div>

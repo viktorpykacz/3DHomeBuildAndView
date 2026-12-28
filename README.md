@@ -35,9 +35,9 @@
 * **Okna pod skosem:** przyjmują kształt trapezu lub trójkąta; opcja „Do dachu” prowadzi przeszklenie aż pod kalenicę.
 * **Pomieszczenia:** nazwy, numery i powierzchnie odczytane z rzutu PDF, a w domu rysowanym ręcznie wyliczone ze ścian. Widać je na planie, a listę z możliwością zmiany nazw otwiera przycisk *Pomieszczenia* na karcie *Wnętrza & Meble*.
 * **Dziennik budowy:** wpisy z datą, rodzajem (postęp, usterka, odbiór, dostawa, notatka), opisem i zdjęciami, przypięte do pomieszczenia; filtr, otwarte usterki, znaczniki na rzucie i przejście do miejsca.
-* **Warianty:** kilka wersji domu w jednym pliku (np. kuchnia otwarta / zamknięta), przełączanie z listy i porównanie powierzchni, dachu, okien i drzwi (karta *Wstaw / Podkład*).
+* **Warianty:** kilka wersji domu w jednym pliku (np. kuchnia otwarta / zamknięta), przełączanie z listy i porównanie powierzchni, dachu, okien i drzwi (karta *Projekt*).
 * **Kontrola projektu:** doświetlenie pokoi (okna co najmniej 1:8 podłogi), wysokość pomieszczeń, szerokość drzwi, meble w polu otwierania drzwi, miejsce przed frontami szaf i szafek, meble zasłaniające okna i trójkąt roboczy kuchni; znaczniki na rzucie i przejście do miejsca (przycisk *Kontrola* obok statystyk).
-* **Statystyki:** powierzchnie, ściany nośne i działowe, dach, okna i drzwi dla całego domu, piętra i pokoju (karta *Wstaw / Podkład*). Kliknięcie pokoju pokazuje go na planie, a wynik można zapisać do pliku CSV dla Excela.
+* **Statystyki:** powierzchnie, ściany nośne i działowe, dach, okna i drzwi dla całego domu, piętra i pokoju (karta *Projekt*). Kliknięcie pokoju pokazuje go na planie, a wynik można zapisać do pliku CSV dla Excela.
 * **Przekrój pionowy:** linia cięcia narysowana na planie pokazuje dom z boku, z wypełnionymi ścianami, stropami, schodami i dachem, poziomami, wysokością pomieszczeń i linią 1,90 m pod skosem. Linię przesuwa się suwakiem, a miarka i linie wymiarowe działają też w przekroju.
 * **Materiały i kolory:** tynk, farba, deski, panele, płytki, beton, cegła, wykładzina, dachówka i blacha we wzorach o prawdziwych wymiarach i w dowolnym kolorze. Narzędzie „Maluj” (karta WNĘTRZA & MEBLE) zmienia jedną stronę ściany, prostokąt na ścianie, cały pokój, elewację piętra albo cały dom. Okno „Materiały” pokazuje wszystkie ustawienia naraz, a powierzchnie każdego materiału są w „Statystykach” i w CSV.
 * **Wyposażenie ogrodu:** jacuzzi (stojące i zagłębione w tarasie), sauny, meble ogrodowe, parasol, palenisko, grill i kuchnia, altana, wiata, domek narzędziowy, huśtawka, piaskownica, kosze i samochód, w zmienianych wymiarach (karta *Otoczenie*). Stają na terenie albo tarasie; po zaznaczeniu widać pas potrzebny do obsługi, duże rzeczy zatrzymują w spacerze i rzucają cień, a na wydruku mają własne symbole.
@@ -48,7 +48,7 @@
 * **Mapa działki:** zrzut z Geoportalu albo innej mapy podłożony pod działkę, ze skalą ustawianą dwoma kliknięciami na podziałce; granice obrysowuje się na nim.
 * **Kable na zewnątrz:** długości od punktów w ogrodzie do domu i ściany, przez które wychodzą; zasilanie bramy, jacuzzi i sauny wstawia się samo.
 * **Arkusz „Otoczenie domu”:** obrys domu, nawierzchnie, taras, ogród, płot i granice działki w skali (np. 1:200) z legendą: powierzchnia działki, zabudowa, nawierzchnie utwardzone, teren biologicznie czynny, długość ogrodzenia i liczba roślin.
-* **Wydruk do PDF:** rzut piętra, instalacje z legendą, przekrój i cztery elewacje (kreska na jasnych kolorach wykończeń, z linią terenu i rzędnymi, nazwane stronami świata, gdy ustawiona jest północ) jako rysunek w skali 1:50, 1:100 albo 1:200 na kartce A4 lub A3, z wymiarami, tabelką i podziałką. Arkusz „Widoki 3D” ma cztery wyrenderowane widoki domu z narożników, w słońcu z wybranej daty i godziny. Kilka rysunków trafia do jednego pliku. Przycisk „Wydruk PDF” jest na karcie WSTAW / PODKŁAD. Drukując plik, trzeba wybrać „Rozmiar rzeczywisty” (100%), inaczej drukarka zmieni skalę.
+* **Wydruk do PDF:** rzut piętra, instalacje z legendą, przekrój i cztery elewacje (kreska na jasnych kolorach wykończeń, z linią terenu i rzędnymi, nazwane stronami świata, gdy ustawiona jest północ) jako rysunek w skali 1:50, 1:100 albo 1:200 na kartce A4 lub A3, z wymiarami, tabelką i podziałką. Arkusz „Widoki 3D” ma cztery wyrenderowane widoki domu z narożników, w słońcu z wybranej daty i godziny. Kilka rysunków trafia do jednego pliku. „Wydruk PDF” jest w menu *Plik*. Drukując plik, trzeba wybrać „Rozmiar rzeczywisty” (100%), inaczej drukarka zmieni skalę.
 * **Schody:** proste, dwubiegowe zabiegowe lub ze spocznikiem, rysowane ręcznie albo odczytane z rzutu PDF. Otwór w stropie powstaje sam, a w trybie spaceru można po nich chodzić.
 * **Słupy i podpory architektoniczne:** Obiekty słupów o definiowalnej szerokości, głębokości i wysokości z oznaczeniem przekątnym 'X' na rzucie.
 * **Podkład SVG z rzutu:** Skalowany wektorowy podkład rysunku podłogi idealnie zgrany ze środkiem ciężkości budynku.
@@ -81,13 +81,14 @@
 * Symulacja oświetlenia dziennego w zależności od pory dnia (suwak `00:00 - 24:00`): w dzień wnętrza są jasne, w nocy rozświetlają je lampy sterowane włącznikami.
 
 ### 7. 🖥️ Interfejs Użytkownika (CAD Style)
-* **Wstążka (Ribbon UI):** Pogrupowane zakładki (*Architektura*, *Wnętrza & Meble*, *Instalacje*, *Otoczenie*, *Wstaw / Podkład*, *Widok & Światło*).
+* **Wstążka (Ribbon UI):** Pogrupowane zakładki (*Architektura*, *Wnętrza & Meble*, *Instalacje*, *Otoczenie*, *Projekt*, *Widok & Światło*).
+* **Menu „Plik”:** nowy projekt, otwieranie, ostatnio używane, zapis, kopie zapasowe, wydruk PDF, eksport i folder z logami w jednym miejscu.
 * **Pasek opcji (Options Bar):** Kontekstowy panel dostosowujący widoczne pola (grubość, wysokość, wykończenie) w zależności od aktywnego narzędzia lub zaznaczonego obiektu.
 * **Dolny pasek widoku:** Widok 3D / rzut 2D / elewacja ściany / przekrój, zoom, dopasowanie kadru do budynku, siatka, widoczność kondygnacji.
 * **Panel nawigacji:** Róża wiatrów / kompas, obrót i przesuwanie kamery.
 * **Przełącznik PROJEKT | SPACER** na górnym pasku.
 * **Ochrona projektu:** nazwa projektu na górnym pasku, gwiazdka przy niezapisanych zmianach i pytanie o zapis przed nowym projektem, wczytaniem innego lub zamknięciem programu.
-* **Autozapis i kopie:** po awarii program proponuje odzyskanie projektu sprzed kilkunastu sekund. Przed nadpisaniem pliku odkłada poprzednią wersję, po 10 ostatnich (karta *Wstaw / Podkład*, przycisk *Kopie*).
+* **Autozapis i kopie:** po awarii program proponuje odzyskanie projektu sprzed kilkunastu sekund. Przed nadpisaniem pliku odkłada poprzednią wersję, po 10 ostatnich (menu *Plik*, *Kopie zapasowe*).
 * **Wymiary:** miarka na rzucie, w 3D i w widoku ściany, linie wymiarowe zapisywane w projekcie oraz szerokość i długość pokoju w świetle ścian (karta *Widok & Światło*).
 * **Teren i cokół:** wysokość parteru nad terenem, cokół z własnym materiałem, trawa i niebo w 3D i w spacerze, linia terenu na przekroju (karta *Otoczenie*).
 * **Nawierzchnie:** podjazd, ścieżki, trawniki i opaska wokół domu z kostki, płyt, kamienia, żwiru, desek, trawy albo kory, z krawężnikiem, w zestawieniu z podziałem na utwardzone i zielone (karta *Otoczenie*).
@@ -99,7 +100,7 @@
 * **Szafa wnękowa:** segmenty wnętrza (drążek z półką, dwa drążki, drążek na długie ubrania, półki, szuflady) i drzwi przesuwne, z lustrem, uchylne albo bez drzwi; przycisk *Konfiguruj szafę* na pasku opcji mebla.
 * **Tekstylia i dekoracje:** zasłony, rolety i żaluzje dopasowujące się do okna, dywany, rośliny w donicach, telewizor na ścianie, obraz, lustro, lampa podłogowa.
 * **Import DXF:** rysunek DXF (tekstowy) wczytuje się jak PDF: przez okno Auto-BIM z wyborem warstw ścian, okien i drzwi, jako podkład i źródło rozpoznawania.
-* **Eksport:** rzut aktywnej kondygnacji do DXF (milimetry, warstwy ściany, stolarka, meble, wymiary, opisy), cały dom do GLB albo OBJ z MTL (karta Widok & Światło).
+* **Eksport:** rzut aktywnej kondygnacji do DXF (milimetry, warstwy ściany, stolarka, meble, wymiary, opisy), cały dom do GLB albo OBJ z MTL (menu *Plik*).
 * **Przegrody i straty ciepła:** typy ścian, dachu i podłogi na gruncie z warstwami, współczynnik U porównany z warunkami technicznymi 2021, orientacyjne straty ciepła pokoi i domu (okno Statystyki).
 * **Zestawienia na wydruku:** symbole stolarki na rzucie (O1, D1, B1) z tabelą wymiarów i liczby sztuk, karta wykończeń pomieszczeń, numeracja arkuszy w jednym PDF.
 * **Widoki i zrzuty:** zapisane widoki kamery (3D i miejsca w spacerze) w projekcie, zrzut w wysokiej jakości do PNG (Full HD, 2560×1440, 4K) z wygładzonymi krawędziami i dokładniejszymi cieniami.

@@ -15554,14 +15554,6 @@ function updateCameraTransform() {
 function syncHudNavigationUI() {
     syncViewCube();
 
-    const camBtn = document.getElementById('btn-toggle-cam');
-    if (camBtn) {
-        if (isSectionView()) setButtonLabel(camBtn, 'Widok Przekrój');
-        else if (isWallElevation2DMode) setButtonLabel(camBtn, 'Widok 2D Ściana');
-        else if (is2DOrthoMode) setButtonLabel(camBtn, 'Widok 2D Rzut');
-        else setButtonLabel(camBtn, 'Widok 3D Orbit');
-    }
-
     document.getElementById('qs-view-top')?.classList.toggle('active', is2DOrthoMode);
     document.getElementById('qs-view-wall')?.classList.toggle('active', isWallElevation2DMode && !isSectionView());
     document.getElementById('qs-view-section').classList.toggle('active', isSectionView());
@@ -15774,9 +15766,9 @@ function closeAllDropdownMenus() {
     document.querySelectorAll('.dropdown-panel.show').forEach(panel => panel.classList.remove('show'));
     document.querySelectorAll('[data-dropdown-toggle].open').forEach(btn => { btn.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); });
 }
-// Esc najpierw zamyka listę paska widoku, dopiero następny odznacza element
+// Esc najpierw zamyka menu „Plik” albo listę paska widoku, dopiero następny odznacza element
 window.addEventListener('keydown', e => {
-    if (e.key !== 'Escape' || !document.querySelector('.view-menu.show')) return;
+    if (e.key !== 'Escape' || !document.querySelector('.view-menu.show, #menu-file.show')) return;
     e.stopImmediatePropagation();
     closeAllDropdownMenus();
 }, true);
@@ -17043,10 +17035,6 @@ document.getElementById('btn-toggle-all-floors')?.addEventListener('click', () =
     rebuildEntireScene();
 });
 
-document.getElementById('btn-toggle-cam').addEventListener('click', () => {
-    openView(viewKey() === 'model' ? planKey() : 'model');
-});
-
 // ============================================================================
 // 11. PASEK WIDOKU: POWIĘKSZENIE, DOPASOWANIE, PRZEŁĄCZNIKI
 // ============================================================================
@@ -17192,7 +17180,6 @@ document.getElementById('btn-walkthrough').addEventListener('click', () => {
 document.getElementById('btn-mode-project')?.addEventListener('click', () => {
     if (isWalkthroughFPP) toggleWalkthroughFPP();
 });
-document.getElementById('btn-start-fpp-side').addEventListener('click', toggleWalkthroughFPP);
 document.querySelectorAll('.time-input').forEach(slider => slider.addEventListener('input', () => applyTimeOfDay(parseFloat(slider.value))));
 
 document.querySelectorAll('.time-preset-btn').forEach(btn => {
@@ -17482,10 +17469,6 @@ document.querySelectorAll('.catalog-btn').forEach(btn => {
 });
 
 document.getElementById('btn-wall-elevation-2d').addEventListener('click', () => {
-    enterWallElevation2D();
-    closeAllDropdownMenus();
-});
-document.getElementById('btn-wall-elevation-2d-env')?.addEventListener('click', () => {
     enterWallElevation2D();
     closeAllDropdownMenus();
 });
@@ -18011,7 +17994,7 @@ function renderBackups({ ok, items }) {
     }));
 }
 
-/** Lista ostatnio używanych projektów pod strzałką obok „Wczytaj”. */
+/** Lista ostatnio używanych projektów w menu „Plik”. */
 function renderRecent({ items }) {
     const box = document.getElementById('list-recent'), empty = document.createElement('div');
     empty.className = 'recent-empty';
@@ -18033,12 +18016,16 @@ function renderRecent({ items }) {
     }) : [empty]));
 }
 
-document.getElementById('btn-recent').addEventListener('click', e => {
-    const { left, bottom } = e.currentTarget.getBoundingClientRect();
-    Object.assign(document.getElementById('menu-recent').style, { left: `${Math.round(left - 30)}px`, top: `${Math.round(bottom + 6)}px` });
+// ---- Menu „Plik” ----
+const fileMenu = document.getElementById('menu-file');
+document.getElementById('btn-file').addEventListener('click', e => {
+    const { left, bottom } = e.currentTarget.getBoundingClientRect(), top = Math.round(bottom + 4);
+    Object.assign(fileMenu.style, { left: `${Math.round(left)}px`, top: `${top}px`, maxHeight: `calc(100vh - ${top + 8}px)` });
+    closeRibbonGroups();
     postToHost({ type: 'LIST_RECENT' });
 });
-document.getElementById('btn-recent-other').addEventListener('click', () => document.getElementById('btn-load').click());
+fileMenu.addEventListener('click', e => { if (e.target.closest('.file-item')) closeAllDropdownMenus(); });
+document.getElementById('btn-file-save').addEventListener('click', () => document.getElementById('btn-save').click());
 
 document.getElementById('btn-backups').addEventListener('click', () => {
     closeAllDropdownMenus();
@@ -18431,20 +18418,6 @@ function initRibbonUI() {
         closeRibbonGroups();
         fitRibbon();
     });
-
-    document.getElementById('btn-toggle-cam-qat')?.addEventListener('click', () => {
-        document.getElementById('btn-toggle-cam')?.click();
-    });
-
-    document.getElementById('btn-save-ribbon')?.addEventListener('click', () => {
-        document.getElementById('btn-save')?.click();
-    });
-
-    document.getElementById('btn-save-as-ribbon').addEventListener('click', () => document.getElementById('btn-save-as').click());
-
-    document.getElementById('btn-load-ribbon')?.addEventListener('click', () => {
-        document.getElementById('btn-load')?.click();
-    });
 }
 
 // ---- Dopasowanie wstążki do szerokości okna ----
@@ -18645,7 +18618,6 @@ function initContextMenuAndModals() {
     };
 
     document.getElementById('btn-new-project')?.addEventListener('click', openNewProjectModal);
-    document.getElementById('btn-new-ribbon')?.addEventListener('click', openNewProjectModal);
 
     document.getElementById('btn-close-new-project-modal')?.addEventListener('click', () => {
         newProjDialog?.classList.remove('show');
