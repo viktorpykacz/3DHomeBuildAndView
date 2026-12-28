@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SHAPES, STYLES, clipOutline, leavesOf, openingOutline, shapeBottom, shapeOf, styleOf } from '../StandaloneApp/wwwroot/joinery.js';
+import { flipFor, movingSide, SHAPES, STYLES, clipOutline, leavesOf, openingOutline, shapeBottom, shapeOf, styleOf } from '../StandaloneApp/wwwroot/joinery.js';
 
 const near = (a, b, eps = 1e-4) => assert.ok(Math.abs(a - b) <= eps, `${a} != ${b}`);
 
@@ -26,7 +26,7 @@ function assertConvexCcw(poly) {
 
 test('STYLES i SHAPES zawierają wymagane nazwy po polsku', () => {
     assert.deepEqual(STYLES, {
-        WINDOW: { FIXED: 'Stałe', SINGLE: 'Jednoskrzydłowe', DOUBLE: 'Dwuskrzydłowe', TRIPLE: 'Trójdzielne', SLIDING: 'Przesuwne' },
+        WINDOW: { FIXED: 'Stałe', SINGLE: 'Jednoskrzydłowe', DOUBLE: 'Dwuskrzydłowe', TRIPLE: 'Trójdzielne', SLIDING: 'Przesuwne', HS: 'Przesuwne HS (jedno stałe)' },
         DOOR: { DOUBLE: 'Dwuskrzydłowe', SLIDING: 'Przesuwne', GLASS: 'Przeszklone' }
     });
     assert.deepEqual(SHAPES, {
@@ -36,7 +36,7 @@ test('STYLES i SHAPES zawierają wymagane nazwy po polsku', () => {
 });
 
 test('styleOf i shapeOf: walidacja względem typu oraz blokada dla balconyDoor i knee', () => {
-    for (const s of ['FIXED', 'SINGLE', 'DOUBLE', 'TRIPLE', 'SLIDING']) {
+    for (const s of ['FIXED', 'SINGLE', 'DOUBLE', 'TRIPLE', 'SLIDING', 'HS']) {
         assert.equal(styleOf({ type: 'WINDOW', style: s }), s);
     }
     assert.equal(styleOf({ type: 'WINDOW', style: 'GLASS' }), null);
@@ -62,6 +62,18 @@ test('styleOf i shapeOf: walidacja względem typu oraz blokada dla balconyDoor i
     assert.equal(shapeOf({ type: 'WINDOW', shape: 'ARCH', balconyDoor: true }), null);
     assert.equal(styleOf({ type: 'WINDOW', style: 'SINGLE', knee: 1.2 }), null);
     assert.equal(shapeOf({ type: 'WINDOW', shape: 'ROUND', knee: 1.2 }), null);
+});
+
+test('ruchome skrzydło HS: strona widziana ze środka i jej zmiana', () => {
+    const hs = { type: 'WINDOW', style: 'HS' };
+    // flip mówi, które skrzydło jeździ wzdłuż ściany; ze środka strona zależy od tego, po której stronie ściany jest pokój
+    assert.equal(movingSide(hs, 1), 'LEFT');
+    assert.equal(movingSide({ ...hs, flip: true }, 1), 'RIGHT');
+    assert.equal(movingSide(hs, -1), 'RIGHT');
+    assert.equal(movingSide({ ...hs, flip: true }, -1), 'LEFT');
+    for (const inside of [1, -1]) for (const side of ['LEFT', 'RIGHT']) assert.equal(movingSide({ ...hs, flip: flipFor(side, inside) }, inside), side);
+    assert.deepEqual(leavesOf(hs, 3), []);
+    assert.equal(styleOf({ type: 'DOOR', style: 'HS' }), null);
 });
 
 test('leavesOf: równe i przylegające skrzydła dla każdego stylu', () => {

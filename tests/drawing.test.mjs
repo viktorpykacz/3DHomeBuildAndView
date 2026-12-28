@@ -400,3 +400,20 @@ test('itemBounds pomija elementy, które nie wyznaczają kadru arkusza', () => {
     const tree = { type: 'area', polygons: [[[4, 30], [5, 30], [5, 31]]], framing: false };
     assert.deepEqual(itemBounds([house, tree]), { x0: 0, y0: 0, x1: 10, y1: 8 });
 });
+
+test('okno HS: ruchome skrzydło od środka i strzałka w stronę stałego', () => {
+    const at = (kind, hinge, swing) => openingItems({ x: 0, z: 0, dir: { x: 1, z: 0 }, normal: { x: 0, z: 1 }, width: 4, thickness: 0.4, kind, hinge, swing });
+    for (const hinge of [1, -1]) for (const swing of [1, -1]) {
+        const [thin, bold] = at('HS', hinge, swing), middle = l => (l[0][0] + l[1][0]) / 2;
+        const moving = bold.lines.find(l => l[0][1] * swing > 0), fixed = bold.lines.find(l => l[0][1] * swing < 0);
+        assert.equal(Math.sign(middle(moving)), hinge);
+        assert.equal(Math.sign(middle(fixed)), -hinge);
+        const arrow = thin.lines.find(l => l.length === 5);
+        assert.ok(arrow.every(p => p[1] * swing > 0.2)); // przed ścianą, w pokoju
+        assert.equal(Math.sign(arrow[1][0] - arrow[0][0]), -hinge);
+    }
+    // zwykłe przesuwne: bez zmian, a po odwróceniu lustrzanie
+    const lines = hinge => at('SLIDING', hinge, 1)[1].lines.flat().map(p => p.map(v => +v.toFixed(3)));
+    assert.deepEqual(lines(-1), [[-2, -0.03], [0.04, -0.03], [-0.04, 0.03], [2, 0.03]]);
+    assert.deepEqual(lines(1), [[2, -0.03], [-0.04, -0.03], [0.04, 0.03], [-2, 0.03]]);
+});

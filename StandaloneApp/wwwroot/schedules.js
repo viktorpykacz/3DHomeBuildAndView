@@ -13,6 +13,7 @@ export function joineryKind(o) {
         if (o.balconyDoor) return 'drzwi balkonowe';
         if (o.knee) return 'okno kolankowe';
     }
+    if (styleOf(o) === 'HS') return `okno HS${o.moving ? `, ruchome ${o.moving === 'LEFT' ? 'lewe' : 'prawe'} (od środka)` : ''}${shapeOf(o) ? `, ${SHAPES.WINDOW[shapeOf(o)].toLowerCase()}` : ''}`;
     let kind = o.type === 'DOOR' ? 'drzwi' : 'okno';
     const style = styleOf(o), shape = shapeOf(o);
     if (style) kind += ` ${STYLES[o.type][style].toLowerCase()}`;

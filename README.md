@@ -30,6 +30,7 @@
 * **Kondygnacje:** dowolna liczba pięter (także piwnica) z własną nazwą, poziomem i wysokością; nowe piętro może przejąć ściany zewnętrzne z najwyższego. Strop ma kształt obrysu ścian, a narzędzie „Otwór w stropie” wycina w nim miejsce na schody lub pustkę nad salonem.
 * **Dach:** dwuspadowy lub płaski, z własnym kątem, poziomem, okapem i grubością. Stykające się dachy łączą się same, a ściany ostatniego piętra dochodzą do połaci.
 * **Okna dachowe i lukarny:** wstawiane kliknięciem w połać, z podglądem miejsca, przesuwaniem i edycją wymiarów. Lukarna z daszkiem płaskim lub dwuspadowym może stać na ścianie zewnętrznej albo być cofnięta.
+* **Okno HS:** dwuskrzydłowe okno przesuwne z jednym skrzydłem stałym (typ „Przesuwne HS (jedno stałe)”); ruchome skrzydło, lewe albo prawe od środka, wybiera się we *Właściwościach* albo przyciskiem *Odwróć*, a pokazują je rzut, wydruk i zestawienie stolarki.
 * **Okno kolankowe:** okno w ścianie pod okapem połączone z oknem w połaci nad nim (opcja „Kolankowe” w pasku stolarki).
 * **Balkony i tarasy:** płyta wskazywana dwoma narożnikami, balustrada z prętów lub szklana tylko tam, gdzie nie ma ściany. Okna od podłogi przy balkonie stają się drzwiami balkonowymi, przez które można wyjść w trybie spaceru.
 * **Okna pod skosem:** przyjmują kształt trapezu lub trójkąta; opcja „Do dachu” prowadzi przeszklenie aż pod kalenicę.

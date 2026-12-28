@@ -59,7 +59,7 @@ import { chooseTab, contextCommands, editBlocks, followSelection, menuGroups, ST
 import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, itemsTransform, mirrorAcross, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { moveWall, moveWallEnd, clearances, clearanceDelta, snapOffset, wallNormal,
     splitWall, trimWalls, offsetWall, lengthPoint, rectangleWalls, rectangleCorner, parseSize } from './wall-edit.js';
-import { STYLES, SHAPES, styleOf, shapeOf, leavesOf, openingOutline, shapeBottom, clipOutline } from './joinery.js';
+import { SHAPES, STYLES, clipOutline, flipFor, leavesOf, movingSide, openingOutline, shapeBottom, shapeOf, styleOf } from './joinery.js';
 import { normalsFromHeight, smoothNoise, blurred } from './relief.js';
 import { createLiveRefine } from './live-refine.js';
 import { CITIES, DEFAULT_PLACE, formatHour, litHours, sunDirection, sunPosition, sunTimes } from './sun.js';
@@ -3703,8 +3703,14 @@ function addStyledOpening(group, wall, op, miter, depth, addBox) {
         addMovingPart(wall, op, leaf, 'drzwi przesuwne', [-op.width / 2, op.width / 2], open => { leaf.position.x = -sign * open * op.width; });
         return;
     }
-    if (style === 'SLIDING') { // okno: dwie kwatery jedna za drugą
+    if (style === 'SLIDING' || style === 'HS') { // okno: dwie kwatery jedna za drugą
         const leafW = (innerW + stile) / 2;
+        if (style === 'HS') { // ruchome skrzydło jest od środka; wyjście na taras rysuje addTerraceDoor
+            const slide = op.flip ? 1 : -1;
+            for (const s of [-1, 1]) addSash(group, s * (innerW - leafW) / 2, leafW, true, s * slide * inside * 0.03);
+            addBox(0.03, 0.3, 0.04, slide * (innerW / 2 - stile / 2), bottom + Math.min(1.05, leafH / 2), inside * 0.07, MAT.inoxMetal);
+            return;
+        }
         for (const s of [-1, 1]) addSash(group, s * (innerW - leafW) / 2, leafW, true, s * 0.03);
         return;
     }
@@ -3814,9 +3820,32 @@ const currentPlinth = () => plinth(projectData.floors, groundLevel(projectData),
 const storeyOutline = floor => getFootprint(`${floor.id}:wnętrze`, floor.walls, []);
 
 function isTerraceDoor(wall, op) {
-    const fits = op.type === 'WINDOW' && !shapeOf(op) && (!styleOf(op) || styleOf(op) === 'SLIDING');
+    const fits = op.type === 'WINDOW' && !shapeOf(op) && (!styleOf(op) || styleOf(op) === 'SLIDING' || styleOf(op) === 'HS');
     const floor = fits && op.sill <= 0.1 && op.height >= 1.9 && op.width >= 1.2 ? floorOfWall(wall) : null;
     return !!floor && (Math.abs(floor.elevationY - groundLevel(projectData)) <= MAX_STEP || projectData.floors[currentPlinth().index] === floor);
+}
+
+/** Rzut: strzałka w pokoju przy ruchomym skrzydle HS, w stronę stałego. */
+function addSlideArrow(wall, op, parent) {
+    const d = wallDirection(wall), inside = roomSideOf(wall, op), slide = op.flip ? 1 : -1, v = inside * (wall.thickness / 2 + 0.14), tip = op.width * 0.08;
+    const shape = new THREE.Shape([[op.width * 0.42, -0.02], [tip + 0.16, -0.02], [tip + 0.16, -0.08], [tip, 0], [tip + 0.16, 0.08], [tip + 0.16, 0.02], [op.width * 0.42, 0.02]].map(([along, across]) => {
+        const u = op.dist + slide * along;
+        return new THREE.Vector2(wall.start.x + d.x * u + d.nx * (v + across), -(wall.start.z + d.z * u + d.nz * (v + across)));
+    }));
+    const arrow = new THREE.Mesh(new THREE.ShapeGeometry(shape), new THREE.MeshBasicMaterial({ color: 0xe8590c, transparent: true, depthTest: false }));
+    arrow.rotation.x = -Math.PI / 2;
+    arrow.renderOrder = 5;
+    planOnlyLines.push(arrow);
+    parent.add(arrow);
+}
+
+/** Otwór z kierunkiem przesuwania, który można odwrócić. */
+const isSlidingOpening = (wall, op) => styleOf(op) === 'HS' || isTerraceDoor(wall, op) || (op.type === 'DOOR' && styleOf(op) === 'SLIDING');
+
+/** Strona pokoju względem normalnej ściany (1 albo -1). */
+function roomSideOf(wall, op) {
+    const d = wallDirection(wall);
+    return insideOf(wall, op, { dir: { x: d.x, z: d.z }, normal: { x: d.nx, z: d.nz } });
 }
 
 /** Przeszklenie tarasowe: dwa skrzydła, jedno przesuwa się za drugie. */
@@ -6000,6 +6029,7 @@ function roomLabelMaterial(lines, uncertain, color = null) {
 
 /** Nazwa i powierzchnia na środku pokoju, zmniejszone, gdy pokój jest wąski. */
 function addRoomLabels(floorIdx, floorGroup) {
+    projectData.floors[floorIdx].walls.forEach(wall => (wall.openings || []).filter(o => styleOf(o) === 'HS').forEach(o => addSlideArrow(wall, o, floorGroup)));
     for (const mark of checkMarks.filter(m => m.floorIdx === floorIdx)) {
         const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.44, 32), new THREE.MeshBasicMaterial({ color: 0xe03131, transparent: true, opacity: 0.85, depthTest: false }));
         ring.rotation.x = -Math.PI / 2;
@@ -6331,7 +6361,7 @@ function getProjectChecks() {
         // Skrzydła okien otwierane do środka: od 0,95 m dwa (jak w modelu), węższe jedno z zawiasami z lewej albo prawej
         const sashes = floor.walls.filter(w => outer.has(w.id) && miters.has(w.id)).flatMap(w => {
             const d = wallDirection(w), m = miters.get(w.id);
-            return (w.openings || []).filter(o => o.type === 'WINDOW' && !o.knee && !isTerraceDoor(w, o) && !['FIXED', 'SLIDING'].includes(styleOf(o))).flatMap(o => {
+            return (w.openings || []).filter(o => o.type === 'WINDOW' && !o.knee && !isTerraceDoor(w, o) && !['FIXED', 'SLIDING', 'HS'].includes(styleOf(o))).flatMap(o => {
                 const s = insideOf(w, o, m), inward = [m.normal.x * s, m.normal.z * s], half = o.width / 2 - 0.05, two = styleOf(o) ? styleOf(o) !== 'SINGLE' : o.width >= 0.95;
                 const hinge = k => ({ x: w.start.x + d.x * (o.dist + k * half) + inward[0] * w.thickness / 2, z: w.start.z + d.z * (o.dist + k * half) + inward[1] * w.thickness / 2 });
                 return (two ? [-1, 1] : [-1]).map(k => ({ key: `win:${o.id}`, hinge: hinge(k), along: [-k * d.x, -k * d.z], inward, length: two ? Math.min(half, 1) : 2 * half, sill: o.sill || 0, top: (o.sill || 0) + (o.height || 1.5) }));
@@ -7695,6 +7725,7 @@ function contextState() {
     const state = { type: item.type, hasFronts, hasCabinet, hasKitchen, name: SELECTION_LABELS[item.type] };
     if (item.type === 'MOULDING') { const found = findMoulding(item.id); if (found) state.name = MOULDINGS[found.part].name.toLowerCase(); }
     if (item.type === 'CEILING') { const found = findCeiling(item); if (found) Object.assign(state, { kind: found.kind, name: ceilingName(found.kind) }); }
+    if (item.type === 'OPENING') { const op = selectedOpening(), wall = getActiveFloor().walls.find(w => w.id === item.wallId); state.isSliding = !!op && isSlidingOpening(wall, op); }
     if (item.type === 'ROOF') { const roof = selectedRoof(); Object.assign(state, { isPitched: !!roof && isPitched(roof), isGable: roof?.type === 'GABLE' }); }
     if (isMepItem(item)) {
         const category = currentPoint(item.id)?.mep.category || '', type = typeOf(category);
@@ -7734,6 +7765,11 @@ function syncRibbonContext() {
     else if (isChanged && next.tab === 'tab-modify') fitRibbon();
 }
 
+/** Otwiera przesuwne okno lub drzwi z drugiej strony. */
+function flipOpening() {
+    if (selectedOpening()) executeWithUndo('Odwróć kierunek przesuwania', () => { const op = selectedOpening(); op.flip = !op.flip; });
+}
+
 function toggleVoidRail() {
     if (selectedItem?.type !== 'SLAB_OPENING') return;
     const { id } = selectedItem;
@@ -7759,7 +7795,7 @@ autoTabItem.addEventListener('click', () => {
     autoTabItem.setAttribute('aria-checked', String(isAutoTab));
     setTelemetry(isAutoTab ? 'Zaznaczenie elementu otwiera kartę „Modyfikuj”.' : 'Karta „Modyfikuj” nie otwiera się już sama.');
 });
-for (const [id, run] of [['btn-context-fronts', () => changeKitchenFronts()], ['btn-context-kitchen', () => openKitchen()], ['btn-context-joiner', () => openJoiner()], ['btn-context-cabinet', () => configureCabinet()], ['btn-context-open', () => toggleSelectedCabinets()], ['btn-context-hide', hideSelected], ['btn-context-isolate', isolateSelected], ['btn-void-rail', toggleVoidRail]]) document.getElementById(id).addEventListener('click', run);
+for (const [id, run] of [['btn-context-fronts', () => changeKitchenFronts()], ['btn-context-kitchen', () => openKitchen()], ['btn-context-joiner', () => openJoiner()], ['btn-context-cabinet', () => configureCabinet()], ['btn-context-open', () => toggleSelectedCabinets()], ['btn-context-hide', hideSelected], ['btn-context-isolate', isolateSelected], ['btn-void-rail', toggleVoidRail], ['btn-opening-flip', flipOpening]]) document.getElementById(id).addEventListener('click', run);
 
 for (const [id, key] of [['btn-copy-selected', 'c'], ['btn-paste', 'v'], ['btn-duplicate', 'd']]) {
     document.getElementById(id).addEventListener('click', () => {
@@ -14249,6 +14285,7 @@ function printedOpening(wall, op, miter, floor) {
         const out = balconyDirection(wall, op, normal, allBalconies(floor)) || 1;
         return { ...place, kind: 'BALCONY', swing: -out, moving: op.width - 0.1 >= 1.2 ? hinge : null };
     }
+    if (styleOf(op) === 'HS') return { ...place, kind: 'HS', swing: insideOf(wall, op, miter) };
     return { ...place, kind: styleOf(op) === 'SLIDING' || isTerraceDoor(wall, op) ? 'SLIDING' : 'WINDOW' };
 }
 
@@ -15764,7 +15801,7 @@ function viewsDrawing() {
 }
 
 // ---- Zestawienia: stolarka i karta wykończeń pomieszczeń ----
-const allJoinery = () => projectData.floors.flatMap(floor => floor.walls.flatMap(wall => (wall.openings || []).map(o => ({ ...o, floor: floor.name }))));
+const allJoinery = () => projectData.floors.flatMap(floor => floor.walls.flatMap(wall => (wall.openings || []).map(o => ({ ...o, floor: floor.name, ...(styleOf(o) === 'HS' && { moving: movingSide(o, roomSideOf(wall, o)) }) }))));
 const projectJoinery = () => joinerySchedule(allJoinery());
 
 /** Symbole stolarki na rzucie, po stronie wnętrza domu (ściany działowe: po lewej stronie ściany). */
@@ -16912,8 +16949,19 @@ for (const [id, key] of [['sel-open-style', 'style'], ['sel-open-shape', 'shape'
     });
 }
 
+document.getElementById('sel-open-moving').addEventListener('change', e => {
+    e.target.blur();
+    if (!selectedOpening()) return;
+    executeWithUndo('Ruchome skrzydło okna', () => {
+        const op = selectedOpening(), wall = getActiveFloor().walls.find(w => w.id === selectedItem.wallId);
+        op.flip = flipFor(e.target.value, roomSideOf(wall, op));
+    });
+});
+
 function syncOpeningOptions() {
-    const op = selectedOpening();
+    const op = selectedOpening(), host = op && getActiveFloor().walls.find(w => w.id === selectedItem.wallId), hasMoving = !!op && op.type === 'WINDOW' && isSlidingOpening(host, op);
+    document.getElementById('field-open-moving').hidden = !hasMoving;
+    if (hasMoving) document.getElementById('sel-open-moving').value = movingSide(op, roomSideOf(host, op));
     if (op && op.type !== 'GARAGE_DOOR') {
         for (const key of ['width', 'height', 'sill']) document.getElementById(`inp-open-${key}`).value = op[key].toFixed(2);
         document.getElementById('chk-open-to-roof').checked = !!op.toRoof;

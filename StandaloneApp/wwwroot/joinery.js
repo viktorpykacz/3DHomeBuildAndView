@@ -5,7 +5,7 @@ const EPS = 1e-6;
 const round4 = v => Math.round(v * 10000) / 10000 || 0;
 
 export const STYLES = {
-    WINDOW: { FIXED: 'Stałe', SINGLE: 'Jednoskrzydłowe', DOUBLE: 'Dwuskrzydłowe', TRIPLE: 'Trójdzielne', SLIDING: 'Przesuwne' },
+    WINDOW: { FIXED: 'Stałe', SINGLE: 'Jednoskrzydłowe', DOUBLE: 'Dwuskrzydłowe', TRIPLE: 'Trójdzielne', SLIDING: 'Przesuwne', HS: 'Przesuwne HS (jedno stałe)' },
     DOOR: { DOUBLE: 'Dwuskrzydłowe', SLIDING: 'Przesuwne', GLASS: 'Przeszklone' }
 };
 
@@ -30,10 +30,15 @@ export function shapeOf(op) {
     return map && Object.hasOwn(map, op.shape) ? op.shape : null;
 }
 
+/** Strona ruchomego skrzydła widziana ze środka. inside: 1, gdy pokój jest po stronie normalnej ściany, inaczej -1. */
+export const movingSide = (op, inside) => (op.flip ? 1 : -1) * inside > 0 ? 'RIGHT' : 'LEFT';
+/** Wartość flip, przy której rusza się skrzydło z podanej strony. */
+export const flipFor = (side, inside) => movingSide({ flip: true }, inside) === side;
+
 /** Podział otworu na skrzydła [{ x0, x1, hinge, opens }] względem środka (-innerWidth/2 .. innerWidth/2). */
 export function leavesOf(op, innerWidth) {
     const style = styleOf(op);
-    if (!style || style === 'SLIDING' || !(innerWidth > 0)) return [];
+    if (!style || style === 'SLIDING' || style === 'HS' || !(innerWidth > 0)) return [];
     const half = innerWidth / 2;
     if (style === 'FIXED') return [{ x0: -half, x1: half, hinge: 0, opens: false }];
     if (style === 'SINGLE' || style === 'GLASS') return [{ x0: -half, x1: half, hinge: op.flip ? 1 : -1, opens: true }];

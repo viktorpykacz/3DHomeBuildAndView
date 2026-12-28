@@ -55,6 +55,7 @@ const commands = state => contextCommands(state).join(' ');
 test('polecenia dla każdego rodzaju elementu', () => {
     assert.equal(commands({ type: 'WALL' }), 'WINDOW DOOR ELEVATION PAINT');
     assert.equal(commands({ type: 'OPENING' }), 'ELEVATION PAINT');
+    assert.equal(commands({ type: 'OPENING', isSliding: true }), 'OPENING_FLIP ELEVATION PAINT');
     assert.equal(commands({ type: 'SLAB_OPENING' }), 'VOID_RAIL');
     assert.equal(commands({ type: 'GATE' }), 'GATE_FLIP');
     assert.equal(commands({ type: 'MOULDING' }), 'MOULDING_ROOM MOULDING_HOUSE');

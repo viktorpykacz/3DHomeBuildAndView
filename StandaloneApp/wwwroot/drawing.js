@@ -318,7 +318,7 @@ export function wallLayerPolygons(wall, miter, openings, fractions) {
 
 /**
  * Symbol otworu. Układ lokalny: u wzdłuż ściany, v wzdłuż jej normalnej.
- * kind: WINDOW, DOOR, DOUBLE_DOOR, SLIDE_DOOR, BALCONY, SLIDING, GARAGE_DOOR, OPEN; swing (1/-1) to strona otwierania, hinge (1/-1) strona zawiasów.
+ * kind: WINDOW, DOOR, DOUBLE_DOOR, SLIDE_DOOR, BALCONY, SLIDING, HS, GARAGE_DOOR, OPEN; swing (1/-1) to strona otwierania (HS: strona pokoju), hinge (1/-1) strona zawiasów (HS: ruchomego skrzydła).
  */
 export function openingItems({ x, z, dir, normal, width, thickness, kind, hinge = -1, swing = -1, moving = null }, color = INK) {
     const at = (u, v) => [x + dir.x * u + normal.x * v, z + dir.z * u + normal.z * v], half = width / 2, t = thickness / 2;
@@ -344,7 +344,13 @@ export function openingItems({ x, z, dir, normal, width, thickness, kind, hinge 
         dashed.push([at(-half, swing * t), at(-half, swing * (t + 2.4)), at(half, swing * (t + 2.4)), at(half, swing * t)]);
     } else if (kind !== 'OPEN') {
         thin.push([at(-half, t), at(half, t)], [at(-half, -t), at(half, -t)]);
-        if (kind === 'SLIDING') bold.push([at(-half, -0.03), at(0.04, -0.03)], [at(-0.04, 0.03), at(half, 0.03)]);
+        if (kind === 'SLIDING') bold.push([at(hinge * half, -0.03), at(-hinge * 0.04, -0.03)], [at(hinge * 0.04, 0.03), at(-hinge * half, 0.03)]);
+        else if (kind === 'HS') {
+            bold.push([at(hinge * half, swing * 0.03), at(-hinge * 0.04, swing * 0.03)], [at(hinge * 0.04, -swing * 0.03), at(-hinge * half, -swing * 0.03)]);
+            const v = swing * (t + 0.12), tip = hinge * half * 0.15; // strzałka: ruchome skrzydło jedzie za stałe
+            thin.push([at(hinge * half * 0.85, v), at(tip, v), at(tip + hinge * 0.12, v + 0.05), at(tip, v), at(tip + hinge * 0.12, v - 0.05)]);
+            thin.push([at(-hinge * half / 2, -0.09), at(-hinge * half / 2, 0.09)]); // kreska w poprzek: skrzydło stałe
+        }
         else thin.push([at(-half, 0.025), at(half, 0.025)], [at(-half, -0.025), at(half, -0.025)]);
         if (kind === 'BALCONY') (moving === null ? [hinge] : [moving]).forEach(h => leaf(h, moving === null ? width : half));
     }

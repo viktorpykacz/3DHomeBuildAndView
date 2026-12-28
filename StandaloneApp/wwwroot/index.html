@@ -728,7 +728,7 @@
         }
         .sel-chip .ico { width: 12px; height: 12px; display: block; }
         .sel-chip:hover { background: var(--ui-accent-soft); }
-        .opt-hint[hidden] { display: none; }
+        .opt-hint[hidden], .opt-field[hidden] { display: none !important; }
 
         .opt-hint {
             margin-left: auto;
@@ -2143,6 +2143,7 @@
                         <button class="ribbon-tool-btn lg" data-context="GATE_SWING" data-gate-kind="SWING" title="Wstaw bramę dwuskrzydłową: kliknij płot"><svg class="ico" aria-hidden="true"><use href="#i-x-fence"/></svg><span class="ribbon-label">Brama skrzydłowa</span></button>
                         <button class="ribbon-tool-btn lg" data-context="GATE_SLIDING" data-gate-kind="SLIDING" title="Wstaw bramę przesuwną: kliknij płot; widać miejsce, w które odjeżdża"><svg class="ico" aria-hidden="true"><use href="#i-x-fence"/></svg><span class="ribbon-label">Brama przesuwna</span></button>
                         <button class="ribbon-tool-btn lg" data-context="GATE_WICKET" data-gate-kind="WICKET" title="Wstaw furtkę: kliknij płot"><svg class="ico" aria-hidden="true"><use href="#i-door-open"/></svg><span class="ribbon-label">Furtka</span></button>
+                        <button id="btn-opening-flip" class="ribbon-tool-btn lg" data-context="OPENING_FLIP" title="Przesuwaj w drugą stronę"><svg class="ico" aria-hidden="true"><use href="#i-flip-horizontal-2"/></svg><span class="ribbon-label">Odwróć</span></button>
                         <button id="btn-gate-flip" class="ribbon-tool-btn lg" data-context="GATE_FLIP" title="Otwieraj w drugą stronę"><svg class="ico" aria-hidden="true"><use href="#i-flip-horizontal-2"/></svg><span class="ribbon-label">Odwróć</span></button>
                         <button id="btn-ceiling-room" class="ribbon-tool-btn lg" data-context="CEILING_ROOM" title="To samo przy wszystkich ścianach tego pokoju"><svg class="ico" aria-hidden="true"><use href="#i-x-rooms"/></svg><span class="ribbon-label">Wszystkie ściany</span></button>
                         <button id="btn-ceiling-house" class="ribbon-tool-btn lg" data-context="CEILING_HOUSE" title="To samo we wszystkich pokojach domu"><svg class="ico" aria-hidden="true"><use href="#i-house"/></svg><span class="ribbon-label">W całym domu</span></button>
@@ -2248,6 +2249,10 @@
                 <div class="opt-field type-field" title="Podział i sposób otwierania">
                     <label for="sel-open-style">Typ:</label>
                     <select id="sel-open-style"></select>
+                </div>
+                <div id="field-open-moving" class="opt-field" title="Które skrzydło się przesuwa, patrząc ze środka pokoju. Drugie jest na stałe" hidden>
+                    <label for="sel-open-moving">Ruchome skrzydło:</label>
+                    <select id="sel-open-moving"><option value="LEFT">Lewe</option><option value="RIGHT">Prawe</option></select>
                 </div>
                 <div class="opt-field" title="Kształt otworu w ścianie">
                     <label for="sel-open-shape">Kształt:</label>

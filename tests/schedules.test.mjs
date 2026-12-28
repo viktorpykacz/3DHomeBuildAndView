@@ -40,6 +40,9 @@ test('style i kształty stolarki tworzą osobne opisy oraz oznaczenia', async ()
     assert.equal(joineryKind(W('a', 1.2, 1.5, 0.9, 'Parter', { style: 'DOUBLE' })), 'okno dwuskrzydłowe');
     assert.equal(joineryKind(W('a', 1.2, 1.5, 0.9, 'Parter', { style: 'TRIPLE' })), 'okno trójdzielne');
     assert.equal(joineryKind(W('a', 1.2, 1.5, 0.9, 'Parter', { style: 'SLIDING' })), 'okno przesuwne');
+    const hs = moving => W('a', 5, 2.6, 0, 'Parter', { style: 'HS', moving });
+    assert.equal(joineryKind(hs('LEFT')), 'okno HS, ruchome lewe (od środka)');
+    assert.equal(joineryKind(hs('RIGHT')), 'okno HS, ruchome prawe (od środka)');
     assert.equal(joineryKind({ ...D('d', 1.6), style: 'DOUBLE' }), 'drzwi dwuskrzydłowe');
     assert.equal(joineryKind({ ...D('d', 0.9), style: 'SLIDING' }), 'drzwi przesuwne');
     assert.equal(joineryKind({ ...D('d', 0.9), style: 'GLASS' }), 'drzwi przeszklone');
