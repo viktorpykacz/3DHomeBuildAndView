@@ -1,7 +1,7 @@
 // Uruchomienie z katalogu głównego: node --test "tests/cabinet.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CABINET_PRESETS, FITTINGS, cabinetModel, cabinetZones, frontTarget, isCabinet, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, splitSizes, toggleFront } from '../StandaloneApp/wwwroot/cabinet.js';
+import { CABINET_PRESETS, FITTINGS, cabinetModel, cabinetZones, fitDoors, frontTarget, isCabinet, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, splitSizes, toggleFront } from '../StandaloneApp/wwwroot/cabinet.js';
 import { FURNITURE, frontHandles, furnitureParts } from '../StandaloneApp/wwwroot/furniture.js';
 
 const near = (a, b, msg = '') => assert.ok(Math.abs(a - b) < 1e-6, `${msg}: ${a} != ${b}`);
@@ -195,4 +195,13 @@ test('„Otwórz wszystkie” wysuwa szuflady schodkami, od dołu najdalej', () 
     assert.deepEqual([...openReach(cabinetModel('kitchen_base', BASE, null).moving).values()], [1]);
     const row = { columns: [{ zones: [{ front: 'DRAWER' }, { front: 'DRAWER' }] }, { zones: [{ front: 'PULL' }] }] };
     assert.deepEqual([...openReach(cabinetModel('kitchen_base', BASE, row).moving).values()], [1, 0.3, 1], 'każda kolumna osobno');
+});
+
+test('zmiana szerokości: drzwi pojedyncze i podwójne według nowej szerokości', () => {
+    const size = x => ({ ...BASE, x }), fronts = c => c?.columns[0].zones.map(z => z.front).join(' ');
+    assert.equal(fronts(fitDoors(undefined, 'kitchen_base', size(0.6), size(0.8))), 'PAIR');
+    assert.equal(fitDoors(one({ front: 'PAIR', shelves: 1 }), 'kitchen_base', size(0.8), size(0.6)), undefined, 'domyślna szafka bez zapisu');
+    assert.equal(fronts(fitDoors(one({ front: 'RIGHT', drawers: 2 }), 'kitchen_base', size(0.5), size(0.6))), 'RIGHT');
+    assert.equal(fronts(fitDoors(one({ front: 'DRAWER' }, { front: 'DRAWER' }), 'kitchen_base', size(0.5), size(0.9))), 'DRAWER DRAWER');
+    assert.equal(fronts(fitDoors(one({ front: 'PAIR', fitting: 'SINK' }), 'kitchen_base', size(0.8), size(0.5))), 'LEFT');
 });

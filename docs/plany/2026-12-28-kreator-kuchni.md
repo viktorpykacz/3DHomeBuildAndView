@@ -1,6 +1,6 @@
 # Kreator kuchni: wnętrza szafek, edycja ściany i dokumenty dla stolarza
 
-Stan: zaakceptowany 2026-12-28. Etap K1 zrobiony 2026-12-28; K2–K4 niezaczęte.
+Stan: zaakceptowany 2026-12-28. Etapy K1 i K2 zrobione 2026-12-28; K3 i K4 niezaczęte.
 
 ## Po co
 Kreator układa dziś rzędy szafek, ale szafka to pełny klocek z frontem. Po rozbudowie każdą szafkę da się urządzić w środku, otworzyć w spacerze, a cały projekt oddać stolarzowi z wymiarami.

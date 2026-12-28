@@ -275,6 +275,13 @@ export function packCabinet(config, assetId, dims) {
     return JSON.stringify(packed) === JSON.stringify(pack(null)) ? undefined : packed;
 }
 
+/** Zapis szafki po zmianie szerokości: powyżej 60 cm drzwi podwójne, do 60 cm pojedyncze. Zmienia tylko szafkę jednokolumnową. */
+export function fitDoors(config, assetId, from, to) {
+    const full = readCabinet(config, assetId, from), wanted = doorFor(to.x);
+    if (!isAppliance(assetId) && full.columns.length === 1 && doorFor(from.x) !== wanted) for (const z of full.columns[0].zones) if (isDoor(z.front) && (z.front === 'PAIR') !== (wanted === 'PAIR')) z.front = wanted;
+    return config || full.columns.length === 1 ? packCabinet(full, assetId, to) : undefined;
+}
+
 /** Bryły zamkniętej szafki: podgląd wstawiania, miniatury, powierzchnia frontów. */
 export function closedParts(assetId, dims, config) {
     const m = cabinetModel(assetId, dims, config);

@@ -69,7 +69,7 @@ test('rodzaje bez własnych poleceń mają pustą część zależną', () => {
 test('meble: fronty tylko dla szafek kuchennych', () => {
     assert.equal(commands({ type: 'FURNITURE' }), '');
     assert.equal(commands({ type: 'FURNITURE', hasFronts: true }), 'FRONTS');
-    assert.equal(commands({ type: 'FURNITURE', hasFronts: true, hasCabinet: true }), 'CABINET OPEN_FRONTS FRONTS');
+    assert.equal(commands({ type: 'FURNITURE', hasFronts: true, hasCabinet: true, hasKitchen: true }), 'KITCHEN CABINET OPEN_FRONTS FRONTS');
 });
 
 test('dach płaski nie ma okien dachowych ani lukarn', () => {

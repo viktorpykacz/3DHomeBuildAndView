@@ -982,6 +982,16 @@
             font-size: 12px;
             color: var(--ui-text);
         }
+        .kitchen-box { max-width: 1240px; width: 96vw; }
+        .kitchen-editor { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 16px; }
+        #kitchen-front, #kitchen-preview { width: 100%; height: 300px; border: 1px solid var(--ui-field-line); border-radius: 5px; background: var(--ui-bg-deep); }
+        #kitchen-preview { height: 240px; cursor: grab; touch-action: none; }
+        #kitchen-note { min-height: 16px; }
+        .kitchen-wall-face { fill: var(--ui-bg); }
+        .kitchen-window { fill: none; stroke: var(--ui-accent); stroke-width: 5; stroke-dasharray: 24 14; }
+        .kitchen-floor { stroke: var(--ui-muted); stroke-width: 8; }
+        .kitchen-top { fill: var(--ui-muted); pointer-events: none; }
+        .cabinet-split { fill: none; stroke: var(--ui-field-line); stroke-width: 4; pointer-events: none; }
         .cabinet-box { max-width: 1000px; width: 94vw; }
         .cabinet-editor { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 330px; gap: 16px; }
         .cabinet-column { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -2101,6 +2111,7 @@
                         <button class="ribbon-tool-btn lg" data-context="DORMER" data-tool="PLACE_DORMER" title="Wstaw lukarnę, klikając w połać"><svg class="ico" aria-hidden="true"><use href="#i-x-dormer"/></svg><span class="ribbon-label">Lukarna</span></button>
                         <button class="ribbon-tool-btn lg" data-context="PV" data-tool="PLACE_PV" title="Panele fotowoltaiczne: kliknij połać, żeby wypełnić ją modułami"><svg class="ico" aria-hidden="true"><use href="#i-x-pv"/></svg><span class="ribbon-label">Panele PV</span></button>
                         <button class="ribbon-tool-btn lg" data-context="PAINT" data-tool="PAINT" title="Pomaluj ścianę, elewację, dach, okno albo drzwi"><svg class="ico" aria-hidden="true"><use href="#i-paint-roller"/></svg><span class="ribbon-label">Maluj</span></button>
+                        <button id="btn-context-kitchen" class="ribbon-tool-btn lg" data-context="KITCHEN" title="Widok ściany kuchni: szerokości, kolejność i kolory szafek"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet-wall"/></svg><span class="ribbon-label">Kuchnia</span></button>
                         <button id="btn-context-cabinet" class="ribbon-tool-btn lg" data-context="CABINET" title="Podział frontu, szuflady, półki i okucia zaznaczonych szafek"><svg class="ico" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg><span class="ribbon-label">Urządź szafkę</span></button>
                         <button id="btn-context-open" class="ribbon-tool-btn lg" data-context="OPEN_FRONTS" title="Otwórz albo zamknij zaznaczone szafki"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Otwórz / zamknij</span></button>
                         <button id="btn-context-fronts" class="ribbon-tool-btn lg" data-context="FRONTS" title="Kolor frontów i uchwyty zaznaczonych szafek"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Fronty</span></button>
@@ -2888,6 +2899,47 @@
             <div class="cad-modal-footer">
                 <button id="confirm-dialog-cancel" class="cad-btn">Anuluj</button>
                 <button id="confirm-dialog-ok" class="cad-btn danger-btn">Usuń</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="cad-kitchen-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="kitchen-dialog-title">
+        <div class="cad-modal-box kitchen-box">
+            <div class="cad-modal-header">
+                <div id="kitchen-dialog-title" class="cad-modal-title">Kuchnia</div>
+                <button id="kitchen-close" class="cad-modal-close" aria-label="Zamknij" title="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="cad-modal-body">
+                <div class="kitchen-editor">
+                    <div class="cabinet-column">
+                        <svg id="kitchen-front" role="group" aria-label="Widok ściany z szafkami, wymiary w centymetrach"></svg>
+                        <div class="cabinet-buttons"><button id="kitchen-add" class="cad-btn" title="Nowa szafka po prawej stronie wybranej">Dodaj obok</button><button id="kitchen-remove" class="cad-btn">Usuń</button><button id="kitchen-left" class="cad-btn" title="Zamień miejscami z szafką po lewej">W lewo</button><button id="kitchen-right" class="cad-btn" title="Zamień miejscami z szafką po prawej">W prawo</button><button id="kitchen-split" class="cad-btn">Podziel na dwie</button><button id="kitchen-merge" class="cad-btn">Połącz z następną</button><button id="kitchen-undo" class="cad-btn">Cofnij</button></div>
+                        <div id="kitchen-note" class="opt-hint" role="status"></div>
+                        <canvas id="kitchen-preview" aria-label="Podgląd kuchni"></canvas>
+                        <div class="cabinet-buttons"><button id="kitchen-open" class="cad-btn">Otwórz wszystko</button><button id="kitchen-shut" class="cad-btn">Zamknij wszystko</button><span class="opt-hint">Przeciągnij, aby obrócić. Kliknij front, aby go otworzyć.</span></div>
+                    </div>
+                    <div class="cabinet-column">
+                        <div class="form-row"><label for="kitchen-face">Ściana</label><select id="kitchen-face" class="dark-input"></select></div>
+                        <div id="kitchen-item-title" class="cad-modal-section"></div>
+                        <div class="form-row"><label for="kitchen-kind">Rodzaj</label><select id="kitchen-kind" class="dark-input"></select></div>
+                        <div class="form-row"><label for="kitchen-width">Szerokość [cm]</label><input id="kitchen-width" class="dark-input" type="number" step="5" /></div>
+                        <div class="form-row"><label for="kitchen-preset">Gotowy zestaw</label><select id="kitchen-preset" class="dark-input"></select></div>
+                        <div class="cabinet-buttons"><button id="kitchen-inside" class="cad-btn">Urządź szafkę…</button></div>
+                        <div class="form-row"><label for="kitchen-linked">Wiszące razem z dolnymi</label><input id="kitchen-linked" type="checkbox" /></div>
+                        <div class="cad-modal-section">Wygląd całej kuchni</div>
+                        <div class="form-row"><label for="kitchen-front-lower">Fronty dolne</label><select id="kitchen-front-lower" class="dark-input"></select></div>
+                        <div class="form-row"><label for="kitchen-front-upper">Fronty górne</label><select id="kitchen-front-upper" class="dark-input"></select></div>
+                        <div class="form-row"><label for="kitchen-body">Korpus</label><select id="kitchen-body" class="dark-input"></select></div>
+                        <div class="form-row"><label for="kitchen-top">Blat</label><select id="kitchen-top" class="dark-input"></select></div>
+                        <div class="form-row"><label for="kitchen-plinth">Cokół</label><select id="kitchen-plinth" class="dark-input"></select></div>
+                        <div class="form-row"><label for="kitchen-handle">Uchwyty</label><select id="kitchen-handle" class="dark-input"></select></div>
+                        <div class="form-row"><label for="kitchen-handle-color">Kolor uchwytów</label><select id="kitchen-handle-color" class="dark-input"></select></div>
+                    </div>
+                </div>
+            </div>
+            <div class="cad-modal-footer">
+                <button id="kitchen-cancel" class="cad-btn">Anuluj</button>
+                <button id="kitchen-ok" class="cad-btn primary">Zastosuj</button>
             </div>
         </div>
     </div>
