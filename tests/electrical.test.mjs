@@ -89,3 +89,12 @@ test('przewody w jednej linii, ale rozłączne, nie są rozsuwane; skok łączy 
     assert.deepEqual(spread[0].paths, [[[0, -0.05], [2, -0.05]]]);
     assert.deepEqual(spread[1].paths, [[[2, 0.05], [0, 0.05]]]);
 });
+
+test('niższa podłoga: przewód w posadzce schodzi z nią i jest dłuższy o pion', () => {
+    const floor = lowered => ({ elevation: 0, height: 2.7, walls: [], links: [], devices: [], lowered, points: [
+        { id: 'b', category: 'SWITCHBOARD', x: 0, y: 1, z: 0, room: 'Hol' }, { id: 's', category: 'SOCKET_230', x: 6, y: 0.3, z: 0, room: 'Garaż' }] });
+    const own = lowered => planElectrical({ floors: [floor(lowered)], via: 'FLOOR' }).circuits.find(c => c.points.includes('s'));
+    const flat = own(undefined), low = own([{ level: -0.15, rects: [{ x0: 4, x1: 8, z0: -2, z1: 2 }] }]);
+    assert.ok(Math.abs(low.length - flat.length - 0.3) < 1e-6);
+    assert.ok(low.paths[0].path.some(p => p[1] === -0.15));
+});

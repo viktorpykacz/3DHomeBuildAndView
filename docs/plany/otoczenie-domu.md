@@ -94,7 +94,7 @@ Ustalone: rzut parteru od architekta jest aktualny (potwierdzone 2026-12-16), wi
 - Parser czyta teraz nazwy warstw z polskimi literami (były zapisane szesnastkowo).
 - Program nie sprawdza wyjątków z § 11, przepisów przeciwpożarowych ani innych ustaleń planu miejscowego.
 
-Do decyzji: rzut podaje podłogę garażu i kotłowni na −0,15, a koniec podjazdu na −0,25 (spadek 2,5%). Program ma jedną wysokość podłogi na kondygnacji, więc pochylnia zaczyna się na poziomie parteru. Osobny poziom podłogi pomieszczenia nie wszedł do tego etapu.
+Podłogę garażu i kotłowni na −0,15 ustawia się w oknie „Pomieszczenia”, a pochylnia zaczyna się wtedy na tym poziomie (`2026-12-28-nizsza-podloga.md`).
 
 ## Etap 5. Jacuzzi, sauna i wyposażenie (zrobione)
 - **Katalog** jak meble, w prawdziwych wymiarach, które można zmienić: jacuzzi (stojące i zagłębione w tarasie), sauna ogrodowa (beczka i domek), meble tarasowe, leżaki, parasol, grill i kuchnia ogrodowa, altana, wiata na samochód, domek narzędziowy, palenisko, huśtawka, piaskownica, śmietniki.

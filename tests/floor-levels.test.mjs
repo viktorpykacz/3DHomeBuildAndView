@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_DROP, blockReason, clampLevel, doorLevel, isPassage, levelAt, loweredSpaces, setRoomLevel, slabLevels } from '../StandaloneApp/wwwroot/floor-levels.js';
+import { MAX_DROP, blockReason, clampLevel, doorLevel, isPassage, levelAt, lowerPath, lowerRuns, loweredSpaces, setRoomLevel, slabLevels } from '../StandaloneApp/wwwroot/floor-levels.js';
 import { floorFootprint } from '../StandaloneApp/wwwroot/floors.js';
 
 const wall = (x1, z1, x2, z2, thickness, openings = []) => ({ start: { x: x1, z: z1 }, end: { x: x2, z: z2 }, thickness, openings });
@@ -112,4 +112,37 @@ test('listwa przerywa się przy drzwiach na poziomie podłogi, a pod progiem prz
     assert.ok(!isPassage(0, -0.15, 0.08), 'próg 15 cm nad listwą 8 cm');
     assert.ok(isPassage(0, -0.15, 0.2), 'listwa wyższa niż próg');
     assert.ok(!isPassage(0.05, 0, 0.2), 'bez obniżenia granica jest taka jak dotąd');
+});
+
+const LOW = [{ level: -0.15, rects: [{ x0: 0, x1: 4, z0: 0, z1: 4 }] }], TWO = [...LOW, { level: -0.1, rects: [{ x0: 4.2, x1: 8, z0: 0, z1: 4 }] }];
+
+test('trasa w podłodze schodzi na poziom niższego pokoju i wraca przy ścianie', () => {
+    assert.deepEqual(lowerPath([[1, 0.3, 1], [1, 0, 1], [6, 0, 1], [6, 0.3, 1]], LOW), [[1, 0.3, 1], [1, -0.15, 1], [4, -0.15, 1], [4, 0, 1], [6, 0, 1], [6, 0.3, 1]]);
+});
+
+test('punkt na niższej podłodze nie ma zbędnego odcinka w górę', () => {
+    assert.deepEqual(lowerPath([[1, -0.15, 1], [1, 0, 1], [3, 0, 1], [3, 0, 3], [3, 0.5, 3]], LOW), [[1, -0.15, 1], [3, -0.15, 1], [3, -0.15, 3], [3, 0.5, 3]]);
+});
+
+test('w ścianie między dwoma niższymi pokojami trasa trzyma wyższą z podłóg', () => {
+    assert.deepEqual(lowerPath([[1, 0, 1], [7, 0, 1]], TWO), [[1, -0.15, 1], [4, -0.15, 1], [4, -0.1, 1], [7, -0.1, 1]]);
+});
+
+test('trasa pod stropem, w ziemi i bez obniżeń zostaje bez zmian', () => {
+    const high = [[1, 2.7, 1], [6, 2.7, 1]], under = [[1, -0.35, 1], [6, -0.4, 1]], flat = [[1, 0, 1], [6, 0, 1]];
+    assert.deepEqual(lowerPath(high, LOW), high);
+    assert.deepEqual(lowerPath(under, LOW), under);
+    assert.equal(lowerPath(flat, []), flat);
+});
+
+test('przebiegi: długość rośnie o piony, zapas zostaje, rury w ziemi i podejścia kanalizacji pominięte', () => {
+    const run = (kind, system, more) => ({ kind, system, floor: 0, path: [[1, 0, 1], [6, 0, 1]], length: 5.5, ...more }), floors = [{ lowered: LOW }];
+    const [water, buried, sewage, riser] = lowerRuns([run('WATER_COLD', 'WATER'), run('WATER_BURIED', 'WATER'), run('SEWAGE_50', 'SEWAGE'),
+        run('SEWAGE_110', 'SEWAGE', { riser: true, path: [[1, 0, 1], [1, 3, 1]], length: 3 })], floors);
+    near(water.length, 5.65);
+    assert.equal(buried.length, 5.5);
+    assert.equal(sewage.length, 5.5);
+    near(riser.length, 3.15);
+    const same = [run('WATER_COLD', 'WATER')];
+    assert.equal(lowerRuns(same, [{}])[0], same[0]);
 });

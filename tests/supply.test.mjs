@@ -74,3 +74,10 @@ test('gaz w domu biegnie wewnątrz obrysu, nie po elewacji', () => {
         }
     }
 });
+
+test('niższa podłoga: kabel w posadzce do rozdzielnicy schodzi z nią', () => {
+    const points = [{ id: 'zk', category: 'METER_BOX', mount: 'WALL', x: 0, y: 1, z: 0 }, { id: 'r', category: 'SWITCHBOARD', mount: 'WALL', x: 5, y: 1.35, z: 0 }];
+    const { runs } = planSupply({ floors: [{ elevation: 0, height: 2.7, walls: [], points, lowered: [{ level: -0.15, rects: [{ x0: 3, x1: 6, z0: -1, z1: 1 }] }] }] });
+    const own = runs.find(r => r.id === 'r');
+    assert.ok(own.path.some(p => p[1] === -0.15 && p[0] === 3) && own.path.some(p => p[1] === 0 && p[0] === 3));
+});

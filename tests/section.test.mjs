@@ -115,3 +115,9 @@ test('opisy poziomów nie nachodzą na siebie', () => {
     ys.slice(1).forEach((y, i) => assert.ok(y - ys[i] >= 0.3 - 1e-9));
     near(ys[2], 3.1); near(ys[0], 0); near(ys[4], 9);
 });
+
+test('poziomy obniżonych pokoi stają przy przekroju obok kondygnacji', () => {
+    const section = { a: { x: 0, z: 0 }, b: { x: 5, z: 0 } }, floors = [{ elevationY: 0, name: 'Parter' }];
+    assert.deepEqual(sectionLevels(section, floors, [], -0.25, [{ y: -0.15, name: 'Garaż' }, { y: -0.15, name: 'Kotłownia' }]).map(l => [l.y, l.name]),
+        [[-0.25, 'Teren'], [-0.15, 'Garaż, Kotłownia'], [0, 'Parter']]);
+});

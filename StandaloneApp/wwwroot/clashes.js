@@ -1,6 +1,7 @@
 // Koordynacja instalacji: kolizje tras, odstępy w ziemi i przepusty przez ściany, stropy i fundament.
 // Czyste funkcje bez DOM i Three.js (testy: tests/clashes.test.mjs). Przypomnienia, nie projekt branżowy.
 import { PIPE_KINDS } from './pipes.js';
+import { levelAt } from './floor-levels.js';
 
 export const CLASH_RULES = {
     diameter: 32,     // mm: kolizja liczy się, gdy oba przewody są co najmniej tak grube; cieńszy omija
@@ -92,7 +93,7 @@ export function findClashes({ runs = [], floors = [] } = {}) {
             const hit = closest(s, t);
             if (!hit || hit.distance >= (diameterOf(a) + diameterOf(b)) / 2000 - 0.005) continue;
             if (ends.some(e => length(sub(e, hit.point)) < CLASH_RULES.ends)) continue;
-            add('CLASH', a, hit.point, kinds, `${name(a)} przecina się z: ${name(b)}, ${number(hit.point[1] - floors[a.floor].elevation)} m nad posadzką.`);
+            add('CLASH', a, hit.point, kinds, `${name(a)} przecina się z: ${name(b)}, ${number(hit.point[1] - floors[a.floor].elevation - levelAt(floors[a.floor].lowered || [], hit.point[0], hit.point[2]))} m nad posadzką.`);
         }
     }));
     return found;

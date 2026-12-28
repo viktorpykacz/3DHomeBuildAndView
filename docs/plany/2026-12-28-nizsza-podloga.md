@@ -1,6 +1,6 @@
 # Niższa podłoga w pomieszczeniu
 
-Stan: projekt zaakceptowany 2026-12-28. Kroki 1 i 2 zrobione 2026-12-28, krok 3 niezaczęty.
+Stan: projekt zaakceptowany 2026-12-28. Wszystkie trzy kroki zrobione 2026-12-28. Moc klimatyzacji liczy się z powierzchni podłogi i szyb, więc wysokość pokoju jej nie zmienia.
 
 ## Po co
 

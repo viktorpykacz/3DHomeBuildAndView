@@ -1,5 +1,6 @@
 // Przyłącza prądu i gazu: kabel i rura w ziemi od skrzynki, rury gazowe w domu, kontrole i aksonometria.
 // Trasy liczy pipes.js. Czyste funkcje bez DOM i Three.js (testy: tests/supply.test.mjs).
+import { lowerRuns } from './floor-levels.js';
 import { PIPE_KINDS, routeStar, trenchRun } from './pipes.js';
 import { polygonContains } from './rooms.js';
 
@@ -104,7 +105,7 @@ export function planSupply({ floors = [], ground = 0, edges = [], via = {}, grou
             });
         }
     }
-    return { runs, missing };
+    return { runs: lowerRuns(runs, floors), missing };
 }
 
 /** Spadek napięcia w procentach: moc [W], długość [m], przekrój [mm²], trzy fazy, miedź. */

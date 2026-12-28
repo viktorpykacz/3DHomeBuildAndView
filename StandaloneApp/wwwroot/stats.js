@@ -81,6 +81,9 @@ export function buildingStats({ floors, roofs = [], roofWindows = [], terrain = 
         };
     });
 
+    // Pokój z podłogą niżej niż kondygnacja (drop < 0) jest o tyle wyższy
+    const heightIn = (level, room) => room.drop ? (x, z) => level.heightAt(x, z) - room.drop : level.heightAt;
+
     /** Pokój w tym miejscu; przez pustkę w stropie sięga do pokoju piętro niżej. */
     const roomAt = (i, x, z) => {
         const level = levels[i];
@@ -119,8 +122,8 @@ export function buildingStats({ floors, roofs = [], roofWindows = [], terrain = 
     const result = levels.map(level => {
         const rooms = level.rooms.map(r => ({
             id: r.id, number: r.number, name: r.name, outline: r.outline, area: r.area,
-            highArea: r.area * shareAbove(r.outline, level.heightAt, FULL_HEIGHT),
-            wallArea: Math.max(0, wallsAround(r.outline, level.walls, level.heightAt) + r.upperWalls - r.openings),
+            highArea: r.area * shareAbove(r.outline, heightIn(level, r), FULL_HEIGHT),
+            wallArea: Math.max(0, wallsAround(r.outline, level.walls, heightIn(level, r)) + r.upperWalls - r.openings),
             windows: r.windows, glass: r.glass, ratio: r.glass > 0 ? r.area / r.glass : null
         }));
         const wallGroup = list => ({

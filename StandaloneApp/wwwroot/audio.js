@@ -1,6 +1,7 @@
 // Kino domowe i nagłośnienie: układ głośników, ekran, przewody, kontrole, schemat i przekrój.
 // Czyste funkcje bez DOM i Three.js (testy: tests/audio.test.mjs). Zalecenia, nie projekt akustyczny.
 import { routeStar } from './pipes.js';
+import { levelAt } from './floor-levels.js';
 import { keepInside } from './plumbing.js';
 import { polygonContains } from './rooms.js';
 
@@ -85,15 +86,17 @@ export function planAudio({ floors = [], rooms = [], edges = [] } = {}) {
     const all = floors.flatMap((f, floor) => f.points.map(p => ({ ...p, floor })));
     const of = category => all.filter(p => p.category === category);
     const result = { runs: [], cinema: null, proposals: [], missing: [] };
-    const seat = of('AV_SEAT')[0], screen = seat && of('AV_SCREEN').filter(s => s.floor === seat.floor).sort((a, b) => flat(a, seat) - flat(b, seat))[0];
+    // W kinie wysokości liczą się od podłogi pokoju, także gdy leży niżej niż kondygnacja
+    const seat = of('AV_SEAT')[0], base = seat ? levelAt(floors[seat.floor].lowered || [], seat.x, seat.z) : 0;
+    const screen = seat && of('AV_SCREEN').filter(s => s.floor === seat.floor).sort((a, b) => flat(a, seat) - flat(b, seat)).map(s => ({ ...s, y: round(s.y - base) }))[0];
     if (seat && screen) {
         const { distance, f, r } = axes(seat, screen), room = rooms.find(m => m.floor === seat.floor && polygonContains(m.outline, seat.x, seat.z));
         const speakers = all.filter(p => SPEAKERS.includes(p.category) && p.floor === seat.floor && CHANNELS[p.channel]).map(p => {
             const x = p.x - seat.x, z = p.z - seat.z, ahead = x * f.x + z * f.z, side = x * r.x + z * r.z;
-            const y = p.mount === 'FLOOR' && p.category === 'SPEAKER' ? p.y + HALF : p.y;
+            const y = p.mount === 'FLOOR' && p.category === 'SPEAKER' ? p.y - base + HALF : p.y - base;
             return { id: p.id, channel: p.channel, x: p.x, z: p.z, y: round(y), ahead: round(ahead), azimuth: Math.round(degrees(Math.atan2(side, ahead))), elevation: Math.round(degrees(Math.atan2(y - AUDIO_RULES.ears, Math.hypot(ahead, side)))) };
         });
-        const layout = LAYOUTS[seat.layout] ? seat.layout : '5.1', height = floors[seat.floor].height;
+        const layout = LAYOUTS[seat.layout] ? seat.layout : '5.1', height = round(floors[seat.floor].height - base);
         const projector = of('AV_PROJECTOR').find(p => p.floor === seat.floor);
         const size = screenSize(screen.diagonal || 75);
         result.cinema = {

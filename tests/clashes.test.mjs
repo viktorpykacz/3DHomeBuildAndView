@@ -70,3 +70,10 @@ test('pion kanalizacyjny na piętrze daje przepust przez strop, także gdy nie m
         assert.deepEqual(found.map(p => [p.through, p.floor, p.kinds]), [['strop', 1, ['SEWAGE_110']]]);
     }
 });
+
+test('wysokość kolizji w niższym pokoju liczy się od jego podłogi', () => {
+    const run = (kind, system, path) => ({ kind, system, floor: 0, path });
+    const runs = [run('SEWAGE_110', 'SEWAGE', [[0, 1, 2], [4, 1, 2]]), run('DUCT_SUPPLY', 'VENT', [[2, 1, 0], [2, 1, 4]])];
+    const [hit] = findClashes({ runs, floors: [{ elevation: 0, lowered: [{ level: -0.15, rects: [{ x0: 0, x1: 4, z0: 0, z1: 4 }] }] }] });
+    assert.match(hit.text, /1,15 m nad posadzką/);
+});

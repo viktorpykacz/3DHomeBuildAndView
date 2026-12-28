@@ -105,3 +105,13 @@ test('każde urządzenie audio ma bryłę 3D w swoim rozmiarze', async () => {
         for (const p of parts) assert.ok([p.x, p.y, p.z, p.w, p.h, p.d].every(Number.isFinite), category);
     }
 });
+
+test('kino w niższym pokoju: wysokości i proponowane kolumny liczą się od jego podłogi', () => {
+    const at = drop => planAudio({ floors: [{ elevation: 0, height: 2.7, walls: [], points: [
+        { id: 'w', category: 'AV_SEAT', x: 0, y: drop, z: 0, layout: '5.1' }, { id: 'e', category: 'AV_SCREEN', x: 0, y: 1.2 + drop, z: 3, diagonal: 75 },
+        { id: 'g', category: 'SPEAKER', channel: 'SL', mount: 'WALL', x: 2, y: 1.4 + drop, z: 0 }], ...(drop && { lowered: [{ level: drop, rects: [{ x0: -4, x1: 4, z0: -4, z1: 4 }] }] }) }] });
+    const flat = at(0), low = at(-0.15);
+    assert.deepEqual(low.cinema.speakers, flat.cinema.speakers);
+    assert.deepEqual(low.proposals, flat.proposals);
+    assert.equal(low.cinema.height, 2.85);
+});

@@ -4047,6 +4047,12 @@ function standingOpening(floor, wall, op) {
 /** O ile podłoga w punkcie leży niżej niż kondygnacja: 0 albo liczba ujemna. */
 const floorDrop = (floor, x, z) => { const lowered = loweredFloor(floor); return lowered ? levelAt(lowered.spaces, x, z) : 0; };
 
+/** O ile podłoga pokoju leży niżej niż kondygnacja: 0 albo liczba ujemna. */
+function roomDrop(floor, room) {
+    const place = loweredFloor(floor) && labelPlace(room.outline);
+    return place ? floorDrop(floor, place.x, place.z) : 0;
+}
+
 /** To samo przy licu ściany: liczy się pokój, w który patrzy normalna. */
 const faceDrop = (floor, { x, z, normal }) => floorDrop(floor, x + normal.x * 0.1, z + normal.z * 0.1);
 
@@ -4100,7 +4106,7 @@ function dropSides(floorIdx, { level, footprint }) {
         const room = lowered.spaces.find(s => s.rects.some(r => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1))?.room, thickness = slabThickness(projectData.floors, floorIdx);
         const points = [[e.x0, level - thickness, e.z0], [e.x1, level - thickness, e.z1], [e.x1, level, e.z1], [e.x0, level, e.z0]].map(([px, y, pz]) => ({ x: px, y: y + elevation, z: pz }));
         if (e.nx > 0 || e.nz < 0) points.reverse();
-        bands.push({ points, uv: points.map(p => [e.nx ? p.z : p.x, p.y]), finish: finishAbove(floorIdx, (e.x0 + e.x1) / 2, (e.z0 + e.z1) / 2, [e.nx, e.nz]) || (room ? roomFinish(floorIdx, room, 'walls') : houseFinish('walls')) });
+        bands.push({ points, area: Math.hypot(e.x1 - e.x0, e.z1 - e.z0) * (level - below.level), uv: points.map(p => [e.nx ? p.z : p.x, p.y]), finish: finishAbove(floorIdx, (e.x0 + e.x1) / 2, (e.z0 + e.z1) / 2, [e.nx, e.nz]) || (room ? roomFinish(floorIdx, room, 'walls') : houseFinish('walls')) });
         return false;
     });
     return { footprint: { ...footprint, edges }, bands };
@@ -4964,9 +4970,10 @@ function getMaterialReport() {
                 add('facade', finish, Math.abs(flat.slice(1).reduce((s, q, i) => s + flat[i][0] * q[1] - q[0] * flat[i][1], 0)) / 2);
             }
         }
+        for (const band of floorSlabs(floorIdx).flatMap(slab => dropSides(floorIdx, slab).bands)) add('walls', band.finish, band.area); // bok uskoku przy niższej podłodze
         for (const c of floor.columns || []) {
             const finish = columnFinish(c), w = c.width || 0.3;
-            if (finish) add('columns', finish, (c.round ? Math.PI * w : 2 * (w + (c.depth || w))) * (c.height || floor.defaultHeight));
+            if (finish) add('columns', finish, (c.round ? Math.PI * w : 2 * (w + (c.depth || w))) * columnReach(floor, c).height);
         }
         for (const furn of floor.furnitures || []) { // fronty z własnego materiału; zwykły kolor frontu nie jest materiałem do kupienia
             const handles = hasHandles(furn.assetId) ? frontHandles(furn.assetId, furn.customSize || CATALOG_ITEMS[furn.assetId].size, furn.handle).length : 0;
@@ -5705,7 +5712,7 @@ function getBuildingStats() {
             });
             return { start: wall.start, end: wall.end, thickness: wall.thickness, area: shape.length * shape.top.reduce((s, part) => s + (part.t1 - part.t0) * average(part), 0), openings };
         });
-        return { id: floor.id, name: floor.name, elevationY: floor.elevationY, height: floor.defaultHeight, rooms: getRooms(i), holes: slabHoles(i), voids: floor.slabOpenings || [], walls };
+        return { id: floor.id, name: floor.name, elevationY: floor.elevationY, height: floor.defaultHeight, rooms: getRooms(i).map(r => ({ ...r, drop: roomDrop(floor, r) })), holes: slabHoles(i), voids: floor.slabOpenings || [], walls };
     });
     const roofWindows = roofs.flatMap(roof => [
         ...(roof.windows || []).map(w => {
@@ -5754,7 +5761,7 @@ function getHeatLoss() {
             const gross = shape.length * shape.top.reduce((s, q) => s + (q.t1 - q.t0) * (q.front[0] + q.front[1] + q.back[0] + q.back[1]) / 4, 0);
             const inside = u => { for (const s of [1, -1]) { const r = roomAt(wall.start.x + d.x * u + d.nx * reach * s, wall.start.z + d.z * u + d.nz * reach * s); if (r) return r; } return null; };
             const n = Math.max(2, Math.ceil(shape.length / 0.25)), uw = outerWallU(wall, env);
-            for (let k = 0; k < n; k++) { const r = inside((k + 0.5) / n * shape.length); if (r) { parts.get(r).wall += gross / n; parts.get(r).wallUA += uw * gross / n; } }
+            for (let k = 0; k < n; k++) { const r = inside((k + 0.5) / n * shape.length); if (r) { const area = (gross - shape.length * roomDrop(floor, r)) / n; parts.get(r).wall += area; parts.get(r).wallUA += uw * area; } }
             for (const op of wall.openings || []) {
                 const polygon = shape.openings.get(op.id), r = polygon && inside(op.dist);
                 if (!r) continue;
@@ -5772,7 +5779,7 @@ function getHeatLoss() {
             }
             if (floorIdx === 0) list.push({ area: room.area, u: u.ground, factor: GROUND_FACTOR });
             const inside = roomTemperature(room.name);
-            return { floor: floor.name, room, inside, ...roomHeatLoss({ parts: list, volume: room.area * floor.defaultHeight, inside, outside: env.outside }) };
+            return { floor: floor.name, room, inside, ...roomHeatLoss({ parts: list, volume: room.area * (floor.defaultHeight - roomDrop(floor, room)), inside, outside: env.outside }) };
         });
     });
     const area = result.reduce((s, r) => s + r.room.area, 0), total = result.reduce((s, r) => s + r.total, 0);
@@ -5890,7 +5897,7 @@ function getProjectChecks() {
     projectData.floors.forEach((floor, floorIdx) => {
         const rooms = getRooms(floorIdx), statRooms = stats.floors[floorIdx]?.rooms || [];
         const at = (room, extra) => { const p = labelPlace(room.outline) || { x: room.outline[0][0], z: room.outline[0][1] }; return { floorIdx, x: p.x, z: p.z, outline: room.outline, ...extra }; };
-        const roomInput = statRooms.map((r, i) => ({ key: `room:${floorIdx}:${i}`, name: r.name, area: r.area, glass: r.glass, height: floorIdx === top && pitched ? null : floor.defaultHeight, room: r }));
+        const roomInput = statRooms.map((r, i) => ({ key: `room:${floorIdx}:${i}`, name: r.name, area: r.area, glass: r.glass, height: floorIdx === top && pitched ? null : floor.defaultHeight - roomDrop(floor, r), room: r }));
         for (const issue of checkRooms(roomInput)) located.push({ ...issue, place: at(roomInput.find(r => r.key === issue.key).room) });
         const outer = new Set(outerWalls(floor.walls).map(w => w.id)), miters = solveWallMiters(floor.walls);
         const roomAt = (x, z) => rooms.find(r => polygonContains(r.outline, x, z));
@@ -5922,10 +5929,10 @@ function getProjectChecks() {
         const pieces = (floor.furnitures || []).filter(f => !isGardenAsset(f.assetId)).flatMap(f => {
             const cat = CATALOG_ITEMS[f.assetId], size = f.customSize || cat?.size;
             if (!size) return [];
-            const a = f.rotY || 0, cx = f.pos.x + Math.sin(a) * size.z / 2, cz = f.pos.z + Math.cos(a) * size.z / 2, y0 = f.pos.y || 0;
+            const a = f.rotY || 0, cx = f.pos.x + Math.sin(a) * size.z / 2, cz = f.pos.z + Math.cos(a) * size.z / 2, y0 = f.pos.y || 0, drop = furnitureY(floor, f) - f.pos.y;
             places.set(`furn:${f.id}`, { floorIdx, x: cx, z: cz });
             const group = cat?.group || (/^(cabinet|appliance)_/.test(f.assetId) ? 'KITCHEN' : null);
-            return [{ key: `furn:${f.id}`, assetId: f.assetId, group, cat, name: cat?.name || 'Mebel', rect: { cx, cz, w: size.x, d: size.z, angle: a }, y0, y1: y0 + size.y }];
+            return [{ key: `furn:${f.id}`, assetId: f.assetId, group, cat, name: cat?.name || 'Mebel', rect: { cx, cz, w: size.x, d: size.z, angle: a }, y0, y1: y0 + size.y, drop }];
         });
         const SOFT = /^(rug|rug_round|curtains|roller_blind|venetian_blind|picture|mirror|tv_wall|linear_drain|shower_tray|plant_pot|floor_lamp)$/;
         const wallRects = floor.walls.filter(w => dist2D(w.start, w.end) > 0.05).map(w => {
@@ -5970,7 +5977,8 @@ function getProjectChecks() {
                 b: { x: w.start.x + d.x * (o.dist + o.width / 2), z: w.start.z + d.z * (o.dist + o.width / 2) }
             }));
         });
-        const blocking = pieces.filter(p => !SOFT.test(p.assetId) && !p.cat?.fitWindow && !/^kitchen_(sink|hob|countertop|upstand)$/.test(p.assetId)); // zlew i płyta leżą w blacie
+        const blocking = pieces.filter(p => !SOFT.test(p.assetId) && !p.cat?.fitWindow && !/^kitchen_(sink|hob|countertop|upstand)$/.test(p.assetId)) // zlew i płyta leżą w blacie
+            .map(p => ({ ...p, y0: p.y0 + p.drop, y1: p.y1 + p.drop })); // okna mierzy się od kondygnacji, meble od podłogi pokoju
         const seen = new Set();
         for (const issue of checkWindows(windows, blocking)) if (!seen.has(issue.key)) { seen.add(issue.key); located.push({ ...issue, place: places.get(issue.key) }); }
 
@@ -8299,7 +8307,6 @@ function planWallAt(floorIdx, x, z) {
 }
 
 /** Co dostanie płytki po kliknięciu: { floorIdx, room, key, spans, onFloor } albo { error }. */
-const roomDrop = (floorIdx, room) => { const { x, z } = labelPlace(room.outline); return floorDrop(projectData.floors[floorIdx], x, z); };
 
 function tileSpot(clientX, clientY) {
     const isRoom = isTilingRoom(), byFloor = () => {
@@ -8370,13 +8377,13 @@ function tileStartAt(clientX, clientY) {
         const round = v => Math.round(v * 10000) / 10000;
         return {
             point: new THREE.Vector3(wall.start.x + d.x * u + d.nx * out, base + at.y, wall.start.z + d.z * u + d.nz * out),
-            label: `${cm(u - field.u0)} od brzegu pola, ${cm(at.y - (target.room ? roomDrop(target.room.floorIdx, target.room.room) : 0))} nad podłogą`,
+            label: `${cm(u - field.u0)} od brzegu pola, ${cm(at.y - (target.room ? roomDrop(projectData.floors[target.room.floorIdx], target.room.room) : 0))} nad podłogą`,
             apply: () => { field.source.start = { u: round(u - half[0]), y: round(at.y - half[1]) }; }
         };
     }
     if (target.place !== 'floors' || !target.room) return { error: 'Punkt startu ustawia się w pokoju: na podłodze albo ścianie' };
     const { floorIdx, room } = target.room, { elevationY, walls } = projectData.floors[floorIdx];
-    const raw = new THREE.Vector3(), level = elevationY + roomDrop(floorIdx, room);
+    const raw = new THREE.Vector3(), level = elevationY + roomDrop(projectData.floors[floorIdx], room);
     if (!raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), -level), raw)) return { error: 'Wskaż miejsce na podłodze' };
     // Dociąganie do ścian, środka pokoju oraz brzegów i środków drzwi
     const xs = room.outline.map(p => p[0]), zs = room.outline.map(p => p[1]), box = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
@@ -8421,7 +8428,7 @@ function previewTile(clientX, clientY) {
     }
     const target = tileSpot(clientX, clientY), finish = tileFinish();
     if (target.error) { showFloatingBadge(clientX, clientY, target.error); return; }
-    const height = target.spans.length ? tileHeight() : 0, floor = target.onFloor, base = projectData.floors[target.floorIdx].elevationY + roomDrop(target.floorIdx, target.room);
+    const height = target.spans.length ? tileHeight() : 0, floor = target.onFloor, base = projectData.floors[target.floorIdx].elevationY + roomDrop(projectData.floors[target.floorIdx], target.room);
     if (height) addMeasureLines(target.spans.flatMap(({ wall, side, u0, u1 }) => { // obrys miejsca, które dostanie płytki
         const d = wallDirection(wall), out = side * (wall.thickness / 2 + 0.01), at = (u, y) => ({ x: wall.start.x + d.x * u + d.nx * out, y: base + y, z: wall.start.z + d.z * u + d.nz * out });
         return [[at(u0, 0), at(u1, 0)], [at(u1, 0), at(u1, height)], [at(u1, height), at(u0, height)], [at(u0, height), at(u0, 0)]];
@@ -8438,7 +8445,7 @@ function tileRoom(clientX, clientY) {
     if (!onFloor && !height) { setTelemetry(isTilingRoom() ? 'Płytki: zaznacz podłogę albo wpisz wysokość na ścianach.' : 'Płytki: wpisz wysokość na ścianie.', true); return; }
     const band = height && bandChoice ? tileBand(bandChoice, height) : null;
     if (band?.error) { setTelemetry(`Płytki: ${band.error}`, true); return; }
-    const spans = height ? target.spans : [], drop = roomDrop(target.floorIdx, target.room), top = height + drop; // pola ścian liczą się od kondygnacji
+    const spans = height ? target.spans : [], drop = roomDrop(projectData.floors[target.floorIdx], target.room), top = height + drop; // pola ścian liczą się od kondygnacji
     executeWithUndo(`Płytki: ${target.room.name || 'pokój'}`, () => {
         if (onFloor) setRoomFinish(target.floorIdx, target.room, 'floors', { ...finish });
         for (const { wall, side, u0, u1 } of spans) {
@@ -10788,10 +10795,10 @@ function getElectrical() {
         });
         const devices = (floor.furnitures || []).filter(f => DEVICE_KINDS[f.assetId]).map(f => {
             const kind = DEVICE_KINDS[f.assetId], turn = f.rotY || 0;
-            return { id: f.id, kind, x: f.pos.x, y: DEVICE_HEIGHTS[kind], z: f.pos.z, wallId: f.wallId || undefined,
+            return { id: f.id, kind, x: f.pos.x, y: DEVICE_HEIGHTS[kind] + floorDrop(floor, ...furnitureCentre(f)), z: f.pos.z, wallId: f.wallId || undefined,
                 room: roomAt(f.pos.x + Math.sin(turn) * 0.2, f.pos.z + Math.cos(turn) * 0.2) };
         });
-        return { elevation: floor.elevationY, height: floor.defaultHeight, walls: floor.walls, links: floor.mepLinks || [], points, devices };
+        return { elevation: floor.elevationY, height: floor.defaultHeight, walls: floor.walls, lowered: loweredFloor(floor)?.spaces, links: floor.mepLinks || [], points, devices };
     });
     return electricalCache = planElectrical({ floors, ...readWiring(projectData.wiring) });
 }
@@ -10903,11 +10910,11 @@ pipeGeometry.userData.shared = true;
 function getPiping() {
     if (pipingCache) return pipingCache;
     const floors = projectData.floors.map(floor => ({
-        elevation: floor.elevationY, height: floor.defaultHeight, walls: floor.walls,
+        elevation: floor.elevationY, height: floor.defaultHeight, walls: floor.walls, lowered: loweredFloor(floor)?.spaces,
         points: [
             ...floorPoints(floor).map(({ mep, wall }) => ({ id: mep.id, category: mep.category, mount: mep.mount, x: mep.worldPos.x, y: mep.worldPos.y, z: mep.worldPos.z, wallId: wall?.id, power: mep.power, section: mep.section, circulation: mep.circulation, capacity: mep.capacity, cooling: mep.cooling, maxLength: mep.maxLength, maxRise: mep.maxRise, layout: mep.layout, diagonal: mep.diagonal, screen: mep.screen, channel: mep.channel, cable: mep.cable, angle: mep.angle })),
             // Płyta gazowa jest meblem; przyłącze ma pod blatem, w głębi szafki
-            ...(floor.furnitures || []).filter(f => f.assetId === 'kitchen_gas_hob').map(f => ({ id: f.id, category: 'GAS_HOB', mount: 'FURNITURE', x: f.pos.x + Math.sin(f.rotY || 0) * 0.1, y: 0.7, z: f.pos.z + Math.cos(f.rotY || 0) * 0.1 }))
+            ...(floor.furnitures || []).filter(f => f.assetId === 'kitchen_gas_hob').map(f => ({ id: f.id, category: 'GAS_HOB', mount: 'FURNITURE', x: f.pos.x + Math.sin(f.rotY || 0) * 0.1, y: 0.7 + floorDrop(floor, ...furnitureCentre(f)), z: f.pos.z + Math.cos(f.rotY || 0) * 0.1 }))
         ]
     }));
     const via = projectData.pipes?.via || {}, ground = Math.max(0, currentPlinth().index);
@@ -10968,7 +10975,7 @@ const CABLE_RUNS = ['POWER_BURIED', 'AC_CABLE', 'SPEAKER_15', 'SPEAKER_25', 'SPE
 /** Kontrole gazu, zasilania, wody i kanalizacji z pomieszczeniami ze statystyk. */
 function getSupplyIssues() {
     const { supply, floors, ground, edges } = getPiping(), stats = getBuildingStats();
-    const rooms = stats.floors.flatMap((f, floor) => (f?.rooms || []).filter(r => r.outline).map(r => ({ floor, name: r.name, outline: r.outline, area: r.area, height: floors[floor].height })));
+    const rooms = stats.floors.flatMap((f, floor) => (f?.rooms || []).filter(r => r.outline).map(r => ({ floor, name: r.name, outline: r.outline, area: r.area, height: floors[floor].height - roomDrop(projectData.floors[floor], r) })));
     return [...supplyChecks({ floors, ground, edges, plan: supply, rooms, groundAt: terrainAt }), ...plumbingChecks({ floors, ground, plan: getPiping(), groundAt: terrainAt }), ...ventChecks({ floors, plan: getPiping().vent, groundAt: terrainAt }), ...acChecks({ floors, plan: getPiping().aircon, edges }), ...audioChecks({ floors, plan: getPiping().audio })];
 }
 
@@ -11557,14 +11564,17 @@ function buildSection() {
 /** Nazwy i wysokości pomieszczeń oraz poziomy. out rysuje je w widoku albo na wydruku: { gap, text, lines, dimension }. */
 function addSectionNotes(section, frame, cuts, out) {
     const structure = cuts.filter(c => STRUCTURE.includes(c.kind)).flatMap(c => c.fills);
+    const lowRooms = [];
     projectData.floors.forEach((floor, floorIdx) => {
-        const slab = cuts.filter(c => c.kind === 'SLAB' && c.floorIdx === floorIdx).flatMap(c => c.fills), y = floor.elevationY;
+        const slab = cuts.filter(c => c.kind === 'SLAB' && c.floorIdx === floorIdx).flatMap(c => c.fills);
         for (const room of getRooms(floorIdx)) {
-            for (const span of outlineSpans(frame, room.outline)) addRoomHeights(room, roomHeights(structure, span, y, slab), y, structure, out);
+            const spans = outlineSpans(frame, room.outline), drop = roomDrop(floor, room), y = floor.elevationY + drop;
+            if (drop && spans.length) lowRooms.push({ y, name: room.name });
+            for (const span of spans) addRoomHeights(room, roomHeights(structure, span, y, slab), y, structure, out);
         }
     });
     if (hasTerrain(projectData)) addGroundLine(section, frame, out);
-    addSectionLevels(section, out, u => { const p = fromSection(frame, { u, y: 0 }); return terrainAt(p.x, p.z); });
+    addSectionLevels(section, out, u => { const p = fromSection(frame, { u, y: 0 }); return terrainAt(p.x, p.z); }, lowRooms);
 }
 
 function addRoomHeights(room, groups, floorY, structure, out) {
@@ -11606,7 +11616,7 @@ function addRoomHeights(room, groups, floorY, structure, out) {
     }
 }
 
-const levelsOf = section => sectionLevels(section, projectData.floors, projectData.roofs || [], hasTerrain(projectData) ? groundLevel(projectData) : null);
+const levelsOf = (section, rooms = []) => sectionLevels(section, projectData.floors, projectData.roofs || [], hasTerrain(projectData) ? groundLevel(projectData) : null, rooms);
 
 /** Linia terenu z kreskami gruntu, przerwana tam, gdzie stoi dom. */
 function addGroundLine(section, frame, out) {
@@ -11624,10 +11634,10 @@ function addGroundLine(section, frame, out) {
     out.lines(groundHatch(spans, y), 0x868e96);
 }
 
-function addSectionLevels(section, out, groundAt) {
+function addSectionLevels(section, out, groundAt, rooms = []) {
     const [from, to] = sectionSpan(section, housePoints(), 0.45), slope = terrain() ? [from + 0.45, to - 0.45].map(groundAt) : null;
     // Na spadku poziom terenu podaje się przy obu ścianach skrajnych, a nie w najniższym punkcie domu
-    const levels = slope ? sectionLevels(section, projectData.floors, projectData.roofs || [], slope[1]) : levelsOf(section);
+    const levels = slope ? sectionLevels(section, projectData.floors, projectData.roofs || [], slope[1], rooms) : levelsOf(section, rooms);
     if (slope) out.text(`${formatLevel(slope[0])}  Teren`, { u: from, y: slope[0] - 0.3, align: -1, maxScale: 1.05 });
     const places = spreadLabels(levels.map(l => l.y), out.gap + 0.02);
     levels.forEach(({ y, name }, i) => {
@@ -12381,12 +12391,14 @@ function printedFloor(floorIdx, isBackground) {
     return { items, openings };
 }
 
-const printedRooms = (floorIdx, color) => getRooms(floorIdx).flatMap(room => {
+/** Nazwy i powierzchnie pokoi; poziomy tylko tam, gdzie podłogi się różnią, a na instalacjach (onlyLow) tylko niższe, bo resztę zajmują symbole. */
+const printedRooms = (floorIdx, color, onlyLow = false) => getRooms(floorIdx).flatMap(room => {
+    const floor = projectData.floors[floorIdx], drop = roomDrop(floor, room), hasLevel = drop || (!onlyLow && loweredFloor(floor));
     const place = labelPlace(room.outline, 0.9), words = room.name.split(' ');
     if (!place) return [];
     const isLong = room.name.length > 9 && room.name.length * 0.0013 * printState.scale > place.width && words.length > 1, half = Math.ceil(words.length / 2);
     const name = isLong ? [words.slice(0, half).join(' '), words.slice(half).join(' ')] : [room.name];
-    return [{ type: 'text', x: place.x, y: place.z, rows: [...name, formatArea(room.area)], size: 2.4, bold: true, color, maxWidth: place.width * 0.94 }];
+    return [{ type: 'text', x: place.x, y: place.z, rows: [...name, formatArea(room.area), ...(hasLevel ? [formatLevel(floor.elevationY + drop)] : [])], size: 2.4, bold: true, color, maxWidth: place.width * 0.94 }];
 });
 
 function printedSectionMarks() {
@@ -12741,7 +12753,7 @@ function developmentDrawing(system, title) {
 function mepDrawing(floorIdx, electric = null, pipes = null) {
     const floor = projectData.floors[floorIdx], { items } = printedFloor(floorIdx, true), { scale } = printState, legend = [];
     const sheet = electric && electricSheet(electric), layers = electric ? new Set() : pipes ? new Set(PIPE_SHEETS[pipes].systems.map(s => PIPE_SYSTEMS[s].layer)) : printState.layers;
-    items.push(...printedRooms(floorIdx, '#8a919b'));
+    items.push(...printedRooms(floorIdx, '#8a919b', true));
     const fields = layers.has('HEATING') ? (floor.floorHeating || []).map(f => heatingOf(floorIdx, f)) : [], heat = hexColor(colorOf('FLOOR_HEATING'));
     if (fields.length) {
         items.push({ type: 'lines', lines: fields.flatMap(f => hatch(f.outline)), width: 0.1, color: heat }, { type: 'lines', lines: fields.map(f => f.outline), closed: true, width: 0.2, color: heat });
@@ -13809,7 +13821,8 @@ function kitchenWallDrawing({ floor, wall, rotY, pieces, number }) {
         return { f, u0: r3(c - size.x / 2), u1: r3(c + size.x / 2), y0: f.pos.y || 0, y1: (f.pos.y || 0) + size.y };
     });
     const u0 = Math.min(...boxes.map(b => b.u0)), u1 = Math.max(...boxes.map(b => b.u1));
-    const height = wall.height || floor.defaultHeight || 2.6, d = wallDirection(wall);
+    const drop = floorDrop(floor, ...furnitureCentre(pieces[0])); // rysunek liczy się od podłogi tego pokoju
+    const height = (wall.height || floor.defaultHeight || 2.6) - drop, d = wallDirection(wall);
     const ink = '#1b1f27', thin = '#5c636e', items = [];
     const rect = (x0, x1, y0, y1) => [[[x0, -y0], [x1, -y0]], [[x1, -y0], [x1, -y1]], [[x1, -y1], [x0, -y1]], [[x0, -y1], [x0, -y0]]];
     const from = u0 - 0.3, to = u1 + 0.3;
@@ -13817,8 +13830,9 @@ function kitchenWallDrawing({ floor, wall, rotY, pieces, number }) {
     items.push({ type: 'lines', lines: [[[from, -height], [to, -height]], [[from, 0], [from, -height]], [[to, 0], [to, -height]]], width: 0.13, color: thin, dash: [2, 1] });
     for (const op of wall.openings || []) { // okna i drzwi w ścianie za zabudową
         const c = u({ x: wall.start.x + d.x * op.dist, z: wall.start.z + d.z * op.dist });
+        const sill = (standingOpening(floor, wall, op).sill || 0) - drop;
         const o0 = Math.max(from, c - op.width / 2), o1 = Math.min(to, c + op.width / 2);
-        if (o1 - o0 > 0.05) items.push({ type: 'lines', lines: rect(o0, o1, op.sill || 0, Math.min(height, (op.sill || 0) + op.height)), width: 0.25, color: '#4f7cac' });
+        if (o1 - o0 > 0.05) items.push({ type: 'lines', lines: rect(o0, o1, sill, Math.min(height, sill + op.height)), width: 0.25, color: '#4f7cac' });
     }
     const order = id => (/countertop|upstand|sink|hob/.test(id) ? 1 : 0); // blat i urządzenia w blacie na wierzchu
     for (const b of [...boxes].sort((p, q) => order(p.f.assetId) - order(q.f.assetId))) {
@@ -14361,7 +14375,7 @@ function previewPaint(target, pieces = null) {
         const { floorIdx, room } = target.room, { elevationY } = projectData.floors[floorIdx], pattern = floorPattern(floorIdx, room);
         for (const t of THREE.ShapeUtils.triangulateShape(room.outline.map(([x, z]) => new THREE.Vector2(x, z)), [])) {
             const points = t.map(i => room.outline[i]);
-            polygons.push({ points: points.map(([x, z]) => ({ x, y: elevationY + roomDrop(floorIdx, room) + lift, z })), uv: points.map(pattern), material });
+            polygons.push({ points: points.map(([x, z]) => ({ x, y: elevationY + roomDrop(projectData.floors[floorIdx], room) + lift, z })), uv: points.map(pattern), material });
         }
     }
     if (target.column) {

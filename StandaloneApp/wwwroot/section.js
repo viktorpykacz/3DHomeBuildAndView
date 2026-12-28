@@ -184,7 +184,7 @@ function higherThan(parts, limit) {
 }
 
 /** Poziomy od najniższego: teren, podłogi, okapy i kalenice dachów, które widać w przekroju. Równe poziomy mają wspólny opis. */
-export function sectionLevels(section, floors, roofs, ground = null) {
+export function sectionLevels(section, floors, roofs, ground = null, rooms = []) {
     const frame = sectionFrame(section), levels = floors.map(f => ({ y: f.elevationY, names: [f.name] }));
     const add = (y, name) => {
         const same = levels.find(l => Math.abs(l.y - y) < 0.005);
@@ -192,6 +192,7 @@ export function sectionLevels(section, floors, roofs, ground = null) {
         else if (!same.names.includes(name)) same.names.push(name);
     };
     if (ground !== null) add(ground, 'Teren');
+    for (const { y, name } of rooms) add(y, name); // pokoje z niższą podłogą
     for (const roof of roofs) {
         const corners = [[roof.x0, roof.z0], [roof.x1, roof.z0], [roof.x1, roof.z1], [roof.x0, roof.z1]];
         if (corners.every(([x, z]) => toSection(frame, { x, z }).depth < 0.01)) continue;

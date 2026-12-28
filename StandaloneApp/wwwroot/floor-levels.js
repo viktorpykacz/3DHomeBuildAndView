@@ -67,6 +67,55 @@ export function loweredSpaces({ walls, holes = [], rooms, stairs = [], levels = 
 /** Poziom podłogi w punkcie względem kondygnacji: 0 albo liczba ujemna. */
 export const levelAt = (spaces, x, z) => spaces.find(s => isInside(s.rects, x, z))?.level ?? 0;
 
+// ---- Trasy instalacji: liczone na poziomie kondygnacji (y = 0), w niższym pokoju schodzą razem z podłogą ----
+
+const WALL_GAP = 0.5; // m: krótszy odcinek między dwoma niższymi pokojami to przejście przez ścianę
+const lengthOf = path => path.slice(1).reduce((sum, p, i) => sum + Math.hypot(p[0] - path[i][0], p[1] - path[i][1], p[2] - path[i][2]), 0);
+
+/** Trasa [[x, y, z]], której odcinki w podłodze leżą na poziomie podłogi pokoju, z pionem przy ścianie. */
+export function lowerPath(path, spaces = []) {
+    if (!spaces.length) return path;
+    const isFloor = p => Math.abs(p[1]) < 1e-6, out = [];
+    const push = p => {
+        const q = p.map(v => round3(v) + 0), [a, b] = [out.at(-2), out.at(-1)];
+        if (b && Math.hypot(...q.map((v, i) => v - b[i])) < 1e-6) return;
+        if (a && Math.abs(lengthOf([a, b, q]) - lengthOf([a, q])) < 1e-9) out.pop();
+        out.push(q);
+    };
+    path.forEach((b, i) => {
+        const a = path[i - 1];
+        if (!a) return;
+        const dx = b[0] - a[0], dz = b[2] - a[2], length = Math.hypot(dx, dz);
+        if (!isFloor(a) || !isFloor(b) || length < 1e-6) {
+            for (const p of [a, b]) push(isFloor(p) ? [p[0], levelAt(spaces, p[0], p[2]), p[2]] : p);
+            return;
+        }
+        const lines = (from, d, keys) => Math.abs(d) < 1e-9 ? [] : spaces.flatMap(s => s.rects.flatMap(r => keys.map(k => (r[k] - from) / d)));
+        const cuts = [0, ...[...lines(a[0], dx, ['x0', 'x1']), ...lines(a[2], dz, ['z0', 'z1'])].filter(t => t > 1e-6 && t < 1 - 1e-6).sort((p, q) => p - q), 1];
+        const pieces = [];
+        for (let k = 1; k < cuts.length; k++) {
+            const t = (cuts[k - 1] + cuts[k]) / 2, level = cuts[k] - cuts[k - 1] < 1e-9 ? null : levelAt(spaces, a[0] + dx * t, a[2] + dz * t);
+            if (level === null) continue;
+            if (pieces.at(-1)?.level === level) pieces.at(-1).to = cuts[k]; else pieces.push({ from: cuts[k - 1], to: cuts[k], level });
+        }
+        pieces.forEach((p, k) => { // w ścianie między niższymi pokojami rura nie wraca na poziom kondygnacji
+            const [before, after] = [pieces[k - 1]?.level, pieces[k + 1]?.level];
+            if (!p.level && before && after && (p.to - p.from) * length <= WALL_GAP) p.level = Math.max(before, after);
+            for (const t of [p.from, p.to]) push([a[0] + dx * t, p.level, a[2] + dz * t]);
+        });
+    });
+    return out;
+}
+
+/** Przebiegi { kind, system, floor, path, length, riser? } po obniżeniu; floors[].lowered z loweredSpaces. Trasy w ziemi i podejścia pod podłogą mają własną głębokość. */
+export const lowerRuns = (runs, floors) => runs.map(run => {
+    const spaces = floors[run.floor]?.lowered;
+    const isBuried = /_BURIED$|_UNDER$/.test(run.kind) && run.kind !== 'POWER_BURIED'; // kabel zasilający ma ten sam rodzaj także w posadzce
+    if (!spaces?.length || isBuried || (run.system === 'SEWAGE' && !run.riser)) return run;
+    const path = lowerPath(run.path, spaces);
+    return { ...run, path, length: round3(run.length + lengthOf(path) - lengthOf(run.path)) };
+});
+
 /** Poziom, na którym stoją drzwi albo brama: wyższa z podłóg po obu stronach ściany. Okna mierzy się od podłogi kondygnacji. */
 export function doorLevel(spaces, house, wall, op) {
     if (!spaces.length || op.type === 'WINDOW') return 0;

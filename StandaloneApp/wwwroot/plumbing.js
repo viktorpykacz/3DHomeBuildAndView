@@ -2,6 +2,7 @@
 // poziom pod posadzką do studzienki, kontrole, armatura i rozwinięcia.
 // Czyste funkcje bez DOM i Three.js (testy: tests/plumbing.test.mjs).
 import { PIPE_KINDS, applySlope, routeStar, routeTree } from './pipes.js';
+import { levelAt } from './floor-levels.js';
 import { behindWall, inHouse, nearestOnEdges, trench } from './supply.js';
 
 export const PLUMBING_RULES = {
@@ -150,18 +151,19 @@ function stackPlaces(floors) {
 
 /**
  * Poziom pod posadzką parteru zbierający piony i przykanalik do studzienki, ze spadkiem.
+ * outlets: rzędne podejść przy pionach stojących w niższych pokojach (id → y).
  * Wynik: { runs, tees, levels: { exit, well } | null } — rzędne dna względem posadzki parteru.
  */
-export function planSewerOut({ floors = [], ground = 0, edges = [], via = {}, groundAt = () => 0 } = {}) {
+export function planSewerOut({ floors = [], ground = 0, edges = [], via = {}, groundAt = () => 0, outlets = {} } = {}) {
     const R = PLUMBING_RULES.SEWAGE, home = floors[ground];
     const well = home?.points.find(p => p.category === 'SEWER_WELL'), stacks = stackPlaces(floors);
     if (!well || !stacks.length || !edges.length) return { runs: [], tees: [], levels: null };
 
     const { entry, path: planar } = trench(well, via[well.id] || [], edges, home.elevation, groundAt, 0, 0);
-    const inner = behindWall(entry, edges);
+    const inner = behindWall(entry, edges), under = s => outlets[s.id] ?? round(R.under + levelAt(home.lowered || [], s.x, s.z));
     // Wyjście musi być niżej niż podejścia pod pionami i mieć przykrycie pod terenem przy ścianie
-    const exit = round(Math.min(R.exit, R.under - R.slope * Math.max(...stacks.map(s => gap(s, inner))) - 0.05, groundAt(entry.x, entry.z) - home.elevation - R.cover));
-    const tree = routeTree({ outlet: { id: well.id, ...inner }, targets: stacks.map(s => ({ id: s.id, x: s.x, y: R.under, z: s.z })), level: exit, waypoints: via });
+    const exit = round(Math.min(R.exit, Math.min(...stacks.map(s => under(s) - R.slope * gap(s, inner))) - 0.05, groundAt(entry.x, entry.z) - home.elevation - R.cover));
+    const tree = routeTree({ outlet: { id: well.id, ...inner }, targets: stacks.map(s => ({ id: s.id, x: s.x, y: under(s), z: s.z })), level: exit, waypoints: via });
     const runs = applySlope(tree.runs, { slope: R.slope, outletY: exit }).map(run => {
         const path = run.to === well.id ? [...run.path, [entry.x, exit, entry.z]] : run.path;
         return { id: run.from, kind: 'SEWAGE_UNDER', system: 'SEWAGE', floor: ground, from: well.id, path, length: lengthOf(path) };

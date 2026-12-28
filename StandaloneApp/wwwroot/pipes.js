@@ -281,9 +281,9 @@ export function trenchRun({ points = [], depth = 0.8, groundAt = () => 0, step =
 }
 
 /**
- * Przejścia łamanej przez osie ścian (y w zakresie [0, height]) oraz pionowe przebicia podłogi (y = 0) i stropu (y = height).
+ * Przejścia łamanej przez osie ścian (y w zakresie [low, height], low < 0 przy niższej podłodze) oraz pionowe przebicia podłogi (y = 0) i stropu (y = height).
  */
-export function penetrations(path = [], walls = [], height = 2.7) {
+export function penetrations(path = [], walls = [], height = 2.7, low = 0) {
     const pts = mergeCollinear(path);
     if (pts.length < 2) return [];
     const orderedWalls = [...walls].sort(byId);
@@ -317,7 +317,7 @@ export function penetrations(path = [], walls = [], height = 2.7) {
                 const perpScale = Math.abs(cross) / wLen, epsU = EPS / wLen;
                 if (t <= 0 || t >= 1 || t * perpScale <= EPS || (1 - t) * perpScale <= EPS || u < -epsU || u > 1 + epsU) continue;
                 const py = a[1] + ry * t;
-                if (py < -EPS || (hasHeight && py > height + EPS)) continue;
+                if (py < low - EPS || (hasHeight && py > height + EPS)) continue;
                 hits.push({
                     t,
                     item: { kind: 'WALL', wallId: wall.id, at: [round(a[0] + rx * t), round(py), round(a[2] + rz * t)] }

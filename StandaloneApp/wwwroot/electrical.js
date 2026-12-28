@@ -2,6 +2,7 @@
 // Czyste funkcje bez DOM i Three.js (testy: tests/electrical.test.mjs).
 
 import { planCircuits } from './circuits.js';
+import { lowerPath } from './floor-levels.js';
 import { WIRING_RULES, routeCircuit } from './wiring.js';
 
 /** Meble z katalogu, które mają zasilanie: assetId → rodzaj urządzenia w circuits.js. */
@@ -16,6 +17,7 @@ export const WIRING_VIA = { WALL: 'w ścianach', FLOOR: 'w posadzce', CEILING: '
 export const readWiring = wiring => ({ via: Object.hasOwn(WIRING_VIA, wiring?.via ?? '') ? wiring.via : 'WALL' });
 
 const round = v => Math.round(v * 1000) / 1000 + 0;
+const lengthOf = path => path.slice(1).reduce((s, p, i) => s + Math.hypot(p[0] - path[i][0], p[1] - path[i][1], p[2] - path[i][2]), 0);
 const KITCHEN = /kuchni|aneks/i;
 
 /** Ściana, przy której stoi pion (najbliższa oś w zasięgu pół metra), albo undefined. */
@@ -55,7 +57,11 @@ function route(floors, origin, ids, places, { via, zone, star }) {
         // W łańcuchu pion jest jeden dla obwodu, w gwieździe każdy przewód ma własny
         out.length += found.length + riser * (star ? found.routes.length : 1);
         out.cables += found.routes.length;
-        for (const r of found.routes) out.paths.push({ floor: index, to: r.to, path: r.path });
+        for (const r of found.routes) {
+            const path = lowerPath(r.path, floor.lowered);
+            out.length += lengthOf(path) - lengthOf(r.path);
+            out.paths.push({ floor: index, to: r.to, path });
+        }
         for (const p of points.filter(p => p.exit && !found.unreached.includes(p.id))) {
             out.length += p.exit.length;
             out.paths.push({ floor: index, to: p.id, path: [[p.exit.x, WIRING_RULES.bottom, p.exit.z], [p.x, p.y, p.z]].map(q => q.map(round)) });
@@ -67,7 +73,7 @@ function route(floors, origin, ids, places, { via, zone, star }) {
 const NONE = { length: 0, cableLength: 0, paths: [], unrouted: [] };
 
 /**
- * floors: [{ elevation, height, walls, links, points: [{ id, category, x, y, z, wallId?, room, circuit?, exit? }],
+ * floors: [{ elevation, height, walls, lowered?, links, points: [{ id, category, x, y, z, wallId?, room, circuit?, exit? }],
  * devices: [{ id, kind, x, y, z, wallId?, room }] }]. Rozdzielnica to pierwsza SWITCHBOARD, a internet, TV
  * i kamery idą do pierwszej szafy RACK. Bez nich obwody są policzone, ale bez tras.
  * Wynik: { circuits, low, board, unassigned, totals: [{ cable, length }], missing: { board, rack } }.

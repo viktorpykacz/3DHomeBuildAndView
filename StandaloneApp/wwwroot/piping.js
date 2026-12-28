@@ -5,6 +5,7 @@ import { keepInside, planSewerOut, planWater } from './plumbing.js';
 import { planVent } from './ventilation.js';
 import { planAircon } from './aircon.js';
 import { planAudio } from './audio.js';
+import { levelAt, lowerPath, lowerRuns } from './floor-levels.js';
 
 export const PIPE_SYSTEMS = {
     WATER: { name: 'Woda', layer: 'WATER', missing: 'Wstaw rozdzielacz wody, aby poprowadzić rury do punktów poboru.' },
@@ -71,7 +72,7 @@ function starRuns(floors, rule, via, missing, edges) {
 }
 
 /** Podejścia kanalizacyjne kondygnacji: drzewo do najbliższego pionu, ze spadkiem. */
-function sewageRuns(floors, via, missing, tees, steep) {
+function sewageRuns(floors, via, missing, tees, steep, outlets) {
     const runs = [], all = floors.flatMap((floor, index) => floor.points.filter(p => p.category === 'STACK').map(p => ({ ...p, floor: index })));
     const used = new Map(); // pion → kondygnacje, które z niego korzystają
     floors.forEach((floor, index) => {
@@ -85,14 +86,18 @@ function sewageRuns(floors, via, missing, tees, steep) {
             const mine = drains.filter(d => stacks.reduce((best, s) => gap(d, s) < gap(d, best) ? s : best) === stack);
             if (!mine.length) continue;
             if (stack.floor !== index) used.set(stack, [...(used.get(stack) || []), index]);
-            const tree = routeTree({ outlet: stack, targets: mine, level: SEWAGE_RULES.outlet, waypoints: via });
-            const sloped = applySlope(tree.runs, { slope: SEWAGE_RULES.slope, outletY: SEWAGE_RULES.outlet });
+            // Pod niższą podłogą całe podejście leży głębiej, żeby nigdzie nie wyszło nad posadzkę
+            const spaces = floor.lowered || [], route = level => routeTree({ outlet: stack, targets: mine, level, waypoints: via });
+            const drop = spaces.length ? Math.min(0, ...route(0).runs.flatMap(r => lowerPath(r.path.map(p => [p[0], 0, p[2]]), spaces).map(p => p[1]))) : 0;
+            const outlet = round(SEWAGE_RULES.outlet + drop), tree = route(outlet);
+            if (drop) outlets[stack.id] = Math.min(outlet, outlets[stack.id] ?? 0);
+            const sloped = applySlope(tree.runs, { slope: SEWAGE_RULES.slope, outletY: outlet });
             // Przewód, do którego dołącza podejście 110, sam musi mieć 110
             const wide = new Set(mine.filter(d => d.category === 'SEWAGE_110').map(d => d.id));
             for (let pass = 0; pass < sloped.length; pass++) for (const r of sloped) if (wide.has(r.from)) wide.add(r.to);
             for (const run of sloped) {
                 // Pion przy przyborze jest pierwszym odcinkiem; reszta ma leżeć pod posadzką
-                if (run.path.slice(1).some(p => p[1] > 1e-6)) steep.push(run.from);
+                if (run.path.slice(1).some(p => p[1] > levelAt(spaces, p[0], p[2]) + 1e-6)) steep.push(run.from);
                 runs.push({
                     id: run.from, kind: wide.has(run.from) ? 'SEWAGE_110' : 'SEWAGE_50', system: 'SEWAGE', floor: index, from: stack.id,
                     path: run.path, length: run.length
@@ -114,36 +119,40 @@ function sewageRuns(floors, via, missing, tees, steep) {
 }
 
 /**
- * floors: [{ elevation, height, walls, points: [{ id, category, mount, x, y, z, wallId? }] }] od dołu; y nad podłogą.
+ * floors: [{ elevation, height, walls, lowered?, points: [{ id, category, mount, x, y, z, wallId? }] }] od dołu; y nad podłogą kondygnacji,
+ * lowered: niższe pokoje z loweredSpaces (floor-levels.js).
  * via: { idPunktu: [{ x, z }] } punkty pośrednie trasy.
  * Wynik: { runs: [{ id, kind, system, floor, from, path, length, riser? }], tees, steep: [id], missing: [system], sleeves: [...] }.
  */
 export function planPiping({ floors = [], via = {}, ground = 0, edges = [], groundAt = () => 0, rooms = [] } = {}) {
-    const missing = new Set(), tees = [], steep = [];
+    const missing = new Set(), tees = [], steep = [], outlets = {};
     const water = planWater({ floors, ground, edges, via, groundAt });
     for (const system of water.missing) missing.add(system);
-    const sewer = planSewerOut({ floors, ground, edges, via, groundAt });
+    const sewage = sewageRuns(floors, via, missing, tees, steep, outlets);
+    const sewer = planSewerOut({ floors, ground, edges, via, groundAt, outlets });
     const vent = planVent({ floors, rooms, edges, via });
+    vent.runs = lowerRuns(vent.runs, floors);
     for (const system of vent.missing) missing.add(system);
     const aircon = planAircon({ floors, rooms, ground, edges, via });
+    aircon.runs = lowerRuns(aircon.runs, floors);
     for (const system of aircon.missing) missing.add(system);
     const audio = planAudio({ floors, rooms, edges });
+    audio.runs = lowerRuns(audio.runs, floors);
     for (const system of audio.missing) missing.add(system);
     const runs = [
         ...vent.runs,
         ...aircon.runs,
         ...audio.runs,
-        ...water.runs,
-        ...STARS.flatMap(rule => starRuns(floors, rule, via, missing, edges)),
-        ...sewageRuns(floors, via, missing, tees, steep),
-        ...sewer.runs
+        ...lowerRuns([...water.runs, ...STARS.flatMap(rule => starRuns(floors, rule, via, missing, edges)), ...sewage], floors),
+        ...lowerRuns(sewer.runs, floors)
     ];
     const sleeves = wallSleeves(runs, floors);
     return { runs, vent, aircon, audio, tees: [...tees, ...sewer.tees], steep, sleeves, levels: sewer.levels, missing: Object.keys(PIPE_SYSTEMS).filter(s => missing.has(s)) };
 }
 
 /** Przejścia rur przez ściany. */
-export const wallSleeves = (runs, floors) => runs.flatMap(run => penetrations(run.path, floors[run.floor].walls, floors[run.floor].height)
+export const wallSleeves = (runs, floors) => runs.flatMap(run => penetrations(run.path, floors[run.floor].walls, floors[run.floor].height,
+    run.system === 'SEWAGE' ? 0 : Math.min(0, ...(floors[run.floor].lowered || []).map(s => s.level)))
     .filter(p => p.kind === 'WALL').map(p => ({ ...p, floor: run.floor, kind: run.kind, system: run.system })));
 
 /** Zestawienie rur: rodzaj, średnica, długość z zapasem, kolana, trójniki i przejścia przez ściany. */

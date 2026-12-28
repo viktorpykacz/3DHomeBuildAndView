@@ -29,6 +29,14 @@ test('pokój: ściany bez otworów, okna i ich stosunek do podłogi', () => {
     near(salon.ratio, 23.04 / 3);
     near(salon.highArea, 23.04);
 });
+test('pokój z niższą podłogą ma wyższe ściany, a powierzchnię tę samą', () => {
+    const own = drop => buildingStats({ floors: [level('Parter', 0, { rooms: [room('Salon', 0.1, 0.1, 4.9, 4.9), room('Garaż', 5, 0.1, 7.9, 4.9, { drop })] })] }).floors[0];
+    const flat = own(undefined), low = own(-0.15);
+    near(low.rooms[1].wallArea - flat.rooms[1].wallArea, 2 * (2.9 + 4.8) * 0.15);
+    assert.equal(low.rooms[0].wallArea, flat.rooms[0].wallArea);
+    assert.equal(low.roomArea, flat.roomArea);
+});
+
 test('piętro: ściany nośne i działowe osobno, powierzchnia między ścianami bez otworu schodów', () => {
     const { floors: [f] } = buildingStats({ floors: [level('Parter', 0, { holes: [{ x0: 0.1, z0: 0.1, x1: 1.1, z1: 2.1 }], walls: walls({ north: [window(2, 3)], inner: [door(2.5)], east: [{ type: 'GARAGE_DOOR', dist: 2.5, area: 6 }] }) })] });
     near(f.bearing.length, 26);

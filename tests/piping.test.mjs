@@ -86,3 +86,25 @@ test('kanalizacja: piętro bez pionu korzysta z pionu z dołu, a pion trafia do 
     assert.equal(of(plan, 'u')[0].floor, 1);
     assert.deepEqual(plan.runs.filter(r => r.riser).map(r => [r.floor, r.kind, r.path, r.length]), [[0, 'SEWAGE_110', [[0, 0, 0], [0, 3, 0]], 3]]);
 });
+
+const LOW = [{ level: -0.15, rects: [{ x0: -1, x1: 2, z0: -1, z1: 5 }] }], lowStorey = points => ({ ...storey(points), lowered: LOW });
+
+test('niższa podłoga: rury w posadzce schodzą z nią, a kanalizacja leży tyle samo pod nią', () => {
+    const plan = planPiping({ floors: [lowStorey([
+        pt('m', 'WATER_MANIFOLD', 0, 0.35, 0), pt('c', 'WATER_COLD', 4, 0.5, 0), pt('s', 'STACK', 0, -0.15, 0, 'FLOOR'), pt('u', 'SEWAGE_50', 1, 0.25, 0)
+    ])] });
+    assert.deepEqual(of(plan, 'c')[0].path, [[0, 0.35, 0], [0, -0.15, 0], [2, -0.15, 0], [2, 0, 0], [4, 0, 0], [4, 0.5, 0]]);
+    assert.deepEqual(of(plan, 'u')[0].path.at(-1), [0, -0.5, 0]);
+    assert.deepEqual(plan.steep, []);
+});
+
+test('niższa podłoga: podejście wychodzące ponad nią jest za długie', () => {
+    const steep = x => planPiping({ floors: [lowStorey([pt('s', 'STACK', x, 0, 0, 'FLOOR'), pt('u', 'SEWAGE_50', 0, 0.25, 0)])] }).steep;
+    assert.deepEqual([steep(17), steep(18)], [[], ['u']]);
+});
+
+test('niższa podłoga: przejście przez ścianę między niższymi pokojami trafia do zestawienia', () => {
+    const wall = { id: 'w', start: { x: 0.5, z: -1 }, end: { x: 0.5, z: 1 }, thickness: 0.1, openings: [] };
+    const plan = planPiping({ floors: [{ ...lowStorey([pt('m', 'WATER_MANIFOLD', 0, 0.35, 0), pt('c', 'WATER_COLD', 1, 0.35, 0)]), walls: [wall] }] });
+    assert.deepEqual(plan.sleeves.map(s => [s.wallId, s.kind, s.at[1]]), [['w', 'WATER_COLD', -0.15]]);
+});
