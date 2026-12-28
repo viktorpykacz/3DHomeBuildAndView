@@ -43,6 +43,16 @@ export function shapePieces(shape, rooms) {
     return intersectPieces([rectangle(shape.rect)], rooms.flatMap(convexPieces));
 }
 
+/** Czy część to resztka węższa niż 2 cm wzdłuż otworu w stropie: otwór i ściana rzadko kończą się co do milimetra w tym samym miejscu. */
+const isSliver = (piece, open) => {
+    const sides = piece.map((a, i) => [a, piece[(i + 1) % piece.length]]), length = ([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const longest = Math.max(...sides.map(length));
+    return piecesArea([piece]) < longest * 0.02 && sides.some(([a, b]) => length([a, b]) > longest * 0.5 && open.some(h => h.some((p, i) => {
+        const q = h[(i + 1) % h.length], l = length([p, q]);
+        return [a, b].every(r => Math.abs((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) < EPS * l);
+    })));
+};
+
 /**
  * Widoczne części obniżeń: gdzie zachodzą na siebie, liczy się najniższe, a przy równych późniejsze.
  * holes: otwory w stropie nad piętrem { x0, z0, x1, z1 }, pod którymi sufitu nie ma.
@@ -51,7 +61,7 @@ export function shapePieces(shape, rooms) {
 export function ceilingLayout(rooms, shapes, holes = []) {
     const open = holes.map(h => rectangle(h)), list = [], sorted = shapes.map((s, i) => [s, i]).filter(([s]) => s.drop > 0).sort(([a, i], [b, j]) => b.drop - a.drop || j - i);
     for (const [shape] of sorted) {
-        const pieces = subtractPieces(shapePieces(shape, rooms), [...open, ...list.flatMap(s => s.pieces)]);
+        const pieces = subtractPieces(shapePieces(shape, rooms), [...open, ...list.flatMap(s => s.pieces)]).filter(p => !isSliver(p, open));
         if (pieces.length) list.push({ ...shape, pieces, area: piecesArea(pieces) });
     }
     const corners = [...rooms.flat(), ...open.flat(), ...list.flatMap(s => s.pieces.flat())];
@@ -115,4 +125,46 @@ export function splitByDrop(run, layout) {
         if (out.at(-1)?.low === low) out.at(-1).to = stops[i]; else out.push({ from: stops[i - 1], to: stops[i], low });
     }
     return out.length === 1 ? [{ ...run, low: out[0].low }] : out.map(({ from, to, low }) => ({ ...run, ...subRun(run, from, to), low }));
+}
+
+/** Odcinki taśm LED: krawędzie obniżeń z taśmą i taśmy przy ścianach: [{ light, a, b, length }], a-b centymetr w głąb płyty albo pokoju. */
+const ledParts = (layout, leds) => [
+    ...layout.filter(s => s.led).flatMap(s => s.edges.map(e => ledPart(s.light, e.a, e.b, -e.n[0], -e.n[1]))),
+    ...leds.flatMap(l => l.runs.map(r => ledPart(l.light, r.a, r.b, r.nx, r.nz)))
+];
+
+const ledPart = (light, a, b, nx, nz) => ({ light, a: [a[0] + nx * 0.01, a[1] + nz * 0.01], b: [b[0] + nx * 0.01, b[1] + nz * 0.01], length: Math.hypot(b[0] - a[0], b[1] - a[1]) });
+
+/** Jaka część odcinka a-b leży w wielokątach wypukłych (rozłącznych). */
+const shareInside = ({ a, b }, pieces) => pieces.reduce((sum, piece) => {
+    const area = piece.reduce((s, [x, z], i) => { const [x2, z2] = piece[(i + 1) % piece.length]; return s + x * z2 - x2 * z; }, 0);
+    let from = 0, to = 1;
+    piece.forEach((p, i) => {
+        const q = piece[(i + 1) % piece.length], away = r => ((q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])) * Math.sign(area), sa = away(a), sb = away(b);
+        if (sa < 0 && sb < 0) to = -1;
+        else if (sa < 0) from = Math.max(from, sa / (sa - sb));
+        else if (sb < 0) to = Math.min(to, sa / (sa - sb));
+    });
+    return sum + Math.max(0, to - from);
+}, 0);
+
+/** Długość taśm LED według barwy: Map(kelwiny -> metry). */
+export function ledLengths(layout, leds) {
+    const out = new Map();
+    for (const { light, length } of ledParts(layout, leds)) out.set(light, (out.get(light) || 0) + length);
+    return out;
+}
+
+/** Sufit jednego pokoju do zestawień: { drops: [{ drop, area }] od najwyższego, isWhole (obniżony cały), led (metry taśm) }. */
+export function ceilingSummary(layout, leds, outline) {
+    const room = convexPieces(outline), areas = new Map();
+    for (const s of layout) {
+        const area = piecesArea(intersectPieces(s.pieces, room));
+        if (area > 0.01) areas.set(s.drop, (areas.get(s.drop) || 0) + area);
+    }
+    const drops = [...areas].sort(([a], [b]) => a - b).map(([drop, area]) => ({ drop, area }));
+    return {
+        drops, isWhole: drops.length > 0 && drops.reduce((s, d) => s + d.area, 0) > piecesArea(room) * 0.98,
+        led: ledParts(layout, leds).reduce((s, p) => s + p.length * shareInside(p, room), 0)
+    };
 }

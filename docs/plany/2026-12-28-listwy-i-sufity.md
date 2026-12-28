@@ -1,6 +1,6 @@
 # Listwy i sufity: wskazywanie ścian i pokoi zamiast jednego okna
 
-Stan: zaakceptowany 2026-12-28. Kroki 1–3 zrobione 2026-12-28.
+Stan: zaakceptowany 2026-12-28. Kroki 1–4 zrobione 2026-12-28.
 
 ## Po co
 Okno „Listwy i sufit” ustawia wszystko naraz dla pokoju albo domu. Listwy na jednej ścianie nie da się wskazać, zmienić ani usunąć.

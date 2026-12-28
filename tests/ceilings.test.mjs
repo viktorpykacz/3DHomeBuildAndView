@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { beamRuns, ceilingLayout, dropAt, readCeiling, shapePieces, splitByDrop, wallCeiling } from '../StandaloneApp/wwwroot/ceilings.js';
+import { beamRuns, ceilingLayout, ceilingSummary, ledLengths, dropAt, readCeiling, shapePieces, splitByDrop, wallCeiling } from '../StandaloneApp/wwwroot/ceilings.js';
 import { baseboardRuns, putHouseCeiling, putMoulding, readInterior } from '../StandaloneApp/wwwroot/interior.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
@@ -132,4 +132,32 @@ test('belka jest prosta i wisi pod najniższym sufitem na swojej drodze, a pod o
     assert.ok(beams.every(b => b.low === 0.2));
     near(beams.reduce((s, b) => s + b.length, 0), 4 * 4 - 1);
     assert.ok(beamRuns(room, 1, []).every(b => b.low === 0));
+});
+
+test('zestawienie: pole obniżeń i długość taśm w pokoju, prostokąt na dwa pokoje dzieli się między nie', () => {
+    const l = layout([
+        { id: 'a', kind: 'RECT', rect: { x0: 4, z0: 1, x1: 6, z1: 2 }, drop: 0.2, led: true, light: 4000 },
+        { id: 'b', kind: 'BAND', outline: room, runs: side(0), width: 0.5, drop: 0.1 }
+    ], [room, next]);
+    const leds = [{ light: 3000, runs: side(2) }], length = runs[2].length;
+    const first = ceilingSummary(l, leds, room), second = ceilingSummary(l, leds, next);
+    assert.deepEqual(first.drops.map(d => d.drop), [0.1, 0.2]);
+    near(first.drops[1].area, 1); near(second.drops[0].area, 1);
+    near(first.drops[0].area + 0, 2.5);
+    assert.equal(first.isWhole, false);
+    near(first.led, 1 + 1 + 1 + length); // dwa boki po 1 m, koniec 1 m i taśma przy ścianie
+    near(second.led, 3);
+    near(ledLengths(l, leds).get(3000), length);
+    near(ledLengths(l, leds).get(4000), 6);
+    assert.equal(ceilingSummary(layout([{ id: 'c', kind: 'ROOM', outline: room, drop: 0.12 }]), [], room).isWhole, true);
+    assert.deepEqual(ceilingSummary([], [], room), { drops: [], isWhole: false, led: 0 });
+});
+
+test('kilkumilimetrowy pasek między otworem w stropie a ścianą nie jest sufitem', () => {
+    const cut = hole => ceilingLayout([room], [{ id: 'r', kind: 'ROOM', outline: room, drop: 0.1, led: true }], [hole]);
+    assert.equal(cut({ x0: 0, z0: 0, x1: 5, z1: 3.996 }).length, 0);
+    const [half] = cut({ x0: 0, z0: 0, x1: 3, z1: 3.996 });
+    near(half.area, 8);
+    near(edgeLength(half), 4, 0.01);
+    near(cut({ x0: 0, z0: 0, x1: 5, z1: 3.9 })[0].area, 0.5); // wąski, ale prawdziwy pas zostaje
 });

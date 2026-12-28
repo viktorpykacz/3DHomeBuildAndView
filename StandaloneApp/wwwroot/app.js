@@ -79,7 +79,7 @@ import {
     COLORS, DEFAULT_FINISHES, FACADE_SCHEMES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, REPORT_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, tileSize, usedCustomMaterials
 } from './materials.js';
 import { bandBoxes, claddingBoxes } from './cladding.js';
-import { CEILING_KINDS, LED_LIGHTS, beamRuns, ceilingLayout, dropAt, readCeiling, splitByDrop, wallCeiling } from './ceilings.js';
+import { CEILING_KINDS, LED_LIGHTS, beamRuns, ceilingLayout, ceilingSummary, dropAt, ledLengths, readCeiling, splitByDrop, wallCeiling } from './ceilings.js';
 import { MOULDINGS, PANEL_STYLES, assignFaces, baseboardRuns, joinRuns, mouldingAt, mouldingFields, onWalls, putHouseBeams, putHouseCeiling, putHouseMoulding, putMoulding, readInterior, runsLength, wainscotItems } from './interior.js';
 import { planeFaces, splitAcross } from './wall-plane.js';
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
@@ -5339,7 +5339,10 @@ function getMaterialReport() {
                 entries.push({ place: 'wainscot', label: `${p.panel === 'BOARD' ? 'Pełna' : 'Z ramkami'}, do ${formatCm(p.height)} cm`, amount: area, unit: 'm²' });
             }
         }
-        for (const b of floorCeilings(floorIdx).beams) entries.push({ place: 'beams', label: `12 × 16 cm co ${formatCm(b.spacing)} cm`, amount: runsLength(b.runs), unit: 'm' });
+        const { layout, leds, beams } = floorCeilings(floorIdx);
+        for (const s of layout) entries.push({ place: 'ceilings', label: `Niżej o ${formatCm(s.drop)} cm`, amount: s.area, unit: 'm²' });
+        for (const [light, length] of ledLengths(layout, leds)) entries.push({ place: 'led', label: `Taśma ${LED_LIGHTS[light]}`, amount: length, unit: 'm' });
+        for (const b of beams) entries.push({ place: 'beams', label: `12 × 16 cm co ${formatCm(b.spacing)} cm`, amount: runsLength(b.runs), unit: 'm' });
     });
     for (const { area, size, kerbLength } of getPavingLayout()) {
         add('paving', pavingFinish(area), size);
@@ -13961,6 +13964,48 @@ const printedRooms = (floorIdx, color, onlyLow = false) => getRooms(floorIdx).fl
     return [{ type: 'text', x: place.x, y: place.z, rows: [...name, formatArea(room.area), ...(hasLevel ? [formatLevel(floor.elevationY + drop)] : [])], size: 2.4, bold: true, color, maxWidth: place.width * 0.94 }];
 });
 
+const hasCeilings = floorIdx => { const { layout, leds, beams } = floorCeilings(floorIdx); return layout.length + leds.length + beams.length > 0; };
+
+/** Arkusz „Rzut sufitu”: obniżenia z poziomami, taśmy LED, belki i to, co wisi na suficie; ułożony jak rzut, nie w odbiciu. */
+function ceilingDrawing(floorIdx) {
+    const floor = projectData.floors[floorIdx], { layout, leds, beams } = floorCeilings(floorIdx), legend = [], frame = [[0, 0], [1, 0], [1, 0.6], [0, 0.6], [0, 0]];
+    const items = printedFloor(floorIdx, true).items.filter(i => i.layer !== 'MEBLE'), holes = ceilingHoles(floorIdx).map(rectLine), at = v => [v.x, v.z];
+    const drops = [...new Set(layout.map(s => s.drop))].sort((a, b) => a - b), tones = ['#dbe7f3', '#b9d0e8', '#94b5d8', '#6f97c4'], slab = '#3f6791';
+    items.push({ type: 'lines', lines: holes, closed: true, width: 0.15, color: '#5c636e', dash: [1.6, 1] });
+    for (const s of layout) {
+        items.push({ type: 'area', polygons: s.pieces, fill: tones[Math.min(drops.indexOf(s.drop), tones.length - 1)] }, { type: 'lines', lines: s.edges.map(e => [e.a, e.b]), width: 0.25, color: slab });
+    }
+    for (const b of beams) {
+        const side = (r, d) => [r.a, r.b].map(p => [p[0] + r.nx * d, p[1] + r.nz * d]);
+        items.push({ type: 'lines', lines: b.runs.flatMap(r => [side(r, 0.06), side(r, -0.06)]), width: 0.15, color: '#8a5a35' });
+    }
+    const strips = [...layout.filter(s => s.led).flatMap(s => s.edges.map(e => [e.a, e.b].map(p => [p[0] + e.n[0] * 0.04, p[1] + e.n[1] * 0.04]))), ...leds.flatMap(l => l.runs.map(r => [r.a, r.b].map(p => [p[0] + r.nx * 0.04, p[1] + r.nz * 0.04])))];
+    items.push({ type: 'lines', lines: strips, width: 0.35, color: '#e07b00', dash: [1.8, 0.7] });
+    const points = floorPoints(floor).map(p => p.mep).filter(hangsLow), groups = new Map();
+    for (const m of points) {
+        const lines = symbolLines(m.category, m.mount, m.size), size = typeOf(m.category).resizable ? 1 : Math.max(1, Math.min(1.8, printState.scale / 90)), [x, z] = at(m.worldPos), color = hexColor(colorOf(m.category));
+        const place = ([u, v]) => [x + u * size, z + v * size], b = symbolBox(lines);
+        items.push({ type: 'area', polygons: [[[b.u0, b.v0], [b.u1, b.v0], [b.u1, b.v1], [b.u0, b.v1]].map(place)], fill: '#fff', opacity: 0.85 }, { type: 'lines', lines: lines.map(l => l.map(place)), width: 0.22, color });
+        groups.set(m.category, [...(groups.get(m.category) || []), m]);
+    }
+    // Lampa wisi zwykle na środku pokoju, tam gdzie nazwa: nazwa idzie wtedy pod nią
+    const mm = printState.scale / 1000;
+    for (const name of printedRooms(floorIdx, '#1b1f27', true)) {
+        const covers = y => points.some(m => Math.abs(m.worldPos.x - name.x) < 11 * mm && Math.abs(m.worldPos.z - y) < 6 * mm), y = [0, 8, -8, 12, -12].map(d => name.y + d * mm).find(y => !covers(y));
+        items.push({ ...name, y: y ?? name.y });
+    }
+    for (const s of layout) { // poziom na największej części obniżenia; w pokoju obniżonym w całości nad nazwą jest miejsce tylko w legendzie
+        if (s.kind === 'ROOM' && !(s.width > 0)) continue;
+        const piece = s.pieces.reduce((a, b) => piecesArea([b]) > piecesArea([a]) ? b : a), x = piece.reduce((sum, p) => sum + p[0], 0) / piece.length, y = piece.reduce((sum, p) => sum + p[1], 0) / piece.length;
+        items.push({ type: 'text', x, y, rows: [`−${formatCm(s.drop)}`], size: 1.8, color: slab });
+    }
+    for (const drop of drops) legend.push({ lines: [frame, [[0, 0.6], [1, 0]]], color: tones[Math.min(drops.indexOf(drop), tones.length - 1)], rows: [`Sufit niżej o ${formatCm(drop)} cm`, `na wys. ${(floor.defaultHeight - drop).toFixed(2).replace('.', ',')} m, ${formatArea(layout.filter(s => s.drop === drop).reduce((sum, s) => sum + s.area, 0))}`] });
+    for (const [light, length] of ledLengths(layout, leds)) legend.push({ lines: [[[0, 0.3], [0.4, 0.3]], [[0.6, 0.3], [1, 0.3]]], color: '#e07b00', rows: ['Taśma LED', `${LED_LIGHTS[light]}, ${length.toFixed(1).replace('.', ',')} m`] });
+    if (beams.length) legend.push({ lines: [[[0, 0.2], [1, 0.2]], [[0, 0.4], [1, 0.4]]], color: '#8a5a35', rows: ['Belki 12 × 16 cm', `${beams.reduce((sum, b) => sum + runsLength(b.runs), 0).toFixed(1).replace('.', ',')} m`] });
+    for (const [category, list] of groups) legend.push({ lines: symbolLines(category, 'CEILING', list[0].size), color: hexColor(colorOf(category)), rows: [typeOf(category).name, `${list.length} szt.`] });
+    return { title: `Rzut sufitu: ${floor.name} (strop na ${floor.defaultHeight.toFixed(2).replace('.', ',')} m)`, items, pad: { left: 4, right: 4, top: 4, bottom: 4 }, legend, isPlan: true };
+}
+
 function printedSectionMarks() {
     return allSections().flatMap(section => {
         const frame = sectionFrame(section), [from, to] = sectionSpan(section, housePoints(), 0.45);
@@ -15341,10 +15386,13 @@ function joineryDrawing() {
     ] };
 }
 
+/** Wysokości jednego rodzaju listew w pokoju, np. „8 i 10”. */
+const mouldingHeights = (parts, part) => [...new Set(parts.filter(p => p.part === part).map(p => formatCm(p.height)))].join(' i ');
+
 function finishesDrawing() {
-    const rows = projectData.floors.flatMap((floor, floorIdx) => roomMouldings(floorIdx).map(({ room, set, parts }) => {
-        const heights = part => [...new Set(parts.filter(p => p.part === part).map(p => formatCm(p.height)))].join(' i ');
-        const ceiling = set.drop > 0 ? `podwieszany −${Math.round(set.drop * 100)} cm${set.led ? ', wnęka LED' : ''}` : 'strop';
+    const rows = projectData.floors.flatMap((floor, floorIdx) => roomMouldings(floorIdx).map(({ room, parts }) => {
+        const { layout, leds } = floorCeilings(floorIdx), { drops, isWhole } = ceilingSummary(layout, leds, room.outline), heights = part => mouldingHeights(parts, part);
+        const ceiling = !drops.length ? 'strop' : !isWhole ? 'częściowo niższy' : `podwieszany ${drops.map(d => `−${formatCm(d.drop)}`).join(', ')} cm`;
         const trims = [heights('BASE') && `przypodł. ${heights('BASE')} cm`, heights('CROWN') && `sufit. ${heights('CROWN')} cm`].filter(Boolean).join(', ') || '–';
         return [floor.name, room.number || '', room.name || 'pokój', formatArea(room.area), finishName(roomFinish(floorIdx, room, 'floors')), finishName(roomFinish(floorIdx, room, 'walls')), ceiling, trims];
     }));
@@ -15353,6 +15401,20 @@ function finishesDrawing() {
         columns: [{ name: 'Kondygnacja', width: 1.5 }, { name: 'Nr', width: 0.6 }, { name: 'Nazwa', width: 1.8 }, { name: 'Pow.', width: 1.1 }, { name: 'Podłoga', width: 3 }, { name: 'Ściany', width: 3 }, { name: 'Sufit', width: 1.9 }, { name: 'Listwy', width: 1.9 }]
     }] };
 }
+
+/** Wiersze arkusza „Sufity i boazeria”: tylko pokoje, w których coś z tego jest. */
+const interiorRows = () => projectData.floors.flatMap((floor, floorIdx) => roomMouldings(floorIdx).flatMap(({ room, parts }) => {
+    const { layout, leds, beams } = floorCeilings(floorIdx), { drops, led } = ceilingSummary(layout, leds, room.outline), beam = beams.find(b => b.room === room);
+    const wainscot = parts.filter(p => p.part === 'WAINSCOT'), heights = part => mouldingHeights(parts, part) ? `${mouldingHeights(parts, part)} cm` : '–';
+    if (!drops.length && led < 0.05 && !beam && !wainscot.length) return [];
+    return [[floor.name, room.number || '', room.name || 'pokój', drops.map(d => `−${formatCm(d.drop)} cm: ${formatArea(d.area)}`).join(', ') || '–', led < 0.05 ? '–' : `${led.toFixed(1).replace('.', ',')} m`,
+        beam ? `co ${formatCm(beam.spacing)} cm` : '–', heights('BASE'), heights('CROWN'), wainscot.length ? `${[...new Set(wainscot.map(p => p.panel === 'FRAMES' ? 'ramki' : 'pełna'))].join(' i ')}, ${heights('WAINSCOT')}` : '–']];
+}));
+
+const interiorDrawing = () => ({ title: 'Sufity i boazeria', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, tables: [{
+    title: 'Pomieszczenia', rows: interiorRows(),
+    columns: [{ name: 'Kondygnacja', width: 1.5 }, { name: 'Nr', width: 0.6 }, { name: 'Nazwa', width: 2 }, { name: 'Sufit niżej o', width: 3.4 }, { name: 'Taśmy LED', width: 1.2 }, { name: 'Belki', width: 1.4 }, { name: 'Listwa podł.', width: 1.4 }, { name: 'Listwa sufit.', width: 1.4 }, { name: 'Boazeria', width: 2 }]
+}] });
 
 // ---- Ściana kuchni: widok z wymiarami szafek ----
 const KITCHEN_MARKS = { kitchen_base: 'D', kitchen_drawers: 'S', kitchen_dishwasher: 'ZM', kitchen_fridge: 'L', kitchen_tall: 'W', kitchen_wall: 'G', kitchen_hood: 'OKAP', kitchen_filler: '' };
@@ -15619,6 +15681,7 @@ const INSTALLATION_SHEETS = /^(mep|el|pipes|development):|^(gas-iso|audio-scheme
 const printChoices = () => [
     ...(hasSite() ? [{ id: 'site', name: 'Otoczenie domu', file: 'otoczenie', make: siteDrawing }] : []),
     ...projectData.floors.map((f, i) => ({ id: `plan:${f.id}`, name: `Rzut: ${f.name}`, file: f.name, make: () => planDrawing(i) })),
+    ...projectData.floors.map((f, i) => ({ i, f })).filter(({ i }) => hasCeilings(i)).map(({ f, i }) => ({ id: `ceiling:${f.id}`, name: `Rzut sufitu: ${f.name}`, file: `${f.name} sufit`, make: () => ceilingDrawing(i) })),
     ...projectData.floors.map((f, i) => ({ id: `mep:${f.id}`, name: `Instalacje: ${f.name}`, file: `${f.name} instalacje`, hasPoints: floorPoints(f).length + (f.floorHeating || []).length > 0, make: () => mepDrawing(i) })).filter(c => c.hasPoints),
     ...Object.entries(ELECTRIC_SHEETS).flatMap(([kind, sheet]) => projectData.floors.map((f, i) => ({ i, f }))
         .filter(({ i }) => hasElectricSheet(i, kind))
@@ -15658,6 +15721,7 @@ const printChoices = () => [
         { id: 'truss', name: 'Więźba: zestawienie', file: 'więźba zestawienie', make: trussTableDrawing }
     ] : []),
     ...(projectData.floors.some((f, i) => getRooms(i).length) ? [{ id: 'finishes', name: 'Karta wykończeń', file: 'karta wykończeń', make: finishesDrawing }] : []),
+    ...(interiorRows().length ? [{ id: 'interior', name: 'Sufity i boazeria', file: 'sufity i boazeria', make: interiorDrawing }] : []),
     ...kitchenWalls().map(g => ({ id: g.key, name: `Ściana kuchni ${g.number}: ${g.floor.name}`, file: `ściana kuchni ${g.number}`, make: () => kitchenWallDrawing(g) })),
     ...joinerChoices()
 ];
