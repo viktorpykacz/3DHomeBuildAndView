@@ -29,6 +29,7 @@ import {
     STOREY_GAP, alignToFloor, balconyDirection, bandCells, createFloor, floorFootprint, guessFloorFromFileName,
     nextFloorElevation, outerOutlines, outerWalls, railingEdges, slabThickness, snapToWallFaces, sortFloors
 } from './floors.js';
+import { blockReason, clampLevel, doorLevel, loweredSpaces, setRoomLevel, slabLevels } from './floor-levels.js';
 import {
     DORMER_WALL, autoRidge, clipOpeningToRoof, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, expandRoofs, facePoint, heightOn, insetShape,
     kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, polygonArea, roofWindowFromPlan, pointOnRoof, ridgeHeight, roofFaces, roofLines, roofWindowDist, roofWindowFits, roofWindowRect, roofWindowSill,
@@ -944,7 +945,8 @@ function computeWallShape(wall, miter, floor, faces = currentRoofFaces, reach = 
         u1: s.t1 * length, y1: Math.min(s.front[1], s.back[1]) - 0.06
     }));
     const openings = new Map();
-    for (const op of (wall.openings || [])) {
+    for (const stored of (wall.openings || [])) {
+        const op = standingOpening(floor, wall, stored);
         const u0 = Math.max(0, op.dist - op.width * 0.5), u1 = Math.min(length, op.dist + op.width * 0.5);
         const height = op.toRoof && faces.length ? 100 : op.height; // „Do dachu”: okno kończy się na połaci
         const full = [{ u: u0, y: op.sill }, { u: u1, y: op.sill }, { u: u1, y: op.sill + op.height }, { u: u0, y: op.sill + op.height }];
@@ -1750,8 +1752,9 @@ function doorUnderCursor(clientX, clientY) {
 }
 
 /** Podest ze stopniami albo pochylnia przed wskazanym otworem. */
-function pavingAtDoor({ opening, place }) {
-    const { finish, ...rest } = pavingDefaults(), level = groundFloorLevel(), base = { id: nextId('pav'), ...rest, finish: { ...finish }, level };
+function pavingAtDoor({ wall, opening, place }) {
+    const drop = standingOpening(floorOfWall(wall), wall, opening).sill - opening.sill;
+    const { finish, ...rest } = pavingDefaults(), level = Math.round((groundFloorLevel() + (drop || 0)) * 1000) / 1000, base = { id: nextId('pav'), ...rest, finish: { ...finish }, level };
     return pavingMode === 'RAMP' ? { ...base, kind: 'RAMP', points: gateRamp(place, level - groundLevel(projectData)), width: opening.width }
         : { ...base, kind: 'AREA', points: doorSteps(place, opening.width) };
 }
@@ -3488,6 +3491,7 @@ function addShapedOpening(group, wall, op, miter, shape, depth) {
 }
 
 function createOpening3DAssembly(wall, op, miter, shape = null) {
+    op = standingOpening(floorOfWall(wall), wall, op);
     const group = new THREE.Group();
     const cx = wall.start.x + miter.dir.x * op.dist;
     const cz = wall.start.z + miter.dir.z * op.dist;
@@ -4003,8 +4007,71 @@ function getFootprint(cacheId, walls, holes) {
     return footprint;
 }
 
+// ---- Podłoga pokoju niżej niż reszta kondygnacji (floor.roomLevels, floor-levels.js) ----
+
+const loweredCache = new Map(); // id piętra -> { key, spaces, slabs, house }
+
+/** Najniższy poziom podłogi pokoju względem kondygnacji: teren. Obniżać można tylko najniższą kondygnację, jeśli na nim stoi. */
+const lowestFloor = floorIdx => floorIdx === 0 && currentPlinth().index === 0 ? groundLevel(projectData) - projectData.floors[0].elevationY : 0;
+
+const levelInput = floorIdx => {
+    const floor = projectData.floors[floorIdx];
+    return { walls: floor.walls, holes: slabHoles(floorIdx), rooms: getRooms(floorIdx), stairs: floor.stairs || [], lowest: lowestFloor(floorIdx) };
+};
+
+/** { spaces, slabs, house } kondygnacji z obniżonymi pokojami albo null. */
+function loweredFloor(floor) {
+    const floorIdx = floor?.roomLevels?.length ? projectData.floors.indexOf(floor) : -1;
+    if (floorIdx < 0) return null;
+    const input = levelInput(floorIdx);
+    const key = JSON.stringify([floor.walls.map(w => [w.start, w.end, w.thickness, (w.openings || []).map(o => [o.type, o.dist, o.width])]), input.holes, input.stairs, floor.rooms, floor.roomLevels, input.lowest]);
+    const cached = loweredCache.get(floor.id);
+    if (cached?.key === key) return cached.result;
+    const spaces = loweredSpaces({ ...input, levels: floor.roomLevels });
+    const result = spaces.length ? { spaces, slabs: slabLevels(floor.walls, input.holes, spaces), house: storeyOutline(floor) } : null;
+    loweredCache.set(floor.id, { key, result });
+    return result;
+}
+
+/** Otwór tak, jak stoi w domu: drzwi i brama schodzą razem z podłogą. Zapisany sill się nie zmienia. */
+function standingOpening(floor, wall, op) {
+    const lowered = op.type === 'WINDOW' ? null : loweredFloor(floor), drop = lowered ? doorLevel(lowered.spaces, lowered.house, wall, op) : 0;
+    return drop ? { ...op, sill: (op.sill || 0) + drop } : op;
+}
+
+/** Płyty kondygnacji: [{ level, footprint }], pierwsza na poziomie kondygnacji. */
+const floorSlabs = floorIdx => loweredFloor(projectData.floors[floorIdx])?.slabs
+    || [{ level: 0, footprint: getFootprint(projectData.floors[floorIdx].id, projectData.floors[floorIdx].walls, slabHoles(floorIdx)) }];
+
+/** Wykończenie dołu ściany nad bokiem uskoku: (x, z) leży na krawędzi, n wskazuje niższy pokój. */
+function finishAbove(floorIdx, x, z, n) {
+    for (const wall of projectData.floors[floorIdx].walls) {
+        const d = wallDirection(wall), rx = x - wall.start.x, rz = z - wall.start.z, u = rx * d.x + rz * d.z, side = d.nx * n[0] + d.nz * n[1] > 0 ? 1 : -1;
+        if (u < 0 || u > d.length || Math.abs((rx * d.nx + rz * d.nz) * side - wall.thickness / 2) > 0.02 || Math.abs(d.nx * n[0] + d.nz * n[1]) < 0.9) continue;
+        const paint = wallPaint(floorIdx, wall), field = paint.fields[side].findLast(f => u >= f.u0 && u <= f.u1 && f.y0 < 0.01);
+        return (field || paint.spans[side].find(s => u <= s.u1))?.finish;
+    }
+    return null;
+}
+
+/** Boki uskoku w wykończeniu ścian niższego pokoju: krawędzie wyższej płyty bez nich i pasy do buildSlabMesh. */
+function dropSides(floorIdx, { level, footprint }) {
+    const lowered = loweredFloor(projectData.floors[floorIdx]), bands = [], elevation = projectData.floors[floorIdx].elevationY;
+    if (!lowered) return { footprint, bands };
+    const edges = footprint.edges.filter(e => {
+        const x = (e.x0 + e.x1) / 2 + e.nx * 0.02, z = (e.z0 + e.z1) / 2 + e.nz * 0.02, below = lowered.slabs.find(s => s.level < level && s.footprint.contains(x, z));
+        if (!below) return true;
+        const room = lowered.spaces.find(s => s.rects.some(r => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1))?.room, thickness = slabThickness(projectData.floors, floorIdx);
+        const points = [[e.x0, level - thickness, e.z0], [e.x1, level - thickness, e.z1], [e.x1, level, e.z1], [e.x0, level, e.z0]].map(([px, y, pz]) => ({ x: px, y: y + elevation, z: pz }));
+        if (e.nx > 0 || e.nz < 0) points.reverse();
+        bands.push({ points, uv: points.map(p => [e.nx ? p.z : p.x, p.y]), finish: finishAbove(floorIdx, (e.x0 + e.x1) / 2, (e.z0 + e.z1) / 2, [e.nx, e.nz]) || (room ? roomFinish(floorIdx, room, 'walls') : houseFinish('walls')) });
+        return false;
+    });
+    return { footprint: { ...footprint, edges }, bands };
+}
+
 /** Płyta o zadanym obrysie: górna powierzchnia w materiale topMat, spód i krawędzie w edgeMat. */
-function buildSlabMesh(footprint, topY, thickness, topMat, edgeMat, outerEdgeMat = edgeMat, isOuterEdge = () => true, elevation = 0, bands = null) {
+function buildSlabMesh(footprint, topY, thickness, topMat, edgeMat, outerEdgeMat = edgeMat, isOuterEdge = () => true, elevation = 0, bands = null, sides = []) {
     const pos = [], uvs = [], indices = [];
     const quad = (pts, uv) => {
         const base = pos.length / 3;
@@ -4028,7 +4095,7 @@ function buildSlabMesh(footprint, topY, thickness, topMat, edgeMat, outerEdgeMat
     const innerCount = indices.length;
     if (!bands) footprint.edges.filter(isOuterEdge).forEach(addEdge);
     const outerCount = indices.length, bandGroups = new Map();
-    for (const { points, uv, finish, isClad } of bands || []) {
+    for (const { points, uv, finish, isClad } of [...(bands || []), ...sides]) {
         const base = pos.length / 3, material = isClad ? underCladding(finish) : finishMaterial(finish), index = bandGroups.get(material) || [];
         points.forEach((p, i) => { pos.push(p.x, p.y - elevation, p.z); uvs.push(...uv[i]); });
         for (let i = 1; i + 1 < points.length; i++) index.push(base, base + i, base + i + 1);
@@ -4185,7 +4252,7 @@ function floorCanopies(floor) {
         if (!place) return [];
         const { p, dir } = place, { depth, left, right, height, gap } = op.canopy, side = [dir[1], -dir[0]]; // w prawo, patrząc na elewację
         const at = (s, d) => [p[0] + side[0] * s + dir[0] * d, p[1] + side[1] * s + dir[1] * d], a = -op.width / 2 - left, b = op.width / 2 + right;
-        return [{ wall, op, canopy: op.canopy, dir, corners: [at(a, 0), at(b, 0), at(b, depth), at(a, depth)], width: b - a, centre: at((a + b) / 2, depth / 2), y0: (op.sill || 0) + op.height + gap, height }];
+        return [{ wall, op, canopy: op.canopy, dir, corners: [at(a, 0), at(b, 0), at(b, depth), at(a, depth)], width: b - a, centre: at((a + b) / 2, depth / 2), y0: (standingOpening(floor, wall, op).sill || 0) + op.height + gap, height }];
     }));
 }
 
@@ -4627,7 +4694,7 @@ function groupedMesh(polygons) {
 }
 
 /** Podłogi pokoi z innym materiałem niż w całym domu, 3 mm nad płytą, oraz pasy w przejściach między nimi. */
-function addRoomFloors(floorIdx, footprint, floorGroup) {
+function addRoomFloors(floorIdx, slabs, floorGroup) {
     const floor = projectData.floors[floorIdx];
     if (!floor.finishes?.rooms?.length) return;
     const common = finishKey(houseFinish('floors')), polygons = [];
@@ -4635,12 +4702,12 @@ function addRoomFloors(floorIdx, footprint, floorGroup) {
         const triangles = THREE.ShapeUtils.triangulateShape(outline.map(([x, z]) => new THREE.Vector2(x, z)), []), material = finishMaterial(finish);
         for (const t of triangles) {
             const corners = t.map(i => outline[i]);
-            for (const r of footprint.rects) {
+            for (const [r, level] of slabs.flatMap(s => s.footprint.rects.map(rect => [rect, s.level]))) {
                 const part = clipToRect(corners, { u0: r.x0, u1: r.x1, y0: r.z0, y1: r.z1 });
                 if (!part) continue;
                 const isClockwise = part.reduce((s, p, i) => { const q = part[(i + 1) % part.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) > 0;
                 const points = isClockwise ? [...part].reverse() : part;
-                polygons.push({ points: points.map(([x, z]) => ({ x, y: 0.003, z })), uv: points.map(pattern), material });
+                polygons.push({ points: points.map(([x, z]) => ({ x, y: level + 0.003, z })), uv: points.map(pattern), material });
             }
         }
     };
@@ -5391,11 +5458,14 @@ function printedWallLayers(floorIdx) {
         ...(seams.length ? [{ type: 'lines', lines: seams, width: 0.13, color: '#1b1f27', layer: 'WARSTWY' }] : [])];
 }
 
-function addPlinth({ height, isBuilt }, floor, outline, slab, floorGroup) {
+function addPlinth({ height, isBuilt }, floor, levels, slab, floorGroup, isOuterEdge) {
     const group = new THREE.Group(), material = finishMaterial(houseFinish('plinth'));
     group.userData = { kind: 'PLINTH' };
-    if (isBuilt) group.add(buildSlabMesh(outline, -slab, height - slab, material, material, material, () => true, floor.elevationY));
-    for (const col of (floor.columns || []).filter(c => !outline.contains(c.pos.x, c.pos.z))) {
+    for (const { level, footprint } of isBuilt ? levels : []) { // pod niższą płytą cokół zaczyna się niżej
+        const rest = height + level - slab;
+        if (rest > 0.005) group.add(buildSlabMesh(footprint, level - slab, rest, material, material, material, isOuterEdge, floor.elevationY));
+    }
+    for (const col of (floor.columns || []).filter(c => !levels.some(l => l.footprint.contains(c.pos.x, c.pos.z)))) {
         const width = col.width || 0.3, mesh = new THREE.Mesh(col.round ? new THREE.CylinderGeometry(width / 2, width / 2, height, 28) : boxGeometry(width, height, col.depth || width), MAT.concreteColumn);
         mesh.position.set(col.pos.x, -height / 2, col.pos.z);
         mesh.receiveShadow = true;
@@ -5447,14 +5517,18 @@ function buildFloorSlabAndStats(floor, floorGroup, floorIdx) {
         const base = currentPlinth();
         const isOuterEdge = e => !outline.contains((e.x0 + e.x1) / 2 + e.nx * 0.02, (e.z0 + e.z1) / 2 + e.nz * 0.02);
         const bands = isPlainScene ? null : slabBands(floorIdx)?.flatMap(cell => bandPieces(cell));
-        const slabMesh = buildSlabMesh(footprint, 0, thickness, finishMaterial(houseFinish('floors')), MAT.wallEdge, finishMaterial(base.index === floorIdx && base.height ? houseFinish('plinth') : facadeFinish(floorIdx - 1)), isOuterEdge, floor.elevationY, bands);
-        slabMesh.castShadow = floorIdx > 0;
-        slabMesh.userData = { kind: 'SLAB', floorIdx };
-        floorGroup.add(slabMesh);
-        if (!isPlainScene) addRoomFloors(floorIdx, footprint, floorGroup);
+        const slabs = floorSlabs(floorIdx);
+        for (const slab of slabs) {
+            const { footprint: shape, bands: sides } = dropSides(floorIdx, slab);
+            const slabMesh = buildSlabMesh(shape, slab.level, thickness, finishMaterial(houseFinish('floors')), MAT.wallEdge, finishMaterial(base.index === floorIdx && base.height ? houseFinish('plinth') : facadeFinish(floorIdx - 1)), isOuterEdge, floor.elevationY, bands, sides);
+            slabMesh.castShadow = floorIdx > 0;
+            slabMesh.userData = { kind: 'SLAB', floorIdx };
+            floorGroup.add(slabMesh);
+        }
+        if (!isPlainScene) addRoomFloors(floorIdx, slabs, floorGroup);
         if (!isPlainScene) addInterior(floorIdx, floorGroup);
         if (floorIdx === 0 && (isPlainScene || isSectionView())) addFoundations(floor, floorGroup);
-        if (base.index === floorIdx && base.height) addPlinth(base, floor, outline, thickness, floorGroup);
+        if (base.index === floorIdx && base.height) addPlinth(base, floor, floorSlabs(floorIdx).length > 1 ? slabLevels(floor.walls, [], loweredFloor(floor).spaces) : [{ level: 0, footprint: outline }], thickness, floorGroup, isOuterEdge);
 
         // Sufit w trybie spaceru, z otworami stropu piętra wyżej
         const isUnderSlopes = floorIdx === projectData.floors.length - 1 && (projectData.roofs || []).some(isPitched);
@@ -5963,10 +6037,52 @@ function renderRoomsDialog() {
         const rooms = getRooms(floorIdx), counted = rooms.filter(r => !r.unlisted), section = document.createElement('section');
         const head = document.createElement('h3');
         head.textContent = `${floor.name}: ${counted.length ? `${counted.length} pom., razem ${formatArea(counted.reduce((s, r) => s + r.area, 0))}` : 'brak zamkniętych pomieszczeń'}`;
-        section.append(head, ...rooms.map(room => roomRow(floor.id, room)));
+        const caption = document.createElement('div');
+        caption.className = 'room-row room-caption';
+        caption.append(...['', 'Nazwa', 'Podłoga (m)', 'Powierzchnia', ''].map(text => Object.assign(document.createElement('span'), { textContent: text })));
+        section.append(head, ...(rooms.length ? [caption] : []), ...rooms.map(room => roomRow(floor.id, room)));
         return section;
     });
     list.replaceChildren(...sections.reverse());
+}
+
+/** Pole z poziomem podłogi pokoju względem ±0,00; puste znaczy: jak kondygnacja. */
+function roomLevelInput(floorId, room) {
+    const floorIdx = projectData.floors.findIndex(f => f.id === floorId), base = projectData.floors[floorIdx].elevationY, input = document.createElement('input');
+    const lowest = lowestFloor(floorIdx), reason = floorIdx > 0 || (currentPlinth().index > 0) ? 'Podłogę da się obniżyć tylko na najniższej kondygnacji, która stoi na terenie' : blockReason({ ...levelInput(floorIdx), room });
+    const stored = projectData.floors[floorIdx].roomLevels?.find(l => polygonContains(room.outline, l.x, l.z)), current = reason || !stored ? 0 : clampLevel(stored.level, lowest);
+    const show = level => { input.value = level ? (base + level).toFixed(2) : ''; };
+    Object.assign(input, { type: 'number', step: 0.01, min: (base + clampLevel(-9, lowest)).toFixed(2), max: base.toFixed(2), placeholder: base.toFixed(2), disabled: !!reason });
+    input.title = reason || `Poziom podłogi względem ±0,00, od ${input.min} do ${input.max}. Drzwi i brama schodzą razem z podłogą, sufit i okna zostają`;
+    input.setAttribute('aria-label', `Poziom podłogi: ${room.name}`);
+    show(current);
+    input.addEventListener('change', () => {
+        const typed = parseFloat(input.value), level = clampLevel(typed - base, lowest), isCut = Number.isFinite(typed) && Math.abs(typed - base - level) > 0.004;
+        const moved = changeRoomLevel(floorId, room, level);
+        show(level);
+        setTelemetry(`${room.name}: podłoga na ${formatLevel(base + level)}${isCut ? ' (granicą jest poziom kondygnacji, teren i 45 cm)' : ''}${moved ? '. Pochylnia przed bramą zaczyna się teraz na tym poziomie' : ''}.`);
+    });
+    return input;
+}
+
+/** Obniża podłogę pokoju razem z pochylnią, która zaczynała się przed jego bramą na starym poziomie. Zwraca liczbę zmienionych pochylni. */
+function changeRoomLevel(floorId, room, level) {
+    let moved = 0;
+    executeWithUndo(`Poziom podłogi: ${room.name}`, () => {
+        const floor = projectData.floors.find(f => f.id === floorId), house = storeyOutline(floor).rects;
+        const gates = () => floor.walls.flatMap(wall => (wall.openings || []).filter(o => o.type === 'GARAGE_DOOR').map(op => ({ place: outsideOfOpening(wall, op, house), width: op.width, y: floor.elevationY + (standingOpening(floor, wall, op).sill || 0) })));
+        const before = gates();
+        setRoomLevel(floor, room, level);
+        gates().forEach(({ place, width, y }, i) => {
+            if (!place || Math.abs(y - before[i].y) < 0.001) return;
+            for (const area of projectData.outdoor?.areas || []) {
+                if (area.kind !== 'RAMP' || Math.abs(area.level - before[i].y) > 0.005 || Math.hypot(area.points[0].x - place.p[0], area.points[0].z - place.p[1]) > width / 2) continue;
+                area.level = Math.round(y * 1000) / 1000;
+                moved++;
+            }
+        });
+    });
+    return moved;
 }
 
 function roomRow(floorId, room) {
@@ -6009,7 +6125,7 @@ function roomRow(floorId, room) {
         });
         renderRoomsDialog();
     });
-    row.append(number, name, area, remove);
+    row.append(number, name, roomLevelInput(floorId, room), area, remove);
     if (room.note) {
         const note = document.createElement('small');
         note.textContent = room.uncertain ? `Do sprawdzenia: ${room.note}` : room.note;
@@ -9087,7 +9203,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
             const box = new THREE.Mesh(boxGeometry(op.width, op.height, wall.thickness + 0.06), valid ? MAT.previewValid : MAT.previewInvalid);
             box.position.set(
                 wall.start.x + miter.dir.x * along,
-                getActiveFloor().elevationY + op.sill + op.height * 0.5,
+                getActiveFloor().elevationY + standingOpening(getActiveFloor(), wall, { ...op, dist: along }).sill + op.height * 0.5,
                 wall.start.z + miter.dir.z * along
             );
             box.rotation.y = Math.atan2(miter.normal.x, miter.normal.z);

@@ -130,21 +130,22 @@ export function floorFootprint(walls, holes = []) {
     const empty = { closed: false, area: 0, rects: [], edges: [], contains: () => false };
     if (walls.length === 0) return empty;
 
-    const { gx, gz, nx, nz, cells, isCut } = wallGrid(walls, holes);
-    const at = (i, j) => j * nx + i, OUTSIDE = 2;
-    const closed = cells.includes(0);
-    const solid = new Uint8Array(nx * nz);
+    const { gx, gz, nx, cells, isCut } = wallGrid(walls, holes), OUTSIDE = 2, closed = cells.includes(0);
+    return { closed, ...gridRegion(gx, gz, (i, j) => !(closed && cells[j * nx + i] === OUTSIDE) && !isCut((gx[i] + gx[i + 1]) / 2, (gz[j] + gz[j + 1]) / 2)) };
+}
+
+/** Obszar z komórek siatki, dla których isIn(i, j): powierzchnia, prostokąty i krawędzie. */
+export function gridRegion(gx, gz, isIn) {
+    const nx = gx.length - 1, nz = gz.length - 1, solid = new Uint8Array(nx * nz);
     let area = 0;
     for (let j = 0; j < nz; j++) {
         for (let i = 0; i < nx; i++) {
-            if (closed && cells[at(i, j)] === OUTSIDE) continue;
-            const x = (gx[i] + gx[i + 1]) / 2, z = (gz[j] + gz[j + 1]) / 2;
-            if (isCut(x, z)) continue;
-            solid[at(i, j)] = 1;
+            if (!isIn(i, j)) continue;
+            solid[j * nx + i] = 1;
             area += (gx[i + 1] - gx[i]) * (gz[j + 1] - gz[j]);
         }
     }
-    const isSolid = (i, j) => i >= 0 && j >= 0 && i < nx && j < nz && solid[at(i, j)] === 1;
+    const isSolid = (i, j) => i >= 0 && j >= 0 && i < nx && j < nz && solid[j * nx + i] === 1;
 
     // Łączenie komórek w prostokąty: najpierw w wierszu, potem jednakowe wiersze w dół
     const rects = [];
@@ -188,7 +189,7 @@ export function floorFootprint(walls, holes = []) {
     }
 
     const contains = (x, z) => rects.some(r => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
-    return { closed, area, rects, edges, contains };
+    return { area, rects, edges, contains };
 }
 
 /** Ściany, które z jednej strony mają wnętrze, a z drugiej zewnętrze. */

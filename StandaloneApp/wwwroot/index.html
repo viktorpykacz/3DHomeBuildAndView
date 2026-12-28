@@ -1317,9 +1317,11 @@
         .materials-floor > span { overflow-wrap: anywhere; }
         .materials-floor .finish-controls { flex-wrap: wrap; }
         .materials-hint { margin-right: auto; color: var(--ui-muted); font-size: 12px; }
-        .room-row { display: grid; grid-template-columns: 44px 1fr 84px 64px; gap: 2px 8px; align-items: center; padding: 3px 6px; font-size: 12px; color: var(--ui-text); }
+        .room-row { display: grid; grid-template-columns: 44px 1fr 76px 84px 64px; gap: 2px 8px; align-items: center; padding: 3px 6px; font-size: 12px; color: var(--ui-text); }
         .room-row input { width: 100%; box-sizing: border-box; background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px; }
         .room-row.uncertain input { border-color: var(--ui-danger); }
+        .room-caption { color: var(--ui-muted); font-size: 11px; }
+        .room-caption span:nth-child(4) { text-align: right; }
         .room-row small { grid-column: 2 / -1; color: var(--ui-muted); font-size: 11px; }
         .room-row.uncertain small { color: var(--ui-danger); }
         .room-area { text-align: right; font-variant-numeric: tabular-nums; }
