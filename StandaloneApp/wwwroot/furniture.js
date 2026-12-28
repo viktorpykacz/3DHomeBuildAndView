@@ -5,6 +5,7 @@
 // y w górę (0..h), z od tyłu do przodu (0..d). Każdy model wypełnia podany wymiar, a nie skaluje się z grubościami.
 
 import { closedParts, handledFronts, isCabinet } from './cabinet.js';
+import { sinkBowl, topParts } from './kitchen-wall.js';
 
 const item = (group, name, x, y, z, extra = {}) => ({
     group, name, size: { x, y, z }, mountY: 0, snapWall: true, hazard: false, hasDoor: false, ...extra
@@ -12,6 +13,13 @@ const item = (group, name, x, y, z, extra = {}) => ({
 const free = { snapWall: false };
 
 export const FURNITURE_GROUPS = { KITCHEN: 'Kuchnia', LIVING: 'Salon i jadalnia', BEDROOM: 'Sypialnia i gabinet', STORAGE: 'Przechowywanie', BATH: 'Łazienka i pralnia', DECOR: 'Tekstylia i dekoracje' };
+
+/** Zlew podwieszany: misa na głębokość blatu (`depth`), w którym jest otwór; bez otworu płaska płyta na blacie. */
+function underSink(w, h, d, depth) {
+    const { x0, x1, z0, z1 } = sinkBowl({ x: w, z: d }), y = 0.002 - depth, mid = (z0 + z1) / 2;
+    return [box('inox', (x0 + x1) / 2, y, mid, x1 - x0, 0.003, z1 - z0), tube('dark', (x0 + x1) / 2, y + 0.003, mid, 0.09, 0.002),
+        box('inox', 0, 0, d * 0.09, 0.03, h, 0.03), box('inox', 0, h - 0.03, d * 0.09 + 0.1, 0.025, 0.025, 0.2)];
+}
 
 /** assetId → opis w formacie katalogu aplikacji. */
 export const FURNITURE = {
@@ -112,14 +120,14 @@ function cabinet(w, h, d, { y = 0, module = 0.6, plinth = 0, rows = 1, front = '
 }
 
 const MODELS = {
-    kitchen_countertop: (w, h, d) => [box('wood', 0, 0, d / 2, w, h, d)],
+    kitchen_countertop: (w, h, d, options) => topParts({ x: w, y: h, z: d }, options?.holes),
     kitchen_hood: (w, h, d) => {
         const body = Math.min(0.08, h * 0.25), chimney = Math.min(0.26, d * 0.55);
         return [box('inox', 0, 0, d / 2, w, body, d), box('inox', 0, body, chimney / 2, w * 0.45, h - body, chimney)];
     },
     kitchen_filler: (w, h, d) => [box('front', 0, 0, d / 2, w, h, d)],
     kitchen_upstand: (w, h, d) => [box('wood', 0, 0, d / 2, w, h, d)],
-    kitchen_sink: (w, h, d) => [
+    kitchen_sink: (w, h, d, options) => options?.under ? underSink(w, h, d, options.depth || 0) : [
         box('inox', 0, 0, d / 2, w, 0.012, d), box('dark', -w * 0.2, 0.012, d * 0.55, w * 0.45, 0.004, d * 0.7),
         box('inox', -w * 0.2, 0.012, d * 0.1, 0.03, h - 0.012, 0.03), box('inox', -w * 0.2, h - 0.03, d * 0.1 + 0.1, 0.025, 0.025, 0.2)
     ],

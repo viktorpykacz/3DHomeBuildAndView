@@ -1,13 +1,13 @@
 // Zmiany w gotowym rzędzie szafek kuchennych na jednej ścianie: szerokość, dodawanie, usuwanie, zamiana, podział, łączenie.
 // Czyste funkcje bez DOM i Three.js (testy: tests/kitchen-wall.test.mjs).
 //
-// Ściana: { items: [{ id, row: 'LOWER'|'UPPER', kind, u0, width, from? }], tops: [{ id, type, u0, u1 }], range: [u0, u1], blocked: { LOWER: [[u0, u1]], UPPER } },
+// Ściana: { items: [{ id, row: 'LOWER'|'UPPER'|'TOP' (pod sufitem), kind, u0, width, from? }], tops: [{ id, type, u0, u1 }], range: [u0, u1], blocked: { LOWER: [[u0, u1]], UPPER } },
 // wymiary w metrach wzdłuż ściany. Działania zwracają nową ścianę (z note, gdy coś trzeba powiedzieć) albo { error }.
 // Nowy element ma id null i from: id szafki, z której powstał.
 
 export const WIDTHS = [0.3, 0.4, 0.45, 0.5, 0.6, 0.8];
 export const MAX_FILLER = 0.15;
-const LIMITS = { CABINET: [0.15, 1.2], DRAWERS: [0.3, 1.2], SINK: [0.5, 1.2], HOB: [0.5, 1.2], DISHWASHER: [0.45, 0.6], TALL: [0.3, 1.2], FRIDGE: [0.55, 0.9], CORNER: [0.8, 1.2], HOOD: [0.5, 1.2], FILLER: [0.01, 0.6] };
+const LIMITS = { CABINET: [0.15, 1.2], DRAWERS: [0.3, 1.2], SINK: [0.5, 1.2], HOB: [0.5, 1.2], DISHWASHER: [0.45, 0.6], TALL: [0.3, 1.2], FRIDGE: [0.55, 0.9], CORNER: [0.8, 1.2], OVEN_BASE: [0.6, 0.9], WASHER: [0.6, 0.9], HOOD: [0.5, 1.2], HOOD_BOX: [0.5, 1.2], FILLER: [0.01, 0.6] };
 export const widthLimits = kind => LIMITS[kind] || LIMITS.CABINET;
 const CORNER_WIDTH = 0.9, TOUCH = 0.012, OPEN_END = 0.15, EPS = 1e-6;
 
@@ -102,31 +102,35 @@ function change(wall, id, edit, isLinked) {
     if (done.error) return done;
     let items = [...rest, ...done.placed], note = done.note;
     if (isLinked && item.row === 'LOWER') {
-        const upper = followUpper(wall, items);
-        if (upper) items = [...items.filter(i => i.row === 'LOWER'), ...upper];
+        const upper = follow(wall, items, 'LOWER', 'UPPER'), top = upper && follow(wall, items, 'LOWER', 'TOP');
+        if (top) items = [...items.filter(i => i.row === 'LOWER'), ...upper, ...top];
         else note = [note, 'Szafki wiszące zostały na swoich miejscach, bo po przesunięciu weszłyby na okno albo na siebie.'].filter(Boolean).join(' ');
+    }
+    if (item.row === 'UPPER') { // szafka pod sufitem idzie za wiszącą, nad którą stoi
+        const top = follow(wall, items, 'UPPER', 'TOP');
+        if (top) items = [...items.filter(i => i.row !== 'TOP'), ...top];
     }
     return { ...wall, items, tops: followTops(wall, items), note };
 }
 
-/** Szafki wiszące stojące równo nad dolnymi zmieniają się razem z nimi; null, gdy się nie da. */
-function followUpper(wall, items) {
-    const lowers = rowOf(wall, 'LOWER'), uppers = rowOf(wall, 'UPPER');
+/** Szafki rzędu `row` stojące równo nad szafkami rzędu `lead` zmieniają się razem z nimi; null, gdy się nie da. */
+function follow(wall, items, lead, row) {
+    const lowers = rowOf(wall, lead), uppers = rowOf(wall, row), isStopped = kind => row === 'UPPER' && isTall(kind); // nad słupkiem nie ma wiszącej
     const above = l => uppers.find(u => Math.abs(u.u0 - l.u0) < TOUCH && Math.abs(end(u) - end(l)) < TOUCH);
     const partner = new Map(lowers.map(l => [l.id, above(l)]).filter(([, u]) => u)), moved = new Set([...partner.values()].map(u => u.id));
-    const next = items.filter(i => i.row === 'LOWER').sort(byPlace), out = uppers.filter(u => !moved.has(u.id)).map(u => ({ ...u }));
-    const isAbove = l => l && !isTall(l.kind) && partner.has(l.id ?? l.from);
+    const next = items.filter(i => i.row === lead).sort(byPlace), out = uppers.filter(u => !moved.has(u.id)).map(u => ({ ...u }));
+    const isAbove = l => l && !isStopped(l.kind) && partner.has(l.id ?? l.from);
     next.forEach((l, i) => {
         const own = partner.get(l.id ?? l.from), place = { u0: l.u0, width: l.width };
-        if (isTall(l.kind)) return;
+        if (isStopped(l.kind)) return;
         if (l.id !== null && own) out.push({ ...own, ...place });
-        else if (l.id === null && l.kind === 'FILLER' && (isAbove(next[i - 1]) || isAbove(next[i + 1]))) out.push({ id: null, row: 'UPPER', kind: 'FILLER', from: null, ...place });
-        else if (l.id === null && own && isPlain(l)) out.push({ id: null, row: 'UPPER', kind: 'CABINET', from: own.kind === 'HOOD' ? null : own.id, ...place });
+        else if (l.id === null && l.kind === 'FILLER' && (isAbove(next[i - 1]) || isAbove(next[i + 1]))) out.push({ id: null, row, kind: 'FILLER', from: null, ...place });
+        else if (l.id === null && own && isPlain(l)) out.push({ id: null, row, kind: 'CABINET', from: own.kind.startsWith('HOOD') ? null : own.id, ...place });
     });
     out.sort(byPlace);
     const overlaps = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0) > 0.005;
-    const isBad = u => (wall.blocked.UPPER || []).some(([b0, b1]) => overlaps(u.u0, end(u), b0, b1) && !uppers.some(o => overlaps(o.u0, end(o), b0, b1)));
-    return out.some((u, i) => isBad(u) || next.some(l => isTall(l.kind) && overlaps(u.u0, end(u), l.u0, end(l))) || (i && out[i - 1] && end(out[i - 1]) - u.u0 > 0.005)) ? null : out;
+    const isBad = u => (wall.blocked[row] || []).some(([b0, b1]) => overlaps(u.u0, end(u), b0, b1) && !uppers.some(o => overlaps(o.u0, end(o), b0, b1)));
+    return out.some((u, i) => isBad(u) || next.some(l => isStopped(l.kind) && overlaps(u.u0, end(u), l.u0, end(l))) || (i && out[i - 1] && end(out[i - 1]) - u.u0 > 0.005)) ? null : out;
 }
 
 /** Odcinki pod blatem: dolne szafki bez słupków. */
@@ -157,7 +161,7 @@ const LINKED = { isLinked: true };
 
 export function setWidth(wall, id, width, { isLinked } = LINKED) {
     return change(wall, id, (list, i) => {
-        const [min, max] = widthLimits(list[i].kind);
+        const [low, max] = widthLimits(list[i].kind), min = Math.max(low, list[i].min || 0); // min: sprzęt w środku
         if (!(width >= min - EPS && width <= max + EPS)) return { error: `Szerokość tej szafki: od ${cm(min)} do ${cm(max)}.` };
         Object.assign(list[i], { width, isKept: true });
         return list;
@@ -244,4 +248,45 @@ export function splitWorktop(width, fixtures = [], corners = {}) {
     for (const o of own) { fill(u, o.u0); out.push({ kind: o.kind, u0: o.u0, width: o.u1 - o.u0 }); u = o.u1; }
     fill(u, width);
     return out.map(p => ({ ...p, u0: mm(p.u0), width: mm(p.u0 + p.width) - mm(p.u0) })).map(p => ({ ...p, width: mm(p.width) }));
+}
+
+// ---- Blat, zlew i boki: liczone z mebli { id, assetId, rotY, pos, size } przy każdej przebudowie ----
+
+const frameOf = f => { const n = { x: Math.sin(f.rotY || 0), z: Math.cos(f.rotY || 0) }, a = { x: n.z, z: -n.x }, u = f.pos.x * a.x + f.pos.z * a.z; return { n, a, u, u0: u - f.size.x / 2, u1: u + f.size.x / 2, v: f.pos.x * n.x + f.pos.z * n.z }; };
+const isInLine = (a, b) => a.n.x * b.n.x + a.n.z * b.n.z > 0.999 && Math.abs(a.v - b.v) < 0.03;
+
+/** Misa zlewu podwieszanego w układzie zlewu: x od środka, z od tyłu. */
+export const sinkBowl = ({ x: w, z: d }) => { const half = Math.min(w - 0.1, Math.max(0.3, w * 0.7)) / 2; return { x0: -half, x1: half, z0: d * 0.2, z1: d * 0.9 }; };
+
+/** Blat jako bryły dookoła otworów [{ x0, x1, z0, z1 }]. */
+export function topParts({ x: w, y: h, z: d }, holes = []) {
+    const part = (x0, x1, z0, z1) => ({ mat: 'wood', x: (x0 + x1) / 2, y: 0, z: (z0 + z1) / 2, w: x1 - x0, h, d: z1 - z0 }), out = [];
+    let x = -w / 2;
+    for (const o of [...holes].sort((a, b) => a.x0 - b.x0)) {
+        out.push(part(x, o.x0, 0, d), part(o.x0, o.x1, 0, o.z0), part(o.x0, o.x1, o.z1, d));
+        x = o.x1;
+    }
+    return [...out, part(x, w / 2, 0, d)].filter(p => p.w > 0.0005 && p.d > 0.0005);
+}
+
+/** Wygląd zależny od sąsiadów: odsłonięte boki szafek, otwory blatów (id → prostokąty) i grubość blatu przy zlewach podwieszanych. */
+export function kitchenLook(pieces) {
+    const holes = new Map(), depths = new Map(), tops = pieces.filter(f => f.assetId === 'kitchen_countertop').map(f => ({ f, ...frameOf(f) }));
+    for (const sink of pieces.filter(f => f.assetId === 'kitchen_sink' && f.under)) {
+        const s = frameOf(sink), bowl = sinkBowl(sink.size);
+        const top = tops.find(t => t.n.x * s.n.x + t.n.z * s.n.z > 0.999 && Math.abs(t.f.pos.y + t.f.size.y - sink.pos.y) < 0.02 && s.u + bowl.x0 > t.u0 && s.u + bowl.x1 < t.u1 && s.v + bowl.z0 > t.v && s.v + bowl.z1 < t.v + t.f.size.z);
+        if (!top) continue;
+        const hole = { x0: s.u - top.u + bowl.x0, x1: s.u - top.u + bowl.x1, z0: s.v - top.v + bowl.z0, z1: s.v - top.v + bowl.z1 }, own = holes.get(top.f.id) || [];
+        if (own.some(o => o.x0 < hole.x1 && o.x1 > hole.x0)) continue;
+        holes.set(top.f.id, [...own, hole]);
+        depths.set(sink.id, top.f.size.y);
+    }
+    return { sides: exposedSides(pieces.filter(f => f.isCabinet)), holes, depths };
+}
+
+/** Boki, których nie zasłania sąsiednia szafka: Map id -> '' | 'L' | 'R' | 'LR' (patrząc na fronty). */
+export function exposedSides(pieces) {
+    const list = pieces.map(f => ({ f, ...frameOf(f) }));
+    const isCovered = (p, u) => list.some(q => q !== p && isInLine(p, q) && Math.abs((u === p.u0 ? q.u1 : q.u0) - u) < TOUCH && q.f.size.z > p.f.size.z - 0.03 && q.f.pos.y < p.f.pos.y + 0.01 && q.f.pos.y + q.f.size.y > p.f.pos.y + p.f.size.y - 0.01);
+    return new Map(list.map(p => [p.f.id, (isCovered(p, p.u0) ? '' : 'L') + (isCovered(p, p.u1) ? '' : 'R')]));
 }

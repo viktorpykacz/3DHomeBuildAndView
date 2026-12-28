@@ -1,7 +1,7 @@
 // Uruchomienie z katalogu głównego: node --test "tests/cabinet.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CABINET_PRESETS, FITTINGS, cabinetModel, cabinetZones, fitDoors, frontTarget, isCabinet, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, splitSizes, toggleFront } from '../StandaloneApp/wwwroot/cabinet.js';
+import { CABINET_PRESETS, FITTINGS, cabinetModel, cabinetZones, fitDoors, frontTarget, isCabinet, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, splitSizes, toggleFront, cabinetDevices, fittingsFor, frontsFor, handledFronts, sidePanels, underLight } from '../StandaloneApp/wwwroot/cabinet.js';
 import { FURNITURE, frontHandles, furnitureParts } from '../StandaloneApp/wwwroot/furniture.js';
 
 const near = (a, b, msg = '') => assert.ok(Math.abs(a - b) < 1e-6, `${msg}: ${a} != ${b}`);
@@ -117,7 +117,7 @@ test('każdy gotowy zestaw i każde okucie daje poprawne bryły w każdej szerok
     for (const id of ['kitchen_base', 'kitchen_wall', 'kitchen_tall']) for (const { id: preset } of presetsFor(id)) for (const x of [0.3, 0.45, 0.6, 0.9, 1.2]) {
         const size = { ...FURNITURE[id].size, x }, m = cabinetModel(id, size, CABINET_PRESETS[preset].make(size)), all = [...m.shell, ...m.body, ...m.moving.flatMap(p => [...p.front, ...p.inside])];
         assert.ok(all.every(p => [p.w, p.h, p.d].every(v => v > 0) && [p.x, p.y, p.z].every(Number.isFinite)), `${id} ${preset} ${x}`);
-        assert.ok(inside(all, { x0: -x / 2, x1: x / 2, y0: 0, y1: size.y, z0: 0, z1: size.z }), `${id} ${preset} ${x} wystaje`);
+        assert.ok(inside(all, { x0: -x / 2, x1: x / 2, y0: 0, y1: size.y, z0: 0, z1: size.z + (/OVEN/.test(preset) ? 0.035 : 0) }), `${id} ${preset} ${x} wystaje`);
         assert.equal(new Set(m.moving.map(p => p.id)).size, m.moving.length);
         assert.ok(m.moving.every(p => p.name && p.behind.every(b => m.moving.some(q => q.id === b))));
     }
@@ -204,4 +204,64 @@ test('zmiana szerokości: drzwi pojedyncze i podwójne według nowej szerokości
     assert.equal(fronts(fitDoors(one({ front: 'RIGHT', drawers: 2 }), 'kitchen_base', size(0.5), size(0.6))), 'RIGHT');
     assert.equal(fronts(fitDoors(one({ front: 'DRAWER' }, { front: 'DRAWER' }), 'kitchen_base', size(0.5), size(0.9))), 'DRAWER DRAWER');
     assert.equal(fronts(fitDoors(one({ front: 'PAIR', fitting: 'SINK' }), 'kitchen_base', size(0.8), size(0.5))), 'LEFT');
+});
+
+const appliances = (assetId, size, id) => cabinetDevices(assetId, size, CABINET_PRESETS[id].make(size)).map(d => d.kind).join(' ');
+test('słupek na piekarnik: piekarnik na wysokości blatu, mikrofala nad nim, strefy bez dziur', () => {
+    const size = { x: 0.6, y: 2.17, z: 0.6 }, zones = cabinetZones('kitchen_tall', size, CABINET_PRESETS.TALL_OVEN_MICRO.make(size)), oven = zones.find(z => z.front === 'OVEN');
+    assert.ok(oven.y0 > 0.75 && oven.y0 < 0.95, `${oven.y0}`);
+    near(oven.y1 - oven.y0, 0.595);
+    near(zones.at(-1).y1, 2.17);
+    assert.equal(appliances('kitchen_tall', size, 'TALL_OVEN_MICRO'), 'OVEN MICROWAVE');
+    assert.equal(appliances('kitchen_tall', size, 'TALL_OVEN'), 'OVEN');
+});
+
+test('piekarnik pod płytą, pralka i okap w szafce są urządzeniami, a nie frontami do pomalowania', () => {
+    const base = { ...BASE, x: 0.6 }, wall = { x: 0.6, y: 0.72, z: 0.35 };
+    assert.equal(appliances('kitchen_base', base, 'OVEN_BASE'), 'OVEN');
+    assert.equal(appliances('kitchen_base', base, 'WASHER'), 'WASHER');
+    assert.equal(appliances('kitchen_wall', wall, 'WALL_HOOD'), 'HOOD');
+    assert.equal(cabinetDevices('kitchen_base', base, null).length, 0);
+    const model = cabinetModel('kitchen_base', base, CABINET_PRESETS.OVEN_BASE.make(base)), oven = model.moving.find(m => m.name === 'piekarnik');
+    assert.equal(oven.motion.kind, 'LIFT');
+    assert.ok(oven.motion.angle > 0, 'drzwi opadają w dół');
+    assert.ok(oven.front.every(p => p.mat !== 'front'));
+    assert.equal(handledFronts('kitchen_base', base, CABINET_PRESETS.OVEN_BASE.make(base)).length, 1, 'uchwyt tylko na szufladzie');
+});
+
+test('w szerszej szafce piekarnik ma 60 cm, a boki domyka front', () => {
+    const size = { ...BASE, x: 0.8 }, model = cabinetModel('kitchen_base', size, CABINET_PRESETS.OVEN_BASE.make(size)), door = model.moving.find(m => m.name === 'piekarnik').front[0];
+    assert.ok(door.w <= 0.6 && door.w > 0.58);
+    assert.equal(model.shell.filter(p => p.mat === 'front').length, 2);
+});
+
+test('piekarnik tylko tam, gdzie się mieści', () => {
+    assert.ok(frontsFor('kitchen_tall').includes('OVEN') && !frontsFor('kitchen_wall').includes('OVEN') && frontsFor('kitchen_wall').includes('MICRO'));
+    assert.ok(!fittingsFor('kitchen_wall', 'LEFT').includes('WASHER') && fittingsFor('kitchen_wall', 'LEFT').includes('HOOD') && !fittingsFor('kitchen_base', 'LEFT').includes('HOOD'));
+});
+
+test('gotowe zestawy słupków i szafki narożnej z kreatora', () => {
+    const size = { x: 0.6, y: 2.17, z: 0.6 }, first = c => c.columns[0].zones[0];
+    assert.equal(kitchenCabinet('OVEN', 0.6).columns[0].zones.filter(z => z.front === 'OVEN').length, 1);
+    assert.equal(first(kitchenCabinet('PANTRY', 0.6)).front, 'LEFT');
+    assert.equal(first(kitchenCabinet('WASHER', 0.6)).fitting, 'WASHER');
+    assert.equal(first(CABINET_PRESETS.TALL_BROOM.make(size)).fitting, 'BROOM');
+    const corner = kitchenCabinet('WALL_CORNER', 0.9);
+    near(corner.columns[1].width, 0.35);
+    assert.equal(corner.columns[1].zones[0].front, 'BLIND');
+    assert.equal(first(kitchenCabinet('WALL_CABINET', 0.8)).front, 'PAIR');
+    assert.equal(kitchenCabinet('WALL_CABINET', 0.6), undefined);
+});
+
+test('boki wykończeniowe zakrywają oba boki, od podłogi i na całą głębokość', () => {
+    const sides = sidePanels('kitchen_base', BASE);
+    assert.equal(sides.length, 2);
+    for (const p of sides) { assert.equal(p.mat, 'side'); near(p.y, 0); near(p.h, BASE.y); }
+    assert.equal(sidePanels('kitchen_hood', BASE).length, 0);
+});
+
+test('listwa LED świeci pod szafką, przy przedniej krawędzi, na całej szerokości', () => {
+    const parts = underLight({ x: 0.8, y: 0.72, z: 0.35 });
+    assert.ok(parts.some(p => p.mat === 'led') && parts.every(p => p.y < 0 && p.y > -0.02 && p.z > 0.2 && p.z < 0.35));
+    near(Math.max(...parts.map(p => p.w)), 0.8);
 });

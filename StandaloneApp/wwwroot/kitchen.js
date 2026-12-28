@@ -6,19 +6,30 @@ export const MODULES = [0.8, 0.6, 0.5, 0.45, 0.4, 0.3];
 
 const STEP_MM = 50; // największy wspólny dzielnik szerokości z MODULES
 const MODULES_MM = MODULES.map(m => Math.round(m * 1000));
-const SINK_MM = 800, DISHWASHER_MM = 600, HOB_MM = 600, FRIDGE_MM = 600;
-const CORNER_MM = 900, CORNER_ZONE_B_MM = 600, CORNER_WALL_MM = 600;
+const SINK_MM = 800, DISHWASHER_MM = 600, HOB_MM = 600, TALL_MM = 600;
+const CORNER_MM = 900, CORNER_ZONE_B_MM = 600, CORNER_WALL_MM = 600, WALL_DEPTH_MM = 350;
 const BETWEEN_WET_HOB_MM = 400, AFTER_HOB_MM = 300, AFTER_WET_CORNER_MM = 300;
 const MIN_CABINET_MM = 300, MAX_FILLER_MM = 150;
 const EPS = 1e-6;
 
-const GROUP_ORDER = ['Szafki dolne', 'Słupki', 'Szafki wiszące', 'Blendy', 'Blat'];
+const GROUP_ORDER = ['Szafki dolne', 'Słupki', 'Szafki wiszące', 'Rząd pod sufitem', 'Blendy', 'Blat'];
 
 const toM = mm => Math.round(mm) / 1000 || 0;
 const formatMin = mm => (mm / 1000).toFixed(2).replace('.', ',');
 const emptyRun = () => ({ base: [], tall: [], wall: [], fillers: [], worktop: null });
 const toCabinets = mods => mods.map(widthMm => ({ kind: 'CABINET', widthMm }));
 const toMetric = ({ u0Mm, widthMm, ...rest }) => ({ ...rest, u0: toM(u0Mm), width: toM(widthMm) });
+
+/** Zmywarka: true to 60 cm, liczba to szerokość w metrach (0,45). */
+const dishwasherMm = value => Number.isFinite(value) ? Math.round(value * 1000) : DISHWASHER_MM;
+/** Słupki od wolnego końca ściany do blatu; samo `fridge` to sama lodówka. */
+const tallUnits = opts => Array.isArray(opts.tall) ? opts.tall : ['FRIDGE'];
+/** Rząd pod sufitem: szafka nad każdą wiszącą i nad każdym słupkiem (isDeep: na całą głębokość). */
+const withTop = (run, isOn) => !isOn ? run : { ...run, top: [
+    ...run.tall.map(t => ({ kind: 'CABINET', u0: t.u0, width: t.width, isDeep: true })),
+    ...run.wall.map(w => ({ kind: w.kind === 'HOOD' ? 'CABINET' : w.kind, u0: w.u0, width: w.width })),
+    ...run.fillers.filter(f => f.row === 'WALL').map(f => ({ kind: 'FILLER', u0: f.u0, width: f.width }))
+].sort((a, b) => a.u0 - b.u0) };
 
 /** Najmniejsza liczba szafek (a przy remisie najbardziej wyrównane szerokości) dla każdej wielokrotności 50 mm. */
 function packSingleSlots(maxUnits) {
@@ -103,7 +114,7 @@ function placeZoneItems(items, zoneStartMm, firstFillerMm, lastFillerMm) {
 }
 
 /** Buduje rząd szafek wiszących oraz listę blend (dolnych i wiszących) z uwzględnieniem przerw (gaps). */
-function buildWallAndFillers(base, baseFillers, { hasWallCabinets, hasHood, gaps }) {
+function buildWallAndFillers(base, baseFillers, { hasWallCabinets, hasHood, gaps, hasCorner = false, isAfterCorner = false }) {
     const normGaps = (gaps || [])
         .map(({ u0, u1 }) => [Math.min(u0, u1), Math.max(u0, u1)])
         .filter(([g0, g1]) => Number.isFinite(g0) && Number.isFinite(g1) && g1 - g0 > EPS);
@@ -112,13 +123,17 @@ function buildWallAndFillers(base, baseFillers, { hasWallCabinets, hasHood, gaps
     const wall = [];
     for (const b of base) {
         const isCorner = b.kind === 'CORNER';
-        const width = isCorner ? toM(CORNER_WALL_MM) : b.width;
-        const u0 = isCorner ? toM(Math.round((b.u0 + b.width) * 1000) - CORNER_WALL_MM) : b.u0;
+        const isWide = isCorner && hasCorner && !hitsGap(b.u0, b.width); // narożna wisząca nad całą dolną
+        const width = isCorner && !isWide ? toM(CORNER_WALL_MM) : b.width;
+        const u0 = isCorner && !isWide ? toM(Math.round((b.u0 + b.width) * 1000) - CORNER_WALL_MM) : b.u0;
         const isHood = !isCorner && b.kind === 'HOB' && hasHood;
         if (!isHood && !hasWallCabinets) continue;
         if (hitsGap(u0, width)) continue;
-        wall.push({ kind: isHood ? 'HOOD' : 'CABINET', u0, width });
+        wall.push({ kind: isHood ? 'HOOD' : isWide ? 'CORNER' : 'CABINET', u0, width });
     }
+    // Za rogiem: półki od lica szafek sąsiedniej ściany do pierwszej wiszącej
+    const first = toM(WALL_DEPTH_MM), space = toM(CORNER_ZONE_B_MM - WALL_DEPTH_MM);
+    if (isAfterCorner && hasCorner && hasWallCabinets && wall.length && Math.abs(wall[0].u0 - toM(CORNER_ZONE_B_MM)) < 1e-4 && !hitsGap(first, space)) wall.unshift({ kind: 'SHELF', u0: first, width: space });
 
     const fillers = [];
     for (const f of baseFillers) {
@@ -138,7 +153,7 @@ function buildWallAndFillers(base, baseFillers, { hasWallCabinets, hasHood, gaps
 export function planKitchen(length, options = {}) {
     const opts = options || {};
     const hasSink = opts.sink ?? true;
-    const hasDishwasher = opts.dishwasher ?? true;
+    const hasDishwasher = !!(opts.dishwasher ?? true);
     const hasHob = opts.hob ?? true;
     const fridge = opts.fridge ?? 'NONE';
     const hasFridge = fridge === 'START' || fridge === 'END';
@@ -150,14 +165,14 @@ export function planKitchen(length, options = {}) {
 
     const wet = [
         ...(hasSink ? [{ kind: 'SINK', widthMm: SINK_MM }] : []),
-        ...(hasDishwasher ? [{ kind: 'DISHWASHER', widthMm: DISHWASHER_MM }] : [])
+        ...(hasDishwasher ? [{ kind: 'DISHWASHER', widthMm: dishwasherMm(opts.dishwasher) }] : [])
     ];
     const minSlotsMm = wet.length && hasHob ? [0, BETWEEN_WET_HOB_MM, AFTER_HOB_MM]
         : wet.length ? [0, 0]
         : hasHob ? [0, AFTER_HOB_MM]
         : [MIN_CABINET_MM];
 
-    const tallMm = hasFridge ? FRIDGE_MM : 0;
+    const units = hasFridge ? tallUnits(opts) : [], tallMm = units.length * TALL_MM;
     const devicesMm = wet.reduce((s, d) => s + d.widthMm, 0) + (hasHob ? HOB_MM : 0);
     const minMm = tallMm + devicesMm + minSlotsMm.reduce((s, m) => s + m, 0);
     const totalMm = Number.isFinite(length) ? Math.round(length * 1000) : -1;
@@ -176,7 +191,7 @@ export function planKitchen(length, options = {}) {
 
     promoteDrawersNearHob(items);
 
-    const tallCanon = hasFridge ? [{ kind: 'FRIDGE', u0Mm: 0, widthMm: FRIDGE_MM }] : [];
+    const tallCanon = units.map((kind, i) => ({ kind, u0Mm: i * TALL_MM, widthMm: TALL_MM }));
     const zoneStartMm = tallMm, zoneEndMm = totalMm;
     const firstFillerMm = Math.floor(remMm / 2), lastFillerMm = remMm - firstFillerMm;
     const { baseMm: baseCanon, baseFillersMm: baseFillersCanon } = placeZoneItems(items, zoneStartMm, firstFillerMm, lastFillerMm);
@@ -195,7 +210,7 @@ export function planKitchen(length, options = {}) {
         : { u0: toM(zoneStartMm), u1: toM(zoneEndMm) };
 
     const { wall, fillers } = buildWallAndFillers(base, baseFillers, { hasWallCabinets, hasHood, gaps });
-    return { base, tall, wall, fillers, worktop };
+    return withTop({ base, tall, wall, fillers, worktop }, opts.topRow);
 }
 
 /**
@@ -206,7 +221,7 @@ export function planKitchen(length, options = {}) {
 export function planKitchenL(lengthA, lengthB, options = {}) {
     const opts = options || {};
     const hasSink = opts.sink ?? true;
-    const hasDishwasher = opts.dishwasher ?? true;
+    const hasDishwasher = !!(opts.dishwasher ?? true);
     const hasHob = opts.hob ?? true;
     const fridge = opts.fridge ?? 'NONE';
     const hasWallCabinets = opts.wallCabinets ?? true;
@@ -217,9 +232,9 @@ export function planKitchenL(lengthA, lengthB, options = {}) {
     const fail = error => ({ a: emptyRun(), b: emptyRun(), error });
 
     // Ramię A: słupek (opcjonalnie na u = 0), blenda na wolnym końcu, zmywarka + zlew, >= 0,30 m do szafki CORNER (0,90 m)
-    const tallAMm = fridge === 'A' ? FRIDGE_MM : 0;
+    const unitsA = fridge === 'A' ? tallUnits(opts) : [], tallAMm = unitsA.length * TALL_MM, hasCorner = !!opts.wallCorner;
     const wetA = [
-        ...(hasDishwasher ? [{ kind: 'DISHWASHER', widthMm: DISHWASHER_MM }] : []),
+        ...(hasDishwasher ? [{ kind: 'DISHWASHER', widthMm: dishwasherMm(opts.dishwasher) }] : []),
         ...(hasSink ? [{ kind: 'SINK', widthMm: SINK_MM }] : [])
     ];
     const minSlotsAMm = wetA.length ? [0, AFTER_WET_CORNER_MM] : [MIN_CABINET_MM];
@@ -231,7 +246,7 @@ export function planKitchenL(lengthA, lengthB, options = {}) {
     if (totalAMm < minAMm) return fail(`Za krótka ściana A: potrzeba co najmniej ${formatMin(minAMm)} m.`);
 
     // Ramię B: strefa narożna (0,60 m), >= 0,40 m do płyty, płyta, >= 0,30 m za płytą, blenda i słupek (opcjonalnie na końcu)
-    const tallBMm = fridge === 'B' ? FRIDGE_MM : 0;
+    const unitsB = fridge === 'B' ? [...tallUnits(opts)].reverse() : [], tallBMm = unitsB.length * TALL_MM;
     const devicesBMm = hasHob ? HOB_MM : 0;
     const minSlotsBMm = hasHob ? [BETWEEN_WET_HOB_MM, AFTER_HOB_MM] : [MIN_CABINET_MM];
     const fixedBMm = CORNER_ZONE_B_MM + tallBMm + devicesBMm;
@@ -253,9 +268,9 @@ export function planKitchenL(lengthA, lengthB, options = {}) {
     const { baseMm: baseAMm, baseFillersMm: baseFillersAMm, zoneEndMm: zoneEndAMm } = placeZoneItems(itemsA, tallAMm, packedA.remMm, 0);
     const baseA = baseAMm.map(toMetric);
     const baseFillersA = baseFillersAMm.map(toMetric);
-    const tallA = tallAMm ? [{ kind: 'FRIDGE', u0: 0, width: toM(FRIDGE_MM) }] : [];
+    const tallA = unitsA.map((kind, i) => ({ kind, u0: toM(i * TALL_MM), width: toM(TALL_MM) }));
     const worktopA = { u0: toM(tallAMm), u1: toM(zoneEndAMm) };
-    const { wall: wallA, fillers: fillersA } = buildWallAndFillers(baseA, baseFillersA, { hasWallCabinets, hasHood, gaps: gapsA });
+    const { wall: wallA, fillers: fillersA } = buildWallAndFillers(baseA, baseFillersA, { hasWallCabinets, hasHood, gaps: gapsA, hasCorner });
 
     const itemsB = hasHob
         ? [...toCabinets(packedB.slotMods[0]), { kind: 'HOB', widthMm: HOB_MM }, ...toCabinets(packedB.slotMods[1])]
@@ -265,13 +280,13 @@ export function planKitchenL(lengthA, lengthB, options = {}) {
     const { baseMm: baseBMm, baseFillersMm: baseFillersBMm, zoneEndMm: zoneEndBMm } = placeZoneItems(itemsB, CORNER_ZONE_B_MM, 0, packedB.remMm);
     const baseB = baseBMm.map(toMetric);
     const baseFillersB = baseFillersBMm.map(toMetric);
-    const tallB = tallBMm ? [{ kind: 'FRIDGE', u0: toM(zoneEndBMm), width: toM(FRIDGE_MM) }] : [];
+    const tallB = unitsB.map((kind, i) => ({ kind, u0: toM(zoneEndBMm + i * TALL_MM), width: toM(TALL_MM) }));
     const worktopB = { u0: toM(CORNER_ZONE_B_MM), u1: toM(zoneEndBMm) };
-    const { wall: wallB, fillers: fillersB } = buildWallAndFillers(baseB, baseFillersB, { hasWallCabinets, hasHood, gaps: gapsB });
+    const { wall: wallB, fillers: fillersB } = buildWallAndFillers(baseB, baseFillersB, { hasWallCabinets, hasHood, gaps: gapsB, hasCorner, isAfterCorner: true });
 
     return {
-        a: { base: baseA, tall: tallA, wall: wallA, fillers: fillersA, worktop: worktopA },
-        b: { base: baseB, tall: tallB, wall: wallB, fillers: fillersB, worktop: worktopB }
+        a: withTop({ base: baseA, tall: tallA, wall: wallA, fillers: fillersA, worktop: worktopA }, opts.topRow),
+        b: withTop({ base: baseB, tall: tallB, wall: wallB, fillers: fillersB, worktop: worktopB }, opts.topRow)
     };
 }
 
@@ -308,10 +323,10 @@ export function planKitchenU(lengthA, lengthB, lengthC, options = {}) {
     // Blenda przy strefie narożnej, żeby szuflady minęły uchwyty szafki narożnej z A.
     const zoneB = placeZoneItems(itemsB, CORNER_ZONE_B_MM, packedB.remMm, 0);
     const baseB = zoneB.baseMm.map(toMetric);
-    const runB = buildWallAndFillers(baseB, zoneB.baseFillersMm.map(toMetric), { hasWallCabinets, hasHood, gaps: opts.gapsB });
-    const b = { base: baseB, tall: [], ...runB, worktop: { u0: toM(CORNER_ZONE_B_MM), u1: toM(zoneB.zoneEndMm) } };
+    const runB = buildWallAndFillers(baseB, zoneB.baseFillersMm.map(toMetric), { hasWallCabinets, hasHood, gaps: opts.gapsB, hasCorner: !!opts.wallCorner, isAfterCorner: true });
+    const b = withTop({ base: baseB, tall: [], ...runB, worktop: { u0: toM(CORNER_ZONE_B_MM), u1: toM(zoneB.zoneEndMm) } }, opts.topRow);
 
-    const tallCMm = fridge === 'C' ? FRIDGE_MM : 0;
+    const unitsC = fridge === 'C' ? [...tallUnits(opts)].reverse() : [], tallCMm = unitsC.length * TALL_MM;
     const totalCMm = Number.isFinite(lengthC) ? Math.round(lengthC * 1000) : -1;
     const minCMm = CORNER_ZONE_B_MM + tallCMm + MIN_CABINET_MM;
     if (totalCMm < minCMm) return fail(`Za krótka ściana C: potrzeba co najmniej ${formatMin(minCMm)} m.`);
@@ -319,11 +334,11 @@ export function planKitchenU(lengthA, lengthB, lengthC, options = {}) {
     if (!packedC) return fail(`Za krótka ściana C: potrzeba co najmniej ${formatMin(minCMm)} m.`);
     const zoneC = placeZoneItems(toCabinets(packedC.slotMods[0]), CORNER_ZONE_B_MM, 0, packedC.remMm);
     const baseC = zoneC.baseMm.map(toMetric);
-    const runC = buildWallAndFillers(baseC, zoneC.baseFillersMm.map(toMetric), { hasWallCabinets, hasHood, gaps: opts.gapsC });
-    const c = {
-        base: baseC, tall: tallCMm ? [{ kind: 'FRIDGE', u0: toM(zoneC.zoneEndMm), width: toM(FRIDGE_MM) }] : [],
+    const runC = buildWallAndFillers(baseC, zoneC.baseFillersMm.map(toMetric), { hasWallCabinets, hasHood, gaps: opts.gapsC, hasCorner: !!opts.wallCorner, isAfterCorner: true });
+    const c = withTop({
+        base: baseC, tall: unitsC.map((kind, i) => ({ kind, u0: toM(zoneC.zoneEndMm + i * TALL_MM), width: toM(TALL_MM) })),
         ...runC, worktop: { u0: toM(CORNER_ZONE_B_MM), u1: toM(zoneC.zoneEndMm) }
-    };
+    }, opts.topRow);
     return { a: l.a, b, c };
 }
 
@@ -379,6 +394,7 @@ export function kitchenList(plan) {
         for (const b of run.base || []) addMerged('Szafki dolne', b.kind, b.width);
         for (const t of run.tall || []) addMerged('Słupki', t.kind, t.width);
         for (const w of run.wall || []) addMerged('Szafki wiszące', w.kind, w.width);
+        for (const t of run.top || []) if (t.kind !== 'FILLER') addMerged('Rząd pod sufitem', t.kind, t.width);
         for (const f of run.fillers || []) addMerged('Blendy', f.kind ?? f.row, f.width);
         if (run.worktop) {
             const widthMm = Math.round((run.worktop.u1 - run.worktop.u0) * 1000);

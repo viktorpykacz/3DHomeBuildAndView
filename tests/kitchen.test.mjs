@@ -556,3 +556,44 @@ test('planIsland: szafki na całej długości, płyta w środku i za krótka wys
     const list = kitchenList({ ...planKitchen(3.0), island: planIsland(1.8) });
     assert.equal(list.filter(r => r.kind === 'WORKTOP').length, 2);
 });
+
+test('słupki z listy: spiżarka, lodówka i piekarnik obok siebie, piekarnik najbliżej blatu', () => {
+    const tall = ['PANTRY', 'FRIDGE', 'OVEN'], kinds = r => r.tall.map(t => `${t.kind}@${Math.round(t.u0 * 100)}`).join(' ');
+    const left = planKitchen(5.4, { fridge: 'START', tall });
+    assert.equal(kinds(left), 'PANTRY@0 FRIDGE@60 OVEN@120');
+    assert.equal(left.worktop.u0, 1.8);
+    assert.equal(kinds(planKitchen(5.4, { fridge: 'END', tall })), 'OVEN@360 FRIDGE@420 PANTRY@480');
+    const l = planKitchenL(5, 4, { fridge: 'B', tall: ['FRIDGE', 'OVEN'] });
+    assert.equal(kinds(l.b), 'OVEN@280 FRIDGE@340');
+    assert.equal(l.a.tall.length, 0);
+    assert.equal(kinds(planKitchenL(5, 4, { fridge: 'A', tall: ['OVEN'] }).a), 'OVEN@0');
+    assert.equal(kinds(planKitchenU(5, 3, 3, { fridge: 'C', tall: ['FRIDGE', 'OVEN'] }).c), 'OVEN@180 FRIDGE@240');
+    assert.match(planKitchen(3, { fridge: 'START', tall }).error, /Za krótka/);
+});
+
+test('zmywarka 45 cm', () => {
+    assert.equal(planKitchen(4, { dishwasher: 0.45 }).base.find(b => b.kind === 'DISHWASHER').width, 0.45);
+    assert.equal(planKitchenL(4, 3, { dishwasher: 0.45 }).a.base.find(b => b.kind === 'DISHWASHER').width, 0.45);
+});
+
+test('narożna szafka wisząca 90 cm i półki, które domykają róg na drugiej ścianie', () => {
+    const { a, b } = planKitchenL(3.5, 3, { wallCorner: true }), corner = a.wall.at(-1);
+    assert.deepEqual([corner.kind, corner.width, Math.round((corner.u0 + corner.width) * 100)], ['CORNER', 0.9, 350]);
+    assert.deepEqual(b.wall[0], { kind: 'SHELF', u0: 0.35, width: 0.25 });
+    const rowA = a.wall.map(w => [w.u0, w.width]);
+    rowA.slice(1).forEach(([u0], i) => assert.ok(Math.abs(u0 - rowA[i][0] - rowA[i][1]) < 1e-6, 'bez przerwy przy narożniku'));
+    assert.equal(planKitchenL(3.5, 3, { wallCorner: true, gapsB: [{ u0: 0.4, u1: 1.5 }] }).b.wall.some(w => w.kind === 'SHELF'), false);
+    assert.equal(planKitchenL(3.5, 3, { wallCorner: true, gapsA: [{ u0: 1.5, u1: 2.7 }] }).a.wall.at(-1).width, 0.6);
+    assert.equal(planKitchenU(3.5, 3, 3, { wallCorner: true }).c.wall[0].kind, 'SHELF');
+});
+
+test('rząd pod sufit stoi dokładnie nad wiszącymi i nad słupkami', () => {
+    const run = planKitchen(5, { fridge: 'START', tall: ['FRIDGE', 'OVEN'], topRow: true }), key = i => `${i.u0}:${i.width}`;
+    assert.deepEqual(new Set(run.top.map(key)), new Set([...run.tall, ...run.wall, ...run.fillers.filter(f => f.row === 'WALL')].map(key)));
+    assert.equal(run.top.filter(t => t.isDeep).length, 2);
+    assert.equal('top' in planKitchen(5, {}), false);
+    const l = planKitchenL(3.5, 3, { wallCorner: true, topRow: true });
+    assert.equal(l.a.top.at(-1).kind, 'CORNER');
+    assert.equal(l.b.top[0].kind, 'SHELF');
+    assert.ok(kitchenList(l).some(r => r.group === 'Rząd pod sufitem'));
+});

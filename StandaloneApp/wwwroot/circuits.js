@@ -61,6 +61,7 @@ const OWN_POINT_SPECS = {
 const DEVICE_SPECS = {
     HOB: { label: 'Płyta grzewcza', phases: 3, cable: '5×2,5', section: 2.5, breaker: 'B16', power: 7000 },
     OVEN: { label: 'Piekarnik', phases: 1, cable: '3×2,5', section: 2.5, breaker: 'B16', power: 2500 },
+    MICROWAVE: { label: 'Mikrofalówka', phases: 1, cable: '3×2,5', section: 2.5, breaker: 'B16', power: 1200 },
     DISHWASHER: { label: 'Zmywarka', phases: 1, cable: '3×2,5', section: 2.5, breaker: 'B16', power: 2000 },
     WASHER: { label: 'Pralka', phases: 1, cable: '3×2,5', section: 2.5, breaker: 'B16', power: 2000 },
     DRYER: { label: 'Suszarka', phases: 1, cable: '3×2,5', section: 2.5, breaker: 'B16', power: 1500 },

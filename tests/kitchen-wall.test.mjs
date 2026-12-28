@@ -1,7 +1,7 @@
 // Uruchomienie z katalogu głównego: node --test "tests/kitchen-wall.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addItem, mergeItem, moveItem, removeItem, setKind, setWidth, splitItem, splitWorktop } from '../StandaloneApp/wwwroot/kitchen-wall.js';
+import { addItem, exposedSides, kitchenLook, mergeItem, moveItem, removeItem, setKind, setWidth, splitItem, splitWorktop, sinkBowl, topParts } from '../StandaloneApp/wwwroot/kitchen-wall.js';
 
 const near = (a, b, msg = '') => assert.ok(Math.abs(a - b) < 1.5e-3, `${msg}: ${a} != ${b}`);
 /** Rząd od `from`: 'a:60 b:80s f:3f' → litera na końcu to rodzaj. */
@@ -140,4 +140,43 @@ test('blat z szafkami w rogu kuchni zaczyna się od szafki narożnej', () => {
     assert.equal(show(splitWorktop(3, [{ kind: 'SINK', u: 1.5, width: 0.8 }], { right: true })), 'CABINET:55 CABINET:55 SINK:100 CORNER:90'.replace('CORNER', 'CORNER'));
     assert.equal(show(splitWorktop(1.1, [], { left: true })), 'CABINET:55 CABINET:55', 'za krótki na narożną');
     assert.equal(show(splitWorktop(2.1, [{ kind: 'SINK', u: 0.5, width: 0.8 }], { left: true })).split(' ')[0], 'SINK:90', 'zlew w rogu zostaje na swoim miejscu');
+});
+
+test('rząd pod sufitem idzie za dolnymi, a nad słupkiem zostaje', () => {
+    const upper = row('A:60 B:80', 0.6, 'UPPER'), top = row('T:60 X:60 Y:80', 0, 'TOP'), w = wall('t:60t a:60 b:80', { upper: [...upper, ...top], range: [0, 5] });
+    const v = setWidth(w, 'a', 0.8);
+    assert.equal(show(v, 'UPPER'), 'A:80 B:80');
+    assert.equal(show(v, 'TOP'), 'T:60 X:80 Y:80');
+    assert.equal(show(setKind(w, 'a', 'TALL', 0.6), 'UPPER'), 'B:80');
+    assert.equal(show(setKind(w, 'a', 'TALL', 0.6), 'TOP'), 'T:60 X:60 Y:80');
+    assert.equal(show(splitItem(w, 'B'), 'TOP'), 'T:60 X:60 Y:40 nowa:40', 'zmiana wiszącej zmienia też szafkę nad nią');
+});
+
+test('blat z otworem na zlew podwieszany, w układzie blatu także po obrocie', () => {
+    const top = { id: 't', assetId: 'kitchen_countertop', rotY: Math.PI / 2, pos: { x: 0, y: 0.86, z: 0 }, size: { x: 3, y: 0.06, z: 0.62 } };
+    const sink = { id: 's', assetId: 'kitchen_sink', under: true, rotY: Math.PI / 2, pos: { x: 0.06, y: 0.92, z: -0.5 }, size: { x: 0.8, y: 0.3, z: 0.5 } };
+    const { holes, depths } = kitchenLook([top, sink]), [hole] = holes.get('t'), bowl = sinkBowl(sink.size);
+    near(depths.get('s'), 0.06);
+    near((hole.x0 + hole.x1) / 2, 0.5); near(hole.z0, bowl.z0 + 0.06);
+    const parts = topParts(top.size, [hole]), area = parts.reduce((sum, p) => sum + p.w * p.d, 0);
+    near(area, 3 * 0.62 - (hole.x1 - hole.x0) * (hole.z1 - hole.z0));
+    assert.ok(parts.every(p => p.mat === 'wood' && p.h === 0.06));
+    assert.equal(topParts(top.size).length, 1);
+    assert.equal(kitchenLook([top, { ...sink, under: false }]).holes.size, 0);
+    assert.equal(kitchenLook([top, { ...sink, pos: { ...sink.pos, z: 3 } }]).holes.size, 0, 'zlew obok blatu niczego nie wycina');
+});
+
+test('szafka z piekarnikiem lub pralką ma co najmniej 60 cm i nie zwęża się sama', () => {
+    const w = wall('a:60 b:60 c:60', { range: [0, 1.8] });
+    w.items[1].kind = 'WASHER';
+    assert.match(setWidth(w, 'b', 0.5).error, /od 60 cm/);
+    assert.equal(setWidth(w, 'a', 0.8).items.find(i => i.id === 'b').width, 0.6);
+    const tall = { ...w, items: w.items.map(i => i.id === 'b' ? { ...i, kind: 'TALL', min: 0.6 } : i) };
+    assert.match(setWidth(tall, 'b', 0.5).error, /od 60 cm/);
+});
+
+test('odsłonięte boki: tylko końce rzędu i miejsca, gdzie sąsiad jest niższy albo płytszy', () => {
+    const at = (id, x, w, h, d) => ({ id, rotY: 0, pos: { x, y: 0, z: 0 }, size: { x: w, y: h, z: d } });
+    const sides = exposedSides([at('a', 0.3, 0.6, 0.86, 0.58), at('b', 0.9, 0.6, 0.86, 0.58), at('t', 1.5, 0.6, 2.1, 0.6)]);
+    assert.deepEqual([sides.get('a'), sides.get('b'), sides.get('t')], ['L', '', 'LR']);
 });

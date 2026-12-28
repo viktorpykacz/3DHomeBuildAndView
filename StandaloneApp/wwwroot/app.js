@@ -3,8 +3,8 @@ import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, WARDROBE_DOORS, WARDROBE_INSIDE, fitToWindow, frontHandles, furnitureParts, hasHandles, readWardrobe } from './furniture.js';
-import { CABINET_PRESETS, FITTINGS, FITTING_NAMES, FRONTS, KITCHEN_INSIDE, cabinetModel, cabinetZones, fitDoors, frontTarget, frontsFor, handledFronts, hasInterior, isAppliance, isCabinet, isDoor, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, toggleFront } from './cabinet.js';
-import { WIDTHS, addItem, isTall, mergeItem, moveItem, removeItem as removeCabinet, setKind, setWidth, splitItem, splitWorktop, widthLimits } from './kitchen-wall.js';
+import { CABINET_PRESETS, FITTING_NAMES, FRONTS, KITCHEN_INSIDE, cabinetDevices, cabinetModel, cabinetZones, fitDoors, fittingsFor, frontTarget, frontsFor, handledFronts, hasInterior, isAppliance, isCabinet, isDoor, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, sidePanels, toggleFront, underLight } from './cabinet.js';
+import { WIDTHS, addItem, isTall, kitchenLook, mergeItem, moveItem, removeItem as removeCabinet, setKind, setWidth, splitItem, splitWorktop, widthLimits } from './kitchen-wall.js';
 import { kitchenList, planIsland, planKitchen, planKitchenL, planKitchenU } from './kitchen.js';
 import { averageColor, findPhotoRect, parseProductText, textureSize } from './material-import.js';
 import { GARDEN, GARDEN_GROUPS, gardenParts, gardenSymbol, serviceZone } from './garden.js';
@@ -3334,6 +3334,7 @@ function rebuildEntireScene() {
         }
 
         // 6. Build Kitchen Cabinets, Appliances & Custom GLTF Furniture
+        prepareKitchen(floor.furnitures);
         for (const furn of (floor.furnitures || [])) {
             if (activeTool === 'MOVE_OBJECT' && movingObject?.type === 'FURNITURE' && movingObject.id === furn.id) continue;
             const furnY = furnitureY(floor, furn), furnGroup = createFurniture3DInstance(furn, floor.elevationY + furnY - furn.pos.y);
@@ -3810,12 +3811,21 @@ const matte = (color, roughness = 0.75) => new THREE.MeshStandardMaterial({ colo
 const FURNITURE_MATERIALS = {
     wood: matte(0xc89b66), white: matte(0xf1f3f5), front: matte(0xb9c2cb, 0.6), metal: matte(0x495057, 0.5), inox: matte(0xced4da, 0.35), dark: matte(0x2b3035, 0.4),
     bark: matte(0x5f4634, 0.95), leaf: matte(0x55803c, 0.9), needle: matte(0x3f7250, 0.9), flower: matte(0xc23b32, 0.6),
-    fabric: matte(0x8796a8, 0.95), linen: MAT.linen, ceramic: MAT.mepWhite, glass: MAT.windowGlass, glow: MAT.glow
+    fabric: matte(0x8796a8, 0.95), linen: MAT.linen, ceramic: MAT.mepWhite, glass: MAT.windowGlass, glow: MAT.glow,
+    led: new THREE.MeshStandardMaterial({ color: 0xfff1d6, emissive: 0xffe2ad, emissiveIntensity: 1.6 }) // świeci sama listwa, bez światła w scenie
 };
 // Jedna geometria na wszystkie bryły mebli, wymiar nadaje skala
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1), UNIT_TUBE = new THREE.CylinderGeometry(0.5, 0.5, 1, 28);
 const HANDLE_MATERIALS = Object.fromEntries(Object.entries(HANDLE_COLORS).map(([id, [, color]]) => [id, matte(new THREE.Color(color).getHex(), 0.35)]));
 [UNIT_BOX, UNIT_TUBE, ...Object.values(FURNITURE_MATERIALS), ...Object.values(HANDLE_MATERIALS)].forEach(resource => { resource.userData.shared = true; });
+
+/** Bryła części mebla: zwykły materiał albo własny kolor lub materiał blatu (`own`), którego wzór liczy się w metrach. */
+function partMesh(p, material, own) {
+    if (own && WORKTOPS[own] && p.shape !== 'tube') return new THREE.Mesh(metricBox(p.w, p.h, p.d), worktopMaterial(own));
+    const mesh = new THREE.Mesh(p.shape === 'tube' ? UNIT_TUBE : UNIT_BOX, own ? frontMaterial(own) : material);
+    mesh.scale.set(p.w, p.h, p.d);
+    return mesh;
+}
 
 /** Model z katalogu furniture.js albo null. material zastępuje wszystkie materiały (podgląd wstawiania). */
 function createCatalogModel(assetId, size, material = null, front = null, options = null, top = null) {
@@ -3823,8 +3833,8 @@ function createCatalogModel(assetId, size, material = null, front = null, option
     if (!parts) return null;
     const group = new THREE.Group();
     for (const p of parts) {
-        const mesh = new THREE.Mesh(p.shape === 'tube' ? UNIT_TUBE : UNIT_BOX, material || (front && p.mat === 'front' ? frontMaterial(front) : top && p.mat === 'wood' ? frontMaterial(top) : FURNITURE_MATERIALS[p.mat]));
-        mesh.scale.set(p.w, p.h, p.d);
+        const own = !material && (p.mat === 'front' ? front : p.mat === 'wood' ? top : null);
+        const mesh = partMesh(p, material || FURNITURE_MATERIALS[p.mat], own);
         mesh.position.set(p.x, p.y + p.h / 2, p.z);
         mesh.castShadow = !material && p.mat !== 'glass';
         mesh.receiveShadow = !material;
@@ -3841,15 +3851,24 @@ let cabinetsInScene = new Map(); // id mebla -> { states, group, reach } po osta
 function addCabinetParts(parent, parts, furn, origin = { x: 0, y: 0, z: 0 }, isBody = false) {
     for (const p of parts) {
         const own = isBody && p.shape === 'box' && { white: furn.body, dark: furn.plinth, wood: furn.top }[p.mat]; // kolor korpusu, cokołu i blatu
-        const material = own ? frontMaterial(own) : p.mat === 'handle' ? HANDLE_MATERIALS[furn.handleColor] || HANDLE_MATERIALS.inox : p.mat === 'front' && furn.front ? frontMaterial(furn.front) : FURNITURE_MATERIALS[p.mat];
-        const mesh = new THREE.Mesh(p.shape === 'tube' ? UNIT_TUBE : UNIT_BOX, material);
-        mesh.scale.set(p.w, p.h, p.d);
+        const isFront = p.mat === 'front' || p.mat === 'side'; // boki wykończeniowe mają kolor frontów
+        const mesh = partMesh(p, p.mat === 'handle' ? HANDLE_MATERIALS[furn.handleColor] || HANDLE_MATERIALS.inox : FURNITURE_MATERIALS[isFront ? 'front' : p.mat], own || (isFront && furn.front));
         mesh.position.set(p.x - origin.x, p.y + p.h / 2 - origin.y, p.z - origin.z);
         mesh.castShadow = p.mat !== 'glass';
         mesh.receiveShadow = true;
         parent.add(mesh);
     }
 }
+
+// Boki, otwory w blacie i głębokość misy zlewu zależą od sąsiednich mebli; liczone przed rysowaniem mebli piętra albo podglądu.
+let kitchenAround = kitchenLook([]);
+const prepareKitchen = furnitures => { kitchenAround = kitchenLook((furnitures || []).filter(f => f.assetId.startsWith('kitchen_')).map(f => ({ ...f, size: furnitureSize(f), isCabinet: isCabinet(f.assetId) }))); };
+
+/** Boki wykończeniowe tam, gdzie nie ma sąsiada, i listwa LED pod szafką wiszącą. */
+const cabinetExtras = (furn, size) => [
+    ...(furn.sides ? sidePanels(furn.assetId, size).filter(p => (kitchenAround.sides.get(furn.id) ?? 'LR').includes(p.x < 0 ? 'L' : 'R')) : []),
+    ...(furn.led && furn.assetId === 'kitchen_wall' ? underLight(size) : [])
+];
 
 /**
  * Szafka z otwieranymi frontami. Zamknięta to jedna bryła z frontami, wnętrze powstaje dopiero przy otwarciu.
@@ -3860,6 +3879,7 @@ function createCabinet(furn, size, opened, key) {
     const group = new THREE.Group(), solid = new THREE.Group(), shell = new THREE.Group(), states = new Map(), holders = [];
     let isInsideShown = null;
     addCabinetParts(solid, model.body, furn, undefined, true);
+    addCabinetParts(group, cabinetExtras(furn, size), furn);
     /** Bryła albo wnętrze. Schowane części wychodzą z grupy, bo promień myszy trafia też w niewidoczne. */
     const sync = () => {
         const isShown = model.isSeeThrough || [...states.values()].some(s => s.isOpen || s.value > 0);
@@ -4004,7 +4024,7 @@ function heightUnderRoof(furn, size, elevation) {
 function createFurniture3DInstance(furn, elevation = null) {
     const size = isGardenAsset(furn.assetId) ? gardenSize(furn) : furn.customSize || CATALOG_ITEMS[furn.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 };
     if (isCabinet(furn.assetId)) return placeCabinet(furn, elevation === null ? size : { ...size, y: heightUnderRoof(furn, size, elevation) });
-    const model = createCatalogModel(furn.assetId, elevation === null || isGardenAsset(furn.assetId) ? size : { ...size, y: heightUnderRoof(furn, size, elevation) }, null, furn.front, furn.wardrobe, KITCHEN_TOP.test(furn.assetId) ? furn.top : null);
+    const model = createCatalogModel(furn.assetId, elevation === null || isGardenAsset(furn.assetId) ? size : { ...size, y: heightUnderRoof(furn, size, elevation) }, null, furn.front, KITCHEN_TOP.test(furn.assetId) || furn.under ? { holes: kitchenAround.holes.get(furn.id), under: furn.under, depth: kitchenAround.depths.get(furn.id) } : furn.wardrobe, KITCHEN_TOP.test(furn.assetId) ? furn.top : null);
     if (model) return model;
 
     const group = new THREE.Group();
@@ -5098,6 +5118,7 @@ function getMaterialReport() {
         for (const furn of floor.furnitures || []) { // fronty z własnego materiału; zwykły kolor frontu nie jest materiałem do kupienia
             const handles = hasHandles(furn.assetId) ? frontHandles(furn.assetId, furn.customSize || CATALOG_ITEMS[furn.assetId].size, furn.handle, furn.cabinet).length : 0;
             if (handles) entries.push({ place: 'handles', label: `${HANDLES[furn.handle]}, ${(HANDLE_COLORS[furn.handleColor] || HANDLE_COLORS.inox)[0].toLowerCase()}`, amount: handles, unit: 'szt.' });
+            if (furn.led && furn.assetId === 'kitchen_wall') entries.push({ place: 'kitchenLight', label: 'Listwa LED pod szafkami', amount: furnitureSize(furn).x, unit: 'm' });
             const finish = MATERIALS[furn.front]?.custom && readFinish({ id: furn.front }), size = furn.customSize || CATALOG_ITEMS[furn.assetId]?.size;
             if (!finish || !size) continue;
             const area = (furnitureParts(furn.assetId, size, furn.wardrobe || furn.cabinet) || []).filter(p => p.mat === 'front')
@@ -7854,13 +7875,20 @@ async function clickKitchen(clientX, clientY) {
         ...(isL ? [] : [{ id: 'length', label: 'Długość ciągu [m]', value: runs.a.length.toFixed(2), step: 0.05, min: 1 }]),
         ...(u ? [{ id: 'shape', label: 'Układ', value: 'L', options: [['L', 'L (dwie ściany)'], ['U', `U (do ściany naprzeciw, ${u.b.length.toFixed(2)} m)`]] },
             { id: 'lengthC', label: 'U: długość trzeciego ramienia [m]', value: u.c.length.toFixed(2), step: 0.05, min: 0.9 }] : []),
-        { id: 'fridge', label: 'Słupek z lodówką', value: 'NONE', options: isL ? [['NONE', 'Bez lodówki'], ['A', 'Na początku (pierwsze kliknięcie)'], ['B', 'Na końcu (L: drugie kliknięcie, U: koniec trzeciego ramienia)']] : [['NONE', 'Bez lodówki'], ['START', 'Z lewej'], ['END', 'Z prawej']] },
+        { id: 'fridge', label: 'Słupki', value: 'NONE', options: isL ? [['NONE', 'Bez słupków'], ['A', 'Na początku (pierwsze kliknięcie)'], ['B', 'Na końcu (L: drugie kliknięcie, U: koniec trzeciego ramienia)']] : [['NONE', 'Bez słupków'], ['START', 'Z lewej'], ['END', 'Z prawej']] },
+        { id: 'tall', label: 'Co w słupkach (po 60 cm)', value: 'FRIDGE', options: TALL_SETS },
         { id: 'sink', label: isL ? 'Zlew (na pierwszej ścianie)' : 'Zlew', value: '1', options: YES_NO },
-        { id: 'dishwasher', label: 'Zmywarka przy zlewie', value: '1', options: YES_NO },
-        { id: 'hob', label: isL ? 'Płyta grzewcza (na drugiej ścianie)' : 'Płyta grzewcza', value: '1', options: YES_NO },
-        { id: 'hood', label: 'Okap nad płytą', value: '1', options: YES_NO },
+        { id: 'under', label: 'Montaż zlewu', value: '0', options: [['0', 'Wpuszczany'], ['1', 'Podwieszany']] },
+        { id: 'dishwasher', label: 'Zmywarka przy zlewie', value: '0.6', options: [['0.6', '60 cm'], ['0.45', '45 cm'], ['0', 'Bez zmywarki']] },
+        { id: 'hob', label: isL ? 'Płyta grzewcza (na drugiej ścianie)' : 'Płyta grzewcza', value: '1', options: [['1', 'Pod płytą szuflady'], ['OVEN', 'Pod płytą piekarnik'], ['0', 'Bez płyty']] },
+        { id: 'hood', label: 'Okap nad płytą', value: '1', options: [['1', 'Kominowy'], ['BOX', 'Schowany w szafce'], ['0', 'Bez okapu']] },
         { id: 'inside', label: 'Szafki dolne', value: lastInside, options: Object.entries(KITCHEN_INSIDE) },
-        { id: 'wallCabinets', label: 'Szafki wiszące', value: '1', options: YES_NO },
+        { id: 'wallCabinets', label: 'Szafki wiszące', value: '1', options: [['1', 'Jeden rząd'], ['TOP', 'Dwa rzędy, do sufitu'], ['0', 'Bez wiszących']] },
+        ...(isL ? [{ id: 'wallCorner', label: 'Narożnik wiszących', value: '1', options: [['1', 'Szafka narożna i półki'], ['0', 'Zwykła szafka przy rogu']] }] : []),
+        { id: 'thickness', label: 'Grubość blatu', value: '0.04', options: THICKNESSES },
+        { id: 'top', label: 'Blat', value: '', options: worktopOptions() },
+        { id: 'sides', label: 'Boki wykończeniowe', value: '1', options: YES_NO },
+        { id: 'led', label: 'Listwa LED pod wiszącymi', value: '0', options: YES_NO },
         { id: 'upstand', label: 'Listwa przyblatowa', value: '1', options: YES_NO },
         { id: 'backsplash', label: 'Fartuch z płytek nad blatem', value: '1', options: YES_NO },
         { id: 'island', label: 'Wyspa (naprzeciw pierwszego ramienia, nie przy U)', value: 'NONE', options: [['NONE', 'Bez wyspy'], ['PLAIN', 'Szafki i hokery'], ['HOB', 'Z płytą grzewczą (zamiast płyty w ciągu)']] },
@@ -7870,9 +7898,11 @@ async function clickKitchen(clientX, clientY) {
         ...handleFields()
     ]);
     if (!values) return;
-    const flag = id => values[id] === '1', isU = !!u && values.shape === 'U';
+    const flag = id => !!values[id] && values[id] !== '0', isU = !!u && values.shape === 'U';
     const islandKind = isU ? 'NONE' : values.island;
-    const options = { sink: flag('sink'), dishwasher: flag('dishwasher'), hob: flag('hob') && islandKind !== 'HOB', hood: flag('hood') && islandKind !== 'HOB', wallCabinets: flag('wallCabinets'), fridge: values.fridge };
+    const options = { sink: flag('sink'), dishwasher: Number(values.dishwasher), hob: flag('hob') && islandKind !== 'HOB', hood: flag('hood') && islandKind !== 'HOB', wallCabinets: flag('wallCabinets'), fridge: values.fridge, tall: values.tall.split('+'), wallCorner: values.wallCorner === '1', topRow: values.wallCabinets === 'TOP' };
+    const ceiling = kitchenCeiling(getActiveFloor(), runs.a.wall, runs.a.origin.x + runs.a.a.x * runs.a.length / 2 + runs.a.n.x * 0.4, runs.a.origin.z + runs.a.a.z * runs.a.length / 2 + runs.a.n.z * 0.4), topHeight = topRowHeight(ceiling, KITCHEN_WALL_TOP);
+    if (options.topRow && !topHeight) { setTelemetry(`Kuchnia: nad szafkami zostaje za mało miejsca na drugi rząd (sufit na ${ceiling.toFixed(2)} m).`, true); return; }
     if (!isL) runs.a.length = Math.round((values.length || runs.a.length) * 1000) / 1000;
     if (isU) { runs.b = u.b; runs.c = { ...u.c, length: Math.round((values.lengthC || u.c.length) * 1000) / 1000 }; }
     const plan = isU ? planKitchenU(runs.a.length, runs.b.length, runs.c.length, { ...options, fridge: { B: 'C' }[options.fridge] || options.fridge, gapsA: runGaps(runs.a), gapsB: runGaps(runs.b), gapsC: runGaps(runs.c) })
@@ -7891,12 +7921,13 @@ async function clickKitchen(clientX, clientY) {
     }
     rememberFronts(values);
     lastInside = values.inside;
-    const items = legs.flatMap(([run, part, from]) => kitchenFurniture(run, part, values.front, flag('upstand') ? from : null, values.inside));
+    const look = { front: values.front, inside: values.inside, thickness: Number(values.thickness), top: values.top, under: flag('under'), sides: flag('sides'), led: flag('led'), hood: values.hood, oven: values.hob === 'OVEN', topHeight };
+    const items = legs.flatMap(([run, part, from]) => kitchenFurniture(run, part, { ...look, upstandFrom: flag('upstand') ? from || part.worktop?.u0 || 0 : null }));
     items.forEach(f => setFronts(f, values));
     const total = legs.filter(([run]) => run.wall).reduce((sum, [run]) => sum + run.length, 0);
     executeWithUndo(`Zabudowa kuchenna ${total.toFixed(2)} m`, () => {
         getActiveFloor().furnitures.push(...items);
-        if (values.backsplash === '1') legs.forEach(([run, part, from]) => { if (part.worktop && run.wall) addBacksplash(run, { u0: from ? from : part.worktop.u0, u1: part.worktop.u1 }); });
+        if (values.backsplash === '1') legs.forEach(([run, part, from]) => { if (part.worktop && run.wall) addBacksplash(run, { u0: from ? from : part.worktop.u0, u1: part.worktop.u1 }, KITCHEN_BASE_TOP + look.thickness); });
     });
     setSelection(items.map(f => ({ type: 'FURNITURE', id: f.id })));
     rebuildEntireScene();
@@ -7904,8 +7935,9 @@ async function clickKitchen(clientX, clientY) {
     showKitchenList(kitchenList(plan), total);
 }
 
-const KITCHEN_KINDS = { CABINET: 'Szafka', DRAWERS: 'Szafka z szufladami', SINK: 'Szafka pod zlew', DISHWASHER: 'Zmywarka', HOB: 'Szuflady pod płytą', CORNER: 'Szafka narożna',
-    FRIDGE: 'Słupek z lodówką', HOOD: 'Okap', BASE: 'Blenda dolna', WALL: 'Blenda górna', WORKTOP: 'Blat' };
+const KITCHEN_KINDS = { CABINET: 'Szafka', DRAWERS: 'Szafka z szufladami', SINK: 'Szafka pod zlew', DISHWASHER: 'Zmywarka', HOB: 'Szafka pod płytą', CORNER: 'Szafka narożna',
+    FRIDGE: 'Słupek z lodówką', OVEN: 'Słupek z piekarnikiem', OVEN_MICRO: 'Słupek z piekarnikiem i mikrofalówką', PANTRY: 'Spiżarka z szufladami', CARGO: 'Spiżarka z wysuwanym koszem', BROOM: 'Szafka gospodarcza',
+    SHELF: 'Półki otwarte', HOOD: 'Okap', BASE: 'Blenda dolna', WALL: 'Blenda górna', WORKTOP: 'Blat' };
 
 /** Zestawienie wstawionej zabudowy w oknie (z kitchenList). */
 function showKitchenList(list, total) {
@@ -7936,34 +7968,68 @@ function showKitchenList(list, total) {
     setTelemetry('Wstawiono zabudowę kuchenną. Zaznacz szafkę: „Kuchnia” zmienia układ ściany i kolory, „Urządź szafkę” wnętrze.');
 }
 
+const TALL_SETS = [['FRIDGE', 'Lodówka'], ['FRIDGE+OVEN_MICRO', 'Lodówka, piekarnik z mikrofalówką'], ['FRIDGE+OVEN', 'Lodówka, piekarnik'], ['OVEN_MICRO', 'Piekarnik z mikrofalówką'], ['OVEN', 'Piekarnik'],
+    ['PANTRY+FRIDGE+OVEN_MICRO', 'Spiżarka z szufladami, lodówka, piekarnik z mikrofalówką'], ['CARGO+FRIDGE+OVEN_MICRO', 'Spiżarka z koszem, lodówka, piekarnik z mikrofalówką'], ['BROOM+FRIDGE+OVEN_MICRO', 'Gospodarcza, lodówka, piekarnik z mikrofalówką'], ['PANTRY+FRIDGE', 'Spiżarka z szufladami, lodówka']];
+const THICKNESSES = [['0.02', '2 cm'], ['0.028', '2,8 cm'], ['0.04', '4 cm'], ['0.06', '6 cm']];
+const WALL_KINDS = { CABINET: 'WALL_CABINET', CORNER: 'WALL_CORNER', SHELF: 'SHELF' };
+const DEVICE_NAMES = { OVEN: 'piekarnik', MICROWAVE: 'mikrofalówka', WASHER: 'pralka', HOOD: 'okap' };
+// Wierzch szafek dolnych i wiszących (słupki równo z wiszącymi); wszystko, co wisi powyżej TOP_ROW_FROM, to rząd pod sufitem.
+const KITCHEN_BASE_TOP = 0.86, KITCHEN_WALL_TOP = 2.17, TOP_ROW_FROM = 2;
+
+/** Wysokość sufitu nad podłogą pokoju, z sufitem podwieszanym. */
+function kitchenCeiling(floor, wall, x, z) {
+    const floorIdx = projectData.floors.indexOf(floor), room = roomAt(floorIdx, x, z);
+    return (wall?.height || floor.defaultHeight || 2.6) - floorDrop(floor, x, z) - (room ? Number(roomInterior(floorIdx, room).drop) || 0 : 0);
+}
+/** Wysokość szafek od `from` do sufitu (2 cm luzu, najwyżej 90 cm) albo 0, gdy jest za niskie miejsce. */
+const topRowHeight = (ceiling, from) => { const h = roundMm(Math.min(0.9, ceiling - from - 0.02)); return h >= 0.2 ? h : 0; };
+/** Szafka z okapem: spód 65 cm nad blatem, wierzch równo z rzędem. */
+function lowerHood(unit) {
+    const top = unit.pos.y + unit.customSize.y;
+    unit.pos.y = CATALOG_ITEMS.kitchen_hood.mountY;
+    unit.customSize.y = roundMm(top - unit.pos.y);
+}
+
 /** Meble z układu planKitchen: położenie wzdłuż ciągu, tył przy licu ściany. Wyspa (run.wall null) dostaje głębszy blat i hokery,
  * ciąg przy ścianie listwę przyblatową od `upstandFrom` (null: bez listwy). */
-function kitchenFurniture(run, plan, front, upstandFrom = null, inside = 'SHELF') {
+function kitchenFurniture(run, plan, { front, inside = 'SHELF', upstandFrom = null, thickness = 0.04, top: topColor, under, sides, led, hood, oven, topHeight }) {
     const r3 = v => Math.round(v * 1000) / 1000;
     const piece = (assetId, u, size, inset = 0) => {
         const cat = CATALOG_ITEMS[assetId];
         return {
             id: nextId('furn'), assetId, wallId: run.wall?.id || null, rotY: run.rotY, hazard: !!cat.hazard, front,
-            pos: { x: r3(run.origin.x + run.a.x * u + run.n.x * inset), y: cat.mountY || 0, z: r3(run.origin.z + run.a.z * u + run.n.z * inset) },
+            ...(sides && isCabinet(assetId) && { sides: true }), ...(topColor && KITCHEN_TOP.test(assetId) && { top: topColor }),
+            pos: { x: r3(run.origin.x + run.a.x * u + run.n.x * inset), y: KITCHEN_FIXTURE.test(assetId) || assetId === 'kitchen_upstand' ? r3(KITCHEN_BASE_TOP + thickness) : cat.mountY || 0, z: r3(run.origin.z + run.a.z * u + run.n.z * inset) },
             ...(size && { customSize: size })
         };
     };
+    const isReversed = run.a.x * Math.cos(run.rotY) - run.a.z * Math.sin(run.rotY) < 0; // narożnik jest na końcu ciągu, czyli przy ciągu biegnącym w lewo z drugiej strony
+    const furnish = (unit, config) => { if (config) unit.cabinet = structuredClone(isReversed ? mirrorCabinet(config) : config); return unit; };
     const base = { CABINET: 'kitchen_base', DRAWERS: 'kitchen_drawers', SINK: 'kitchen_base', DISHWASHER: 'kitchen_dishwasher', HOB: 'kitchen_drawers', CORNER: 'kitchen_base' };
     const sized = (id, width) => ({ ...CATALOG_ITEMS[id].size, x: width });
     const out = [];
     for (const m of plan.base) {
         const mid = m.u0 + m.width / 2;
-        const unit = piece(base[m.kind], mid, sized(base[m.kind], m.width)), config = kitchenCabinet(m.kind, m.width, inside);
-        const isReversed = run.a.x * Math.cos(run.rotY) - run.a.z * Math.sin(run.rotY) < 0; // narożnik jest na końcu ciągu, czyli przy ciągu biegnącym w lewo z drugiej strony
-        if (config) unit.cabinet = isReversed ? mirrorCabinet(config) : config;
-        out.push(unit);
-        if (m.kind === 'SINK') out.push(piece('kitchen_sink', mid, null, 0.06));
+        const unit = piece(base[m.kind], mid, sized(base[m.kind], m.width));
+        out.push(furnish(unit, kitchenCabinet(m.kind === 'HOB' && oven ? 'OVEN_BASE' : m.kind, m.width, inside)));
+        if (m.kind === 'SINK') out.push({ ...piece('kitchen_sink', mid, null, 0.06), ...(under && { under: true }) });
         if (m.kind === 'HOB') out.push(piece('kitchen_hob', mid, null, 0.05));
     }
-    for (const m of plan.tall) out.push(piece('kitchen_fridge', m.u0 + m.width / 2, sized('kitchen_fridge', m.width)));
+    for (const m of plan.tall) {
+        const id = m.kind === 'FRIDGE' ? 'kitchen_fridge' : 'kitchen_tall';
+        out.push(furnish(piece(id, m.u0 + m.width / 2, { x: m.width, y: KITCHEN_WALL_TOP, z: 0.6 }), kitchenCabinet(m.kind, m.width)));
+    }
     for (const m of plan.wall) {
-        const id = m.kind === 'HOOD' ? 'kitchen_hood' : 'kitchen_wall';
-        out.push(piece(id, m.u0 + m.width / 2, { ...CATALOG_ITEMS[id].size, x: m.width, ...(id === 'kitchen_wall' && { y: 0.72 }) }));
+        const isHood = m.kind === 'HOOD', isBox = isHood && hood === 'BOX', id = isHood && !isBox ? 'kitchen_hood' : 'kitchen_wall';
+        const unit = piece(id, m.u0 + m.width / 2, { ...CATALOG_ITEMS[id].size, x: m.width, ...(id === 'kitchen_wall' ? { y: 0.72 } : plan.top && { y: r3(KITCHEN_WALL_TOP - CATALOG_ITEMS.kitchen_hood.mountY) }) });
+        if (isBox) lowerHood(unit);
+        else if (led && !isHood) unit.led = true;
+        out.push(furnish(unit, isHood ? isBox && kitchenCabinet('HOOD_BOX', m.width) : kitchenCabinet(WALL_KINDS[m.kind], m.width)));
+    }
+    for (const m of plan.top || []) { // rząd pod sufitem
+        const unit = piece(m.kind === 'FILLER' ? 'kitchen_filler' : 'kitchen_wall', m.u0 + m.width / 2, { x: m.width, y: topHeight, z: m.isDeep ? 0.6 : 0.35 });
+        unit.pos.y = KITCHEN_WALL_TOP;
+        out.push(furnish(unit, m.kind !== 'FILLER' && kitchenCabinet(WALL_KINDS[m.kind], m.width)));
     }
     for (const f of plan.fillers) {
         const filler = piece('kitchen_filler', f.u0 + f.width / 2, f.row === 'WALL' ? { x: f.width, y: 0.72, z: 0.35 } : sized('kitchen_filler', f.width));
@@ -7972,6 +8038,7 @@ function kitchenFurniture(run, plan, front, upstandFrom = null, inside = 'SHELF'
     }
     if (plan.worktop) {
         const top = piece('kitchen_countertop', (plan.worktop.u0 + plan.worktop.u1) / 2, sized('kitchen_countertop', r3(plan.worktop.u1 - plan.worktop.u0)), run.wall ? 0 : -ISLAND_OVERHANG);
+        top.customSize.y = thickness;
         if (!run.wall) top.customSize.z = r3(top.customSize.z + ISLAND_OVERHANG);
         out.push(top);
         if (run.wall && upstandFrom !== null && plan.worktop.u1 - upstandFrom > 0.1) out.push(piece('kitchen_upstand', (upstandFrom + plan.worktop.u1) / 2, sized('kitchen_upstand', r3(plan.worktop.u1 - upstandFrom))));
@@ -7998,14 +8065,14 @@ function setFronts(furn, { front, handle, handleColor }) {
 const rememberFronts = values => { ({ front: lastFront, handle: lastHandle, handleColor: lastHandleColor } = values); };
 /** Kolory frontów i własne materiały przeznaczone na fronty. */
 const frontOptions = () => [...KITCHEN_FRONTS, ...Object.entries(MATERIALS).filter(([, s]) => s.custom && s.where.includes('fronts')).map(([id, s]) => [id, `${s.name} (własny)`])];
-const BACKSPLASH = { y0: 0.9, y1: 1.45, finish: { id: 'tiles', color: '#e9ecef', size: '30x10' } };
+const BACKSPLASH = { y1: 1.45, finish: { id: 'tiles', color: '#e9ecef', size: '30x10' } };
 
 /** Fartuch: pole płytek na licu ściany nad blatem (u wzdłuż osi ściany, jak pola narzędzia „Maluj”). */
-function addBacksplash(run, worktop) {
+function addBacksplash(run, worktop, y0) {
     const wall = getActiveFloor().walls.find(w => w.id === run.wall.id), d = wallDirection(wall);
     const axis = u => (run.origin.x + run.a.x * u - wall.start.x) * d.x + (run.origin.z + run.a.z * u - wall.start.z) * d.z;
     const ends = [axis(worktop.u0), axis(worktop.u1)].map(v => Math.round(v * 1000) / 1000), drop = floorDrop(getActiveFloor(), run.origin.x + run.n.x * 0.1, run.origin.z + run.n.z * 0.1);
-    (wall.fields ||= []).push({ side: run.side, u0: Math.min(...ends), u1: Math.max(...ends), y0: BACKSPLASH.y0 + drop, y1: BACKSPLASH.y1 + drop, finish: { ...BACKSPLASH.finish } });
+    (wall.fields ||= []).push({ side: run.side, u0: Math.min(...ends), u1: Math.max(...ends), y0: roundMm(y0 + drop), y1: BACKSPLASH.y1 + drop, finish: { ...BACKSPLASH.finish } });
 }
 
 /** Materiał frontu w danym kolorze, wspólny dla wszystkich mebli. */
@@ -8192,8 +8259,8 @@ function renderCabinetEditor(isChanged = true) {
     byId('cabinet-height').value = zone.height ? Math.round(zone.height * 1000) / 10 : '';
     byId('cabinet-height').placeholder = `sam (${(Math.round((current.y1 - current.y0) * 1000) / 10).toLocaleString('pl-PL')})`;
     show('cabinet-height', !appliance && column.zones.length > 1);
-    fill('cabinet-fitting', FITTINGS[zone.front].map(f => [f, f === 'NONE' && hasInterior({ ...zone, fitting: 'NONE' }) ? 'Półki i szuflady' : FITTING_NAMES[f]]), zone.fitting);
-    show('cabinet-fitting', !appliance && FITTINGS[zone.front].length > 1);
+    fill('cabinet-fitting', fittingsFor(furn.assetId, zone.front).map(f => [f, f === 'NONE' && hasInterior({ ...zone, fitting: 'NONE' }) ? 'Półki i szuflady' : FITTING_NAMES[f]]), zone.fitting);
+    show('cabinet-fitting', !appliance && fittingsFor(furn.assetId, zone.front).length > 1);
     byId('cabinet-drawers').value = zone.drawers;
     byId('cabinet-shelves').value = zone.shelves;
     show('cabinet-drawers', !appliance && hasInterior(zone));
@@ -8265,11 +8332,47 @@ function initCabinetEditor() {
 
 let kitchenEditor = null; // { floor, draft: { furnitures, fields }, history, face, item, isLinked, room, opened, preview, note }
 const WORKTOP_COLORS = [['', 'Dąb'], ['#8a5a3b', 'Orzech'], ['#f1f3f5', 'Biały'], ['#a3a6a8', 'Beton'], ['#495057', 'Grafit'], ['#22262a', 'Czarny']];
+/** Blaty z widocznym wzorem w prawdziwych wymiarach: gotowe wykończenie albo własny rysunek kamienia. */
+const WORKTOPS = {
+    'top:oak': { name: 'Drewno klejone, dąb', finish: { id: 'planks', color: '#c89b66', size: '7x50' } }, 'top:walnut': { name: 'Drewno klejone, orzech', finish: { id: 'planks', color: '#7d5236', size: '7x50' } },
+    'top:granite': { name: 'Granit ciemny', stone: ['#2a2c30', '#4a4e55', '#8b9098'] }, 'top:quartz': { name: 'Konglomerat jasny', stone: ['#e6e4df', '#cfccc5', '#b0aca4'] },
+    'top:marble': { name: 'Spiek, biały marmur', veins: ['#f0efec', '#b9b8b6'] }, 'top:dark-marble': { name: 'Spiek, czarny marmur', veins: ['#232426', '#8d8a84'] }
+};
+const worktopOptions = () => [...WORKTOP_COLORS.map(([id, name]) => [id, `${name} (kolor)`]), ...Object.entries(WORKTOPS).map(([id, { name }]) => [id, name])];
+
+/** Materiał blatu z WORKTOPS; kamień rysuje się raz, powtarza się co 1,2 m. */
+function worktopMaterial(id) {
+    const { finish, stone, veins } = WORKTOPS[id];
+    if (finish) return finishMaterial(finish);
+    if (frontMaterials.has(id)) return frontMaterials.get(id);
+    const canvas = document.createElement('canvas'), size = canvas.width = canvas.height = 1024, ctx = canvas.getContext('2d'), [base, ...marks] = stone || veins;
+    let seed = 7;
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    const everywhere = draw => { for (const dx of [-size, 0, size]) for (const dy of [-size, 0, size]) { ctx.save(); ctx.translate(dx, dy); draw(); ctx.restore(); } }; // brzegi pasują do siebie
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, size, size);
+    if (stone) for (let i = 0; i < 9000; i++) { ctx.fillStyle = marks[i % marks.length]; ctx.globalAlpha = 0.25 + random() * 0.6; const r = 1 + random() * 3; ctx.fillRect(random() * size, random() * size, r, r); }
+    else for (let i = 0; i < 9; i++) {
+        const path = [[random() * size, random() * size]], turn = 0.5 + random() * 0.5;
+        for (let k = 0; k < 14; k++) path.push([path[k][0] + Math.cos(turn) * 50 + (random() - 0.5) * 60, path[k][1] + Math.sin(turn) * 50 + (random() - 0.5) * 60]);
+        for (const [width, alpha] of [[10, 0.12], [3, 0.35], [1.2, 0.6]]) everywhere(() => { ctx.strokeStyle = marks[0]; ctx.globalAlpha = alpha; ctx.lineWidth = width * (i % 3 ? 0.6 : 1); ctx.beginPath(); path.forEach(([x, y]) => ctx.lineTo(x, y)); ctx.stroke(); });
+    }
+    const map = new THREE.CanvasTexture(canvas);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(1 / 1.2, 1 / 1.2);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = 8;
+    const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3, metalness: 0, map });
+    Object.assign(material.userData, { shared: true, plainColor: new THREE.Color(base), picture: { key: id, url: () => canvas.toDataURL('image/jpeg', 0.88) } });
+    frontMaterials.set(id, material);
+    return material;
+}
 const BODY_COLORS = [['', 'Biały'], ['#b9c2cb', 'Szary jasny'], ['#868e96', 'Szary'], ['#2b3035', 'Antracyt'], ['#c89b66', 'Dąb']];
 const PLINTH_COLORS = [['', 'Czarny'], ['#f1f3f5', 'Biały'], ['#868e96', 'Szary'], ['#ced4da', 'Stal'], ['#c89b66', 'Dąb']];
 const KITCHEN_HOST = /^kitchen_(base|drawers|dishwasher|fridge|tall|wall|hood|filler|worktop)$/, KITCHEN_FIXTURE = /^kitchen_(sink|hob|gas_hob)$/, KITCHEN_TOP = /^kitchen_(countertop|upstand)$/;
-const KITCHEN_ASSETS = { CABINET: 'kitchen_base', DRAWERS: 'kitchen_drawers', SINK: 'kitchen_base', HOB: 'kitchen_drawers', DISHWASHER: 'kitchen_dishwasher', TALL: 'kitchen_tall', FRIDGE: 'kitchen_fridge' };
-const LOWER_KINDS = [['CABINET', 'Szafka'], ['DRAWERS', 'Szafka z szufladami'], ['SINK', 'Szafka ze zlewem'], ['HOB', 'Szafka z płytą'], ['DISHWASHER', 'Zmywarka'], ['TALL', 'Szafka wysoka'], ['FRIDGE', 'Słupek z lodówką']];
+const KITCHEN_ASSETS = { CABINET: 'kitchen_base', DRAWERS: 'kitchen_drawers', SINK: 'kitchen_base', HOB: 'kitchen_drawers', DISHWASHER: 'kitchen_dishwasher', OVEN_BASE: 'kitchen_base', WASHER: 'kitchen_base', TALL: 'kitchen_tall', FRIDGE: 'kitchen_fridge' };
+const UPPER_KINDS = [['CABINET', 'Szafka wisząca'], ['HOOD', 'Okap kominowy'], ['HOOD_BOX', 'Okap w szafce']];
+const LOWER_KINDS = [['CABINET', 'Szafka'], ['DRAWERS', 'Szafka z szufladami'], ['SINK', 'Szafka ze zlewem'], ['HOB', 'Szafka z płytą'], ['OVEN_BASE', 'Szafka z piekarnikiem'], ['DISHWASHER', 'Zmywarka'], ['WASHER', 'Pralka za drzwiami'], ['TALL', 'Szafka wysoka (słupek)'], ['FRIDGE', 'Słupek z lodówką']];
 const roundMm = v => Math.round(v * 1000) / 1000;
 const inCm = v => (Math.round(v * 1000) / 10).toLocaleString('pl-PL');
 
@@ -8341,15 +8444,16 @@ function describeFace(floor, draft, { frame, low, high, hosts }) {
     const inBand = (o, v1, y0, y1) => o.box[2] < v1 && o.box[3] > 0.03 && o.y1 > y0 && o.y0 < y1;
     const blocked = {
         LOWER: [...windows.filter(o => o.y0 < 0.8).map(o => [o.u0, o.u1]), ...others.filter(o => inBand(o, 0.55, 0.1, 0.85)).map(o => o.box)].map(b => [b[0], b[1]]),
-        UPPER: [...windows.filter(o => o.y1 > 1.5).map(o => [o.u0, o.u1]), ...others.filter(o => inBand(o, 0.33, 1.5, 2.1)).map(o => o.box)].map(b => [b[0], b[1]])
+        UPPER: [...windows.filter(o => o.y1 > 1.5).map(o => [o.u0, o.u1]), ...others.filter(o => inBand(o, 0.33, 1.5, 2.1)).map(o => o.box)].map(b => [b[0], b[1]]),
+        TOP: [...windows.filter(o => o.y1 > KITCHEN_WALL_TOP + 0.02).map(o => [o.u0, o.u1]), ...others.filter(o => inBand(o, 0.33, KITCHEN_WALL_TOP + 0.03, 2.5)).map(o => o.box)].map(b => [b[0], b[1]])
     };
     const items = hosts.map(f => {
-        const [a, b] = spanOf(f), id = f.assetId, row = (f.pos.y || 0) > 1 ? 'UPPER' : 'LOWER', on = fixtures.find(x => frame.u(x.pos) > a && frame.u(x.pos) < b);
+        const [a, b] = spanOf(f), id = f.assetId, row = (f.pos.y || 0) > TOP_ROW_FROM ? 'TOP' : (f.pos.y || 0) > 1 ? 'UPPER' : 'LOWER', devices = cabinetDevices(id, furnitureSize(f), f.cabinet).map(d => d.kind), on = fixtures.find(x => frame.u(x.pos) > a && frame.u(x.pos) < b);
         const isBlind = f.cabinet?.columns?.some(c => c.zones.some(z => z.front === 'BLIND')), isCovered = b - a > 0.84 && (Math.abs(b - range[1]) < 0.03 || Math.abs(a - range[0]) < 0.03)
             && others.some(o => KITCHEN_HOST.test(o.f.assetId) && !isSameAngle(o.f.rotY || 0, frame.rotY) && o.y0 < 0.1 && o.box[2] < 0.75 && o.box[3] > 0.55 && o.box[0] < b && o.box[1] > a); // narożna sprzed zaślepek
-        const kind = id === 'kitchen_filler' ? 'FILLER' : id === 'kitchen_hood' ? 'HOOD' : id === 'kitchen_dishwasher' ? 'DISHWASHER' : id === 'kitchen_fridge' ? 'FRIDGE' : id === 'kitchen_tall' ? 'TALL' : row === 'UPPER' ? 'CABINET'
-            : isBlind || isCovered ? 'CORNER' : on ? (on.assetId === 'kitchen_sink' ? 'SINK' : 'HOB') : id === 'kitchen_drawers' ? 'DRAWERS' : 'CABINET';
-        return { id: f.id, row, kind, u0: a, width: roundMm(b - a) };
+        const kind = id === 'kitchen_filler' ? 'FILLER' : id === 'kitchen_hood' ? 'HOOD' : id === 'kitchen_dishwasher' ? 'DISHWASHER' : id === 'kitchen_fridge' ? 'FRIDGE' : id === 'kitchen_tall' ? 'TALL' : row !== 'LOWER' ? (isBlind ? 'CORNER' : devices.includes('HOOD') ? 'HOOD_BOX' : 'CABINET')
+            : isBlind || isCovered ? 'CORNER' : on ? (on.assetId === 'kitchen_sink' ? 'SINK' : 'HOB') : devices.includes('WASHER') ? 'WASHER' : devices.includes('OVEN') ? 'OVEN_BASE' : id === 'kitchen_drawers' ? 'DRAWERS' : 'CABINET';
+        return { id: f.id, row, kind, u0: a, width: roundMm(b - a), ...(/OVEN|WASHER/.test(devices) && { min: 0.6 }) };
     });
     const splashes = walls.flatMap(w => {
         const d = wallDirection(w), side = d.nx * frame.n.x + d.nz * frame.n.z > 0 ? 1 : -1;
@@ -8395,28 +8499,35 @@ function commitFace(editor, face, next) {
     const add = (assetId, more) => { const f = { id: nextId('furn'), assetId, rotY: frame.rotY, hazard: !!CATALOG_ITEMS[assetId].hazard, wallId: null, ...more }; draft.furnitures.push(f); return f; };
     const drop = f => { const i = draft.furnitures.indexOf(f); if (i >= 0) draft.furnitures.splice(i, 1); };
     const place = (f, item) => { const v = frame.v(f.pos); f.customSize = { ...furnitureSize(f), x: item.width }; f.pos = { ...frame.at(item.u0 + item.width / 2, v), y: f.pos.y || 0 }; f.wallId = wallId(item.u0 + item.width / 2); };
+    const onTop = face.model.tops.map(t => t.type === 'TOP' && byId.get(t.id)).find(Boolean), thickness = onTop ? furnitureSize(onTop).y : 0.04;
     const example = row => model.items.map(i => i.row === row && !isTall(i.kind) && byId.get(i.id)).find(f => f && f.assetId !== 'kitchen_hood' && f.assetId !== 'kitchen_filler');
-    const lookOf = f => f ? Object.fromEntries(['front', 'handle', 'handleColor', 'body', 'plinth', 'top'].filter(k => f[k]).map(k => [k, structuredClone(f[k])])) : { front: lastFront };
+    const lookOf = f => f ? Object.fromEntries(['front', 'handle', 'handleColor', 'body', 'plinth', 'top', 'sides', 'led'].filter(k => f[k]).map(k => [k, structuredClone(f[k])])) : { front: lastFront };
     let created = null;
     for (const item of next.items) {
         const old = before.get(item.id);
         let f = byId.get(item.id);
         if (!f) {
-            const from = byId.get(item.from), only = model.items.find(i => i.row === item.row), like = example(item.row), pattern = like || byId.get(only?.id), isUpper = item.row === 'UPPER', assetId = item.kind === 'FILLER' ? 'kitchen_filler' : isUpper ? 'kitchen_wall' : KITCHEN_ASSETS[item.kind] || 'kitchen_base';
+            const from = byId.get(item.from), only = model.items.find(i => i.row === item.row), source = item.row !== 'LOWER' && before.get(item.from)?.row === item.row && from, like = source || example(item.row), pattern = like || byId.get(only?.id), isUpper = item.row !== 'LOWER', assetId = item.kind === 'FILLER' ? 'kitchen_filler' : isUpper ? 'kitchen_wall' : KITCHEN_ASSETS[item.kind] || 'kitchen_base';
             const size = like || (pattern && isTall(only.kind) && item.kind === 'FILLER') ? furnitureSize(pattern) : CATALOG_ITEMS[assetId].size, isCopy = from && from.assetId === assetId && before.get(item.from)?.kind === item.kind;
             f = add(assetId, { ...lookOf(pattern), customSize: { x: item.width, y: size.y, z: size.z }, pos: { ...frame.at(item.u0 + item.width / 2, pattern ? frame.v(pattern.pos) : 0), y: (like || !isUpper ? pattern?.pos.y : CATALOG_ITEMS[assetId].mountY) || 0 } });
-            const cabinet = isCopy ? fitDoors(from.cabinet, assetId, furnitureSize(from), f.customSize) : isCabinet(assetId) ? kitchenCabinet(item.kind, item.width) : null;
+            const cabinet = isCopy ? fitDoors(from.cabinet, assetId, furnitureSize(from), f.customSize) : isCabinet(assetId) ? kitchenCabinet(isUpper ? 'WALL_CABINET' : item.kind, item.width) : null;
             if (cabinet) f.cabinet = structuredClone(cabinet);
             if (pattern?.fromPlan) f.fromPlan = true;
             if (item.kind !== 'FILLER' && item.row === (next.row || 'LOWER')) created = f;
         } else if (old.kind !== item.kind) { // zmiana rodzaju: nowy mebel w tym samym miejscu
-            const assetId = KITCHEN_ASSETS[item.kind], pattern = isTall(old.kind) ? example('LOWER') : f, cabinet = kitchenCabinet(item.kind, item.width);
+            const isUpper = item.row !== 'LOWER', assetId = isUpper ? (item.kind === 'HOOD' ? 'kitchen_hood' : 'kitchen_wall') : KITCHEN_ASSETS[item.kind], cabinet = kitchenCabinet(isUpper && item.kind === 'CABINET' ? 'WALL_CABINET' : item.kind, item.width);
+            const pattern = isTall(old.kind) || (isUpper && item.kind !== 'HOOD') ? model.items.filter(i => i.row === item.row && i.id !== item.id && !isTall(i.kind)).map(i => byId.get(i.id)).find(x => x.assetId === (isUpper ? 'kitchen_wall' : x.assetId) && !cabinetDevices(x.assetId, furnitureSize(x), x.cabinet).some(d => d.kind === 'HOOD')) : f;
             f.assetId = assetId;
-            f.customSize = { ...(isTall(item.kind) || !pattern ? CATALOG_ITEMS[assetId].size : furnitureSize(pattern)), x: item.width };
+            f.customSize = { ...(isTall(item.kind) || item.kind === 'HOOD' || !pattern ? CATALOG_ITEMS[assetId].size : furnitureSize(pattern)), x: item.width };
+            if (isUpper) {
+                f.pos.y = item.kind === 'HOOD' || !pattern ? CATALOG_ITEMS[assetId].mountY : pattern.pos.y;
+                if (item.kind === 'HOOD_BOX') lowerHood(f);
+                if (item.kind !== 'CABINET') delete f.led; else if (pattern?.led) f.led = true;
+            }
             if (cabinet) f.cabinet = cabinet; else delete f.cabinet;
             wasHosted.get(item.id).forEach(drop);
             const fixture = { SINK: ['kitchen_sink', 0.06], HOB: ['kitchen_hob', 0.05] }[item.kind];
-            if (fixture) add(fixture[0], { pos: { ...frame.at(item.u0 + item.width / 2, frame.v(f.pos) + fixture[1]), y: roundMm((f.pos.y || 0) + f.customSize.y + 0.04) } });
+            if (fixture) add(fixture[0], { pos: { ...frame.at(item.u0 + item.width / 2, frame.v(f.pos) + fixture[1]), y: roundMm((f.pos.y || 0) + f.customSize.y + thickness) } });
         } else {
             if (isCabinet(f.assetId) && Math.abs(old.width - item.width) > 0.0005) {
                 const cabinet = fitDoors(f.cabinet, f.assetId, furnitureSize(f), { ...furnitureSize(f), x: item.width });
@@ -8494,6 +8605,7 @@ function kitchenPreviewSource() {
         yaw: () => { const { faces, face } = currentKitchenFace(), side = faces.filter(f => f !== face && Math.abs(f.frame.n.x * face.frame.n.x + f.frame.n.z * face.frame.n.z) < 0.5).map(f => face.frame.u(f.frame.at((f.u0 + f.u1) / 2)) - (face.u0 + face.u1) / 2); return side.some(u => u > 0) ? (side.some(u => u < 0) ? 0 : -0.55) : 0.55; },
         build: () => {
             const { faces, face } = currentKitchenFace(), group = new THREE.Group(), states = new Map(), cabinets = [], centre = (face.u0 + face.u1) / 2, frame = face.frame;
+            prepareKitchen(kitchenEditor.draft.furnitures);
             const shown = new Set(faces.filter(f => f === face || f.frame.n.x * frame.n.x + f.frame.n.z * frame.n.z > -0.5).flatMap(f => [...f.model.items, ...f.fixtures, ...f.model.tops].map(i => i.id)));
             for (const f of kitchenEditor.draft.furnitures) {
                 if (!shown.has(f.id)) continue;
@@ -8552,22 +8664,23 @@ function renderKitchenFront(face) {
             for (const [[ax, ay], [bx, by]] of openingMarks(z)) make('line', { x1: (mid + ax) * k, y1: -(y0 + ay) * k, x2: (mid + bx) * k, y2: -(y0 + by) * k }, g);
             make('path', { d: `M${(mid + z.x0) * k} ${-(y0 + z.y0) * k}H${(mid + z.x1) * k}M${(mid + z.x1) * k} ${-(y0 + z.y0) * k}V${-(y0 + z.y1) * k}`, class: 'cabinet-split' }, g);
         }
-        const short = { SINK: 'zlew', HOB: 'płyta', DISHWASHER: 'zmyw.', FRIDGE: 'lodówka', CORNER: 'narożna', HOOD: 'okap' }[item.kind];
-        if (short && item.width * k > font * 2.4) make('text', { x: mid * k, y: -(y0 + size.y / 2) * k + font * 0.35, 'font-size': font * 0.8, 'text-anchor': 'middle' }, g).textContent = short;
+        const short = { SINK: 'zlew', HOB: 'płyta', DISHWASHER: 'zmyw.', FRIDGE: 'lodówka', CORNER: 'narożna', HOOD: 'okap' }[item.kind], devices = cabinetDevices(f.assetId, size, f.cabinet);
+        for (const d of devices) if (item.width * k > font * 2.4) make('text', { x: (mid + d.x) * k, y: -(y0 + d.y) * k + font * 0.35, 'font-size': font * 0.7, 'text-anchor': 'middle' }, g).textContent = DEVICE_NAMES[d.kind];
+        if (short && !devices.length && item.width * k > font * 2.4) make('text', { x: mid * k, y: -(y0 + size.y / 2) * k + font * 0.35, 'font-size': font * 0.8, 'text-anchor': 'middle' }, g).textContent = short;
         const choose = () => { kitchenEditor.item = item.id; kitchenEditor.note = ''; renderKitchenEditor(false); svg.querySelector('.active')?.focus(); };
         g.addEventListener('click', choose);
         g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
         drawn.push({ item, mid });
     }
     for (const t of model.tops.filter(t => t.type === 'TOP')) { const f = byId.get(t.id); rect(t.u0, t.u1, f.pos.y, f.pos.y + furnitureSize(f).y, 'kitchen-top'); }
-    for (const { item, mid } of drawn) { // wymiary: dolne pod podłogą, wiszące nad szafkami
-        const text = inCm(item.width), isUpper = item.row === 'UPPER', small = text.length * font * 0.55 > item.width * k;
+    for (const { item, mid } of drawn.filter(d => d.item.row !== 'TOP' || !drawn.some(o => o.item.row === 'UPPER' && Math.abs(o.mid - d.mid) < 0.02 && Math.abs(o.item.width - d.item.width) < 0.002))) { // wymiary: dolne pod podłogą, wiszące nad szafkami
+        const text = inCm(item.width), isUpper = item.row !== 'LOWER', small = text.length * font * 0.55 > item.width * k;
         make('text', { x: mid * k, y: isUpper ? -top * k - font * 0.7 : font * (small ? 2.4 : 1.3), 'font-size': small ? font * 0.75 : font, 'text-anchor': 'middle', class: 'cabinet-size' }).textContent = text;
     }
     make('text', { x: (face.u0 + face.u1) / 2 * k, y: font * 2.7, 'font-size': font, 'text-anchor': 'middle', class: 'cabinet-size' }).textContent = `razem ${inCm(face.length)}`;
 }
 
-const kitchenItemName = item => item.row === 'UPPER' ? { HOOD: 'Okap', FILLER: 'Blenda górna' }[item.kind] || 'Szafka wisząca' : { CORNER: 'Szafka narożna', FILLER: 'Blenda' }[item.kind] || LOWER_KINDS.find(([id]) => id === item.kind)[1];
+const kitchenItemName = item => item.row === 'TOP' ? { FILLER: 'Blenda pod sufitem' }[item.kind] || 'Szafka pod sufitem' : item.row === 'UPPER' ? { HOOD: 'Okap', HOOD_BOX: 'Okap w szafce', CORNER: 'Szafka wisząca narożna', FILLER: 'Blenda górna' }[item.kind] || 'Szafka wisząca' : { CORNER: 'Szafka narożna', FILLER: 'Blenda' }[item.kind] || LOWER_KINDS.find(([id]) => id === item.kind)[1];
 
 function renderKitchenEditor(isChanged = true) {
     const ed = kitchenEditor, byId = id => document.getElementById(id), { faces, face } = currentKitchenFace(), { items } = face.model;
@@ -8577,10 +8690,10 @@ function renderKitchenEditor(isChanged = true) {
     const show = (id, isShown) => { byId(id).closest('.form-row').hidden = !isShown; };
     fill('kitchen-face', faces.map(f => [f.key, f.name]), face.key);
     byId('kitchen-item-title').textContent = kitchenItemName(item);
-    fill('kitchen-kind', LOWER_KINDS, item.kind);
-    show('kitchen-kind', isLower && !isFiller && item.kind !== 'CORNER');
+    fill('kitchen-kind', isLower ? LOWER_KINDS : UPPER_KINDS, item.kind);
+    show('kitchen-kind', item.row !== 'TOP' && !isFiller && item.kind !== 'CORNER');
     byId('kitchen-width').value = Math.round(item.width * 1000) / 10;
-    [byId('kitchen-width').min, byId('kitchen-width').max] = widthLimits(item.kind).map(v => Math.round(v * 100));
+    [byId('kitchen-width').min, byId('kitchen-width').max] = widthLimits(item.kind).map((v, i) => Math.round((i ? v : Math.max(v, item.min || 0)) * 100));
     show('kitchen-width', !isFiller);
     const presets = isUnit && !isAppliance(furn.assetId) && item.kind !== 'CORNER' ? presetsFor(furn.assetId) : [];
     fill('kitchen-preset', [['', 'Wybierz…'], ...presets.map(p => [p.id, p.name])], '');
@@ -8599,8 +8712,18 @@ function renderKitchenEditor(isChanged = true) {
     fill('kitchen-front-upper', frontOptions(), first(all.upper, 'front', '#b9c2cb'));
     show('kitchen-front-upper', all.upper.length);
     fill('kitchen-body', BODY_COLORS, first(handled, 'body', ''));
-    fill('kitchen-top', WORKTOP_COLORS, first(all.tops, 'top', ''));
+    fill('kitchen-top', worktopOptions(), first(all.tops, 'top', ''));
     show('kitchen-top', all.tops.length);
+    const counter = all.tops.find(f => f.assetId === 'kitchen_countertop'), thickness = counter && String(furnitureSize(counter).y), sinks = faces.flatMap(f => f.fixtures).filter(f => f.assetId === 'kitchen_sink'), hanging = kitchenHanging(faces, ed.draft);
+    fill('kitchen-thickness', !counter || THICKNESSES.some(([v]) => v === thickness) ? THICKNESSES : [...THICKNESSES, [thickness, `${inCm(Number(thickness))} cm`]], thickness || '0.04');
+    show('kitchen-thickness', counter);
+    byId('kitchen-under').checked = sinks.length > 0 && sinks.every(f => f.under);
+    show('kitchen-under', sinks.length);
+    byId('kitchen-sides').checked = handled.some(f => f.sides);
+    byId('kitchen-led').checked = hanging.some(f => f.led);
+    show('kitchen-led', hanging.length);
+    byId('kitchen-top-row').checked = faces.some(f => f.model.items.some(i => i.row === 'TOP'));
+    show('kitchen-top-row', hanging.length || faces.some(f => f.model.items.some(i => isTall(i.kind))));
     fill('kitchen-plinth', PLINTH_COLORS, first(handled, 'plinth', ''));
     fill('kitchen-handle', Object.entries(HANDLES), first(handled, 'handle', 'NONE'));
     fill('kitchen-handle-color', Object.entries(HANDLE_COLORS).map(([id, [name]]) => [id, name]), first(handled, 'handleColor', 'inox'));
@@ -8612,7 +8735,56 @@ function renderKitchenEditor(isChanged = true) {
 function kitchenStyleTargets() {
     const faces = kitchenFaces(kitchenEditor), pieces = new Map(kitchenEditor.draft.furnitures.map(f => [f.id, f])), of = row => faces.flatMap(f => f.model.items.filter(i => i.row === row).map(i => pieces.get(i.id)));
     const { floor, room, draft } = kitchenEditor, floorIdx = projectData.floors.indexOf(floor), islands = draft.furnitures.filter(f => f.assetId === 'kitchen_island' && roomAt(floorIdx, ...furnitureCentre(f))?.id === room); // wyspa jako jeden mebel
-    return { lower: [...of('LOWER'), ...islands], upper: of('UPPER'), tops: [...faces.flatMap(f => f.model.tops.filter(t => t.type !== 'SPLASH').map(t => pieces.get(t.id))), ...islands] };
+    return { lower: [...of('LOWER'), ...islands], upper: [...of('UPPER'), ...of('TOP')], tops: [...faces.flatMap(f => f.model.tops.filter(t => t.type !== 'SPLASH').map(t => pieces.get(t.id))), ...islands] };
+}
+
+/** Szafki wiszące nad blatem, bez okapu: pod nimi świeci listwa LED. */
+const kitchenHanging = (faces, draft) => faces.flatMap(f => f.model.items.filter(i => i.row === 'UPPER' && !/HOOD|FILLER/.test(i.kind)).map(i => draft.furnitures.find(x => x.id === i.id)));
+
+/** Zmiana całej kuchni w oknie: jeden krok do cofnięcia, `run` dostaje rzędy szafek i kopię mebli. */
+function restyleKitchen(run) {
+    rememberKitchen();
+    kitchenEditor.note = run(kitchenFaces(kitchenEditor), kitchenEditor.draft) || '';
+    renderKitchenEditor();
+}
+
+/** Grubość blatu: zlew, płyta, listwa i fartuch przesuwają się razem z wierzchem. */
+function setThickness(faces, draft, value) {
+    const moved = new Set();
+    for (const { model, fixtures } of faces) {
+        const tops = model.tops.filter(t => t.type === 'TOP').map(t => draft.furnitures.find(f => f.id === t.id)).filter(f => f && !moved.has(f.id));
+        if (!tops.length) continue;
+        const change = roundMm(value - furnitureSize(tops[0]).y), above = [...fixtures, ...model.tops.filter(t => t.type === 'UPSTAND').map(t => draft.furnitures.find(f => f.id === t.id))].filter(f => !moved.has(f.id));
+        for (const f of tops) { f.customSize = { ...furnitureSize(f), y: value }; moved.add(f.id); }
+        for (const f of above) { f.pos.y = roundMm(f.pos.y + change); moved.add(f.id); }
+        for (const t of model.tops.filter(t => t.type === 'SPLASH' && !moved.has(t.id))) { const [wall, index] = t.id.split('|'), field = draft.fields[wall][index]; field.y0 = roundMm(field.y0 + change); moved.add(t.id); }
+    }
+}
+
+/** Rząd pod sufitem: szafka nad każdą wiszącą i nad każdym słupkiem albo usunięcie całego rzędu. */
+function setTopRow(faces, draft, isOn) {
+    const old = new Set(faces.flatMap(f => f.model.items.filter(i => i.row === 'TOP').map(i => i.id)));
+    draft.furnitures = draft.furnitures.filter(f => !old.has(f.id));
+    if (!isOn) return '';
+    let made = 0, skipped = 0;
+    for (const { model, frame, wall } of faces) {
+        const byId = new Map(draft.furnitures.map(f => [f.id, f])), below = model.items.filter(i => i.row === 'UPPER' || (i.row === 'LOWER' && isTall(i.kind)));
+        const level = Math.max(0, ...below.map(i => byId.get(i.id)).filter(f => f.assetId !== 'kitchen_hood').map(f => (f.pos.y || 0) + furnitureSize(f).y));
+        if (!wall || !level) continue;
+        for (const item of below) {
+            const f = byId.get(item.id), size = furnitureSize(f), from = level - (f.pos.y || 0) - size.y < 0.1 && f.assetId !== 'kitchen_hood' ? roundMm((f.pos.y || 0) + size.y) : level;
+            const height = topRowHeight(kitchenCeiling(kitchenEditor.floor, wall, ...Object.values(frame.at(item.u0 + item.width / 2, 0.4))), from), isFiller = item.kind === 'FILLER';
+            if (!height || (model.blocked.TOP || []).some(([a, b]) => a < item.u0 + item.width - 0.01 && b > item.u0 + 0.01)) { skipped++; continue; }
+            if (f.assetId === 'kitchen_hood') f.customSize = { ...size, y: roundMm(level - f.pos.y) }; // komin okapu do spodu szafki
+            const isCopy = item.row === 'UPPER' && f.cabinet && item.kind !== 'HOOD_BOX', look = Object.fromEntries(['front', 'handle', 'handleColor', 'body', 'sides'].filter(k => f[k] && !isFiller).map(k => [k, f[k]]));
+            const unit = { ...look, front: f.front || lastFront, id: nextId('furn'), assetId: isFiller ? 'kitchen_filler' : 'kitchen_wall', wallId: f.wallId || null, rotY: f.rotY || 0, hazard: false, customSize: { x: item.width, y: height, z: f.assetId === 'kitchen_hood' ? 0.35 : size.z }, pos: { ...frame.at(item.u0 + item.width / 2, frame.v(f.pos)), y: from } };
+            const cabinet = isFiller ? null : isCopy ? fitDoors(f.cabinet, 'kitchen_wall', size, unit.customSize) : kitchenCabinet('WALL_CABINET', item.width);
+            if (cabinet) unit.cabinet = structuredClone(cabinet);
+            draft.furnitures.push(unit);
+            made++;
+        }
+    }
+    return !made ? 'Nad szafkami jest za mało miejsca na drugi rząd (potrzeba co najmniej 22 cm do sufitu).' : skipped ? 'Nad częścią szafek zabrakło miejsca na drugi rząd.' : '';
 }
 
 function initKitchenEditor() {
@@ -8650,6 +8822,12 @@ function initKitchenEditor() {
     style('kitchen-body', 'body', handled);
     style('kitchen-plinth', 'plinth', handled);
     style('kitchen-top', 'top', t => t.tops);
+    byId('kitchen-thickness').addEventListener('change', e => restyleKitchen((faces, draft) => setThickness(faces, draft, Number(e.target.value))));
+    const mark = (id, key, pick) => byId(id).addEventListener('change', e => restyleKitchen((faces, draft) => { for (const f of pick(faces, draft)) if (e.target.checked) f[key] = true; else delete f[key]; }));
+    mark('kitchen-under', 'under', faces => faces.flatMap(f => f.fixtures).filter(f => f.assetId === 'kitchen_sink'));
+    mark('kitchen-sides', 'sides', () => handled(kitchenStyleTargets()));
+    mark('kitchen-led', 'led', kitchenHanging);
+    byId('kitchen-top-row').addEventListener('change', e => restyleKitchen((faces, draft) => setTopRow(faces, draft, e.target.checked)));
     style('kitchen-handle', 'handle', handled);
     style('kitchen-handle-color', 'handleColor', handled);
     on('kitchen-open', () => kitchenEditor.preview.setAll(true));
@@ -11540,10 +11718,16 @@ function getMepReport() {
 // ---- Obwody i trasy przewodów (electrical.js): liczone z punktów i ścian, zapisane są tylko point.circuit i projectData.wiring ----
 let showCables = false; // wszystkie trasy w 3D i na planie; widok, nie zapisuje się
 let electricalCache = null; // do następnej przebudowy
-const DEVICE_HEIGHTS = { HOB: 0.6, DISHWASHER: 0.6, FRIDGE: 0.6, HOOD: 2.0, WASHER: 1.1 }; // wysokość podłączenia mebla
+const DEVICE_HEIGHTS = { OVEN: 0.6, MICROWAVE: 1.4, HOB: 0.6, DISHWASHER: 0.6, FRIDGE: 0.6, HOOD: 2.0, WASHER: 1.1 }; // wysokość podłączenia mebla
 const CIRCUIT_PALETTE = [0xe8590c, 0x1c7ed6, 0x2f9e44, 0xc2255c, 0x7048e8, 0xf59f00, 0x0c8599, 0x862e9c];
 const LOW_COLOR = 0x0ca678;
 const WIRING_NOTE = 'To pomoc przy planowaniu, nie projekt elektryczny. Strefy, przekroje i zabezpieczenia potwierdź z elektrykiem.';
+
+/** Meble z zasilaniem i sprzęt wbudowany w szafki kuchenne: { id, kind, f, x, z }. */
+const poweredFurniture = floor => (floor.furnitures || []).flatMap(f => [
+    ...(DEVICE_KINDS[f.assetId] ? [{ id: f.id, kind: DEVICE_KINDS[f.assetId], f, x: f.pos.x, z: f.pos.z }] : []),
+    ...cabinetDevices(f.assetId, furnitureSize(f), f.cabinet).map(d => ({ id: `${f.id}/${d.id}`, kind: d.kind, f, x: f.pos.x + Math.cos(f.rotY || 0) * d.x, z: f.pos.z - Math.sin(f.rotY || 0) * d.x }))
+]);
 
 function getElectrical() {
     if (electricalCache) return electricalCache;
@@ -11558,9 +11742,9 @@ function getElectrical() {
                 exit: out && { x: out.to[0], z: out.to[1], length: out.distance }
             };
         });
-        const devices = (floor.furnitures || []).filter(f => DEVICE_KINDS[f.assetId]).map(f => {
-            const kind = DEVICE_KINDS[f.assetId], turn = f.rotY || 0;
-            return { id: f.id, kind, x: f.pos.x, y: DEVICE_HEIGHTS[kind] + floorDrop(floor, ...furnitureCentre(f)), z: f.pos.z, wallId: f.wallId || undefined,
+        const devices = poweredFurniture(floor).map(({ id, kind, f, x, z }) => {
+            const turn = f.rotY || 0;
+            return { id, kind, x, y: DEVICE_HEIGHTS[kind] + floorDrop(floor, ...furnitureCentre(f)), z, wallId: f.wallId || undefined,
                 room: roomAt(f.pos.x + Math.sin(turn) * 0.2, f.pos.z + Math.cos(turn) * 0.2) };
         });
         return { elevation: floor.elevationY, height: floor.defaultHeight, walls: floor.walls, lowered: loweredFloor(floor)?.spaces, links: floor.mepLinks || [], points, devices };
@@ -13056,6 +13240,7 @@ function printedOpening(wall, op, miter, floor) {
 
 function printedFurniture(floor, color) {
     const v = new THREE.Vector3();
+    prepareKitchen(floor.furnitures);
     return (floor.furnitures || []).flatMap(furn => {
         // Wyposażenie ogrodu ma własny symbol, czytelniejszy niż obrysy jego brył
         const symbol = isGardenAsset(furn.assetId) && (gardenSymbol(furn.assetId, gardenSize(furn)) || plantSymbol(furn.assetId, gardenSize(furn)));
@@ -13295,7 +13480,7 @@ const hasElectricSheet = (floorIdx, kind) => {
 function electricItems(floorIdx, cables, points) {
     const flat = cables.map(item => ({ id: item.id, color: hexColor(item.color), paths: item.paths.filter(p => p.floor === floorIdx).map(p => p.path.map(q => [q[0], q[2]])) }));
     const lines = spreadRoutes(flat, 0.0007 * printState.scale).filter(item => item.paths.length).map(item => ({ type: 'lines', lines: item.paths, width: 0.25, color: item.color }));
-    const places = new Map([...points.map(m => [m.id, m.worldPos]), ...(projectData.floors[floorIdx].furnitures || []).filter(f => DEVICE_KINDS[f.assetId]).map(f => [f.id, f.pos])]);
+    const places = new Map([...points.map(m => [m.id, m.worldPos]), ...poweredFurniture(projectData.floors[floorIdx]).map(d => [d.id, d])]);
     const labels = cables.flatMap(item => item.points.filter(id => places.has(id)).map(id => {
         const { x, z } = places.get(id);
         return { type: 'text', x: x + 0.0028 * printState.scale, y: z - 0.0016 * printState.scale, rows: [item.id], size: 1.6, bold: true, color: hexColor(item.color) };
@@ -14584,6 +14769,7 @@ function openingMarks({ front, x0, x1, y0, y1 }) {
     if (front === 'RIGHT') return leaf(x1, x0);
     if (front === 'PAIR') return [...leaf(x0, mid), ...leaf(x1, mid), [[mid, y0], [mid, y1]]];
     if (front === 'LIFT') return [[[x0, y0], [mid, y1]], [[mid, y1], [x1, y0]]];
+    if (front === 'OVEN' || front === 'MICRO') return [[[x0, y1], [mid, y0]], [[mid, y0], [x1, y1]]]; // opuszczane
     return [];
 }
 
@@ -14623,7 +14809,9 @@ function kitchenWallDrawing({ floor, wall, rotY, pieces, number }) {
         const handles = frontHandles(id, size, b.f.handle, b.f.cabinet);
         if (handles.length) items.push({ type: 'lines', lines: handles.flatMap(([p]) => rect(mid + p.x - p.w / 2, mid + p.x + p.w / 2, b.y0 + p.y, b.y0 + p.y + p.h)), width: 0.13, color: ink });
         const mark = b.f.cabinet && ['D', 'S'].includes(KITCHEN_MARKS[id]) ? (zones.some(z => z.front === 'DRAWER') ? 'S' : 'D') : KITCHEN_MARKS[id];
-        if (mark && b.u1 - b.u0 >= 0.25) items.push({ type: 'text', x: (b.u0 + b.u1) / 2, y: -(b.y0 + b.y1) / 2, rows: [mark], size: 2.2, color: thin, maxWidth: b.u1 - b.u0 - 0.04 });
+        const devices = cabinetDevices(id, size, b.f.cabinet);
+        for (const v of devices) items.push({ type: 'text', x: mid + v.x, y: -(b.y0 + v.y), rows: [DEVICE_NAMES[v.kind]], size: 1.8, color: ink, maxWidth: b.u1 - b.u0 - 0.04 });
+        if (mark && b.u1 - b.u0 >= 0.25 && !devices.length) items.push({ type: 'text', x: (b.u0 + b.u1) / 2, y: -(b.y0 + b.y1) / 2, rows: [mark], size: 2.2, color: thin, maxWidth: b.u1 - b.u0 - 0.04 });
     }
     // Łańcuchy: szafki dolne i słupki pod podłogą, wiszące nad nimi, długość całkowita najniżej.
     const chain = (list, y, offsetMm) => {
@@ -14633,14 +14821,16 @@ function kitchenWallDrawing({ floor, wall, rotY, pieces, number }) {
     const lower = boxes.filter(b => /^kitchen_(base|drawers|dishwasher|fridge|tall|filler)$/.test(b.f.assetId) && b.y0 < 0.05);
     const upper = boxes.filter(b => /^kitchen_(wall|hood|filler)$/.test(b.f.assetId) && b.y0 > 1);
     chain(lower, 0, 7);
+    const top = upper.filter(b => b.y0 > TOP_ROW_FROM), hanging = upper.filter(b => b.y0 <= TOP_ROW_FROM);
     items.push({ type: 'dimension', a: [u0, 0], b: [u1, 0], offsetMm: 14 });
-    if (upper.length) chain(upper, -Math.max(...upper.map(b => b.y1)), -7);
+    if (hanging.length) chain(hanging, -Math.max(...upper.map(b => b.y1)), -7);
+    if (top.length) chain(top, -Math.max(...top.map(b => b.y1)), hanging.length ? -14 : -7);
     const ys = [...new Set([0, ...boxes.filter(b => !/^kitchen_(sink|hob|upstand)$/.test(b.f.assetId)).flatMap(b => [b.y0, b.y1]).map(r3)])].sort((p, q) => p - q);
     for (let i = 1; i < ys.length; i++) if (ys[i] - ys[i - 1] > 0.015) items.push({ type: 'dimension', a: [u1, -ys[i - 1]], b: [u1, -ys[i]], offsetMm: 8 });
     const span = u1 - u0;
     return {
         title: `Ściana kuchni ${number}: ${floor.name}, ${span.toFixed(2).replace('.', ',')} m`, items, scale: span <= 5.5 ? 25 : 50,
-        pad: { left: 8, right: 22, top: 14, bottom: 22 },
+        pad: { left: 8, right: 22, top: top.length ? 21 : 14, bottom: 22 },
         legend: [['D', 'szafka dolna'], ['S', 'szafka z szufladami'], ['ZM', 'zmywarka'], ['L', 'słupek z lodówką'], ...(pieces.some(f => f.assetId === 'kitchen_tall') ? [['W', 'szafka wysoka']] : []), ['G', 'szafka wisząca'], ['OKAP', 'okap']]
             .map(([mark, text]) => ({ lines: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]], color: thin, rows: [`${mark}: ${text}`] }))
     };

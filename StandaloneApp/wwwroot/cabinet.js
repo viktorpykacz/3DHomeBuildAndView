@@ -6,18 +6,22 @@
 
 export const FRONTS = {
     LEFT: 'Drzwi, zawiasy z lewej', RIGHT: 'Drzwi, zawiasy z prawej', PAIR: 'Drzwi podwójne', DRAWER: 'Szuflada', PULL: 'Front wysuwany (cargo, kosze)',
-    LIFT: 'Otwierany do góry', OPEN: 'Bez frontu', BLIND: 'Zaślepka (stały front)', DROP: 'Zmywarka (opuszczany)'
+    LIFT: 'Otwierany do góry', OPEN: 'Bez frontu', BLIND: 'Zaślepka (stały front)', DROP: 'Zmywarka (opuszczany)',
+    OVEN: 'Piekarnik', MICRO: 'Mikrofalówka'
 };
 export const FITTING_NAMES = {
     NONE: 'Puste', SINK: 'Miejsce na syfon', CAROUSEL: 'Karuzela', CORNER: 'Wysuw narożny', CARGO: 'Kosze cargo', BINS: 'Kosze na odpady',
-    CUTLERY: 'Wkład na sztućce', PLATES: 'Wkład na talerze', DISHWASHER: 'Zmywarka', FRIDGE: 'Lodówka', FREEZER: 'Zamrażarka'
+    CUTLERY: 'Wkład na sztućce', PLATES: 'Wkład na talerze', DISHWASHER: 'Zmywarka', FRIDGE: 'Lodówka', FREEZER: 'Zamrażarka',
+    OVEN: 'Piekarnik', MICROWAVE: 'Mikrofalówka', WASHER: 'Pralka', HOOD: 'Okap', BROOM: 'Miejsce na odkurzacz i szczotki'
 };
-const DOOR = ['NONE', 'SINK', 'CAROUSEL', 'CORNER'];
+const DOOR = ['NONE', 'SINK', 'CAROUSEL', 'CORNER', 'WASHER', 'HOOD', 'BROOM'];
 /** Okucia, które można wybrać do danego frontu. */
-export const FITTINGS = { LEFT: DOOR, RIGHT: DOOR, PAIR: DOOR, LIFT: ['NONE'], OPEN: ['NONE'], BLIND: ['NONE'], DRAWER: ['NONE', 'CUTLERY', 'PLATES', 'SINK'], PULL: ['CARGO', 'BINS'], DROP: ['DISHWASHER'] };
+export const FITTINGS = { LEFT: DOOR, RIGHT: DOOR, PAIR: DOOR, LIFT: ['NONE', 'HOOD'], OPEN: ['NONE'], BLIND: ['NONE'], DRAWER: ['NONE', 'CUTLERY', 'PLATES', 'SINK'], PULL: ['CARGO', 'BINS'], DROP: ['DISHWASHER'], OVEN: ['OVEN'], MICRO: ['MICROWAVE'] };
+const DEVICES = ['OVEN', 'MICROWAVE', 'WASHER', 'HOOD'];
+const isBuiltIn = front => front === 'OVEN' || front === 'MICRO'; // sprzęt widoczny z przodu, bez frontu meblowego
 export const isDoor = front => front === 'LEFT' || front === 'RIGHT' || front === 'PAIR';
 /** Za tym frontem (albo bez niego) mogą stać półki i szuflady wewnętrzne. */
-export const hasInterior = zone => (isDoor(zone.front) && zone.fitting === 'NONE') || zone.front === 'LIFT' || zone.front === 'OPEN';
+export const hasInterior = zone => (isDoor(zone.front) && zone.fitting === 'NONE') || (zone.front === 'LIFT' && zone.fitting === 'NONE') || zone.front === 'OPEN';
 
 const T = 0.018, FRONT = 0.02, GAP = 0.003, BACK = 0.004;
 const MAX = { columns: 12, zones: 8, shelves: 6, drawers: 5 };
@@ -37,7 +41,9 @@ const CABINETS = {
 };
 export const isCabinet = assetId => !!CABINETS[assetId];
 /** Fronty do wyboru dla mebla; zmywarka i lodówka mają swoje wnętrze i nie zmieniają się w szafkę. */
-export const frontsFor = assetId => CABINETS[assetId].only || Object.keys(FRONTS).filter(f => f !== 'DROP');
+export const frontsFor = assetId => CABINETS[assetId].only || Object.keys(FRONTS).filter(f => f !== 'DROP' && (f !== 'OVEN' || CABINETS[assetId].plinth > 0));
+/** Okucia i sprzęt do wyboru za danym frontem w tym meblu. */
+export const fittingsFor = (assetId, front) => FITTINGS[front].filter(f => ({ HOOD: assetId === 'kitchen_wall', BROOM: assetId === 'kitchen_tall', WASHER: CABINETS[assetId].plinth > 0 })[f] ?? true);
 export const isAppliance = assetId => !!CABINETS[assetId]?.only;
 
 /** Szerokość drzwi: powyżej 60 cm dwa skrzydła. */
@@ -169,6 +175,16 @@ function zoneModel(zone, inner, z0, d) {
         return { moving, fixed };
     }
     if (front === 'BLIND') return { moving, fixed, blind: frontParts(zone, d) };
+    if (isBuiltIn(front)) { // drzwi z szybą opadają w dół, panel sterowania zostaje
+        const a = Math.max(zone.x0 + GAP, cx - 0.297), b = Math.min(zone.x1 - GAP, cx + 0.297), low = zone.y0 + GAP, top = zone.y1 - GAP, isOven = front === 'OVEN', panel = Math.min(0.1, (top - low) * 0.2), edge = top - panel, back = Math.max(z0 + 0.02, d - 0.5);
+        const sides = [[zone.x0 + GAP, a - GAP], [b + GAP, zone.x1 - GAP]].filter(([p, q]) => q - p > 0.01).map(([p, q]) => span('front', p, q, low, top, zf, d));
+        const face = [...sides, span('dark', a, b, edge + 0.002, top, zf, d), ...[-1, 1].map(s => span('inox', cx + s * w * 0.3 - 0.015, cx + s * w * 0.3 + 0.015, edge + panel * 0.3, edge + panel * 0.7, d, d + 0.012)), span('glass', cx - 0.05, cx + 0.05, edge + panel * 0.25, edge + panel * 0.75, d, d + 0.002)];
+        add(id, isOven ? 'piekarnik' : 'mikrofalówkę', { kind: 'LIFT', y: zone.y0, z: d, angle: 1.5 }, [span('dark', a, b, low, edge - 0.002, zf, d), span('metal', a + 0.05, b - 0.05, low + 0.05, edge - 0.07, d, d + 0.002), span('inox', a + 0.04, b - 0.04, edge - 0.045, edge - 0.03, d + 0.02, d + 0.032)], []);
+        fixed.push(span('metal', a + 0.01, b - 0.01, low, low + 0.015, back, zf - 0.002), span('metal', a + 0.01, b - 0.01, edge - 0.015, edge, back, zf - 0.002), span('metal', a + 0.01, b - 0.01, low, edge, back, back + 0.01));
+        if (isOven) for (const k of [0.3, 0.6]) fixed.push(span('inox', a + 0.02, b - 0.02, low + (edge - low) * k, low + (edge - low) * k + 0.008, back + 0.02, zf - 0.03));
+        else fixed.push(tube('glass', cx, low + 0.02, (back + zf) / 2, Math.min(0.14, w * 0.3), 0.01));
+        return { moving, fixed, blind: face };
+    }
     if (front === 'PULL') {
         const parts = [], a = x0 + 0.015, b = x1 - 0.015, back = zf - length;
         if (fitting === 'BINS') {
@@ -207,6 +223,16 @@ function zoneModel(zone, inner, z0, d) {
     if (fitting === 'CORNER') for (const [i, k] of [[0, 0.03], [1, 0.52]]) {
         const y = y0 + h * k, a = x0 + 0.01, b = x1 - 0.01, z1 = zf - 0.03;
         add(`${id}.i${i}`, 'wysuw narożny', slide(length - 0.03), [], [...basket(a, b, y, z1 - length, z1), ...jars(a + 0.02, b - 0.02, y + 0.008, z1 - length / 2, y + h * 0.45)], behind);
+    }
+    if (fitting === 'WASHER') {
+        const a = Math.max(x0 + 0.005, cx - 0.3), b = Math.min(x1 - 0.005, cx + 0.3), top = Math.min(y1 - 0.01, y0 + 0.85), z1 = zf - 0.03, my = y0 + (top - y0) * 0.45, r = Math.min(0.17, (top - y0) * 0.28, (b - a) / 2 - 0.03);
+        fixed.push(span('white', a, b, y0 + 0.005, top, z0 + 0.03, z1), span('dark', a + 0.03, b - 0.03, top - 0.09, top - 0.03, z1, z1 + 0.004));
+        for (const [mat, k, out] of [['inox', 1, 0.008], ['dark', 0.8, 0.012]]) for (let i = 0; i < 6; i++) { const y = my - r * k + (i + 0.5) * r * k / 3, half = Math.sqrt(Math.max(0, (r * k) ** 2 - (y - my) ** 2)); fixed.push(span(mat, cx - half, cx + half, y - r * k / 6, y + r * k / 6, z1, z1 + out)); } // okrągłe drzwi z pasków
+    }
+    if (fitting === 'HOOD') fixed.push(span('inox', x0 + 0.01, x1 - 0.01, y0 + 0.002, y0 + 0.09, z0 + 0.02, deep - 0.01), tube('metal', cx, y0 + 0.09, (z0 + deep) / 2, Math.min(0.075, w * 0.25), h - 0.1));
+    if (fitting === 'BROOM') {
+        fixed.push(span('white', x0, x1, y1 - 0.32, y1 - 0.32 + T, z0 + 0.01, deep), tube('wood', x0 + 0.08, y0 + 0.12, z0 + 0.1, 0.012, Math.min(1.3, h - 0.5)), span('fabric', x0 + 0.02, x0 + 0.14, y0 + 0.01, y0 + 0.12, z0 + 0.06, z0 + 0.3));
+        fixed.push(span('metal', cx, x1 - 0.04, y0 + 0.02, y0 + 0.22, z0 + 0.12, Math.min(deep - 0.03, z0 + 0.45)), tube('dark', (cx + x1 - 0.04) / 2, y0 + 0.22, z0 + 0.25, 0.02, Math.min(0.8, h - 0.7)));
     }
     if (fitting === 'DISHWASHER') for (const [i, k] of [[0, 0.08], [1, 0.52]]) {
         const y = y0 + h * k, a = x0 + 0.015, b = x1 - 0.015, z1 = zf - 0.04, n = 6;
@@ -291,12 +317,25 @@ export function closedParts(assetId, dims, config) {
 /** Fronty z uchwytem: { part: obrys frontu, id, across: uchwyt poziomo, isLow: na dole, side: 1 z prawej, -1 z lewej }. */
 export function handledFronts(assetId, dims, config) {
     const zones = new Map(cabinetZones(assetId, dims, config).map(z => [z.id, z])), { isLow } = CABINETS[assetId];
-    return cabinetModel(assetId, dims, config).moving.filter(p => p.front.length).map(p => {
+    return cabinetModel(assetId, dims, config).moving.filter(p => p.front.length && !isBuiltIn(zones.get(p.zone).front)).map(p => {
         const x0 = Math.min(...p.front.map(q => q.x - q.w / 2)), x1 = Math.max(...p.front.map(q => q.x + q.w / 2)), y0 = Math.min(...p.front.map(q => q.y)), y1 = Math.max(...p.front.map(q => q.y + q.h));
         const { front } = zones.get(p.zone), isDoorLeaf = p.motion.kind === 'HINGE', { z, d } = p.front[0];
         return { id: p.id, part: { x: (x0 + x1) / 2, y: y0, z, w: x1 - x0, h: y1 - y0, d }, across: !isDoorLeaf, isLow: front === 'LIFT' || (isDoorLeaf && (!!isLow || y0 > 0.5)), side: isDoorLeaf && p.motion.angle > 0 ? -1 : 1 };
     });
 }
+
+/** Sprzęt z prądem wbudowany w szafkę: [{ kind, id, x, y }], x od środka mebla, y od jego spodu. */
+export const cabinetDevices = (assetId, dims, config) => config && isCabinet(assetId) && !isAppliance(assetId) ? cabinetZones(assetId, dims, config).filter(z => DEVICES.includes(z.fitting)).map(z => ({ kind: z.fitting, id: z.id, x: (z.x0 + z.x1) / 2, y: (z.y0 + z.y1) / 2 })) : [];
+
+/** Boki wykończeniowe w kolorze frontów, 3 mm na zewnątrz korpusu, więc przy sąsiedniej szafce ich nie widać. */
+export function sidePanels(assetId, { x: w, y: h, z: d }) {
+    if (!isCabinet(assetId)) return [];
+    const { region } = CABINETS[assetId], r = region(w, h, d);
+    return [-1, 1].map(s => box('side', s * (r.w / 2 + 0.0015), 0, r.z + r.d / 2, 0.003, r.h, r.d - 0.002));
+}
+
+/** Listwa LED pod szafką wiszącą, na całej szerokości, więc przy sąsiedniej szafce ciągnie się dalej. */
+export const underLight = ({ x: w, z: d }) => [box('inox', 0, -0.008, d - 0.05, w, 0.008, 0.02), box('led', 0, -0.01, d - 0.05, w, 0.002, 0.014)];
 
 /** Szafka odbita w lustrze: zawiasy i kolumny po drugiej stronie. */
 export function mirrorCabinet(config) {
@@ -323,6 +362,9 @@ export const CABINET_PRESETS = {
     SINK_DRAWERS: preset('Pod zlew, szuflady', LOWER, () => [{ front: 'DRAWER' }, { front: 'DRAWER', fitting: 'SINK' }]),
     CAROUSEL: preset('Narożna z karuzelą', LOWER, front => [{ front, fitting: 'CAROUSEL' }]),
     CORNER: preset('Narożna z wysuwem', LOWER, front => [{ front, fitting: 'CORNER' }]),
+    OVEN_BASE: preset('Piekarnik, pod nim szuflada', ['kitchen_base', 'kitchen_drawers'], () => [{ front: 'DRAWER' }, { front: 'OVEN', height: 0.595 }]),
+    WASHER: preset('Pralka za drzwiami (od 60 cm)', ['kitchen_base', 'kitchen_drawers'], front => [{ front, fitting: 'WASHER' }]),
+    WALL_HOOD: preset('Okap w szafce', UPPER, front => [{ front, fitting: 'HOOD' }]),
     OPEN: preset('Bez frontu, półki', [...LOWER, ...UPPER], () => [{ front: 'OPEN', shelves: 1 }]),
     WALL_DOOR: preset('Drzwi i półka', UPPER, front => [{ front, shelves: 1 }]),
     WALL_GLASS: preset('Witryna', UPPER, front => [{ front, glass: true, shelves: 2 }]),
@@ -330,6 +372,9 @@ export const CABINET_PRESETS = {
     WALL_LIFT_2: preset('Dwa fronty do góry', UPPER, () => [{ front: 'LIFT' }, { front: 'LIFT' }]),
     TALL_DOORS: preset('Drzwi i półki', HIGH, front => [{ front, shelves: 2 }, { front, shelves: 2 }]),
     TALL_PANTRY: preset('Spiżarka: drzwi, w środku szuflady i półki', HIGH, front => [{ front, drawers: 4, shelves: 1, height: 1.35 }, { front, shelves: 2 }]),
+    TALL_OVEN: preset('Piekarnik, pod nim szuflady', HIGH, front => [{ front: 'DRAWER', height: 0.37 }, { front: 'DRAWER', height: 0.37 }, { front: 'OVEN', height: 0.595 }, { front, shelves: 1 }]),
+    TALL_OVEN_MICRO: preset('Piekarnik i mikrofalówka', HIGH, front => [{ front: 'DRAWER', height: 0.37 }, { front: 'DRAWER', height: 0.37 }, { front: 'OVEN', height: 0.595 }, { front: 'MICRO', height: 0.38 }, { front }]),
+    TALL_BROOM: preset('Szafka gospodarcza', HIGH, front => [{ front, fitting: 'BROOM' }]),
     TALL_CARGO: preset('Wysokie cargo', HIGH, () => [{ front: 'PULL', fitting: 'CARGO' }]),
     TALL_DRAWERS: preset('Szuflady na dole, drzwi u góry', HIGH, front => [{ front: 'DRAWER', height: 0.32 }, { front: 'DRAWER', height: 0.32 }, { front: 'DRAWER', height: 0.16, fitting: 'CUTLERY' }, { front, shelves: 3 }])
 };
@@ -337,13 +382,16 @@ export const presetsFor = assetId => Object.entries(CABINET_PRESETS).filter(([, 
 
 /** Szafki dolne z kreatora do wyboru. */
 export const KITCHEN_INSIDE = { SHELF: 'Drzwi z półką', BEHIND: 'Drzwi, w środku szuflady', DRAWERS: 'Szuflady' };
-const DEEP_CORNER = 0.6; // tyle szafki narożnej zasłania sąsiedni rząd
+const DEEP_CORNER = 0.6, WALL_CORNER = 0.35; // tyle szafki narożnej zasłania sąsiedni rząd
 
 /** Wnętrze szafki wstawianej przez kreator (rodzaj z planKitchen); undefined: domyślne. Narożnik jest z prawej strony szafki. */
 export function kitchenCabinet(kind, width, inside = 'SHELF') {
     const make = id => CABINET_PRESETS[id].make({ x: width });
     if (kind === 'CORNER') return { columns: [{ zones: [{ front: 'LEFT', fitting: 'CORNER' }] }, { width: DEEP_CORNER, zones: [{ front: 'BLIND' }] }] };
-    if (kind === 'SINK') return make('SINK');
+    if (kind === 'WALL_CORNER') return { columns: [{ zones: [{ front: 'LEFT', shelves: 1 }] }, { width: WALL_CORNER, zones: [{ front: 'BLIND' }] }] };
+    if (kind === 'WALL_CABINET') return doorFor(width) === 'PAIR' ? make('WALL_DOOR') : undefined;
+    const ready = { SINK: 'SINK', SHELF: 'OPEN', OVEN: 'TALL_OVEN', OVEN_MICRO: 'TALL_OVEN_MICRO', PANTRY: 'TALL_PANTRY', CARGO: 'TALL_CARGO', BROOM: 'TALL_BROOM', OVEN_BASE: 'OVEN_BASE', WASHER: 'WASHER', HOOD_BOX: 'WALL_HOOD' }[kind];
+    if (ready) return make(ready);
     if (kind === 'HOB' || kind === 'DRAWERS') return make('DRAWERS_LMH');
     if (kind !== 'CABINET') return undefined;
     if (inside === 'DRAWERS') return make('DRAWERS_LMH');

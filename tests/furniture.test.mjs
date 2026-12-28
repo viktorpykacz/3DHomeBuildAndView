@@ -110,3 +110,10 @@ test('uchwyty frontów: po jednym na front, w jego obrysie i przed licem', async
     const low = frontHandles('kitchen_wall', FURNITURE.kitchen_wall.size, 'BAR');
     assert.ok(low[0][0].y < 0.1 && low[0][0].x < 0 && low[1][0].x > 0 && low[1][0].x < 0.1, 'para skrzydeł otwiera się od środka');
 });
+
+test('zlew podwieszany: misa pod powierzchnią blatu, bez kołnierza', () => {
+    const size = FURNITURE.kitchen_sink.size, parts = furnitureParts('kitchen_sink', size, { under: true, depth: 0.04 });
+    assert.ok(parts.some(p => p.mat === 'inox' && p.y < -0.03 && p.w > 0.3), 'dno misy');
+    assert.ok(!parts.some(p => p.w > size.x - 0.01), 'bez blachy na całym blacie');
+    assert.ok(furnitureParts('kitchen_sink', size).some(p => p.w === size.x), 'zwykły zlew bez zmian');
+});
