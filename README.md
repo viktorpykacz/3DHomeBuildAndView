@@ -43,7 +43,7 @@
 * **Wyposażenie ogrodu:** jacuzzi (stojące i zagłębione w tarasie), sauny, meble ogrodowe, parasol, palenisko, grill i kuchnia, altana, wiata, domek narzędziowy, huśtawka, piaskownica, kosze i samochód, w zmienianych wymiarach (karta *Otoczenie*). Stają na terenie albo tarasie; po zaznaczeniu widać pas potrzebny do obsługi, duże rzeczy zatrzymują w spacerze i rzucają cień, a na wydruku mają własne symbole.
 * **Ogród:** drzewa liściaste, iglaste i owocowe, krzewy, trawy i żywopłoty z katalogu (karta *Otoczenie*). Suwak „Wiek” pokazuje rośliny przy sadzeniu i po latach (wzrost orientacyjny); drzewa zacieniają okna w godzinach słońca, a liściaste zimą przepuszczają światło.
 * **Instalacje na zewnątrz:** lampy ogrodowe i najazdowe, słupek z gniazdem, kran, zasilanie jacuzzi, sauny i napędu bramy oraz ładowarka samochodu, stawiane na terenie; w zestawieniu w grupie „Na zewnątrz” z odległością od domu.
-* **Ogrodzenie:** płot z paneli, sztachet, siatki albo mur, rysowany łamaną albo stawiany po granicach działki („Ogrodź”), z bramą skrzydłową, przesuwną i furtką, które otwierają się w spacerze. Metry płotu, słupki, bramy i furtki są w zestawieniu materiałów.
+* **Ogrodzenie:** płot z paneli, sztachet, siatki albo mur, rysowany łamaną albo stawiany po granicach działki („Płot po granicach”), z bramą skrzydłową, przesuwną i furtką, które otwierają się w spacerze. Metry płotu, słupki, bramy i furtki są w zestawieniu materiałów.
 * **Spadek terenu:** rzędne wpisywane w punktach na planie; trawa, nawierzchnie, płot, ogród i spacer idą po terenie, stopnie tarasu i pochylnia schodzą do terenu pod nimi, a plan i arkusz otoczenia pokazują warstwice.
 * **Mapa działki:** zrzut z Geoportalu albo innej mapy podłożony pod działkę, ze skalą ustawianą dwoma kliknięciami na podziałce; granice obrysowuje się na nim.
 * **Kable na zewnątrz:** długości od punktów w ogrodzie do domu i ściany, przez które wychodzą; zasilanie bramy, jacuzzi i sauny wstawia się samo.
@@ -82,7 +82,7 @@
 
 ### 7. 🖥️ Interfejs Użytkownika (CAD Style)
 * **Wstążka (Ribbon UI):** Pogrupowane zakładki (*Architektura*, *Wnętrza & Meble*, *Instalacje*, *Otoczenie*, *Projekt*, *Widok & Światło*, *Modyfikuj*); „Wybierz” jest na każdej.
-* **Karta „Modyfikuj”:** przesuwanie, usuwanie, kopiowanie, lustra, obrót, szyk, wyrównanie oraz podział, przycięcie i odsunięcie ścian. Polecenia, które nie działają dla zaznaczenia, są wyszarzone, a dymek mówi dlaczego.
+* **Karta „Modyfikuj”:** przesuwanie, usuwanie, kopiowanie, lustra, obrót, szyk, wyrównanie oraz podział, przycięcie i odsunięcie ścian. Polecenia, które nie działają dla zaznaczenia, są wyszarzone, a dymek mówi dlaczego. Na końcu karty są polecenia zaznaczonego elementu (np. okno, drzwi i malowanie przy ścianie, bramy przy płocie). Karta otwiera się sama po zaznaczeniu i wraca po odznaczeniu; wyłącza się to w menu „Plik”.
 * **Menu „Plik”:** nowy projekt, otwieranie, ostatnio używane, zapis, kopie zapasowe, wydruk PDF, eksport i folder z logami w jednym miejscu.
 * **Pasek opcji (Options Bar):** Kontekstowy panel dostosowujący widoczne pola (grubość, wysokość, wykończenie) w zależności od aktywnego narzędzia lub zaznaczonego obiektu.
 * **Dolny pasek widoku:** Widok 3D / rzut 2D / elewacja ściany / przekrój, zoom, dopasowanie kadru do budynku, siatka, widoczność kondygnacji.

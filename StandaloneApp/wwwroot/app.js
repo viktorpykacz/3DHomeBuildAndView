@@ -52,7 +52,7 @@ import {
 import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
 import { noteLeader } from './notes.js';
 import { countHidden, hideItems, isHidden, isolateItems, NOTHING_HIDDEN } from './hiding.js';
-import { editBlocks } from './ribbon-context.js';
+import { chooseTab, contextCommands, editBlocks, followSelection, START_TAB } from './ribbon-context.js';
 import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, itemsTransform, mirrorAcross, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { moveWall, moveWallEnd, clearances, clearanceDelta, snapOffset, wallNormal,
     splitWall, trimWalls, offsetWall, lengthPoint, rectangleWalls, rectangleCorner, parseSize } from './wall-edit.js';
@@ -2029,8 +2029,6 @@ function syncPavingUI() {
     show('fld-paving-kerb', !isHigh && !isPlot && !['COVER', 'FENCE', 'GATE', 'HEDGE'].includes(kind));
     show('fld-fence-type', kind === 'FENCE');
     show('fld-fence-height', kind === 'FENCE');
-    show('fld-fence-gates', !!area && kind === 'FENCE');
-    show('btn-plot-fence', !!area && kind === 'PLOT');
     if (kind === 'FENCE') {
         document.getElementById('sel-fence-type').value = value.type;
         document.getElementById('inp-fence-height').value = (value.height ?? FENCE_TYPES[value.type].height).toFixed(2);
@@ -2057,12 +2055,10 @@ function syncPavingUI() {
     const { text, warnings } = area && isPlot ? { text: '', warnings: plotProblems().slice(0, 2) } : area ? describeRaised(area, areaGround(area)) : { text: '', warnings: [] }, rail = item?.parts ? railLength(railRuns(item, getPavingLayout(), houseOnGround(), ground)) : 0;
     document.getElementById('lbl-paving-size').textContent = item ? [!['LIMIT', 'FENCE'].includes(kind) && formatArea(item.size), kind === 'FENCE' && fenceSummary(area), text, item.kerbLength && `krawężnik ${meters(item.kerbLength)}`, rail && `balustrada ${meters(rail)}`].filter(Boolean).join(', ') : '';
     document.getElementById('lbl-paving-warning').textContent = warnings.join('. ');
-    show('btn-paving-top', !!area && !['STRIP', 'COVER', 'FENCE', ...PLOT_KINDS].includes(kind) && pavingAreas().filter(a => !isPlotArea(a)).at(-1) !== area);
-    show('btn-paving-plot', !!area && isPlot);
     show('btn-paving-done', isDrawing && [...LOOP_KINDS, ...OPEN_KINDS].includes(pavingMode) && pavingDraft.length >= PAVING_POINTS[pavingMode]);
     document.getElementById('lbl-paving-hint').textContent = !area ? (pavingMode === 'GATE' ? 'Kliknij płot: otwiera się w stronę kursora | Kliknięcie bramy usuwa ją | Esc: zakończ' : DOOR_MODES.includes(pavingMode) ? `${DOOR_HINTS[pavingMode]} | Esc: zakończ` : CORNER_MODES.includes(pavingMode) ? 'Wskaż dwa przeciwległe narożniki | Esc: zakończ' : 'Shift: dowolny kąt | Enter: zakończ pole | Backspace: cofnij punkt')
         : kind === 'STRIP' ? 'Leży pod innymi polami | Del: usuń'
-        : kind === 'FENCE' ? 'Przeciągnij narożnik albo jasny punkt między nimi | Brama, furtka: przyciski obok | M: przesuń | Del: usuń'
+        : kind === 'FENCE' ? 'Przeciągnij narożnik albo jasny punkt między nimi | Brama, furtka: karta „Modyfikuj” | M: przesuń | Del: usuń'
         : kind === 'PLOT' ? 'Kliknij jasny punkt: bok przy drodze | Przeciągnij go: nowy narożnik | M: przesuń | Del: usuń'
         : isTerrace ? 'Kliknij jasny punkt: stopnie na tym boku | Przeciągnij go: nowy narożnik | M: przesuń | Del: usuń'
         : ['RAMP', 'COVER'].includes(kind) ? 'Przeciągnij punkt, żeby zmienić wielkość | M: przesuń | Del: usuń' : 'Przeciągnij narożnik albo jasny punkt między nimi | M: przesuń | Del: usuń';
@@ -2599,7 +2595,7 @@ function syncGateOptions() {
     document.getElementById('sel-gate-kind').value = current.gate.kind;
     document.getElementById('inp-gate-width').value = current.placed.width.toFixed(2);
     document.getElementById('inp-gate-edge').value = gateEdge(current).toFixed(2);
-    setButtonLabel(document.getElementById('btn-gate-flip'), current.gate.kind === 'SLIDING' ? 'Odsuwaj w drugą stronę' : 'Otwieraj w drugą stronę');
+    document.getElementById('btn-gate-flip').title = current.gate.kind === 'SLIDING' ? 'Odsuwaj w drugą stronę' : 'Otwieraj w drugą stronę';
 }
 
 const typedNumber = e => parseFloat(e.target.value.replace(',', '.'));
@@ -7128,6 +7124,7 @@ function insertCopies(clip, floor) {
 const editButtons = [...document.querySelectorAll('[data-edit]')].map(button => ({ button, title: button.title }));
 
 function syncEditCommands() {
+    queueRibbonContext();
     const items = withoutCovered(selectionList()).map(i => {
         const source = copySource(i);
         return { type: i.type, isStrip: source?.kind === 'STRIP', canCopy: !!source && source.kind !== 'STRIP' };
@@ -7139,6 +7136,74 @@ function syncEditCommands() {
         if (button.title !== text) button.title = text;
     }
 }
+
+// Polecenia zaznaczonego elementu i sama karta: raz po całej operacji, żeby stany pośrednie nie przełączały wstążki
+const contextPanel = document.getElementById('ribbon-context'), contextButtons = [...contextPanel.querySelectorAll('[data-context]')];
+const AUTO_TAB_KEY = 'ribbon-auto-modify';
+let ribbonTab = START_TAB, isAutoTab = localStorage.getItem(AUTO_TAB_KEY) !== '0', isContextQueued = false;
+
+/** Cechy zaznaczenia, od których zależą polecenia (contextCommands). W przekroju bez zaznaczenia: oglądany przekrój. */
+function contextState() {
+    const list = selectionList(), [item] = list;
+    if (isWalkthroughFPP) return {};
+    if (!item) return isSectionView() ? { type: 'SECTION', name: 'przekrój' } : {};
+    const furniture = getActiveFloor().furnitures || [], hasFronts = list.every(i => i.type === 'FURNITURE' && furniture.find(f => f.id === i.id)?.assetId.startsWith('kitchen_'));
+    if (list.length > 1) return { type: item.type, count: list.length, hasFronts, name: 'zaznaczone' };
+    const state = { type: item.type, hasFronts, name: SELECTION_LABELS[item.type] };
+    if (item.type === 'ROOF') { const roof = selectedRoof(); Object.assign(state, { isPitched: !!roof && isPitched(roof), isGable: roof?.type === 'GABLE' }); }
+    if (isMepItem(item)) {
+        const category = currentPoint(item.id)?.mep.category || '', type = typeOf(category);
+        Object.assign(state, { name: type?.name, hasRun: getPiping().runs.some(r => r.id === item.id && !r.riser), hasVia: pipeVia(item.id).length > 0, canLink: !!type?.isLamp || category.startsWith('SWITCH_') });
+    }
+    const area = selectedPaving();
+    if (area) Object.assign(state, { kind: area.kind, name: pavingName(area), canRaise: !['STRIP', 'COVER'].includes(area.kind) && pavingAreas().filter(a => !isPlotArea(a)).at(-1) !== area });
+    return state;
+}
+
+function queueRibbonContext() {
+    if (isContextQueued) return;
+    isContextQueued = true;
+    queueMicrotask(() => { isContextQueued = false; syncRibbonContext(); });
+}
+
+function syncRibbonContext() {
+    const state = contextState(), commands = contextCommands(state);
+    let isChanged = contextPanel.hidden === commands.length > 0;
+    contextPanel.hidden = !commands.length;
+    for (const button of contextButtons) {
+        const isShown = commands.includes(button.dataset.context);
+        if (button.hidden === isShown) { button.hidden = !isShown; isChanged = true; }
+    }
+    const footer = contextPanel.querySelector('.ribbon-panel-footer');
+    if (commands.length && footer.textContent !== state.name) { footer.textContent = state.name; isChanged = true; }
+    setButtonLabel(document.getElementById('btn-section-view'), isSectionView() ? 'Wróć na plan' : 'Pokaż przekrój');
+    document.getElementById('btn-pipe-via').classList.toggle('active', activeTool === 'PIPE_VIA');
+    const hole = selectedItem?.type === 'SLAB_OPENING' && getActiveFloor().slabOpenings?.find(x => x.id === selectedItem.id), rail = document.getElementById('btn-void-rail');
+    rail.classList.toggle('active', !!hole && hole.rail !== false);
+    rail.setAttribute('aria-pressed', String(!!hole && hole.rail !== false));
+
+    const next = followSelection(ribbonTab, { keys: selectionList().map(itemKey), isSelecting: activeTool === 'SELECT' && !isWalkthroughFPP, isAuto: isAutoTab });
+    const isMoved = next.tab !== ribbonTab.tab;
+    ribbonTab = next;
+    if (isMoved) showRibbonTab(next.tab);
+    else if (isChanged && next.tab === 'tab-modify') fitRibbon();
+}
+
+function toggleVoidRail() {
+    if (selectedItem?.type !== 'SLAB_OPENING') return;
+    const { id } = selectedItem;
+    executeWithUndo('Balustrada wokół otworu', () => { const h = getActiveFloor().slabOpenings?.find(x => x.id === id); if (h) h.rail = h.rail === false; });
+}
+
+const autoTabItem = document.getElementById('btn-auto-modify');
+autoTabItem.setAttribute('aria-checked', String(isAutoTab));
+autoTabItem.addEventListener('click', () => {
+    isAutoTab = !isAutoTab;
+    localStorage.setItem(AUTO_TAB_KEY, isAutoTab ? '1' : '0');
+    autoTabItem.setAttribute('aria-checked', String(isAutoTab));
+    setTelemetry(isAutoTab ? 'Zaznaczenie elementu otwiera kartę „Modyfikuj”.' : 'Karta „Modyfikuj” nie otwiera się już sama.');
+});
+for (const [id, run] of [['btn-context-fronts', () => changeKitchenFronts()], ['btn-context-hide', hideSelected], ['btn-context-isolate', isolateSelected], ['btn-void-rail', toggleVoidRail]]) document.getElementById(id).addEventListener('click', run);
 
 for (const [id, key] of [['btn-copy-selected', 'c'], ['btn-paste', 'v'], ['btn-duplicate', 'd']]) {
     document.getElementById(id).addEventListener('click', () => {
@@ -10817,8 +10882,6 @@ function togglePipes() {
 function syncPipeFields(isEditing) {
     const id = activeTool === 'PIPE_VIA' ? pipeViaId : isEditing ? selectedItem.id : null;
     const runs = id ? getPiping().runs.filter(r => r.id === id && !r.riser) : [];
-    document.getElementById('btn-pipe-via').style.display = runs.length && activeTool !== 'PIPE_VIA' ? '' : 'none';
-    document.getElementById('btn-pipe-straight').style.display = runs.length && pipeVia(id).length ? '' : 'none';
     document.getElementById('lbl-pipe-info').textContent = runs.map(r => `${PIPE_KINDS[r.kind].name}: ${formatAmount(r.length, 'm')} m, ${CABLE_RUNS.includes(r.kind) ? pipeMaterialName(r.kind) : `Ø${runDiameter(r)}`}`).join(' | ');
 }
 
@@ -11541,7 +11604,6 @@ function syncSectionUI() {
     if (!section) return;
     picker.value = section.id;
     sectionInputs.name.value = section.name;
-    document.getElementById('btn-section-view').textContent = isShown ? 'Wróć na plan' : 'Pokaż przekrój';
     if (slidSection) return;
     const [min, max] = sectionDepths(section);
     Object.assign(sectionInputs.slider, { min: 0, max: (max - min).toFixed(2) });
@@ -11985,7 +12047,7 @@ function syncDimensionUI() {
     const dimension = selectedDimension();
     document.getElementById('lbl-dimension-length').textContent = dimension ? `Długość: ${formatLength(dimensionDrawing(flatDimension(dimension)).length)}` : '';
     document.getElementById('inp-dimension-offset').value = (dimension?.offset ?? 0).toFixed(2);
-    for (const id of ['fld-dimension-offset', 'btn-dimension-points']) document.getElementById(id).style.display = dimension ? '' : 'none';
+    document.getElementById('fld-dimension-offset').style.display = dimension ? '' : 'none';
 }
 
 document.getElementById('inp-dimension-offset').addEventListener('change', e => {
@@ -15793,6 +15855,18 @@ function enterWallElevation2D() {
     setTelemetry('Widok 2D Rozwinięcia Ściany (Brak przesłaniania) | Do innych widoków wrócisz kartami nad rysunkiem.');
 }
 
+/** Widok zaznaczonej ściany (albo ściany zaznaczonego okna) od strony, z której patrzy kamera. */
+function showSelectedWall() {
+    const wall = findWallById(selectedItem?.type === 'OPENING' ? selectedItem.wallId : selectedItem?.id)?.wall;
+    if (!wall) return;
+    if (lastHoveredWallInfo?.wall.id !== wall.id) {
+        const { x, z } = normalize2D({ x: wall.end.x - wall.start.x, z: wall.end.z - wall.start.z }), eye = activeCamera.position;
+        const side = (eye.x - (wall.start.x + wall.end.x) / 2) * -z + (eye.z - (wall.start.z + wall.end.z) / 2) * x < 0 ? -1 : 1;
+        lastHoveredWallInfo = { wall, normal: new THREE.Vector3(-z * side, 0, x * side) };
+    } else lastHoveredWallInfo = { ...lastHoveredWallInfo, wall }; // ściana sprzed przebudowy może być nieaktualna
+    enterWallElevation2D();
+}
+
 function closeAllDropdownMenus() {
     document.querySelectorAll('.dropdown-panel.show').forEach(panel => panel.classList.remove('show'));
     document.querySelectorAll('[data-dropdown-toggle].open').forEach(btn => { btn.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); });
@@ -17500,10 +17574,7 @@ document.querySelectorAll('.catalog-btn').forEach(btn => {
     });
 });
 
-document.getElementById('btn-wall-elevation-2d').addEventListener('click', () => {
-    enterWallElevation2D();
-    closeAllDropdownMenus();
-});
+document.getElementById('btn-wall-elevation-2d').addEventListener('click', showSelectedWall);
 
 document.getElementById('btn-confirm-scale').addEventListener('click', () => {
     if (!calibrationPtA || !calibrationPtB) return;
@@ -18438,8 +18509,9 @@ if (window.chrome && window.chrome.webview) {
 function initRibbonUI() {
     document.querySelectorAll('.ribbon-tab-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-            const tabId = btn.dataset.tab;
-            switchRibbonTab(tabId);
+            ribbonTab = chooseTab(btn.dataset.tab, selectionList().map(itemKey));
+            document.getElementById('cad-ribbon-container').classList.remove('minimized');
+            showRibbonTab(ribbonTab.tab);
         });
     });
 
@@ -18523,7 +18595,8 @@ function fitRibbon() {
     panels.filter(p => !p.classList.contains('collapsed')).forEach(p => p.classList.remove('open'));
 }
 
-function switchRibbonTab(tabId) {
+/** Pokazuje kartę wstążki; zwinięta wstążka zostaje zwinięta. */
+function showRibbonTab(tabId) {
     closeRibbonGroups();
     document.querySelectorAll('.ribbon-tab-btn').forEach(btn => {
         const isActive = btn.dataset.tab === tabId;
@@ -18533,10 +18606,6 @@ function switchRibbonTab(tabId) {
     document.querySelectorAll('.ribbon-tab-panel').forEach(panel => {
         panel.classList.toggle('active', panel.id === tabId);
     });
-    const ribbonContainer = document.getElementById('cad-ribbon-container');
-    if (ribbonContainer?.classList.contains('minimized')) {
-        ribbonContainer.classList.remove('minimized');
-    }
     fitRibbon();
 }
 
@@ -18574,9 +18643,7 @@ function initContextMenuAndModals() {
 
     document.getElementById('ctx-action-void-rail')?.addEventListener('click', () => {
         hideContextMenu();
-        if (selectedItem?.type !== 'SLAB_OPENING') return;
-        const id = selectedItem.id;
-        executeWithUndo('Balustrada wokół otworu', () => { const h = getActiveFloor().slabOpenings?.find(x => x.id === id); if (h) h.rail = h.rail === false; });
+        toggleVoidRail();
     });
     document.getElementById('ctx-action-rotate')?.addEventListener('click', () => {
         if (selectedItem?.type === 'FURNITURE') {
@@ -18598,17 +18665,10 @@ function initContextMenuAndModals() {
     document.getElementById('ctx-action-props')?.addEventListener('click', () => {
         hideContextMenu();
         if (selectedItem?.type === 'WALL') {
-            switchRibbonTab('tab-architecture');
             const inpL = document.getElementById('inp-wall-length');
-            if (inpL) {
-                setTimeout(() => { inpL.focus(); inpL.select(); }, 60);
-            }
-        } else if (selectedItem?.type === 'OPENING') {
-            switchRibbonTab('tab-architecture');
-        } else if (selectedItem?.type === 'FURNITURE') {
-            switchRibbonTab('tab-interior');
+            setTimeout(() => { inpL.focus(); inpL.select(); }, 60);
         }
-        setTelemetry(`Właściwości obiektu aktywne w pasku opcji pod wstęgą (wpisz długość ściany lub przeciągnij uchwyty).`);
+        setTelemetry(`Zmień wartości ${sidePanel.hidden ? 'na pasku pod wstążką' : 'w panelu „Właściwości” po lewej'}.`);
     });
 
     document.getElementById('ctx-action-deselect')?.addEventListener('click', () => {

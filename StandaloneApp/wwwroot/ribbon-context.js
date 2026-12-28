@@ -42,3 +42,40 @@ export function editBlocks({ items, isSection = false, isWalk = false, hasClipbo
     };
     return isWalk ? Object.fromEntries(Object.keys(blocks).map(id => [id, 'Najpierw wyjdź ze spaceru'])) : blocks;
 }
+
+const SINGLE = {
+    WALL: () => ['WINDOW', 'DOOR', 'ELEVATION', 'PAINT'],
+    OPENING: () => ['ELEVATION', 'PAINT'],
+    FURNITURE: s => [s.hasFronts && 'FRONTS'],
+    MEP: s => [s.hasRun && 'PIPE_VIA', s.hasRun && s.hasVia && 'PIPE_STRAIGHT', s.canLink && 'LINK'],
+    ROOF: s => [s.isPitched && 'ROOF_WINDOW', s.isGable && 'DORMER', 'PV', 'PAINT'],
+    SLAB_OPENING: () => ['VOID_RAIL'],
+    PAVING: s => ({ FENCE: ['GATE_SWING', 'GATE_SLIDING', 'GATE_WICKET'], PLOT: ['PLOT_DIALOG', 'PLOT_FENCE'], LIMIT: ['PLOT_DIALOG'] }[s.kind] || [s.canRaise && 'PAVING_TOP']),
+    GATE: () => ['GATE_FLIP'],
+    SECTION: () => ['SECTION_VIEW', 'SECTION_FLIP', 'SECTION_PRINT'],
+    DIMENSION: () => ['DIMENSION_POINTS']
+};
+SINGLE.CEILING_LIGHT = SINGLE.MEP;
+
+/** Polecenia (data-context przycisków) dla zaznaczenia: type, count i cechy elementu; bez nich pusta lista. */
+export function contextCommands(s) {
+    if (s.count > 1) return [s.hasFronts && 'FRONTS', 'HIDE', 'ISOLATE'].filter(Boolean);
+    return (SINGLE[s.type]?.(s) || []).filter(Boolean);
+}
+
+const MODIFY = 'tab-modify';
+
+/** Stan kart: tab otwarta, back karta sprzed samego otwarcia „Modyfikuj”, kept zaznaczenie, przy którym użytkownik wybrał inną kartę. */
+export const START_TAB = { tab: 'tab-arch', back: null, kept: [] };
+
+/** Kartę wybrał użytkownik; keys to klucze zaznaczonych elementów. */
+export const chooseTab = (tab, keys) => ({ tab, back: null, kept: tab === MODIFY ? [] : keys });
+
+/** Karta po zmianie zaznaczenia. Narzędzia i spacer (isSelecting = false) niczego nie przełączają. */
+export function followSelection(state, { keys, isSelecting, isAuto }) {
+    if (!isSelecting) return state;
+    if (!keys.length) return { tab: state.back ?? state.tab, back: null, kept: [] };
+    if (state.kept.some(k => keys.includes(k))) return { ...state, kept: keys };
+    if (!isAuto || state.tab === MODIFY) return state.kept.length ? { ...state, kept: [] } : state;
+    return { tab: MODIFY, back: state.tab, kept: [] };
+}
