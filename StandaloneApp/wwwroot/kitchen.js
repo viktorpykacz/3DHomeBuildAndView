@@ -1,5 +1,5 @@
-// Układ zabudowy kuchennej (jednorzędowej, w kształcie L i U, wyspy): dobór modułów szafek, urządzeń, blend, blatu,
-// rzędu wiszącego oraz zestawienie elementów do tabeli.
+// Układ zabudowy kuchennej (jednorzędowej, w kształcie L i U, wyspy): dobór modułów szafek, urządzeń, blend, blatu
+// i rzędu wiszącego, a gdy ściana jest za krótka, najbliższy układ, który się mieści.
 // Czyste funkcje bez DOM i Three.js (testy: tests/kitchen.test.mjs).
 
 export const MODULES = [0.8, 0.6, 0.5, 0.45, 0.4, 0.3];
@@ -11,8 +11,6 @@ const CORNER_MM = 900, CORNER_ZONE_B_MM = 600, CORNER_WALL_MM = 600, WALL_DEPTH_
 const BETWEEN_WET_HOB_MM = 400, AFTER_HOB_MM = 300, AFTER_WET_CORNER_MM = 300;
 const MIN_CABINET_MM = 300, MAX_FILLER_MM = 150;
 const EPS = 1e-6;
-
-const GROUP_ORDER = ['Szafki dolne', 'Słupki', 'Szafki wiszące', 'Rząd pod sufitem', 'Blendy', 'Blat'];
 
 const toM = mm => Math.round(mm) / 1000 || 0;
 const formatMin = mm => (mm / 1000).toFixed(2).replace('.', ',');
@@ -44,6 +42,8 @@ const toMetric = ({ u0Mm, widthMm, ...rest }) => ({ ...rest, u0: toM(u0Mm), widt
 const dishwasherMm = value => Number.isFinite(value) ? Math.round(value * 1000) : DISHWASHER_MM;
 /** Słupki od wolnego końca ściany do blatu; samo `fridge` to sama lodówka. */
 const tallUnits = opts => Array.isArray(opts.tall) ? opts.tall : ['FRIDGE'];
+/** Blendy ostatniego ramienia [przy narożniku, na wolnym końcu]. */
+const lastArmFillers = (opts, remMm) => opts.fillerAt === 'CORNER' ? [remMm, 0] : [0, remMm];
 /** Rząd pod sufitem: szafka nad każdą wiszącą i nad każdym słupkiem (isDeep: na całą głębokość). */
 const withTop = (run, isOn) => !isOn ? run : { ...run, top: [
     ...run.tall.map(t => ({ kind: 'CABINET', u0: t.u0, width: t.width, isDeep: true })),
@@ -239,6 +239,7 @@ export function planKitchen(length, options = {}) {
 /**
  * Planuje zabudowę kuchenną w kształcie L na dwóch ścianach stykających się w narożniku wewnętrznym:
  * ramię A od wolnego końca (u = 0) do narożnika (u = lengthA), ramię B od narożnika (u = 0) do wolnego końca (u = lengthB).
+ * `fillerAt`: 'CORNER' stawia blendę ostatniego ramienia przy narożniku zamiast na wolnym końcu.
  * Zwraca { a, b, error? }.
  */
 export function planKitchenL(lengthA, lengthB, options = {}) {
@@ -300,7 +301,7 @@ export function planKitchenL(lengthA, lengthB, options = {}) {
         : [...toCabinets(packedB.slotMods[0])];
     promoteDrawersNearHob(itemsB);
 
-    const { baseMm: baseBMm, baseFillersMm: baseFillersBMm, zoneEndMm: zoneEndBMm } = placeZoneItems(itemsB, CORNER_ZONE_B_MM, 0, packedB.remMm);
+    const { baseMm: baseBMm, baseFillersMm: baseFillersBMm, zoneEndMm: zoneEndBMm } = placeZoneItems(itemsB, CORNER_ZONE_B_MM, ...lastArmFillers(opts, packedB.remMm));
     const baseB = baseBMm.map(toMetric);
     const baseFillersB = baseFillersBMm.map(toMetric);
     const tallB = unitsB.map((kind, i) => ({ kind, u0: toM(zoneEndBMm + i * TALL_MM), width: toM(TALL_MM) }));
@@ -355,7 +356,7 @@ export function planKitchenU(lengthA, lengthB, lengthC, options = {}) {
     if (totalCMm < minCMm) return fail(`Za krótka ściana C: potrzeba co najmniej ${formatMin(minCMm)} m.`);
     const packedC = allocateSlots(totalCMm - CORNER_ZONE_B_MM - tallCMm, [MIN_CABINET_MM], MAX_FILLER_MM);
     if (!packedC) return fail(`Za krótka ściana C: potrzeba co najmniej ${formatMin(minCMm)} m.`);
-    const zoneC = placeZoneItems(toCabinets(packedC.slotMods[0]), CORNER_ZONE_B_MM, 0, packedC.remMm);
+    const zoneC = placeZoneItems(toCabinets(packedC.slotMods[0]), CORNER_ZONE_B_MM, ...lastArmFillers(opts, packedC.remMm));
     const baseC = zoneC.baseMm.map(toMetric);
     const runC = buildWallAndFillers(baseC, zoneC.baseFillersMm.map(toMetric), { hasWallCabinets, hasHood, gaps: opts.gapsC, hasCorner: !!opts.wallCorner, isAfterCorner: true });
     const c = withTop({
@@ -363,6 +364,49 @@ export function planKitchenU(lengthA, lengthB, lengthC, options = {}) {
         ...runC, worktop: { u0: toM(CORNER_ZONE_B_MM), u1: toM(zoneC.zoneEndMm) }
     }, opts.topRow);
     return { a: l.a, b, c };
+}
+
+// Ustępstwa od najmniejszego: [opis, zmiana ustawień]; zmiana zwraca null, gdy nie ma czego zmniejszyć.
+const CUTS = [
+    ['zmywarka 45 cm', o => dishwasherMm(o.dishwasher ?? true) > 450 && (o.dishwasher ?? true) ? { dishwasher: 0.45 } : null],
+    ['jeden słupek', o => hasTall(o) && tallUnits(o).length > 1 ? { tall: [tallUnits(o).includes('FRIDGE') ? 'FRIDGE' : tallUnits(o)[0]] } : null],
+    ['bez zmywarki', o => o.dishwasher ?? true ? { dishwasher: 0 } : null],
+    ['bez słupków', o => hasTall(o) ? { fridge: 'NONE' } : null],
+    ['bez płyty', o => o.hob ?? true ? { hob: false } : null],
+    ['bez zlewu', o => o.sink ?? true ? { sink: false } : null]
+];
+const hasTall = o => (o.fridge ?? 'NONE') !== 'NONE';
+
+/** Układ na jednej, dwóch albo trzech ścianach: { legs: [ramię…], error? }; gaps: otwory każdej ściany. */
+function planLegs(lengths, { gaps = [], names, ...options }) {
+    if (lengths.length === 1) { const plan = planKitchen(lengths[0], gaps[0] ? { ...options, gaps: gaps[0] } : options); return { legs: [plan], error: plan.error }; }
+    ['gapsA', 'gapsB', 'gapsC'].forEach((key, i) => { if (gaps[i]) options[key] = gaps[i]; });
+    const { a, b, c, error } = lengths.length === 2 ? planKitchenL(...lengths, options) : planKitchenU(...lengths, options);
+    return { legs: [a, b, c].filter(Boolean), error };
+}
+
+/**
+ * Układ dla ścian o podanych długościach. Gdy żądany się nie mieści, próbuje kolejnych ustępstw i zwraca najbliższy, który się mieści:
+ * { legs, options, changes: [opis ustępstwa], reason } albo { error }. `names`: nazwy ścian do komunikatów, w kolejności `lengths`.
+ */
+export function fitKitchen(lengths, options = {}) {
+    const names = options.names || ['Ściana 1', 'Ściana 2', 'Ściana 3'];
+    const say = error => error.replace(/^Za krótka ściana( [ABC])?:/, (_, arm) => `${names['ABC'.indexOf((arm || ' A')[1])]} jest za krótka:`);
+    const wanted = planLegs(lengths, options);
+    if (!wanted.error) return { legs: wanted.legs, options, changes: [] };
+    let last = wanted.error;
+    const reasons = new Map([[last.split(':')[0], last]]); // pierwszy komunikat każdej za krótkiej ściany
+    const tries = Array.from({ length: 2 ** CUTS.length - 1 }, (_, i) => CUTS.filter((_, k) => (i + 1) >> k & 1)); // kolejność: każde ustępstwo waży więcej niż wszystkie przed nim
+    for (const cuts of tries) {
+        let next = { ...options };
+        for (const [, cut] of cuts) { const change = next && cut(next); next = change && { ...next, ...change }; }
+        if (!next) continue;
+        const plan = planLegs(lengths, next);
+        if (!plan.error) return { legs: plan.legs, options: next, changes: cuts.map(c => c[0]), reason: [...reasons.values()].map(say).sort().join(' ') };
+        last = plan.error;
+        if (!reasons.has(last.split(':')[0])) reasons.set(last.split(':')[0], last);
+    }
+    return { error: say(last) };
 }
 
 /**
@@ -387,49 +431,4 @@ export function planIsland(length, options = {}) {
         base: zone.baseMm.map(toMetric), tall: [], wall: [],
         fillers: zone.baseFillersMm.map(f => ({ row: 'BASE', ...toMetric(f) })), worktop: { u0: 0, u1: toM(totalMm) }
     };
-}
-
-/**
- * Zestawienie elementów zabudowy (z `planKitchen`, `planKitchenL` albo `planKitchenU`, z wyspą w `island`) do tabeli:
- * `[{ group, kind, width, count }]` w ustalonej kolejności grup i malejąco po `width`.
- */
-export function kitchenList(plan) {
-    if (!plan) return [];
-    const runs = [...(plan.a && plan.b ? [plan.a, plan.b, plan.c] : [plan]), plan.island].filter(Boolean);
-    const byGroup = new Map(GROUP_ORDER.map(g => [g, []]));
-    const merged = new Map();
-
-    const addMerged = (group, kind, width) => {
-        const widthMm = Math.round(width * 1000);
-        if (widthMm <= 0) return;
-        const key = `${group}|${kind}|${widthMm}`;
-        let entry = merged.get(key);
-        if (!entry) {
-            entry = { group, kind, width: toM(widthMm), count: 0 };
-            merged.set(key, entry);
-            byGroup.get(group).push(entry);
-        }
-        entry.count += 1;
-    };
-
-    for (const run of runs) {
-        if (!run) continue;
-        for (const b of run.base || []) addMerged('Szafki dolne', b.kind, b.width);
-        for (const t of run.tall || []) addMerged('Słupki', t.kind, t.width);
-        for (const w of run.wall || []) addMerged('Szafki wiszące', w.kind, w.width);
-        for (const t of run.top || []) if (t.kind !== 'FILLER') addMerged('Rząd pod sufitem', t.kind, t.width);
-        for (const f of run.fillers || []) addMerged('Blendy', f.kind ?? f.row, f.width);
-        if (run.worktop) {
-            const widthMm = Math.round((run.worktop.u1 - run.worktop.u0) * 1000);
-            if (widthMm > 0) byGroup.get('Blat').push({ group: 'Blat', kind: 'WORKTOP', width: toM(widthMm), count: 1 });
-        }
-    }
-
-    const result = [];
-    for (const group of GROUP_ORDER) {
-        const list = byGroup.get(group);
-        list.sort((a, b) => b.width - a.width);
-        result.push(...list);
-    }
-    return result;
 }

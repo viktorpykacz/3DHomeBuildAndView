@@ -988,6 +988,13 @@
         #kitchen-front, #kitchen-preview { width: 100%; height: 300px; border: 1px solid var(--ui-field-line); border-radius: 5px; background: var(--ui-bg-deep); }
         #kitchen-preview { height: 240px; cursor: grab; touch-action: none; }
         #kitchen-note { min-height: 16px; }
+        .kitchen-bar { display: flex; justify-content: space-between; gap: 8px; }
+        .kitchen-ask { display: flex; flex-direction: column; gap: 8px; padding: 8px 12px; border: 1px solid var(--ui-accent); border-radius: 3px; }
+        .kitchen-ask[hidden], .cabinet-column[hidden], #kitchen-start-layout[hidden] { display: none; }
+        .dialog-tabs { display: flex; border-bottom: 1px solid var(--ui-field-line); }
+        .dialog-tabs button { flex: 1; padding: 8px 4px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--ui-muted); font: inherit; cursor: pointer; }
+        .dialog-tabs button:hover { color: var(--ui-text); }
+        .dialog-tabs button[aria-selected="true"] { color: var(--ui-text); border-bottom-color: var(--ui-accent); }
         .kitchen-wall-face { fill: var(--ui-bg); }
         .kitchen-window { fill: none; stroke: var(--ui-accent); stroke-width: 5; stroke-dasharray: 24 14; }
         .kitchen-floor { stroke: var(--ui-muted); stroke-width: 8; }
@@ -2959,33 +2966,67 @@
             <div class="cad-modal-body">
                 <div class="kitchen-editor">
                     <div class="cabinet-column">
+                        <div class="kitchen-bar"><select id="kitchen-face" class="dark-input" aria-label="Pokazywana ściana"></select><button id="kitchen-undo" class="cad-btn">Cofnij</button></div>
                         <svg id="kitchen-front" role="group" aria-label="Widok ściany z szafkami, wymiary w centymetrach"></svg>
-                        <div class="cabinet-buttons"><button id="kitchen-add" class="cad-btn" title="Nowa szafka po prawej stronie wybranej">Dodaj obok</button><button id="kitchen-remove" class="cad-btn">Usuń</button><button id="kitchen-left" class="cad-btn" title="Zamień miejscami z szafką po lewej">W lewo</button><button id="kitchen-right" class="cad-btn" title="Zamień miejscami z szafką po prawej">W prawo</button><button id="kitchen-split" class="cad-btn">Podziel na dwie</button><button id="kitchen-merge" class="cad-btn">Połącz z następną</button><button id="kitchen-undo" class="cad-btn">Cofnij</button></div>
                         <div id="kitchen-note" class="opt-hint" role="status"></div>
                         <canvas id="kitchen-preview" aria-label="Podgląd kuchni"></canvas>
                         <div class="cabinet-buttons"><button id="kitchen-open" class="cad-btn">Otwórz wszystko</button><button id="kitchen-shut" class="cad-btn">Zamknij wszystko</button><span class="opt-hint">Przeciągnij, aby obrócić. Kliknij front, aby go otworzyć.</span></div>
                     </div>
                     <div class="cabinet-column">
-                        <div class="form-row"><label for="kitchen-face">Ściana</label><select id="kitchen-face" class="dark-input"></select></div>
-                        <div id="kitchen-item-title" class="cad-modal-section"></div>
-                        <div class="form-row"><label for="kitchen-kind">Rodzaj</label><select id="kitchen-kind" class="dark-input"></select></div>
-                        <div class="form-row"><label for="kitchen-width">Szerokość [cm]</label><input id="kitchen-width" class="dark-input" type="number" step="5" /></div>
-                        <div class="form-row"><label for="kitchen-preset">Gotowy zestaw</label><select id="kitchen-preset" class="dark-input"></select></div>
-                        <div class="cabinet-buttons"><button id="kitchen-inside" class="cad-btn">Urządź szafkę…</button></div>
-                        <div class="form-row"><label for="kitchen-linked">Wiszące razem z dolnymi</label><input id="kitchen-linked" type="checkbox" /></div>
-                        <div class="cad-modal-section">Wygląd całej kuchni</div>
-                        <div class="form-row"><label for="kitchen-front-lower">Fronty dolne</label><select id="kitchen-front-lower" class="dark-input"></select></div>
-                        <div class="form-row"><label for="kitchen-front-upper">Fronty górne</label><select id="kitchen-front-upper" class="dark-input"></select></div>
-                        <div class="form-row"><label for="kitchen-body">Korpus</label><select id="kitchen-body" class="dark-input"></select></div>
-                        <div class="form-row"><label for="kitchen-top">Blat</label><select id="kitchen-top" class="dark-input"></select></div>
-                        <div class="form-row"><label for="kitchen-thickness">Grubość blatu</label><select id="kitchen-thickness" class="dark-input"></select></div>
-                        <div class="form-row"><label for="kitchen-under">Zlew podwieszany pod blatem</label><input id="kitchen-under" type="checkbox" /></div>
-                        <div class="form-row"><label for="kitchen-plinth">Cokół</label><select id="kitchen-plinth" class="dark-input"></select></div>
-                        <div class="form-row"><label for="kitchen-handle">Uchwyty</label><select id="kitchen-handle" class="dark-input"></select></div>
-                        <div class="form-row"><label for="kitchen-handle-color">Kolor uchwytów</label><select id="kitchen-handle-color" class="dark-input"></select></div>
-                        <div class="form-row"><label for="kitchen-sides">Boki w kolorze frontów</label><input id="kitchen-sides" type="checkbox" /></div>
-                        <div class="form-row"><label for="kitchen-led">Listwa LED pod wiszącymi</label><input id="kitchen-led" type="checkbox" /></div>
-                        <div class="form-row"><label for="kitchen-top-row">Drugi rząd, do sufitu</label><input id="kitchen-top-row" type="checkbox" /></div>
+                        <div id="kitchen-tabs" class="dialog-tabs" role="tablist" aria-label="Ustawienia kuchni"><button id="kitchen-tab-layout" role="tab" data-kitchen-tab="LAYOUT" aria-controls="kitchen-panel-layout" aria-selected="false">Układ</button><button id="kitchen-tab-item" role="tab" data-kitchen-tab="ITEM" aria-controls="kitchen-panel-item" aria-selected="false">Szafka</button><button id="kitchen-tab-style" role="tab" data-kitchen-tab="STYLE" aria-controls="kitchen-panel-style" aria-selected="false">Wygląd</button></div>
+                        <div id="kitchen-panel-layout" class="cabinet-column" role="tabpanel" aria-labelledby="kitchen-tab-layout">
+                            <div id="kitchen-ask" class="kitchen-ask" role="alert" hidden><span>Ta zmiana ułoży szafki od nowa i usunie ręczne poprawki.</span><div class="cabinet-buttons"><button id="kitchen-ask-yes" class="cad-btn">Ułóż od nowa</button><button id="kitchen-ask-no" class="cad-btn">Zostaw</button></div></div>
+                            <button id="kitchen-start-layout" class="cad-btn" title="Zastępuje szafki przy ścianach nową propozycją o tych samych wymiarach. „Cofnij” przywraca obecne.">Ułóż od nowa</button>
+                            <div id="kitchen-layout-fields" class="cabinet-column">
+                                <div class="form-row"><label for="kitchen-shape">Kształt</label><select id="kitchen-shape" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-length-a">Ściana 1 [cm]</label><input id="kitchen-length-a" class="dark-input" type="number" min="0" step="5" /></div>
+                                <div class="form-row"><label for="kitchen-length-b">Ściana 2 [cm]</label><input id="kitchen-length-b" class="dark-input" type="number" min="0" step="5" /></div>
+                                <div class="form-row"><label for="kitchen-length-c">Ściana 3 [cm]</label><input id="kitchen-length-c" class="dark-input" type="number" min="0" step="5" /></div>
+                                <div class="form-row"><label for="kitchen-offset">Odstęp z lewej [cm]</label><input id="kitchen-offset" class="dark-input" type="number" min="0" step="5" /></div>
+                                <div class="cad-modal-section">Urządzenia</div>
+                                <div class="form-row"><label for="kitchen-order">Zlew i płyta</label><select id="kitchen-order" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-sink">Zlew</label><select id="kitchen-sink" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-dishwasher">Zmywarka przy zlewie</label><select id="kitchen-dishwasher" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-hob">Płyta grzewcza</label><select id="kitchen-hob" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-hood">Okap nad płytą</label><select id="kitchen-hood" class="dark-input"></select></div>
+                                <div class="cad-modal-section">Szafki</div>
+                                <div class="form-row"><label for="kitchen-place">Słupki</label><select id="kitchen-place" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-tall">Co w słupkach</label><select id="kitchen-tall" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-inside-all">Szafki dolne</label><select id="kitchen-inside-all" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-wall-cabinets">Szafki wiszące</label><select id="kitchen-wall-cabinets" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-wall-corner">Narożnik wiszących</label><select id="kitchen-wall-corner" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-island">Wyspa</label><select id="kitchen-island" class="dark-input"></select></div>
+                                <div class="form-row"><label for="kitchen-island-length">Długość wyspy [cm]</label><input id="kitchen-island-length" class="dark-input" type="number" min="0" step="5" /></div>
+                                <div class="form-row"><label for="kitchen-island-gap">Przejście do wyspy [cm]</label><input id="kitchen-island-gap" class="dark-input" type="number" min="0" step="5" /></div>
+                            </div>
+                        </div>
+                        <div id="kitchen-panel-item" class="cabinet-column" role="tabpanel" aria-labelledby="kitchen-tab-item">
+                            <div id="kitchen-item-title" class="cad-modal-section"></div>
+                            <div class="form-row"><label for="kitchen-kind">Rodzaj</label><select id="kitchen-kind" class="dark-input"></select></div>
+                            <div class="form-row"><label for="kitchen-width">Szerokość [cm]</label><input id="kitchen-width" class="dark-input" type="number" step="5" /></div>
+                            <div class="form-row"><label for="kitchen-preset">Gotowy zestaw</label><select id="kitchen-preset" class="dark-input"></select></div>
+                            <div class="cabinet-buttons"><button id="kitchen-inside" class="cad-btn">Urządź szafkę…</button><button id="kitchen-remove" class="cad-btn">Usuń</button></div>
+                            <div class="cabinet-buttons"><button id="kitchen-left" class="cad-btn" title="Zamień miejscami z szafką po lewej">W lewo</button><button id="kitchen-right" class="cad-btn" title="Zamień miejscami z szafką po prawej">W prawo</button><button id="kitchen-split" class="cad-btn">Podziel na dwie</button><button id="kitchen-merge" class="cad-btn">Połącz z następną</button></div>
+                            <div class="cad-modal-section">Nowa szafka</div>
+                            <div class="form-row"><label for="kitchen-add">Dodaj obok</label><select id="kitchen-add" class="dark-input" title="Nowa szafka po prawej stronie wybranej"></select></div>
+                            <div class="form-row"><label for="kitchen-linked">Wiszące razem z dolnymi</label><input id="kitchen-linked" type="checkbox" /></div>
+                        </div>
+                        <div id="kitchen-panel-style" class="cabinet-column" role="tabpanel" aria-labelledby="kitchen-tab-style">
+                            <div class="form-row"><label for="kitchen-front-lower">Fronty dolne</label><select id="kitchen-front-lower" class="dark-input"></select></div>
+                            <div class="form-row"><label for="kitchen-front-upper">Fronty górne</label><select id="kitchen-front-upper" class="dark-input"></select></div>
+                            <div class="form-row"><label for="kitchen-body">Korpus</label><select id="kitchen-body" class="dark-input"></select></div>
+                            <div class="form-row"><label for="kitchen-top">Blat</label><select id="kitchen-top" class="dark-input"></select></div>
+                            <div class="form-row"><label for="kitchen-thickness">Grubość blatu</label><select id="kitchen-thickness" class="dark-input"></select></div>
+                            <div class="form-row"><label for="kitchen-under">Zlew podwieszany pod blatem</label><input id="kitchen-under" type="checkbox" /></div>
+                            <div class="form-row"><label for="kitchen-plinth">Cokół</label><select id="kitchen-plinth" class="dark-input"></select></div>
+                            <div class="form-row"><label for="kitchen-handle">Uchwyty</label><select id="kitchen-handle" class="dark-input"></select></div>
+                            <div class="form-row"><label for="kitchen-handle-color">Kolor uchwytów</label><select id="kitchen-handle-color" class="dark-input"></select></div>
+                            <div class="form-row"><label for="kitchen-sides">Boki w kolorze frontów</label><input id="kitchen-sides" type="checkbox" /></div>
+                            <div class="form-row"><label for="kitchen-led">Listwa LED pod wiszącymi</label><input id="kitchen-led" type="checkbox" /></div>
+                            <div class="form-row"><label for="kitchen-upstand">Listwa przyblatowa</label><input id="kitchen-upstand" type="checkbox" /></div>
+                            <div class="form-row"><label for="kitchen-backsplash">Fartuch z płytek</label><input id="kitchen-backsplash" type="checkbox" /></div>
+                            <div class="form-row"><label for="kitchen-top-row">Drugi rząd, do sufitu</label><input id="kitchen-top-row" type="checkbox" /></div>
+                        </div>
                     </div>
                 </div>
             </div>

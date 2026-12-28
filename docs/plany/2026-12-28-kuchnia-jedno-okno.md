@@ -1,6 +1,6 @@
 # Kuchnia: dokładny punkt startowy, jedno okno i osobna wyspa
 
-Stan: zaakceptowany 2026-12-28. Krok 1 zrobiony 2026-12-28.
+Stan: zaakceptowany 2026-12-28. Kroki 1 i 2 zrobione 2026-12-28; pola wyspy są do kroku 3 w zakładce „Układ”.
 
 ## Po co
 Użytkownik wskazuje początek i koniec, a potem ma wszystko w jednym oknie. Bok pierwszej szafki stoi dokładnie tam, gdzie był klik, np. równo z krawędzią okna. Wyspę projektuje się osobno, w tym samym oknie.

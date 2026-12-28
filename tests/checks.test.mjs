@@ -59,6 +59,13 @@ test('mebel przy oknie i trójkąt roboczy kuchni', async () => {
     assert.equal(checkWindows([win], [piece(2)]).length, 1);
     assert.equal(checkWindows([win], [piece(0.85)]).length, 0, 'niższy niż parapet');
     assert.equal(checkWindows([win], [piece(2, 1.5)]).length, 0, 'daleko od okna');
+    const beside = (cx, z = 0.12 + 0.175) => ({ ...piece(2.17, z), rect: { cx, cz: z, w: 0.6, d: 0.35 } });
+    assert.equal(checkWindows([win], [beside(0.9)]).length, 0, 'szafka tuż obok okna go nie zasłania');
+    assert.equal(checkWindows([win], [beside(1.0)]).length, 0, 'szafka 10 cm od okna');
+    assert.equal(checkWindows([win], [beside(0.8)]).length, 1, 'szafka zachodzi 10 cm na okno');
+    const turned = { ...win, a: { x: 0, z: -0.6 }, b: { x: 0, z: 0.6 } }; // okno w ścianie prostopadłej
+    assert.equal(checkWindows([turned], [{ ...piece(2), rect: { cx: 0.3, cz: 0.9, w: 0.35, d: 0.6 } }]).length, 0);
+    assert.equal(checkWindows([turned], [{ ...piece(2), rect: { cx: 0.3, cz: 0.5, w: 0.35, d: 0.6 } }]).length, 1);
     const ok = { key: 'k', name: 'Kuchnia', sink: { x: 0, z: 0 }, hob: { x: 1.8, z: 0 }, fridge: { x: 0.9, z: 2 } };
     assert.equal(checkKitchens([ok]).length, 0);
     const far = checkKitchens([{ ...ok, fridge: { x: 5, z: 0 } }]);

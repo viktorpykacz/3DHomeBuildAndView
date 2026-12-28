@@ -99,23 +99,19 @@ export function checkFronts(pieces, obstacles) {
     return out;
 }
 
-/** Odległość punktu od odcinka. */
-const pointSegment = (p, a, b) => {
-    const dx = b.x - a.x, dz = b.z - a.z, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
-    return Math.hypot(p.x - a.x - t * dx, p.z - a.z - t * dz);
-};
-
 /**
  * Meble zasłaniające okna: windows [{ key, a, b, sill, top, reach }] (odcinek okna na osi ściany, reach = pół grubości ściany + odstęp),
- * furniture [{ key, name, rect, y0, y1 }]. Mebel stoi przy oknie, gdy jego obrys jest bliżej odcinka niż reach i sięga wyżej niż parapet.
+ * furniture [{ key, name, rect, y0, y1 }]. Mebel zasłania okno, gdy stoi przed nim (zachodzi na jego szerokość więcej niż 2 cm),
+ * bliżej ściany niż reach, i sięga wyżej niż parapet. Szafka obok okna go nie zasłania.
  */
 export function checkWindows(windows, furniture) {
     const out = [];
     for (const win of windows) for (const f of furniture) {
         if (f.y1 < win.sill + 0.05 || f.y0 > win.top) continue;
-        const corners = rectCorners(f.rect).map(([x, z]) => ({ x, z }));
-        const near = corners.some(p => pointSegment(p, win.a, win.b) < win.reach) || [win.a, win.b, { x: (win.a.x + win.b.x) / 2, z: (win.a.z + win.b.z) / 2 }].some(p => pointSegment(p, corners[0], corners[1]) < win.reach || pointSegment(p, corners[1], corners[2]) < win.reach || pointSegment(p, corners[2], corners[3]) < win.reach || pointSegment(p, corners[3], corners[0]) < win.reach);
-        if (near) out.push({ kind: 'WINDOW', key: f.key, window: win.key, message: `${f.name} zasłania okno (sięga ${Math.round(f.y1 * 100)} cm, parapet na ${Math.round(win.sill * 100)} cm)` });
+        const length = Math.hypot(win.b.x - win.a.x, win.b.z - win.a.z), d = { x: (win.b.x - win.a.x) / length, z: (win.b.z - win.a.z) / length };
+        const corners = rectCorners(f.rect).map(([x, z]) => [(x - win.a.x) * d.x + (z - win.a.z) * d.z, (z - win.a.z) * d.x - (x - win.a.x) * d.z]);
+        const us = corners.map(c => c[0]), vs = corners.map(c => c[1]), isBefore = Math.min(length, Math.max(...us)) - Math.max(0, Math.min(...us)) > 0.02;
+        if (isBefore && Math.min(...vs) < win.reach && Math.max(...vs) > -win.reach) out.push({ kind: 'WINDOW', key: f.key, window: win.key, message: `${f.name} zasłania okno (sięga ${Math.round(f.y1 * 100)} cm, parapet na ${Math.round(win.sill * 100)} cm)` });
     }
     return out;
 }

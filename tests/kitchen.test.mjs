@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MODULES, planKitchen, planKitchenL, planKitchenU, planIsland, kitchenList, snapPoint, wallReach } from '../StandaloneApp/wwwroot/kitchen.js';
+import { MODULES, planKitchen, planKitchenL, planKitchenU, planIsland, fitKitchen, snapPoint, wallReach } from '../StandaloneApp/wwwroot/kitchen.js';
 
 const near = (a, b, tol = 1e-3, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg ? `${msg}: ` : ''}${a} != ${b}`);
 const inModules = w => MODULES.some(m => Math.abs(m - w) < 1e-6);
@@ -435,72 +435,6 @@ test('planKitchenL: za krótkie ramię A lub B zwraca czytelny error i puste oba
     }
 });
 
-test('kitchenList: łączenie pozycji, kolejność grup, sortowanie po width i osobne blaty ramion', () => {
-    // Plan z błędem daje pustą listę
-    assert.deepEqual(kitchenList(planKitchen(1.0)), []);
-    assert.deepEqual(kitchenList(planKitchenL(1.5, 1.5)), []);
-
-    // Kuchnia jednorzędowa z lodówką i dwiema równymi blendami po 0,015 m (3,38 m -> 3,35 m + 0,03 m)
-    const single = planKitchen(3.38, { fridge: 'START' });
-    const singleList = kitchenList(single);
-    const order = ['Szafki dolne', 'Słupki', 'Szafki wiszące', 'Blendy', 'Blat'];
-    let lastGroupIdx = 0;
-    for (let i = 0; i < singleList.length; i++) {
-        const gIdx = order.indexOf(singleList[i].group);
-        assert.ok(gIdx >= lastGroupIdx, 'kolejność grup');
-        if (i > 0 && singleList[i].group === singleList[i - 1].group) {
-            assert.ok(singleList[i].width <= singleList[i - 1].width + 1e-9, 'malejąco po width w grupie');
-        }
-        lastGroupIdx = gIdx;
-    }
-    assert.deepEqual(singleList.filter(x => x.group === 'Słupki'), [{ group: 'Słupki', kind: 'FRIDGE', width: 0.6, count: 1 }]);
-    assert.deepEqual(singleList.filter(x => x.group === 'Blendy'), [
-        { group: 'Blendy', kind: 'BASE', width: 0.015, count: 2 },
-        { group: 'Blendy', kind: 'WALL', width: 0.015, count: 2 }
-    ]);
-    assert.deepEqual(singleList.filter(x => x.group === 'Blat'), [{ group: 'Blat', kind: 'WORKTOP', width: 2.78, count: 1 }]);
-
-    // Kuchnia w kształcie L, gdzie oba blaty mają identyczną długość 2,60 m (A: 0..2,60; B: 0,60..3,20)
-    const lPlan = planKitchenL(2.6, 3.2);
-    const lList = kitchenList(lPlan);
-
-    // Dwa blaty są osobnymi pozycjami (count: 1 każdy), mimo tej samej długości 2,60 m
-    const worktops = lList.filter(x => x.group === 'Blat');
-    assert.deepEqual(worktops, [
-        { group: 'Blat', kind: 'WORKTOP', width: 2.6, count: 1 },
-        { group: 'Blat', kind: 'WORKTOP', width: 2.6, count: 1 }
-    ]);
-
-    // Szafki wiszące CABINET 0,60 m z obu ramion łączą się w jedną pozycję (count > 1)
-    const expectedWall60 = [...lPlan.a.wall, ...lPlan.b.wall].filter(w => w.kind === 'CABINET' && Math.abs(w.width - 0.6) < 1e-6).length;
-    assert.ok(expectedWall60 >= 2);
-    const wall60 = lList.find(x => x.group === 'Szafki wiszące' && x.kind === 'CABINET' && Math.abs(x.width - 0.6) < 1e-6);
-    assert.equal(wall60?.count, expectedWall60);
-
-    // Suma szerokości elementów dolnych + słupków + blend BASE + 0,60 m narożnika B = lengthA + lengthB
-    const lowerSum = lList
-        .filter(x => x.group === 'Szafki dolne' || x.group === 'Słupki' || (x.group === 'Blendy' && x.kind === 'BASE'))
-        .reduce((s, x) => s + x.width * x.count, 0);
-    near(lowerSum + 0.6, 2.6 + 3.2, 1e-6, 'bilans długości w kitchenList');
-
-    // Kolejność grup i sortowanie malejąco po width dla kuchni L ze słupkiem i równymi blendami na obu ramionach
-    const lWithExtras = kitchenList(planKitchenL(3.23, 1.93, { fridge: 'A' }));
-    assert.deepEqual(lWithExtras.filter(x => x.group === 'Blendy'), [
-        { group: 'Blendy', kind: 'BASE', width: 0.03, count: 2 },
-        { group: 'Blendy', kind: 'WALL', width: 0.03, count: 1 } // nad blendą przy szafce narożnej nic nie wisi
-    ]);
-    let prevIdx = 0;
-    for (let i = 0; i < lWithExtras.length; i++) {
-        const idx = order.indexOf(lWithExtras[i].group);
-        assert.ok(idx >= prevIdx);
-        if (i > 0 && lWithExtras[i].group === lWithExtras[i - 1].group) {
-            assert.ok(lWithExtras[i].width <= lWithExtras[i - 1].width + 1e-9);
-        }
-        prevIdx = idx;
-    }
-});
-
-
 /** Dolny rząd ramienia od `from` do `to` bez dziur i nakładania, moduły z MODULES (urządzenia i narożniki osobno). */
 function checkLower(run, from, to) {
     const lower = [...run.base, ...run.fillers.filter(f => f.row === 'BASE'), ...run.tall].sort((x, y) => x.u0 - y.u0);
@@ -535,9 +469,6 @@ test('planKitchenU: trzy ramiona bez dziur, narożniki na końcach A i B, płyta
     }
     assert.match(planKitchenU(3, 2, 2).error, /ściana B/);
     assert.match(planKitchenU(3, 3.2, 0.7).error, /ściana C/);
-    const list = kitchenList(planKitchenU(3, 3.2, 2.4));
-    assert.equal(list.filter(r => r.kind === 'WORKTOP').length, 3);
-    assert.equal(list.find(r => r.kind === 'CORNER').count, 2);
 });
 
 test('planIsland: szafki na całej długości, płyta w środku i za krótka wyspa', () => {
@@ -553,8 +484,6 @@ test('planIsland: szafki na całej długości, płyta w środku i za krótka wys
     assert.ok(h && h.u0 >= 0.3 - 1e-6 && 2.0 - (h.u0 + h.width) >= 0.3 - 1e-6);
     checkLower(hob, 0, 2.0);
     assert.match(planIsland(1.0, { hob: true }).error, /Za krótka wyspa/);
-    const list = kitchenList({ ...planKitchen(3.0), island: planIsland(1.8) });
-    assert.equal(list.filter(r => r.kind === 'WORKTOP').length, 2);
 });
 
 test('słupki z listy: spiżarka, lodówka i piekarnik obok siebie, piekarnik najbliżej blatu', () => {
@@ -595,7 +524,6 @@ test('rząd pod sufit stoi dokładnie nad wiszącymi i nad słupkami', () => {
     const l = planKitchenL(3.5, 3, { wallCorner: true, topRow: true });
     assert.equal(l.a.top.at(-1).kind, 'CORNER');
     assert.equal(l.b.top[0].kind, 'SHELF');
-    assert.ok(kitchenList(l).some(r => r.group === 'Rząd pod sufitem'));
 });
 
 test('blenda po stronie końca: szafki zaczynają się dokładnie na początku ciągu, także ze słupkiem', () => {
@@ -639,4 +567,50 @@ test('zasięg ściany: kawałki stykające się łączą się, ściana w poprzek
     assert.deepEqual(wallReach(1, spans, [[-0.1, 0.12], [3.9, 4.1]]), { from: 0.12, to: 3.9, fromCorner: true, toCorner: true });
     assert.deepEqual(wallReach(4.5, spans, [[3.9, 4.1]]), { from: 4.1, to: 5, fromCorner: true, toCorner: false });
     assert.equal(wallReach(5.5, spans, []), null);
+});
+
+test('blenda drugiego ramienia po stronie narożnika: wolny koniec stoi co do milimetra', () => {
+    const options = { fillerAt: 'CORNER', wallCabinets: false };
+    const { b } = planKitchenL(3.4, 2.437, options), last = b.base.at(-1), filler = b.fillers[0];
+    near(last.u0 + last.width, 2.437, 1e-6);
+    near(filler.u0, 0.6, 1e-6);
+    near(b.worktop.u1, 2.437, 1e-6);
+    const { c } = planKitchenU(3.4, 3.2, 2.437, options), end = c.base.at(-1);
+    near(end.u0 + end.width, 2.437, 1e-6);
+    near(c.fillers[0].u0, 0.6, 1e-6);
+});
+
+test('fitKitchen: układ, który się mieści, zostaje bez zmian', () => {
+    const fit = fitKitchen([3.6], { dishwasher: 0.6, fridge: 'NONE' });
+    assert.deepEqual(fit.changes, []);
+    assert.equal(fit.error, undefined);
+    assert.deepEqual(fit.legs, [planKitchen(3.6, { dishwasher: 0.6, fridge: 'NONE' })]);
+    const l = fitKitchen([3.4, 2.4], { gaps: [[{ u0: 0.5, u1: 1.5 }], []] });
+    assert.deepEqual(l.legs[0], planKitchenL(3.4, 2.4, { gapsA: [{ u0: 0.5, u1: 1.5 }] }).a);
+    assert.equal(fitKitchen([3.4, 3.2, 2.4], {}).legs.length, 3);
+});
+
+test('fitKitchen: za krótka ściana daje najbliższy układ i mówi, czego brakuje', () => {
+    const tight = fitKitchen([2.75], { dishwasher: 0.6 }); // z pełną zmywarką potrzeba 2,70 m, więc wejdzie
+    assert.deepEqual(tight.changes, []);
+    const narrow = fitKitchen([2.6], { dishwasher: 0.6 });
+    assert.deepEqual(narrow.changes, ['zmywarka 45 cm']);
+    assert.equal(narrow.options.dishwasher, 0.45);
+    assert.match(narrow.reason, /Ściana 1 jest za krótka: potrzeba co najmniej 2,70 m/);
+    const fridge = fitKitchen([3.4], { dishwasher: 0.6, fridge: 'START', tall: ['PANTRY', 'FRIDGE', 'OVEN_MICRO'] });
+    assert.deepEqual(fridge.changes, ['jeden słupek']);
+    assert.deepEqual(fridge.options.tall, ['FRIDGE']);
+    const small = fitKitchen([1.2], { dishwasher: 0.6 });
+    assert.ok(small.legs[0].base.length > 0);
+    assert.ok(small.changes.includes('bez płyty') !== small.changes.includes('bez zlewu'), small.changes.join());
+});
+
+test('fitKitchen: nazywa właściwą ścianę, a gdy nic się nie mieści, zwraca błąd', () => {
+    const swapped = fitKitchen([3.4, 0.7], { names: ['Ściana 2', 'Ściana 1'] });
+    assert.match(swapped.error, /^Ściana 1 jest za krótka: potrzeba co najmniej 0,90 m/);
+    assert.equal(swapped.legs, undefined);
+    const both = fitKitchen([2.085, 1.56], { dishwasher: 0.6 }); // brakuje na obu ścianach
+    assert.deepEqual(both.changes, ['bez zmywarki', 'bez płyty']);
+    assert.match(both.reason, /^Ściana 1 jest za krótka: .*2,60 m\. Ściana 2 jest za krótka: .*1,90 m\.$/);
+    assert.match(fitKitchen([0.2], {}).error, /0,30 m/);
 });
