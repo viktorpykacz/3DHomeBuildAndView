@@ -164,14 +164,15 @@ function frontParts({ x0, x1, y0, y1 }, d, isGlass) {
 function zoneModel(zone, inner, z0, d) {
     const { id, front, fitting } = zone, { x0, x1, y0, y1 } = inner, zf = d - FRONT, length = railLength(zf - z0), h = y1 - y0, w = x1 - x0, cx = (x0 + x1) / 2;
     const moving = [], fixed = [], glass = zone.glass;
-    const add = (key, name, motion, frontList, inside, behind = []) => { moving.push({ id: key, name, motion, front: frontList, inside, behind, zone: id }); return key; };
+    // crate: wymiary skrzynki szuflady dla stolarza (face: front szuflady wewnętrznej)
+    const add = (key, name, motion, frontList, inside, behind = [], crate = null) => { moving.push({ id: key, name, motion, front: frontList, inside, behind, zone: id, ...(crate && { crate: { w: w - 0.012, length, ...crate } }) }); return key; };
     const slide = (dist = length) => ({ kind: 'SLIDE', dist });
     const inBox = (y, height, tray, z1 = zf) => drawerBox(x0 + 0.006, x1 - 0.006, y, height, z1, length, tray);
 
     if (front === 'DRAWER') {
         const hasInner = zone.inner && h >= 0.2, own = hasInner ? h - 0.1 : h, height = Math.max(0.05, Math.min(0.2, own - 0.045));
-        const outer = add(id, 'szufladę', slide(), frontParts(zone, d), inBox(y0 + 0.012, height, fitting));
-        if (hasInner) add(`${id}.i0`, 'szufladę wewnętrzną', slide(length - 0.03), [], [...inBox(y1 - 0.085, 0.06, fitting === 'CUTLERY' ? 'NONE' : 'CUTLERY', zf - 0.03), span('white', x0 + 0.006, x1 - 0.006, y1 - 0.085, y1 - 0.02, zf - 0.03, zf - 0.014)], [outer]);
+        const outer = add(id, 'szufladę', slide(), frontParts(zone, d), inBox(y0 + 0.012, height, fitting), [], { h: height });
+        if (hasInner) add(`${id}.i0`, 'szufladę wewnętrzną', slide(length - 0.03), [], [...inBox(y1 - 0.085, 0.06, fitting === 'CUTLERY' ? 'NONE' : 'CUTLERY', zf - 0.03), span('white', x0 + 0.006, x1 - 0.006, y1 - 0.085, y1 - 0.02, zf - 0.03, zf - 0.014)], [outer], { h: 0.06, face: 0.065 });
         return { moving, fixed };
     }
     if (front === 'BLIND') return { moving, fixed, blind: frontParts(zone, d) };
@@ -201,7 +202,7 @@ function zoneModel(zone, inner, z0, d) {
     }
 
     // Drzwi, front do góry, front opuszczany albo brak frontu
-    let behind = [];
+    let behind = [], boards = fitting === 'BROOM' ? 1 : 0; // półki na listę formatek
     const door = (key, x0_, x1_, side) => add(key, 'drzwiczki', { kind: 'HINGE', x: side > 0 ? x0_ : x1_, z: d, angle: -side * 1.66 }, frontParts({ ...zone, x0: x0_, x1: x1_ }, d, glass), []);
     if (front === 'LEFT') behind = [door(id, zone.x0, zone.x1, 1)];
     if (front === 'RIGHT') behind = [door(id, zone.x0, zone.x1, -1)];
@@ -212,7 +213,7 @@ function zoneModel(zone, inner, z0, d) {
     const deep = zf - (front === 'OPEN' ? 0 : 0.02);
     const shelf = (y, mat = 'white') => fixed.push(span(mat, x0, x1, y, y + T, z0 + 0.01, deep));
     const inDrawer = (i, y, height, mat = 'white') => add(`${id}.i${i}`, 'szufladę wewnętrzną', slide(length - 0.03), [], [...inBox(y + 0.012, height - 0.03, i === 0 && fitting === 'NONE' ? 'PLATES' : 'NONE', zf - 0.03),
-        span(mat, x0 + 0.006, x1 - 0.006, y + 0.008, y + Math.min(height - 0.02, 0.12), zf - 0.03, zf - 0.014)], behind);
+        span(mat, x0 + 0.006, x1 - 0.006, y + 0.008, y + Math.min(height - 0.02, 0.12), zf - 0.03, zf - 0.014)], behind, { h: height - 0.03, face: Math.min(height - 0.02, 0.12) - 0.008 });
     if (fitting === 'SINK') fixed.push(tube('inox', cx, y1 - Math.min(0.28, h * 0.5), (z0 + zf) / 2, 0.025, Math.min(0.28, h * 0.5)), tube('white', cx, y1 - Math.min(0.36, h * 0.65), (z0 + zf) / 2, 0.045, 0.1),
         span('white', cx - 0.02, cx + 0.02, y1 - Math.min(0.3, h * 0.5), y1 - Math.min(0.3, h * 0.5) + 0.04, z0 + 0.01, (z0 + zf) / 2));
     if (fitting === 'CAROUSEL') {
@@ -244,39 +245,45 @@ function zoneModel(zone, inner, z0, d) {
     if (hasInterior(zone)) {
         const { drawers: n, shelves } = zone, height = n ? Math.min(0.22, h * (shelves ? 0.65 : 1) / n) : 0, from = y0 + n * height;
         for (let i = 0; i < n && height > 0.06; i++) {
-            if (front === 'OPEN') add(`${id}.i${i}`, 'szufladę', slide(), [span('front', x0 + GAP, x1 - GAP, y0 + i * height + GAP, y0 + (i + 1) * height - GAP, zf - FRONT, zf)], inBox(y0 + i * height + 0.012, height - 0.04, 'NONE', zf - FRONT));
+            if (front === 'OPEN') add(`${id}.i${i}`, 'szufladę', slide(), [span('front', x0 + GAP, x1 - GAP, y0 + i * height + GAP, y0 + (i + 1) * height - GAP, zf - FRONT, zf)], inBox(y0 + i * height + 0.012, height - 0.04, 'NONE', zf - FRONT), [], { h: height - 0.04 });
             else inDrawer(i, y0 + i * height, height);
         }
         for (let k = 0; k < shelves; k++) { // nad szufladami pierwsza półka je przykrywa
             const y = n ? from + (y1 - from) * k / shelves : y0 + h * (k + 1) / (shelves + 1);
             if (y1 - y < 0.05) continue;
             shelf(y);
+            boards++;
             if (k % 2 === 0) fixed.push(...jars(x0 + 0.03, x1 - 0.03, y + T, (z0 + deep) / 2, y + (y1 - y0) / (shelves + 1)));
         }
     }
-    return { moving, fixed };
+    return { moving, fixed, shelves: boards };
 }
 
 /**
  * Bryły szafki we współrzędnych mebla (środek tylnej krawędzi na podłodze, front w stronę +z).
  * body: pełna zamknięta szafka bez frontów; shell: korpus z wnętrzem, rysowany po otwarciu; isSeeThrough: wnętrze widać zawsze;
  * moving: [{ id, name, front, inside, motion, behind }], gdzie behind to fronty, które muszą być otwarte wcześniej.
+ * frame: kolumny korpusu { x0, x1, y0, y1, depth, dividers, shelves } i blind (stałe fronty) dla listy formatek.
  * motion: SLIDE { dist } w stronę +z, HINGE { x, z, angle } wokół pionu, LIFT { y, z, angle } wokół poziomu, SPIN { x, z, angle }.
  */
 export function cabinetModel(assetId, dims, config) {
     const { plinth, region, hasTop } = CABINETS[assetId], { x: w, y: h, z: d } = dims, r = region(w, h, d), zones = cabinetZones(assetId, dims, config);
     const zf = r.d - FRONT, common = plinth ? [box('dark', 0, 0, (r.d - 0.06) / 2, r.w - 0.02, plinth, r.d - 0.06)] : [];
-    const shell = [...common], moving = [], blind = [];
+    const shell = [...common], moving = [], blind = [], frame = [];
     for (const column of new Set(zones.map(z => z.column))) {
         const own = zones.filter(z => z.column === column), { x0, x1 } = own[0], y1 = own.at(-1).y1, mat = own.some(z => z.fitting === 'DISHWASHER') ? 'inox' : 'white';
         shell.push(span(mat, x0, x0 + T, plinth, y1, 0, zf), span(mat, x1 - T, x1, plinth, y1, 0, zf), span(mat, x0 + T, x1 - T, plinth, plinth + T, 0, zf), span(mat, x0 + T, x1 - T, y1 - T, y1, 0, zf), span(mat, x0 + T, x1 - T, plinth + T, y1 - T, 0, BACK));
+        const board = { x0, x1, y0: plinth, y1, depth: zf, dividers: 0, shelves: 0 };
+        frame.push(board);
         own.forEach((zone, i) => {
             const below = own[i - 1], above = own[i + 1], isSplit = (a, b) => !(a.front === 'DRAWER' && b.front === 'DRAWER'); // między szufladami nie ma półki
+            if (above && isSplit(zone, above)) board.dividers++;
             if (above && isSplit(zone, above)) shell.push(span(mat, x0 + T, x1 - T, zone.y1 - T / 2, zone.y1 + T / 2, BACK, zf));
             const inner = { x0: x0 + T, x1: x1 - T, y0: below ? zone.y0 + (isSplit(below, zone) ? T / 2 : 0) : zone.y0 + T, y1: above ? zone.y1 - (isSplit(zone, above) ? T / 2 : 0) : zone.y1 - T };
             const made = zoneModel(zone, inner, BACK, r.d);
             shell.push(...made.fixed, ...made.blind || []);
             blind.push(...made.blind || []);
+            board.shelves += made.shelves || 0;
             moving.push(...made.moving);
         });
     }
@@ -284,7 +291,7 @@ export function cabinetModel(assetId, dims, config) {
     const shift = parts => parts.map(p => ({ ...p, z: p.z + r.z }));
     return {
         body: [...shift([...common, box('white', 0, plinth, zf / 2, r.w, r.h - plinth, zf), ...blind]), ...top], shell: [...shift(shell), ...top],
-        isSeeThrough: zones.some(z => z.front === 'OPEN' || z.glass),
+        isSeeThrough: zones.some(z => z.front === 'OPEN' || z.glass), frame, blind: shift(blind),
         moving: moving.map(p => ({ ...p, front: shift(p.front), inside: shift(p.inside), motion: 'z' in p.motion ? { ...p.motion, z: p.motion.z + r.z } : p.motion }))
     };
 }

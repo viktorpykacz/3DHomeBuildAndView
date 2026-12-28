@@ -204,13 +204,16 @@ export const materialCells = (report, names) => report.flatMap(({ place, rows, t
     return [...rows.map((r, i) => [i ? '' : names[place], r.name, amount(r.amount), unit]), ...(rows.length > 1 ? [['', 'Razem', amount(total), unit]] : [])];
 });
 
+// Numer 1.10 bez ="…" Excel zamieniłby na liczbę albo datę
+const cell = v => /[";\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+const safe = name => /^[=+\-@]/.test(name) ? `'${name}` : name;
+const line = cells => cells.map(cell).join(';');
+/** Same tabele [[nagłówki], [wiersz], ...] w pliku dla polskiego Excela. */
+export const tablesToCsv = tables => tables.flatMap(t => [...t.map(row => line(row.map(v => safe(String(v ?? ''))))), '']).join('\r\n');
+
 /** Plik dla polskiego Excela: średniki i przecinki dziesiętne. tables: dodatkowe tabele [[nagłówki], [wiersz], ...] na końcu. */
 export function statsToCsv(stats, projectName, mep = null, materials = [], tables = []) {
-    // Numer 1.10 bez ="…" Excel zamieniłby na liczbę albo datę
-    const cell = v => /[";\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
     const asText = v => v && `"=""${v.replace(/"/g, '""""')}"""`;
-    const line = cells => cells.map(cell).join(';');
-    const safe = name => /^[=+\-@]/.test(name) ? `'${name}` : name;
     return [
         line(['Projekt', safe(projectName)]), '',
         line(['Cały dom', 'Wartość', 'Jednostka']), ...houseRows(stats.house).map(line), '',

@@ -1389,6 +1389,14 @@
         #box-stats .stats-mep :is(th, td):first-child { width: 34%; }
         .stats-room { padding: 0; background: none; border: none; color: var(--ui-accent); font: inherit; text-align: left; cursor: pointer; }
         #list-sun { max-height: 58vh; overflow-y: auto; }
+        .joiner-box { width: min(1040px, 94vw); max-width: none; }
+        #box-joiner { font-size: 12px; color: var(--ui-text); }
+        #box-joiner h3 { margin: 18px 0 6px; font-size: 12px; font-weight: 600; color: var(--ui-text); }
+        #box-joiner h3:first-child { margin-top: 0; }
+        #box-joiner p { margin: 6px 0; color: var(--ui-muted); }
+        #box-joiner table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+        #box-joiner th { padding: 5px 6px; font-weight: 400; color: var(--ui-muted); text-align: left; vertical-align: bottom; }
+        #box-joiner td { padding: 4px 6px; border-top: 1px solid var(--ui-line); text-align: left; }
         #box-checks { max-height: 60vh; overflow-y: auto; }
         #box-variants { max-height: 62vh; overflow: auto; }
         .journal-toolbar { display: flex; gap: 8px; align-items: center; margin: 0 6px 8px; }
@@ -2112,6 +2120,7 @@
                         <button class="ribbon-tool-btn lg" data-context="PV" data-tool="PLACE_PV" title="Panele fotowoltaiczne: kliknij połać, żeby wypełnić ją modułami"><svg class="ico" aria-hidden="true"><use href="#i-x-pv"/></svg><span class="ribbon-label">Panele PV</span></button>
                         <button class="ribbon-tool-btn lg" data-context="PAINT" data-tool="PAINT" title="Pomaluj ścianę, elewację, dach, okno albo drzwi"><svg class="ico" aria-hidden="true"><use href="#i-paint-roller"/></svg><span class="ribbon-label">Maluj</span></button>
                         <button id="btn-context-kitchen" class="ribbon-tool-btn lg" data-context="KITCHEN" title="Widok ściany kuchni: szerokości, kolejność i kolory szafek"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet-wall"/></svg><span class="ribbon-label">Kuchnia</span></button>
+                        <button id="btn-context-joiner" class="ribbon-tool-btn lg" data-context="JOINER" title="Sprawdzenie kuchni, lista formatek i okuć, karty szafek: PDF i CSV"><svg class="ico" aria-hidden="true"><use href="#i-clipboard"/></svg><span class="ribbon-label">Dla stolarza</span></button>
                         <button id="btn-context-cabinet" class="ribbon-tool-btn lg" data-context="CABINET" title="Podział frontu, szuflady, półki i okucia zaznaczonych szafek"><svg class="ico" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg><span class="ribbon-label">Urządź szafkę</span></button>
                         <button id="btn-context-open" class="ribbon-tool-btn lg" data-context="OPEN_FRONTS" title="Otwórz albo zamknij zaznaczone szafki"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Otwórz / zamknij</span></button>
                         <button id="btn-context-fronts" class="ribbon-tool-btn lg" data-context="FRONTS" title="Kolor frontów i uchwyty zaznaczonych szafek"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Fronty</span></button>
@@ -3111,6 +3120,19 @@
             <div class="cad-modal-footer">
                 <button id="btn-hide-check-marks" class="cad-btn">Ukryj znaczniki</button>
                 <button id="btn-done-checks-dialog" class="cad-btn primary">Gotowe</button>
+            </div>
+        </div>
+    </div>
+    <div id="cad-joiner-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="joiner-dialog-title">
+        <div class="cad-modal-box joiner-box">
+            <div class="cad-modal-header">
+                <div id="joiner-dialog-title" class="cad-modal-title">Kuchnia dla stolarza</div>
+                <button id="btn-close-joiner-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="cad-modal-body"><div id="box-joiner"></div></div>
+            <div class="cad-modal-footer">
+                <button id="btn-joiner-csv" class="cad-btn">Zapisz CSV</button>
+                <button id="btn-joiner-print" class="cad-btn primary">Arkusze PDF…</button>
             </div>
         </div>
     </div>

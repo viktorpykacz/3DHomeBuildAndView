@@ -466,11 +466,12 @@ namespace HomeBuilderStandalone
             string content = root.TryGetProperty("content", out JsonElement c) ? (c.GetString() ?? "") : "";
             string name = root.TryGetProperty("name", out JsonElement n) ? (n.GetString() ?? "") : "";
             name = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).Trim();
+            bool isKitchen = root.TryGetProperty("purpose", out JsonElement p) && p.GetString() == "KITCHEN";
             var dialog = new SaveFileDialog
             {
-                Title = "Eksportuj statystyki (CSV)",
+                Title = isKitchen ? "Zapisz listę dla stolarza (CSV)" : "Eksportuj statystyki (CSV)",
                 Filter = "Arkusz CSV (*.csv)|*.csv",
-                FileName = $"{(name.Length > 0 ? name : "Dom")}_statystyki.csv",
+                FileName = $"{(name.Length > 0 ? name : "Dom")}_{(isKitchen ? "kuchnia" : "statystyki")}.csv",
                 DefaultExt = ".csv"
             };
             if (dialog.ShowDialog(this) != true) return;

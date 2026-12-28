@@ -22,6 +22,7 @@ test('drzewo: kondygnacje od góry, widoki i spacery osobno, bieżący pogrubion
     assert.deepEqual(names(tree, 'walks'), ['Salon']);
     assert.deepEqual(names(tree, 'sections'), ['A–A']);
     assert.deepEqual(names(tree, 'reports'), ['Pomieszczenia', 'Statystyki', 'Energia', 'Dziennik budowy']);
+    assert.equal(names(browserTree({ ...project, hasKitchen: true }), 'reports').at(-1), 'Kuchnia dla stolarza');
     assert.deepEqual(tree.flatMap(g => g.items).filter(i => i.active).map(i => i.name), ['Parter', 'Wariant 1']);
     assert.deepEqual(group(browserTree({ ...project, current: { kind: 'model' } }), 'models').items.map(i => i.active), [true, false]);
 });

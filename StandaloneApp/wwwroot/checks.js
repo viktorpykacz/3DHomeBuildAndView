@@ -66,7 +66,7 @@ export function checkSwings(swings, furniture) {
 }
 
 /** Odległość wzdłuż półprostej z punktu p w kierunku dir do obróconego prostokąta albo Infinity. */
-function rayToRect(p, dir, r) {
+export function rayToRect(p, dir, r) {
     const s = Math.sin(r.angle || 0), c = Math.cos(r.angle || 0), ux = [c, -s], uz = [s, c];
     const local = (x, z) => [x * ux[0] + z * ux[1], x * uz[0] + z * uz[1]];
     const [px, pz] = local(p.x - r.cx, p.z - r.cz), [dx, dz] = local(dir.x, dir.z);
