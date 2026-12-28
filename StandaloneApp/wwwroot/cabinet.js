@@ -4,6 +4,8 @@
 // Zapis w meblu: cabinet = { columns: [{ width?, zones: [{ front, height?, glass?, drawers?, shelves?, fitting?, inner? }] }] },
 // strefy od dołu do góry, brak wymiaru = równy podział reszty. Brak pola cabinet = wygląd z DEFAULTS.
 
+import { SIPHON, basinParts, basinsOf, bathRegion, bowlDrop, packBath, readBath, siphonParts, vanityColumns } from './vanity.js';
+
 export const FRONTS = {
     LEFT: 'Drzwi, zawiasy z lewej', RIGHT: 'Drzwi, zawiasy z prawej', PAIR: 'Drzwi podwójne', DRAWER: 'Szuflada', PULL: 'Front wysuwany (cargo, kosze)',
     LIFT: 'Otwierany do góry', OPEN: 'Bez frontu', BLIND: 'Zaślepka (stały front)', DROP: 'Zmywarka (opuszczany)',
@@ -12,11 +14,11 @@ export const FRONTS = {
 export const FITTING_NAMES = {
     NONE: 'Puste', SINK: 'Miejsce na syfon', CAROUSEL: 'Karuzela', CORNER: 'Wysuw narożny', CARGO: 'Kosze cargo', BINS: 'Kosze na odpady',
     CUTLERY: 'Wkład na sztućce', PLATES: 'Wkład na talerze', DISHWASHER: 'Zmywarka', FRIDGE: 'Lodówka', FREEZER: 'Zamrażarka',
-    OVEN: 'Piekarnik', MICROWAVE: 'Mikrofalówka', WASHER: 'Pralka', HOOD: 'Okap', BROOM: 'Miejsce na odkurzacz i szczotki'
+    OVEN: 'Piekarnik', MICROWAVE: 'Mikrofalówka', WASHER: 'Pralka', HOOD: 'Okap', BROOM: 'Miejsce na odkurzacz i szczotki', LAUNDRY: 'Kosz na pranie'
 };
 const DOOR = ['NONE', 'SINK', 'CAROUSEL', 'CORNER', 'WASHER', 'HOOD', 'BROOM'];
 /** Okucia, które można wybrać do danego frontu. */
-export const FITTINGS = { LEFT: DOOR, RIGHT: DOOR, PAIR: DOOR, LIFT: ['NONE', 'HOOD'], OPEN: ['NONE'], BLIND: ['NONE'], DRAWER: ['NONE', 'CUTLERY', 'PLATES', 'SINK'], PULL: ['CARGO', 'BINS'], DROP: ['DISHWASHER'], OVEN: ['OVEN'], MICRO: ['MICROWAVE'] };
+export const FITTINGS = { LEFT: DOOR, RIGHT: DOOR, PAIR: DOOR, LIFT: ['NONE', 'HOOD'], OPEN: ['NONE'], BLIND: ['NONE'], DRAWER: ['NONE', 'CUTLERY', 'PLATES', 'SINK'], PULL: ['CARGO', 'BINS', 'LAUNDRY'], DROP: ['DISHWASHER'], OVEN: ['OVEN'], MICRO: ['MICROWAVE'] };
 const DEVICES = ['OVEN', 'MICROWAVE', 'WASHER', 'HOOD'];
 const isBuiltIn = front => front === 'OVEN' || front === 'MICRO'; // sprzęt widoczny z przodu, bez frontu meblowego
 export const isDoor = front => front === 'LEFT' || front === 'RIGHT' || front === 'PAIR';
@@ -37,13 +39,22 @@ const CABINETS = {
     kitchen_base: plain(0.1), kitchen_drawers: plain(0.1), kitchen_tall: plain(0.1), kitchen_wall: plain(0, { isLow: true }),
     kitchen_dishwasher: plain(0.1, { only: ['DROP'] }), kitchen_fridge: plain(0.1, { only: ['LEFT', 'RIGHT'] }),
     kitchen_worktop: { plinth: 0.1, region: (w, h, d) => ({ w, h: h - 0.04, d: d - 0.02, z: 0 }), hasTop: true },
-    kitchen_island: { plinth: 0.1, region: (w, h, d) => ({ w: w - 0.04, h: h - 0.04, d: d * 0.7, z: d * 0.3 - 0.01 }), hasTop: true }
+    kitchen_island: { plinth: 0.1, region: (w, h, d) => ({ w: w - 0.04, h: h - 0.04, d: d * 0.7, z: d * 0.3 - 0.01 }), hasTop: true },
+    bath_vanity: { bath: 'BASIN' }, bath_tall: { bath: 'TALL' } // miejsce korpusu wynika z cabinet.bath
 };
+/** Miejsce szafki w meblu { w, h, d, z, y: spód, plinth }, a w łazience także bath (pełny zapis). */
+function regionOf(assetId, dims, config) {
+    const { plinth, region, bath } = CABINETS[assetId];
+    if (!bath) return { y: 0, plinth, ...region(dims.x, dims.y, dims.z) };
+    const full = readBath(config?.bath, dims, bath === 'BASIN');
+    return { ...bathRegion(dims, full), bath: full };
+}
+export const isBath = assetId => !!CABINETS[assetId]?.bath;
 export const isCabinet = assetId => !!CABINETS[assetId];
 /** Fronty do wyboru dla mebla; zmywarka i lodówka mają swoje wnętrze i nie zmieniają się w szafkę. */
-export const frontsFor = assetId => CABINETS[assetId].only || Object.keys(FRONTS).filter(f => f !== 'DROP' && (f !== 'OVEN' || CABINETS[assetId].plinth > 0));
+export const frontsFor = assetId => CABINETS[assetId].only || (isBath(assetId) && ['LEFT', 'RIGHT', 'PAIR', 'DRAWER', 'PULL', 'OPEN', 'BLIND']) || Object.keys(FRONTS).filter(f => f !== 'DROP' && (f !== 'OVEN' || CABINETS[assetId].plinth > 0));
 /** Okucia i sprzęt do wyboru za danym frontem w tym meblu. */
-export const fittingsFor = (assetId, front) => FITTINGS[front].filter(f => ({ HOOD: assetId === 'kitchen_wall', BROOM: assetId === 'kitchen_tall', WASHER: CABINETS[assetId].plinth > 0 })[f] ?? true);
+export const fittingsFor = (assetId, front) => FITTINGS[front].filter(f => isBath(assetId) ? ['NONE', 'LAUNDRY', 'BINS', 'CARGO'].includes(f) : ({ LAUNDRY: false, HOOD: assetId === 'kitchen_wall', BROOM: assetId === 'kitchen_tall', WASHER: CABINETS[assetId].plinth > 0 })[f] ?? true);
 export const isAppliance = assetId => !!CABINETS[assetId]?.only;
 
 /** Szerokość drzwi: powyżej 60 cm dwa skrzydła. */
@@ -66,15 +77,17 @@ const DEFAULTS = {
     kitchen_wall: w => modules(w, front => [{ front, shelves: 1 }]),
     kitchen_tall: w => modules(w, front => [{ front, shelves: 2 }, { front, shelves: 2 }]),
     kitchen_worktop: w => modules(w, front => [{ front, shelves: 1 }]),
-    kitchen_island: w => modules(w, front => [{ front, shelves: 1 }])
+    kitchen_island: w => modules(w, front => [{ front, shelves: 1 }]),
+    bath_vanity: (w, r) => ({ columns: vanityColumns({ x: w }, r.bath).map(width => ({ ...(width && { width }), zones: [{ front: 'DRAWER' }, { front: 'DRAWER' }] })) }),
+    bath_tall: w => modules(w, front => [{ front, shelves: 1 }, { front, shelves: 2 }])
 };
 
 const size = v => Number.isFinite(v) && v > 0 ? Math.max(MIN_SIZE, v) : null;
 const count = (v, max) => Math.max(0, Math.min(max, Math.round(Number(v) || 0)));
 
 /** Pełny zapis szafki: brakujące i niedozwolone wartości zastąpione domyślnymi. */
-export function readCabinet(config, assetId, { x: w, y: h, z: d }) {
-    const region = CABINETS[assetId].region(w, h, d), base = DEFAULTS[assetId](region.w), fronts = frontsFor(assetId), appliance = isAppliance(assetId);
+export function readCabinet(config, assetId, dims) {
+    const region = regionOf(assetId, dims, config), base = DEFAULTS[assetId](region.w, region), fronts = frontsFor(assetId), appliance = isAppliance(assetId);
     const given = Array.isArray(config?.columns) && config.columns.every(c => Array.isArray(c?.zones) && c.zones.length) && config.columns.length ? config : base;
     const columns = (appliance ? base : given).columns.slice(0, MAX.columns).map((column, c) => ({
         width: size(column.width),
@@ -87,7 +100,7 @@ export function readCabinet(config, assetId, { x: w, y: h, z: d }) {
             };
         })
     }));
-    return { columns };
+    return region.bath ? { bath: region.bath, columns } : { columns };
 }
 
 /** Podział długości: podane wymiary zostają, puste dzielą resztę po równo; gdy pustych nie ma, różnicę bierze największy. */
@@ -104,13 +117,16 @@ export function splitSizes(total, sizes) {
 
 /** Strefy z położeniem na froncie mebla (x od środka, y od spodu): [{ id, column, index, x0, x1, y0, y1, ...strefa }]. */
 export function cabinetZones(assetId, dims, config) {
-    const { columns } = readCabinet(config, assetId, dims), { plinth, region } = CABINETS[assetId], r = region(dims.x, dims.y, dims.z);
+    const { columns } = readCabinet(config, assetId, dims), r = regionOf(assetId, dims, config), low = r.y + r.plinth;
+    // Pod umywalką program sam robi miejsce na syfon (siphons: jego osie) i misę (drop: o ile schodzi w szafkę)
+    const basins = r.bath?.count ? basinsOf(dims, r.bath) : [];
+    const under = z => { const siphons = z.y1 > r.h - SIPHON.height + 1e-6 ? basins.filter(b => b.x > z.x0 && b.x < z.x1).map(b => b.x) : [], isUnder = z.y1 > r.h - 1e-6 && basins.some(b => b.x1 > z.x0 && b.x0 < z.x1); return siphons.length || isUnder ? { ...z, siphons, drop: isUnder ? bowlDrop(r.bath) : 0 } : z; };
     const widths = splitSizes(r.w, columns.map(c => c.width));
     let x = -r.w / 2;
     return columns.flatMap(({ zones }, column) => {
-        const x0 = x, x1 = x += widths[column], heights = splitSizes(r.h - plinth, zones.map(z => z.height));
-        let y = plinth;
-        return zones.map((zone, index) => ({ ...zone, id: `${column}.${index}`, column, index, x0, x1, y0: y, y1: y += heights[index] }));
+        const x0 = x, x1 = x += widths[column], heights = splitSizes(r.h - low, zones.map(z => z.height));
+        let y = low;
+        return zones.map((zone, index) => under({ ...zone, id: `${column}.${index}`, column, index, x0, x1, y0: y, y1: y += heights[index] }));
     });
 }
 
@@ -118,13 +134,13 @@ export function cabinetZones(assetId, dims, config) {
 export const railLength = depth => Math.max(0.15, Math.min(0.55, Math.floor((depth - 0.03) * 20 + 1e-6) / 20));
 
 /** Skrzynka szuflady między x0 i x1, od y do y + h, wysunięta do z1; tray to wkład. */
-export function drawerBox(x0, x1, y, h, z1, length, tray = 'NONE') {
+export function drawerBox(x0, x1, y, h, z1, length, tray = 'NONE', siphons = null) {
     const t = 0.012, z0 = z1 - length, parts = [];
     if (tray === 'SINK') { // wycięcie na syfon: z tyłu zostają dwie boczne komory
-        const cx = (x0 + x1) / 2, gap = Math.min(0.12, (x1 - x0) * 0.2), mid = z1 - length * 0.35;
+        const gap = siphons ? SIPHON.half : Math.min(0.12, (x1 - x0) * 0.2), mid = z1 - length * 0.35, cuts = siphons || [(x0 + x1) / 2];
         parts.push(span('white', x0, x1, y, y + t, mid, z1));
-        for (const [a, b] of [[x0, cx - gap], [cx + gap, x1]]) parts.push(span('white', a, b, y, y + t, z0, mid), span('inox', a, b, y + t, y + h, z0, z0 + t));
-        parts.push(span('inox', cx - gap - t, cx - gap, y + t, y + h, z0 + t, mid), span('inox', cx + gap, cx + gap + t, y + t, y + h, z0 + t, mid), span('inox', cx - gap, cx + gap, y + t, y + h, mid, mid + t));
+        for (const [a, b] of [x0, ...cuts.map(c => c + gap)].map((a, i) => [a, i < cuts.length ? cuts[i] - gap : x1]).filter(([a, b]) => b - a > t)) parts.push(span('white', a, b, y, y + t, z0, mid), span('inox', a, b, y + t, y + h, z0, z0 + t));
+        for (const cx of cuts) parts.push(span('inox', cx - gap - t, cx - gap, y + t, y + h, z0 + t, mid), span('inox', cx + gap, cx + gap + t, y + t, y + h, z0 + t, mid), span('inox', cx - gap, cx + gap, y + t, y + h, mid, mid + t));
     } else parts.push(span('white', x0, x1, y, y + t, z0, z1), span('inox', x0, x1, y + t, y + h, z0, z0 + t));
     parts.push(span('inox', x0, x0 + t, y + t, y + h, z0 + t, z1), span('inox', x1 - t, x1, y + t, y + h, z0 + t, z1));
     const a = x0 + t, b = x1 - t, floor = y + t;
@@ -161,16 +177,16 @@ function frontParts({ x0, x1, y0, y1 }, d, isGlass) {
 }
 
 /** Fronty i wnętrze jednej strefy. bounds: światło korpusu, inner: miejsce między półkami konstrukcyjnymi. */
-function zoneModel(zone, inner, z0, d) {
+function zoneModel(zone, inner, z0, d, isBathroom = false) {
     const { id, front, fitting } = zone, { x0, x1, y0, y1 } = inner, zf = d - FRONT, length = railLength(zf - z0), h = y1 - y0, w = x1 - x0, cx = (x0 + x1) / 2;
     const moving = [], fixed = [], glass = zone.glass;
     // crate: wymiary skrzynki szuflady dla stolarza (face: front szuflady wewnętrznej)
     const add = (key, name, motion, frontList, inside, behind = [], crate = null) => { moving.push({ id: key, name, motion, front: frontList, inside, behind, zone: id, ...(crate && { crate: { w: w - 0.012, length, ...crate } }) }); return key; };
     const slide = (dist = length) => ({ kind: 'SLIDE', dist });
-    const inBox = (y, height, tray, z1 = zf) => drawerBox(x0 + 0.006, x1 - 0.006, y, height, z1, length, tray);
+    const inBox = (y, height, tray, z1 = zf) => drawerBox(x0 + 0.006, x1 - 0.006, y, height, z1, length, zone.siphons?.length ? 'SINK' : tray, zone.siphons?.length ? zone.siphons : null);
 
     if (front === 'DRAWER') {
-        const hasInner = zone.inner && h >= 0.2, own = hasInner ? h - 0.1 : h, height = Math.max(0.05, Math.min(0.2, own - 0.045));
+        const hasInner = zone.inner && h >= 0.2 && !zone.siphons, own = hasInner ? h - 0.1 : h, height = Math.max(0.05, Math.min(0.2, own - 0.045, zone.drop ? h - zone.drop - 0.02 : 1));
         const outer = add(id, 'szufladę', slide(), frontParts(zone, d), inBox(y0 + 0.012, height, fitting), [], { h: height });
         if (hasInner) add(`${id}.i0`, 'szufladę wewnętrzną', slide(length - 0.03), [], [...inBox(y1 - 0.085, 0.06, fitting === 'CUTLERY' ? 'NONE' : 'CUTLERY', zf - 0.03), span('white', x0 + 0.006, x1 - 0.006, y1 - 0.085, y1 - 0.02, zf - 0.03, zf - 0.014)], [outer], { h: 0.06, face: 0.065 });
         return { moving, fixed };
@@ -188,7 +204,10 @@ function zoneModel(zone, inner, z0, d) {
     }
     if (front === 'PULL') {
         const parts = [], a = x0 + 0.015, b = x1 - 0.015, back = zf - length;
-        if (fitting === 'BINS') {
+        if (fitting === 'LAUNDRY') {
+            const high = Math.min(0.6, h - 0.06);
+            parts.push(...basket(a, b, y0 + 0.012, back, zf, high), span('linen', a + 0.012, b - 0.012, y0 + 0.02, y0 + 0.02 + high * 0.85, back + 0.012, zf - 0.012));
+        } else if (fitting === 'BINS') {
             const n = Math.max(2, Math.min(3, Math.floor(length / 0.17))), step = length / n, height = Math.min(0.42, h - 0.06);
             parts.push(span('inox', a, b, y0 + 0.01, y0 + 0.025, back, zf));
             for (let i = 0; i < n; i++) parts.push(span('dark', a + 0.01, b - 0.01, y0 + 0.025, y0 + 0.025 + height, back + i * step + 0.008, back + (i + 1) * step - 0.008));
@@ -197,7 +216,7 @@ function zoneModel(zone, inner, z0, d) {
             for (let i = 0; i < n; i++) { const y = y0 + 0.015 + i * step; parts.push(...basket(a, b, y, back, zf), ...[0.25, 0.5, 0.75].flatMap(k => jars(a + 0.01, b - 0.01, y + 0.008, back + length * k, y + step))); }
             for (const z of [back, zf - 0.01]) parts.push(span('inox', cx - 0.005, cx + 0.005, y0 + 0.015, y1 - 0.015, z, z + 0.01));
         }
-        add(id, fitting === 'BINS' ? 'kosze na odpady' : 'cargo', slide(), frontParts(zone, d), parts);
+        add(id, { BINS: 'kosze na odpady', LAUNDRY: 'kosz na pranie' }[fitting] || 'cargo', slide(), frontParts(zone, d), parts);
         return { moving, fixed };
     }
 
@@ -212,7 +231,7 @@ function zoneModel(zone, inner, z0, d) {
 
     const deep = zf - (front === 'OPEN' ? 0 : 0.02);
     const shelf = (y, mat = 'white') => fixed.push(span(mat, x0, x1, y, y + T, z0 + 0.01, deep));
-    const inDrawer = (i, y, height, mat = 'white') => add(`${id}.i${i}`, 'szufladę wewnętrzną', slide(length - 0.03), [], [...inBox(y + 0.012, height - 0.03, i === 0 && fitting === 'NONE' ? 'PLATES' : 'NONE', zf - 0.03),
+    const inDrawer = (i, y, height, mat = 'white') => add(`${id}.i${i}`, 'szufladę wewnętrzną', slide(length - 0.03), [], [...inBox(y + 0.012, height - 0.03, i === 0 && fitting === 'NONE' && !isBathroom ? 'PLATES' : 'NONE', zf - 0.03),
         span(mat, x0 + 0.006, x1 - 0.006, y + 0.008, y + Math.min(height - 0.02, 0.12), zf - 0.03, zf - 0.014)], behind, { h: height - 0.03, face: Math.min(height - 0.02, 0.12) - 0.008 });
     if (fitting === 'SINK') fixed.push(tube('inox', cx, y1 - Math.min(0.28, h * 0.5), (z0 + zf) / 2, 0.025, Math.min(0.28, h * 0.5)), tube('white', cx, y1 - Math.min(0.36, h * 0.65), (z0 + zf) / 2, 0.045, 0.1),
         span('white', cx - 0.02, cx + 0.02, y1 - Math.min(0.3, h * 0.5), y1 - Math.min(0.3, h * 0.5) + 0.04, z0 + 0.01, (z0 + zf) / 2));
@@ -242,7 +261,11 @@ function zoneModel(zone, inner, z0, d) {
     }
     if (fitting === 'FRIDGE') for (let k = 1; k < 5; k++) { const y = y0 + h * k / 5; shelf(y, 'glass'); if (k % 2) fixed.push(...jars(x0 + 0.03, x1 - 0.03, y + T, zf - 0.15, y + h / 5)); }
     if (fitting === 'FREEZER') for (let i = 0; i < 3; i++) inDrawer(i, y0 + h * i / 3, h / 3);
-    if (hasInterior(zone)) {
+    if (zone.siphons?.length) { // syfon wisi u góry, półki i szuflady zostają pod nim
+        for (const x of zone.siphons) fixed.push(...siphonParts(x, zone.y1, zone.drop));
+        const room = zone.y1 - SIPHON.height - 0.02 - y0;
+        for (let k = 1; k <= zone.shelves && room > 0.12; k++) { shelf(y0 + room * k / zone.shelves - T); boards++; }
+    } else if (hasInterior(zone)) {
         const { drawers: n, shelves } = zone, height = n ? Math.min(0.22, h * (shelves ? 0.65 : 1) / n) : 0, from = y0 + n * height;
         for (let i = 0; i < n && height > 0.06; i++) {
             if (front === 'OPEN') add(`${id}.i${i}`, 'szufladę', slide(), [span('front', x0 + GAP, x1 - GAP, y0 + i * height + GAP, y0 + (i + 1) * height - GAP, zf - FRONT, zf)], inBox(y0 + i * height + 0.012, height - 0.04, 'NONE', zf - FRONT), [], { h: height - 0.04 });
@@ -267,30 +290,33 @@ function zoneModel(zone, inner, z0, d) {
  * motion: SLIDE { dist } w stronę +z, HINGE { x, z, angle } wokół pionu, LIFT { y, z, angle } wokół poziomu, SPIN { x, z, angle }.
  */
 export function cabinetModel(assetId, dims, config) {
-    const { plinth, region, hasTop } = CABINETS[assetId], { x: w, y: h, z: d } = dims, r = region(w, h, d), zones = cabinetZones(assetId, dims, config);
+    const { hasTop } = CABINETS[assetId], { x: w, y: h, z: d } = dims, r = regionOf(assetId, dims, config), { plinth, bath } = r, low = r.y + plinth, drop = bath ? bowlDrop(bath) : 0, zones = cabinetZones(assetId, dims, config);
     const zf = r.d - FRONT, common = plinth ? [box('dark', 0, 0, (r.d - 0.06) / 2, r.w - 0.02, plinth, r.d - 0.06)] : [];
     const shell = [...common], moving = [], blind = [], frame = [];
     for (const column of new Set(zones.map(z => z.column))) {
         const own = zones.filter(z => z.column === column), { x0, x1 } = own[0], y1 = own.at(-1).y1, mat = own.some(z => z.fitting === 'DISHWASHER') ? 'inox' : 'white';
-        shell.push(span(mat, x0, x0 + T, plinth, y1, 0, zf), span(mat, x1 - T, x1, plinth, y1, 0, zf), span(mat, x0 + T, x1 - T, plinth, plinth + T, 0, zf), span(mat, x0 + T, x1 - T, y1 - T, y1, 0, zf), span(mat, x0 + T, x1 - T, plinth + T, y1 - T, 0, BACK));
-        const board = { x0, x1, y0: plinth, y1, depth: zf, dividers: 0, shelves: 0 };
+        shell.push(span(mat, x0, x0 + T, low, y1, 0, zf), span(mat, x1 - T, x1, low, y1, 0, zf), span(mat, x0 + T, x1 - T, low, low + T, 0, zf),
+            ...(drop ? [span(mat, x0 + T, x1 - T, y1 - 0.08, y1, BACK, BACK + T), span(mat, x0 + T, x1 - T, y1 - 0.08, y1, zf - T, zf)] : [span(mat, x0 + T, x1 - T, y1 - T, y1, 0, zf)]), // nad misą dwa trawersy zamiast wieńca
+            span(mat, x0 + T, x1 - T, low + T, y1 - T, 0, BACK));
+        const board = { x0, x1, y0: low, y1, depth: zf, dividers: 0, shelves: 0 };
         frame.push(board);
         own.forEach((zone, i) => {
             const below = own[i - 1], above = own[i + 1], isSplit = (a, b) => !(a.front === 'DRAWER' && b.front === 'DRAWER'); // między szufladami nie ma półki
             if (above && isSplit(zone, above)) board.dividers++;
             if (above && isSplit(zone, above)) shell.push(span(mat, x0 + T, x1 - T, zone.y1 - T / 2, zone.y1 + T / 2, BACK, zf));
             const inner = { x0: x0 + T, x1: x1 - T, y0: below ? zone.y0 + (isSplit(below, zone) ? T / 2 : 0) : zone.y0 + T, y1: above ? zone.y1 - (isSplit(zone, above) ? T / 2 : 0) : zone.y1 - T };
-            const made = zoneModel(zone, inner, BACK, r.d);
+            const made = zoneModel(zone, inner, BACK, r.d, !!bath);
             shell.push(...made.fixed, ...made.blind || []);
             blind.push(...made.blind || []);
             board.shelves += made.shelves || 0;
             moving.push(...made.moving);
         });
     }
-    const top = hasTop ? [box('wood', 0, h - 0.04, d / 2, w, 0.04, d)] : [];
+    const top = hasTop ? [box('wood', 0, h - 0.04, d / 2, w, 0.04, d)] : bath?.count ? basinParts(dims, bath) : [];
+    const half = r.w / 2, solid = r.h - drop, hull = [span('white', -half, half, low, solid, 0, zf), ...(drop ? [span('white', -half, half, solid, r.h, 0, BACK), span('white', -half, half, solid, r.h, zf - T, zf), ...[-1, 1].map(s => span('white', s > 0 ? half - T : -half, s > 0 ? half : T - half, solid, r.h, BACK, zf - T))] : [])]; // misa widoczna w otworze blatu
     const shift = parts => parts.map(p => ({ ...p, z: p.z + r.z }));
     return {
-        body: [...shift([...common, box('white', 0, plinth, zf / 2, r.w, r.h - plinth, zf), ...blind]), ...top], shell: [...shift(shell), ...top],
+        body: [...shift([...common, ...hull, ...blind]), ...top], shell: [...shift(shell), ...top],
         isSeeThrough: zones.some(z => z.front === 'OPEN' || z.glass), frame, blind: shift(blind),
         moving: moving.map(p => ({ ...p, front: shift(p.front), inside: shift(p.inside), motion: 'z' in p.motion ? { ...p.motion, z: p.motion.z + r.z } : p.motion }))
     };
@@ -304,6 +330,10 @@ export function packCabinet(config, assetId, dims) {
         zones: zones.map(z => ({ front: z.front, ...(z.height && { height: mm(z.height) }), ...(z.fitting !== FITTINGS[z.front][0] && { fitting: z.fitting }), ...(z.glass && { glass: true }), ...(z.inner && { inner: true }),
             ...(hasInterior(z) && z.drawers && { drawers: z.drawers }), ...(hasInterior(z) && z.shelves && { shelves: z.shelves }) }))
     })) });
+    if (isBath(assetId)) {
+        const bath = packBath(config?.bath, dims, CABINETS[assetId].bath === 'BASIN'), own = pack(config), isUsual = JSON.stringify(own) === JSON.stringify(pack({ bath: config?.bath }));
+        return bath || !isUsual ? { ...(bath && { bath }), ...(!isUsual && own) } : undefined;
+    }
     const packed = pack(config);
     return JSON.stringify(packed) === JSON.stringify(pack(null)) ? undefined : packed;
 }
@@ -323,11 +353,11 @@ export function closedParts(assetId, dims, config) {
 
 /** Fronty z uchwytem: { part: obrys frontu, id, across: uchwyt poziomo, isLow: na dole, side: 1 z prawej, -1 z lewej }. */
 export function handledFronts(assetId, dims, config) {
-    const zones = new Map(cabinetZones(assetId, dims, config).map(z => [z.id, z])), { isLow } = CABINETS[assetId];
+    const zones = new Map(cabinetZones(assetId, dims, config).map(z => [z.id, z])), { isLow } = CABINETS[assetId], isTall = assetId === 'bath_tall';
     return cabinetModel(assetId, dims, config).moving.filter(p => p.front.length && !isBuiltIn(zones.get(p.zone).front)).map(p => {
         const x0 = Math.min(...p.front.map(q => q.x - q.w / 2)), x1 = Math.max(...p.front.map(q => q.x + q.w / 2)), y0 = Math.min(...p.front.map(q => q.y)), y1 = Math.max(...p.front.map(q => q.y + q.h));
         const { front } = zones.get(p.zone), isDoorLeaf = p.motion.kind === 'HINGE', { z, d } = p.front[0];
-        return { id: p.id, part: { x: (x0 + x1) / 2, y: y0, z, w: x1 - x0, h: y1 - y0, d }, across: !isDoorLeaf, isLow: front === 'LIFT' || (isDoorLeaf && (!!isLow || y0 > 0.5)), side: isDoorLeaf && p.motion.angle > 0 ? -1 : 1 };
+        return { id: p.id, part: { x: (x0 + x1) / 2, y: y0, z, w: x1 - x0, h: y1 - y0, d }, across: !isDoorLeaf, isLow: front === 'LIFT' || (isDoorLeaf && (!!isLow || y0 > (isTall ? 1 : 0.5))), side: isDoorLeaf && p.motion.angle > 0 ? -1 : 1, ...(isDoorLeaf && isTall && y0 < 1 && y1 > 1.2 && { at: 1.1 }) };
     });
 }
 
@@ -335,10 +365,10 @@ export function handledFronts(assetId, dims, config) {
 export const cabinetDevices = (assetId, dims, config) => config && isCabinet(assetId) && !isAppliance(assetId) ? cabinetZones(assetId, dims, config).filter(z => DEVICES.includes(z.fitting)).map(z => ({ kind: z.fitting, id: z.id, x: (z.x0 + z.x1) / 2, y: (z.y0 + z.y1) / 2 })) : [];
 
 /** Boki wykończeniowe w kolorze frontów, 3 mm na zewnątrz korpusu, więc przy sąsiedniej szafce ich nie widać. */
-export function sidePanels(assetId, { x: w, y: h, z: d }) {
+export function sidePanels(assetId, dims, config = null) {
     if (!isCabinet(assetId)) return [];
-    const { region } = CABINETS[assetId], r = region(w, h, d);
-    return [-1, 1].map(s => box('side', s * (r.w / 2 + 0.0015), 0, r.z + r.d / 2, 0.003, r.h, r.d - 0.002));
+    const r = regionOf(assetId, dims, config);
+    return [-1, 1].map(s => box('side', s * (r.w / 2 + 0.0015), r.y, r.z + r.d / 2, 0.003, r.h - r.y, r.d - 0.002));
 }
 
 /** Listwa LED pod szafką wiszącą, na całej szerokości, więc przy sąsiedniej szafce ciągnie się dalej. */
@@ -346,14 +376,15 @@ export const underLight = ({ x: w, z: d }) => [box('inox', 0, -0.008, d - 0.05, 
 
 /** Szafka odbita w lustrze: zawiasy i kolumny po drugiej stronie. */
 export function mirrorCabinet(config) {
+    const swap = { LEFT: 'RIGHT', RIGHT: 'LEFT' }, at = swap[config?.bath?.at];
+    if (at) config = { ...config, bath: { ...config.bath, at } };
     if (!config?.columns) return config;
-    const swap = { LEFT: 'RIGHT', RIGHT: 'LEFT' };
     return { ...config, columns: [...config.columns].reverse().map(c => ({ ...c, zones: c.zones.map(z => ({ ...z, front: swap[z.front] || z.front })) })) };
 }
 
 // ---- Gotowe zestawy ----
 
-const LOWER = ['kitchen_base', 'kitchen_drawers', 'kitchen_worktop', 'kitchen_island'], UPPER = ['kitchen_wall'], HIGH = ['kitchen_tall'];
+const LOWER = ['kitchen_base', 'kitchen_drawers', 'kitchen_worktop', 'kitchen_island'], UPPER = ['kitchen_wall'], HIGH = ['kitchen_tall'], VANITY = ['bath_vanity'], BATH_TALL = ['bath_tall'];
 const preset = (name, on, zones) => ({ name, on, make: ({ x }) => single(...zones(doorFor(x))) });
 export const CABINET_PRESETS = {
     DOOR: preset('Drzwi i półka', LOWER, front => [{ front, shelves: 1 }]),
@@ -383,7 +414,15 @@ export const CABINET_PRESETS = {
     TALL_OVEN_MICRO: preset('Piekarnik i mikrofalówka', HIGH, front => [{ front: 'DRAWER', height: 0.37 }, { front: 'DRAWER', height: 0.37 }, { front: 'OVEN', height: 0.595 }, { front: 'MICRO', height: 0.38 }, { front }]),
     TALL_BROOM: preset('Szafka gospodarcza', HIGH, front => [{ front, fitting: 'BROOM' }]),
     TALL_CARGO: preset('Wysokie cargo', HIGH, () => [{ front: 'PULL', fitting: 'CARGO' }]),
-    TALL_DRAWERS: preset('Szuflady na dole, drzwi u góry', HIGH, front => [{ front: 'DRAWER', height: 0.32 }, { front: 'DRAWER', height: 0.32 }, { front: 'DRAWER', height: 0.16, fitting: 'CUTLERY' }, { front, shelves: 3 }])
+    TALL_DRAWERS: preset('Szuflady na dole, drzwi u góry', HIGH, front => [{ front: 'DRAWER', height: 0.32 }, { front: 'DRAWER', height: 0.32 }, { front: 'DRAWER', height: 0.16, fitting: 'CUTLERY' }, { front, shelves: 3 }]),
+    VANITY_DRAWERS: preset('2 szuflady', VANITY, () => [{ front: 'DRAWER' }, { front: 'DRAWER' }]),
+    VANITY_DOOR: preset('Drzwi i półka', VANITY, front => [{ front, shelves: 1 }]),
+    VANITY_DRAWER_SHELF: preset('Szuflada, pod nią otwarta półka', VANITY, () => [{ front: 'OPEN' }, { front: 'DRAWER', height: 0.25 }]),
+    VANITY_OPEN: preset('Bez frontu, półka', VANITY, () => [{ front: 'OPEN', shelves: 1 }]),
+    BATH_DOORS: preset('Drzwi i półki', BATH_TALL, front => [{ front, shelves: 1 }, { front, shelves: 2 }]),
+    BATH_LAUNDRY: preset('Kosz na pranie, nad nim drzwi', BATH_TALL, front => [{ front: 'PULL', fitting: 'LAUNDRY', height: 0.6 }, { front, shelves: 2 }]),
+    BATH_DRAWERS: preset('Szuflady na dole, drzwi u góry', BATH_TALL, front => [{ front: 'DRAWER', height: 0.25 }, { front: 'DRAWER', height: 0.25 }, { front, shelves: 2 }]),
+    BATH_NICHE: preset('Drzwi, na środku otwarta wnęka', BATH_TALL, front => [{ front, shelves: 1 }, { front: 'OPEN', height: 0.35 }, { front, shelves: 1 }])
 };
 export const presetsFor = assetId => Object.entries(CABINET_PRESETS).filter(([, p]) => p.on.includes(assetId)).map(([id, { name }]) => ({ id, name }));
 

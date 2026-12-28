@@ -4,7 +4,8 @@ import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, fitToWindow, frontHandles, furnitureParts, hasHandles, isWardrobe } from './furniture.js';
 import { WARDROBE_DOORS, WARDROBE_MIRRORS, WARDROBE_PRESETS, WARDROBE_ZONES, fullWardrobe, leafCount, newCloset, newHallway, newWardrobe, packWardrobe, wardrobeFronts, wardrobeModel, wardrobeNotes, wardrobeSides, wardrobeZones } from './wardrobe.js';
-import { CABINET_PRESETS, FITTING_NAMES, FRONTS, KITCHEN_INSIDE, cabinetDevices, cabinetModel, cabinetZones, fitDoors, fittingsFor, frontTarget, frontsFor, handledFronts, hasInterior, isAppliance, isCabinet, isDoor, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, sidePanels, toggleFront, underLight } from './cabinet.js';
+import { BASINS, BASIN_PLACES, BATH_MOUNTS, TAPS, basinParts, basinsOf, readBath, refitColumns, rimHeight, vanityNotes, vanityPoints } from './vanity.js';
+import { CABINET_PRESETS, FITTING_NAMES, FRONTS, KITCHEN_INSIDE, cabinetDevices, cabinetModel, cabinetZones, fitDoors, fittingsFor, frontTarget, frontsFor, handledFronts, hasInterior, isAppliance, isBath, isCabinet, isDoor, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, sidePanels, toggleFront, underLight } from './cabinet.js';
 import { WIDTHS, addItem, isTall, kitchenLook, mergeItem, moveItem, removeItem as removeCabinet, setKind, setWidth, splitItem, splitWorktop, widthLimits } from './kitchen-wall.js';
 import { fitKitchen, islandSpot, planIsland, snapPoint, wallReach } from './kitchen.js';
 import { averageColor, findPhotoRect, parseProductText, textureSize } from './material-import.js';
@@ -3936,7 +3937,7 @@ const prepareKitchen = furnitures => { kitchenAround = lookOfKitchen(furnitures)
 
 /** Boki wykończeniowe tam, gdzie nie ma sąsiada, i listwa LED pod szafką wiszącą. */
 const cabinetExtras = (furn, size) => isWardrobe(furn.assetId) ? (furn.sides ? wardrobeSides(size) : []) : [
-    ...(furn.sides ? sidePanels(furn.assetId, size).filter(p => (kitchenAround.sides.get(furn.id) ?? 'LR').includes(p.x < 0 ? 'L' : 'R')) : []),
+    ...(furn.sides ? sidePanels(furn.assetId, size, furn.cabinet).filter(p => (kitchenAround.sides.get(furn.id) ?? 'LR').includes(p.x < 0 ? 'L' : 'R')) : []),
     ...(furn.led && furn.assetId === 'kitchen_wall' ? underLight(size) : [])
 ];
 
@@ -7724,7 +7725,7 @@ function contextState() {
     if (isWalkthroughFPP) return {};
     if (!item) return isSectionView() ? { type: 'SECTION', name: 'przekrój' } : {};
     const furniture = getActiveFloor().furnitures || [], hasFronts = list.every(i => i.type === 'FURNITURE' && furniture.find(f => f.id === i.id)?.assetId.startsWith('kitchen_'));
-    const hasCabinet = selectedCabinets().length > 0, hasOpening = selectedCabinets(isOpenable).length > 0, hasWardrobe = !!selectedWardrobe(), hasKitchen = kitchenSeeds().length > 0;
+    const hasCabinet = selectedCabinets().length > 0 || !!selectedVanity(), hasOpening = selectedCabinets(isOpenable).length > 0, hasWardrobe = !!selectedWardrobe(), hasKitchen = kitchenSeeds().length > 0;
     if (list.length > 1) return { type: item.type, count: list.length, hasFronts, hasCabinet, hasOpening, hasWardrobe, hasKitchen, name: 'zaznaczone' };
     const state = { type: item.type, hasFronts, hasCabinet, hasOpening, hasWardrobe, hasKitchen, name: SELECTION_LABELS[item.type] };
     if (item.type === 'MOULDING') { const found = findMoulding(item.id); if (found) state.name = MOULDINGS[found.part].name.toLowerCase(); }
@@ -8505,7 +8506,8 @@ const WARDROBE_LIMITS = { width: [0.4, 8], height: [0.5, 3], depth: [0.35, 0.9] 
 const WARDROBE_TOOLS = {
     DRAW_WARDROBE: { name: 'Szafa', title: 'Nowa szafa', what: 'szafę', of: 'szafy', depth: 0.65, doors: 'SLIDING' },
     DRAW_HALLWAY: { name: 'Przedpokój', title: 'Nowa zabudowa przedpokoju', what: 'zabudowę', of: 'zabudowy', depth: 0.6, doors: 'HINGED' },
-    DRAW_CLOSET: { name: 'Garderoba', title: 'Nowa garderoba', what: 'garderobę', of: 'garderoby', depth: 0.5, doors: 'NONE', hasCorners: true }
+    DRAW_CLOSET: { name: 'Garderoba', title: 'Nowa garderoba', what: 'garderobę', of: 'garderoby', depth: 0.5, doors: 'NONE', hasCorners: true },
+    DRAW_VANITY: { name: 'Szafka pod umywalkę', what: 'szafkę', of: 'szafki', depth: 0.48, height: 0.85 } // ma własne okno (openNewVanity)
 };
 /** Pola osobne dla każdej ściany: mebel (kopia), dawny zapis, wnętrze, isFresh: z propozycji, isOwn: zmienione ręcznie, anchor: bok stojący w miejscu (−1 lewy, 1 prawy),
  * room: miejsce od niego wzdłuż ściany, isFixed: szerokość wynika z pokoju, corner: { side, depth } szafy stojącej przed końcem tej. */
@@ -8522,14 +8524,14 @@ function wardrobeRuns(pick) {
 }
 
 function previewWardrobe(clientX, clientY, isFree) {
-    const pick = kitchenPick(clientX, clientY, isFree), elevation = getActiveFloor().elevationY, { name, of, depth } = WARDROBE_TOOLS[activeTool];
+    const pick = kitchenPick(clientX, clientY, isFree), elevation = getActiveFloor().elevationY, { name, of, depth, height: tall = 2.4 } = WARDROBE_TOOLS[activeTool];
     const block = (material, { x, z }, a, n, from, to, height, deep) => {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(Math.max(to - from, 0.02), height, deep), material), mid = (from + to) / 2;
         mesh.position.set(x + a.x * mid + n.x * deep / 2, elevation + height / 2, z + a.z * mid + n.z * deep / 2);
         mesh.rotation.y = Math.atan2(n.x, n.z);
         previewGroup.add(mesh);
     };
-    const edge = p => block(kitchenEdge, p.point, p.frame.a, p.n, -0.01, 0.01, 2.4, depth + 0.1);
+    const edge = p => block(kitchenEdge, p.point, p.frame.a, p.n, -0.01, 0.01, tall, depth + 0.1);
     if (wardrobeStart) edge(wardrobeStart);
     if (!pick) return;
     const place = pick.name ? ` (${pick.name})` : '';
@@ -8541,7 +8543,7 @@ function previewWardrobe(clientX, clientY, isFree) {
     }
     const typed = typedSize ? `${typedSize}▏ (Enter) | ` : '', { a, b, error } = wardrobeRuns(pick);
     if (error) { showFloatingBadge(clientX, clientY, `${typed}${name}: ${error}`); return; }
-    block(MAT.previewValid, a.origin, a.a, a.n, 0, a.length, 2.4, depth);
+    block(MAT.previewValid, a.origin, a.a, a.n, 0, a.length, tall, depth);
     if (b) block(MAT.previewValid, b.origin, b.a, b.n, depth, b.length, 2.4, depth);
     showFloatingBadge(clientX, clientY, `${typed}${name}: ${metres(a.length)}${b ? ` + ${metres(b.length)}` : ''}${typed ? '' : place}`);
 }
@@ -8552,11 +8554,11 @@ function clickWardrobe(clientX, clientY, isFree) {
     if (!wardrobeStart) { wardrobeStart = pick; setTelemetry(`${name}: kliknij koniec na tej samej ${hasCorners ? 'albo sąsiedniej ' : ''}ścianie albo wpisz długość i naciśnij Enter. Shift: bez przyciągania. Esc: anuluj.`); return; }
     const runs = wardrobeRuns(pick);
     if (runs.error) { setTelemetry(`${name}: ${runs.error}`, true); return; }
-    const layout = kitchenLayout(wardrobeStart, runs, pick);
+    const start = wardrobeStart, layout = tool === 'DRAW_VANITY' ? null : kitchenLayout(start, runs, pick);
     wardrobeStart = null;
     typedSize = '';
     clearPreviews();
-    openWardrobe({ tool, layout, arms: newArms(tool, layout) });
+    if (layout) openWardrobe({ tool, layout, arms: newArms(tool, layout) }); else openNewVanity(runs.a, start);
     setTelemetry(`Ustaw ${what} w oknie i kliknij „Wstaw ${what}”.`);
 }
 
@@ -8876,11 +8878,303 @@ function initWardrobeEditor() {
     for (const id of ['cancel', 'close']) byId(id).addEventListener('click', closeWardrobe);
 }
 
+// ---- Okno „Szafka pod umywalkę”: szafka z umywalką i słupek obok, wnętrze, wygląd oraz punkty wody (vanity.js) ----
+
+let vanityEditor = null; // { floor, isNew, frame, wallId, u0, u1, anchor (bok, który stoi w miejscu), room, side ('' | LEFT | RIGHT), tallWidth, base, tall (kopie mebli), part, column, tab, hasPoints, opened, preview }
+let vanityStyle = { front: '#f1f3f5' }; // ostatnio wybrany wygląd, do zamknięcia programu
+const VANITY_LIMITS = { width: [0.4, 4], tall: [0.2, 0.8], tallHeight: [0.8, 2.6], rim: [0.6, 1.1], depth: [0.3, 0.7], body: [0.2, 0.9] };
+const VANITY_LOOK = ['front', 'body', 'plinth', 'top', 'handle', 'handleColor', 'sides'];
+const isVanity = assetId => assetId === 'bath_vanity' || assetId === 'vanity';
+const bathOf = furn => readBath(furn.cabinet?.bath, furn.customSize, furn.assetId === 'bath_vanity');
+
+/** Zaznaczona szafka z umywalką: z kreatora albo zwykła (np. z rzutu); słupek otwiera okno razem z szafką, przy której stoi. */
+function selectedVanity() {
+    const list = selectionList(), all = getActiveFloor().furnitures || [], chosen = list.map(i => i.type === 'FURNITURE' && all.find(f => f.id === i.id)), [first] = chosen;
+    if (!first || list.length > 2) return null;
+    const base = isVanity(first.assetId) ? first : first.assetId === 'bath_tall' ? vanityBeside(first, all, 'bath_vanity') : null;
+    return base && chosen.every(f => f === base || f === vanityBeside(base, all, 'bath_tall')) ? base : null;
+}
+
+/** Mebel `assetId` stojący bok w bok z `f` przy tej samej ścianie. */
+function vanityBeside(f, furnitures, assetId) {
+    const own = faceFrame(f.rotY || 0, 0), frame = faceFrame(f.rotY || 0, own.v(f.pos)), half = furnitureSize(f).x / 2, u = frame.u(f.pos);
+    return furnitures.find(o => o !== f && o.assetId === assetId && isSameAngle(o.rotY || 0, f.rotY || 0) && Math.abs(frame.v(o.pos)) < 0.02 && Math.abs(Math.abs(frame.u(o.pos) - u) - half - furnitureSize(o).x / 2) < 0.02) || null;
+}
+
+function newBathUnit(assetId, frame, wallId, look) {
+    return { id: nextId('furn'), assetId, wallId, rotY: frame.rotY, hazard: false, pos: { x: 0, y: 0, z: 0 }, customSize: { ...CATALOG_ITEMS[assetId].size }, ...look };
+}
+
+function openNewVanity(run, start) {
+    const { frame, reach, u } = start, u0 = run.isFromRight ? u - run.length : u;
+    openVanity({ isNew: true, frame, wallId: run.wall.id, u0, u1: u0 + run.length, anchor: run.isFromRight ? 1 : -1, room: run.isFromRight ? u - reach.from : reach.to - u, side: '', tallWidth: 0.35, base: newBathUnit('bath_vanity', frame, run.wall.id, vanityStyle), tall: null, hasPoints: true });
+}
+
+function configureVanity() {
+    const furn = selectedVanity();
+    if (!furn) { setTelemetry('Zaznacz szafkę z umywalką.', true); return; }
+    const own = faceFrame(furn.rotY || 0, 0), frame = faceFrame(furn.rotY || 0, own.v(furn.pos)), tall = vanityBeside(furn, getActiveFloor().furnitures, 'bath_tall'), isPlain = furn.assetId === 'vanity', size = furnitureSize(furn);
+    const base = { ...(isPlain ? vanityStyle : {}), ...structuredClone(furn), assetId: 'bath_vanity', customSize: isPlain ? { ...size, y: CATALOG_ITEMS.bath_vanity.size.y } : { ...size } }, spans = [furn, tall].filter(Boolean).map(f => [frame.u(f.pos) - furnitureSize(f).x / 2, frame.u(f.pos) + furnitureSize(f).x / 2]);
+    openVanity({ isNew: false, frame, wallId: furn.wallId, u0: Math.min(...spans.map(s => s[0])), u1: Math.max(...spans.map(s => s[1])), anchor: -1, room: Infinity, side: !tall ? '' : frame.u(tall.pos) < frame.u(furn.pos) ? 'LEFT' : 'RIGHT',
+        tallWidth: tall ? furnitureSize(tall).x : 0.35, base, tall: tall && { ...structuredClone(tall), customSize: { ...furnitureSize(tall) } }, tallId: tall?.id, hasPoints: false });
+}
+
+function openVanity(state) {
+    vanityEditor = { ...state, floor: getActiveFloor(), part: 'BASE', column: 0, tab: 'LAYOUT', opened: new Map(), preview: null };
+    document.getElementById('cad-vanity-dialog').classList.add('show');
+    document.getElementById('vanity-ok').textContent = state.isNew ? 'Wstaw szafkę' : 'Zastosuj';
+    placeVanity();
+    vanityEditor.column = cabinetZones('bath_vanity', vanityEditor.base.customSize, vanityEditor.base.cabinet).find(z => z.siphons?.length)?.column || 0; // na początek kolumna pod umywalką
+    vanityEditor.preview = createCabinetPreview(document.getElementById('vanity-preview'), { size: () => { const { u0, u1, base, tall } = vanityEditor; return { x: u1 - u0, y: Math.max(rimHeight(base.customSize, base.cabinet?.bath) + 0.15, tall?.customSize.y || 0), z: base.customSize.z }; }, build: buildVanityPreview });
+    renderVanity();
+}
+
+const vanityParts = () => [vanityEditor.base, vanityEditor.side ? vanityEditor.tall : null].filter(Boolean);
+
+/** Rozstawia szafkę i słupek na odcinku u0–u1. */
+function placeVanity() {
+    const ed = vanityEditor, { frame, side } = ed, min = VANITY_LIMITS.width[0];
+    ed.tallWidth = side ? Math.max(VANITY_LIMITS.tall[0], Math.min(ed.tallWidth, ed.u1 - ed.u0 - min)) : ed.tallWidth;
+    const cut = side ? ed.tallWidth : 0, put = (furn, a, b) => { furn.customSize = { ...furn.customSize, x: roundMm(b - a) }; const { x, z } = frame.at((a + b) / 2); furn.pos = { ...furn.pos, x, z }; };
+    put(ed.base, side === 'LEFT' ? ed.u0 + cut : ed.u0, side === 'RIGHT' ? ed.u1 - cut : ed.u1);
+    if (side) put(ed.tall, side === 'LEFT' ? ed.u0 : ed.u1 - cut, side === 'LEFT' ? ed.u0 + cut : ed.u1);
+}
+
+function buildVanityPreview() {
+    const { frame, u0, u1, opened } = vanityEditor, group = new THREE.Group();
+    const made = vanityParts().map((furn, i) => {
+        const one = createCabinet(furn, furn.customSize, opened, `podgląd${i}`);
+        one.group.position.x = frame.u(furn.pos) - (u0 + u1) / 2;
+        group.add(one.group);
+        return one;
+    });
+    return { group, states: new Map(made.flatMap((m, i) => [...m.states].map(([id, s]) => [`${i}:${id}`, s]))), setAll: isOpen => made.forEach(m => m.setAll(isOpen)) };
+}
+
+/** Brakujące punkty wody i odpływu: [{ category, point (do wall.mep), wall }], a noWall, gdy za szafką nie ma ściany. */
+function missingVanityPoints({ floor, frame, base }) {
+    const b = bathOf(base), reach = b.count === 2 ? base.customSize.x / 4 : 0.4, centre = frame.u(base.pos), here = floorPoints(floor).map(({ mep }) => ({ mep, u: frame.u(mep.worldPos), v: frame.v(mep.worldPos) }));
+    const axes = basinsOf(base.customSize, b).map(s => centre + s.x), out = [], taken = new Set();
+    let noWall = false;
+    for (const p of vanityPoints(base.customSize, base.cabinet?.bath)) {
+        const u = centre + p.x, axis = axes.reduce((a, c) => Math.abs(c - u) < Math.abs(a - u) ? c : a), re = p.category === 'SEWAGE_50' ? /^SEWAGE_(50|110)$/ : new RegExp(`^${p.category}$`);
+        const found = here.find(h => !taken.has(h.mep.id) && re.test(h.mep.category) && Math.abs(h.u - axis) < reach + 0.005 && h.v > -0.25 && h.v < base.customSize.z);
+        if (found) { taken.add(found.mep.id); continue; }
+        const spot = frame.at(u, 0.02), face = nearestFace(floor.walls, spot, 0.1), type = MEP_TYPES[p.category];
+        if (!face || face.normal.x * frame.n.x + face.normal.z * frame.n.z < 0.99 || pointOpening(floor, face.wall, face, p.y, defaultSize(p.category, 'WALL'), type.fromBottom)) { noWall = true; continue; }
+        out.push({ category: p.category, wall: face.wall, point: { category: p.category, elev: p.y, dist: Math.min(face.along, dist2D(face.wall.start, face.wall.end) - face.along), worldPos: { x: face.x, y: p.y, z: face.z }, normal: { x: face.normal.x, y: 0, z: face.normal.z } } });
+    }
+    return { points: out, noWall };
+}
+
+/** Co już stoi w miejscu szafki (np. umywalka z rzutu). */
+function vanityCollisions({ floor, frame, base, tall }) {
+    const own = new Set([base.id, tall?.id]), spans = vanityParts().map(f => footprintIn(frame, f));
+    return (floor.furnitures || []).filter(f => !own.has(f.id) && CATALOG_ITEMS[f.assetId]?.group === 'BATH' && (f.pos.y || 0) < 0.8 && spans.some(([a0, a1, b0, b1]) => { const [u0, u1, v0, v1] = footprintIn(frame, f); return u1 > a0 + 0.02 && u0 < a1 - 0.02 && v1 > b0 + 0.02 && v0 < b1 - 0.02; })).map(f => CATALOG_ITEMS[f.assetId].name.toLowerCase());
+}
+
+function closeVanity() {
+    document.getElementById('cad-vanity-dialog').classList.remove('show');
+    vanityEditor?.preview.dispose();
+    vanityEditor = null;
+}
+
+function applyVanity() {
+    const { floor, isNew, base, tallId, hasPoints } = vanityEditor, made = structuredClone(vanityParts()), added = hasPoints ? missingVanityPoints(vanityEditor).points : [];
+    for (const f of made) { const packed = packCabinet(f.cabinet, f.assetId, f.customSize); if (packed) f.cabinet = packed; else delete f.cabinet; }
+    vanityStyle = Object.fromEntries(VANITY_LOOK.filter(k => base[k]).map(k => [k, base[k]]));
+    closeVanity();
+    for (const key of [...openFronts.keys()]) if (made.some(f => key.startsWith(`${f.id}:`))) openFronts.delete(key);
+    executeWithUndo(isNew ? 'Wstaw szafkę pod umywalkę' : 'Szafka pod umywalkę', () => {
+        const target = projectData.floors.find(f => f.id === floor.id), list = (target.furnitures ||= []).filter(f => f.id !== tallId || made.some(m => m.id === tallId));
+        for (const f of made) { const at = list.findIndex(x => x.id === f.id); if (at < 0) list.push(f); else list[at] = f; }
+        target.furnitures = list;
+        for (const { wall, point } of added) (target.walls.find(w => w.id === wall.id).mep ||= []).push({ id: nextId('mep'), ...point });
+    });
+    if (added.length) { showMepLayer('WATER'); showMepLayer('SEWAGE'); }
+    if (isNew) selectTool('SELECT');
+    setSelection(made.map(f => ({ type: 'FURNITURE', id: f.id })));
+    rebuildEntireScene();
+    updateActiveToolSummary();
+    setTelemetry(`${isNew ? 'Wstawiono' : 'Zmieniono'} szafkę pod umywalkę${made.length > 1 ? ' i słupek' : ''}${added.length ? `, dodano ${countOf(added.length, ['punkt', 'punkty', 'punktów'])} wody i odpływu` : ''}.`);
+}
+
+/** Szafka i słupek z przodu z wymiarami; kliknięcie wybiera kolumnę. */
+function renderVanityFront() {
+    const ed = vanityEditor, { frame, u0, u1 } = ed, ns = 'http://www.w3.org/2000/svg', svg = document.getElementById('vanity-front'), k = 1000, parts = vanityParts(), width = u1 - u0, height = Math.max(...parts.map(f => f.assetId === 'bath_vanity' ? rimHeight(f.customSize, f.cabinet?.bath) + 0.15 : f.customSize.y));
+    const make = (tag, attrs, parent = svg) => { const node = document.createElementNS(ns, tag); for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value); return parent.appendChild(node); }, extent = Math.max(width, height), font = extent * k * 0.045, low = extent * 0.1;
+    const cm = v => (Math.round(v * 1000) / 10).toLocaleString('pl-PL'), text = (x, y, value, cls) => { make('text', { x: x * k, y: y * k, 'font-size': font, 'text-anchor': 'middle', ...(cls && { class: cls }) }).textContent = value; };
+    svg.replaceChildren();
+    svg.setAttribute('viewBox', `${-0.02 * k} ${(-height - 0.02) * k} ${(width + 0.04) * k} ${(height + low + 0.02) * k}`);
+    for (const f of parts) {
+        const id = f.assetId === 'bath_vanity' ? 'BASE' : 'TALL', mid = frame.u(f.pos) - u0, zones = cabinetZones(f.assetId, f.customSize, f.cabinet);
+        if (id === 'BASE') for (const p of basinParts(f.customSize, bathOf(f))) make('rect', { x: (mid + p.x - p.w / 2) * k, y: -(p.y + p.h) * k, width: p.w * k, height: p.h * k, class: 'cabinet-body' });
+        for (const column of new Set(zones.map(z => z.column))) {
+            const own = zones.filter(z => z.column === column), g = make('g', { class: `cabinet-zone${ed.part === id && ed.column === column ? ' active' : ''}`, tabindex: 0, role: 'button', 'aria-label': `${id === 'BASE' ? 'Szafka' : 'Słupek'}, kolumna ${column + 1}` });
+            for (const z of own) {
+                const x = mid + z.x0, w = z.x1 - z.x0, h = z.y1 - z.y0;
+                make('rect', { x: (x + 0.004) * k, y: -(z.y1 - 0.004) * k, width: (w - 0.008) * k, height: (h - 0.008) * k }, g);
+                const name = z.fitting === 'LAUNDRY' ? 'pranie' : { DRAWER: 'szuflada', OPEN: 'otwarte', PAIR: 'drzwi', LEFT: 'drzwi', RIGHT: 'drzwi', PULL: 'wysuw', BLIND: '' }[z.front] || '';
+                [cm(h), name].filter(t => t && t.length * font * 0.5 < w * k).slice(0, Math.max(1, Math.floor(h * k / (font * 1.25)))).forEach((t, i, all) => { make('text', { x: (x + w / 2) * k, y: -(z.y0 + z.y1) / 2 * k + font * (0.35 + (i - (all.length - 1) / 2) * 1.2), 'font-size': i ? font * 0.85 : font, 'text-anchor': 'middle' }, g).textContent = t; });
+            }
+            const choose = () => { Object.assign(ed, { part: id, column, tab: 'INSIDE' }); renderVanity(false); };
+            g.addEventListener('click', choose);
+            g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
+            text(mid + (own[0].x0 + own[0].x1) / 2, low * 0.7, cm(own[0].x1 - own[0].x0), 'cabinet-size');
+        }
+    }
+    make('line', { x1: 0, x2: width * k, y1: 0, y2: 0 });
+}
+
+function renderVanity(isChanged = true) {
+    const ed = vanityEditor, { base, side } = ed, byId = id => document.getElementById(`vanity-${id}`), cm = v => Math.round(v * 1000) / 10, text = v => cm(v).toLocaleString('pl-PL');
+    if (!side && ed.part === 'TALL') Object.assign(ed, { part: 'BASE', column: 0 });
+    const { tall } = ed, bath = bathOf(base), furn = ed.part === 'TALL' ? tall : base, zones = cabinetZones(furn.assetId, furn.customSize, furn.cabinet), columns = Math.max(...zones.map(z => z.column)) + 1;
+    ed.column = Math.min(ed.column, columns - 1);
+    const fill = (id, options, value) => { byId(id).replaceChildren(...options.map(([v, name]) => new Option(name, v))); byId(id).value = value; }, show = (id, isShown) => { byId(id).closest('.form-row').hidden = !isShown; };
+    byId('dialog-title').textContent = `${ed.isNew ? 'Nowa szafka' : 'Szafka'} pod umywalkę ${text(base.customSize.x)} × ${text(base.customSize.z)} cm${side ? ' i słupek' : ''}`;
+    // Układ
+    byId('width').value = cm(ed.u1 - ed.u0);
+    byId('rim').value = cm(rimHeight(base.customSize, base.cabinet?.bath));
+    byId('depth').value = cm(base.customSize.z);
+    fill('mount', Object.entries(BATH_MOUNTS), bath.mount);
+    byId('body').value = cm(bath.body);
+    show('body', bath.mount === 'HUNG');
+    fill('count', [['1', 'Jedna'], ['2', 'Dwie']], String(bath.count));
+    fill('at', Object.entries(BASIN_PLACES), bath.at);
+    show('at', bath.count === 1);
+    fill('tall', [['', 'Bez słupka'], ['LEFT', 'Z lewej'], ['RIGHT', 'Z prawej']], side);
+    if (side) for (const [id, value] of [['tall-width', tall.customSize.x], ['tall-height', tall.customSize.y], ['tall-depth', tall.customSize.z]]) byId(id).value = cm(value);
+    for (const id of ['tall-width', 'tall-height', 'tall-depth']) show(id, !!side);
+    // Wnętrze
+    byId('part-title').textContent = `${ed.part === 'TALL' ? 'Słupek' : 'Szafka'}, kolumna ${ed.column + 1} z ${columns}`;
+    fill('columns', [['', `Dobrane (${cabinetZones(furn.assetId, furn.customSize, { bath: furn.cabinet?.bath }).at(-1).column + 1})`], ...[1, 2, 3, 4, 5, 6].map(n => [String(n), String(n)])], furn.cabinet?.columns ? String(columns) : '');
+    fill('preset', [['', 'Wybierz…'], ...presetsFor(furn.assetId).map(p => [p.id, p.name])], '');
+    // Wygląd
+    fill('basin', Object.entries(BASINS), bath.basin);
+    fill('tap', Object.entries(TAPS), bath.tap);
+    fill('top', [['', 'Dąb (domyślny)'], ...worktopOptions()], base.top || '');
+    fill('thickness', THICKNESSES, String(bath.thickness));
+    if (byId('thickness').selectedIndex < 0) { byId('thickness').add(new Option(`${text(bath.thickness)} cm`, String(bath.thickness)), 0); byId('thickness').value = String(bath.thickness); }
+    for (const id of ['top', 'thickness']) show(id, bath.basin !== 'CERAMIC');
+    fill('front-color', frontOptions(), base.front || '#b9c2cb');
+    fill('body-color', BODY_COLORS, base.body || '');
+    fill('handle', Object.entries(HANDLES), base.handle || 'NONE');
+    fill('handle-color', Object.entries(HANDLE_COLORS).map(([id, [name]]) => [id, name]), base.handleColor || 'inox');
+    show('handle-color', !!base.handle && base.handle !== 'NONE');
+    byId('sides').checked = !!base.sides;
+    for (const tab of document.querySelectorAll('#vanity-tabs [role="tab"]')) {
+        const isOpen = tab.dataset.vanityTab === ed.tab;
+        tab.setAttribute('aria-selected', isOpen);
+        tab.tabIndex = isOpen ? 0 : -1;
+        document.getElementById(tab.getAttribute('aria-controls')).hidden = !isOpen;
+    }
+    // Woda i odpływ
+    const { points, noWall } = missingVanityPoints(ed), hits = vanityCollisions(ed), names = [...new Set(points.map(p => MEP_TYPES[p.category].name.toLowerCase()))];
+    byId('points').checked = ed.hasPoints && points.length > 0;
+    byId('points').disabled = !points.length;
+    byId('points-hint').textContent = points.length ? `Brakuje: ${names.join(', ')}.` : noWall ? '' : 'Punkty wody i odpływu już tu są.';
+    byId('notes').textContent = [...vanityNotes(base.customSize, base.cabinet?.bath, cabinetZones(base.assetId, base.customSize, base.cabinet)), noWall && 'Za szafką nie ma ściany na wszystkie punkty wody i odpływu, dodaj je ręcznie na karcie „Instalacje”.', hits.length && `W tym miejscu stoi już: ${[...new Set(hits)].join(', ')}.`].filter(Boolean).join(' ');
+    renderVanityFront();
+    if (isChanged) ed.preview.show();
+}
+
+function initVanityEditor() {
+    const byId = id => document.getElementById(`vanity-${id}`), on = (id, type, run) => byId(id).addEventListener(type, e => { run(vanityEditor, e.target); renderVanity(); });
+    /** Zmiana układu: własne wnętrza kolumn idą za szerokością szafki i miejscem umywalek. */
+    const onLayout = (id, run) => on(id, 'change', (ed, input) => {
+        const { base } = ed, size = base.customSize, bath = bathOf(base);
+        run(ed, input);
+        if (base.cabinet?.columns) base.cabinet = { ...base.cabinet, columns: refitColumns(base.cabinet.columns, size, bath, base.customSize, bathOf(base)) };
+    });
+    const number = (input, [min, max], old) => { const v = parseFloat(input.value.replace(',', '.')); return v > 0 ? roundMm(Math.max(min, Math.min(max, v / 100))) : old; };
+    const furnOf = ed => ed.part === 'TALL' ? ed.tall : ed.base;
+    /** Zmienia zapis umywalki; wysokość krawędzi zostaje, jaka była. */
+    const setBath = (ed, change) => {
+        const { base } = ed, rim = rimHeight(base.customSize, base.cabinet?.bath);
+        ed.opened.clear();
+        base.cabinet = { ...base.cabinet, bath: { ...bathOf(base), ...change } };
+        base.customSize = { ...base.customSize, y: roundMm(base.customSize.y + rim - rimHeight(base.customSize, base.cabinet.bath)) };
+    };
+    onLayout('width', (ed, input) => {
+        const min = VANITY_LIMITS.width[0] + (ed.side ? VANITY_LIMITS.tall[0] : 0), value = number(input, [min, Math.max(min, Math.min(VANITY_LIMITS.width[1], Math.floor(ed.room * 1000 + 1e-6) / 1000))], ed.u1 - ed.u0);
+        if (ed.anchor > 0) ed.u0 = ed.u1 - value; else ed.u1 = ed.u0 + value;
+        ed.opened.clear();
+        placeVanity();
+    });
+    on('rim', 'change', (ed, input) => { const { base } = ed, rim = rimHeight(base.customSize, base.cabinet?.bath); base.customSize = { ...base.customSize, y: roundMm(base.customSize.y + number(input, VANITY_LIMITS.rim, rim) - rim) }; });
+    on('depth', 'change', (ed, input) => { ed.base.customSize = { ...ed.base.customSize, z: number(input, VANITY_LIMITS.depth, ed.base.customSize.z) }; ed.opened.clear(); });
+    on('body', 'change', (ed, input) => setBath(ed, { body: number(input, VANITY_LIMITS.body, bathOf(ed.base).body) }));
+    on('mount', 'change', (ed, input) => { setBath(ed, { mount: input.value }); if (ed.tall) ed.tall.cabinet = { ...ed.tall.cabinet, bath: { ...bathOf(ed.tall), mount: input.value } }; });
+    for (const id of ['at', 'basin', 'tap']) onLayout(id, (ed, input) => setBath(ed, { [id]: input.value }));
+    onLayout('count', (ed, input) => setBath(ed, { count: Number(input.value) }));
+    on('thickness', 'change', (ed, input) => setBath(ed, { thickness: Number(input.value) }));
+    onLayout('tall', (ed, input) => {
+        if (input.value && ed.u1 - ed.u0 < VANITY_LIMITS.width[0] + VANITY_LIMITS.tall[0] - 1e-6) { setTelemetry('Na szafkę ze słupkiem potrzeba co najmniej 60 cm.', true); return; }
+        ed.side = input.value;
+        ed.opened.clear();
+        if (ed.side && !ed.tall) {
+            ed.tall = newBathUnit('bath_tall', ed.frame, ed.wallId, Object.fromEntries(VANITY_LOOK.filter(k => ed.base[k]).map(k => [k, ed.base[k]])));
+            const { mount, body, thickness } = bathOf(ed.base), bottom = ed.base.customSize.y - thickness - body;
+            ed.tall.cabinet = { bath: { mount, body: roundMm(ed.tall.customSize.y - bottom) } }; // spód na wysokości spodu szafki
+        }
+        placeVanity();
+    });
+    onLayout('tall-width', (ed, input) => { ed.tallWidth = number(input, VANITY_LIMITS.tall, ed.tallWidth); ed.opened.clear(); placeVanity(); });
+    on('tall-height', 'change', (ed, input) => {
+        const { tall } = ed, bath = bathOf(tall), y = number(input, VANITY_LIMITS.tallHeight, tall.customSize.y);
+        tall.cabinet = { ...tall.cabinet, bath: { ...bath, body: roundMm(bath.body + y - tall.customSize.y) } };
+        tall.customSize = { ...tall.customSize, y };
+    });
+    on('tall-depth', 'change', (ed, input) => { ed.tall.customSize = { ...ed.tall.customSize, z: number(input, [0.15, 0.7], ed.tall.customSize.z) }; ed.opened.clear(); });
+    /** Kolumny wybranego mebla do ręcznej zmiany. */
+    const ownColumns = furn => readCabinet(furn.cabinet, furn.assetId, furn.customSize).columns;
+    on('columns', 'change', (ed, input) => {
+        const furn = furnOf(ed), n = Number(input.value), columns = ownColumns(furn).map(c => ({ ...c, width: null }));
+        ed.opened.clear();
+        while (columns.length > n) columns.pop();
+        while (n && columns.length < n) columns.push(structuredClone(columns.at(-1)));
+        furn.cabinet = { bath: bathOf(furn), ...(n && { columns }) };
+    });
+    on('preset', 'change', (ed, input) => {
+        const furn = furnOf(ed), columns = ownColumns(furn), zone = cabinetZones(furn.assetId, furn.customSize, furn.cabinet).find(z => z.column === ed.column);
+        if (!CABINET_PRESETS[input.value]) return;
+        ed.opened.clear();
+        columns[ed.column].zones = CABINET_PRESETS[input.value].make({ ...furn.customSize, x: zone.x1 - zone.x0 }).columns[0].zones;
+        furn.cabinet = { bath: bathOf(furn), columns };
+    });
+    byId('details').addEventListener('click', () => {
+        const furn = furnOf(vanityEditor);
+        openCabinetEditor(furn, [furn], packed => { vanityEditor.opened.clear(); if (packed) furn.cabinet = packed; else delete furn.cabinet; renderVanity(); });
+    });
+    const look = (id, key, off = '') => on(id, 'change', (ed, input) => {
+        const value = input.type === 'checkbox' ? input.checked : input.value;
+        for (const furn of [ed.base, ed.tall].filter(Boolean)) if (value && value !== off) furn[key] = value; else delete furn[key];
+    });
+    look('top', 'top');
+    look('front-color', 'front');
+    look('body-color', 'body');
+    look('handle', 'handle', 'NONE');
+    look('handle-color', 'handleColor');
+    look('sides', 'sides');
+    on('points', 'change', (ed, input) => { ed.hasPoints = input.checked; });
+    const tabs = [...document.querySelectorAll('#vanity-tabs [role="tab"]')], openTab = tab => { vanityEditor.tab = tab.dataset.vanityTab; renderVanity(false); tab.focus(); };
+    tabs.forEach((tab, i) => {
+        tab.addEventListener('click', () => openTab(tab));
+        tab.addEventListener('keydown', e => { const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (step) { e.preventDefault(); openTab(tabs[(i + step + tabs.length) % tabs.length]); } });
+    });
+    byId('open').addEventListener('click', () => vanityEditor.preview.setAll(true));
+    byId('shut').addEventListener('click', () => vanityEditor.preview.setAll(false));
+    byId('ok').addEventListener('click', applyVanity);
+    for (const id of ['cancel', 'close']) byId(id).addEventListener('click', closeVanity);
+}
+
 // ---- Okno „Szafka”: podział frontu, wnętrze i podgląd, w którym wszystko się otwiera ----
 
 let cabinetEditor = null; // { furn, targets, size, config, zone, opened, preview }
 
 function configureCabinet() {
+    if (selectedVanity()) { configureVanity(); return; }
     const targets = selectedCabinets(), furn = targets[0];
     if (!furn) { setTelemetry('Zaznacz szafkę kuchenną.', true); return; }
     openCabinetEditor(furn, targets);
@@ -9050,7 +9344,7 @@ function initCabinetEditor() {
     byId('cabinet-preset').addEventListener('change', e => {
         const chosen = CABINET_PRESETS[e.target.value];
         if (!chosen) return;
-        cabinetEditor.config = chosen.make(cabinetEditor.size);
+        cabinetEditor.config = { bath: cabinetEditor.config.bath, ...chosen.make(cabinetEditor.size) }; // umywalka i zawieszenie zostają
         cabinetEditor.opened.clear();
         cabinetEditor.zone = '0.0';
         renderCabinetEditor();
@@ -9863,7 +10157,7 @@ window.addEventListener('keydown', e => {
     else if (isCommand && /^[sop]$/i.test(e.key)) e.preventDefault();
     if (e.key === 'Escape' || isCommand || !e.target.closest?.('.cad-modal-backdrop')) e.stopImmediatePropagation();
 }, true);
-for (const id of ['cad-kitchen-dialog', 'cad-cabinet-dialog', 'cad-wardrobe-dialog']) document.getElementById(id).addEventListener('keydown', e => e.stopPropagation());
+for (const id of ['cad-kitchen-dialog', 'cad-cabinet-dialog', 'cad-wardrobe-dialog', 'cad-vanity-dialog']) document.getElementById(id).addEventListener('keydown', e => e.stopPropagation());
 
 function setKitchenCabinet(packed) {
     rememberKitchen();
@@ -10592,7 +10886,7 @@ function spreadMoulding(isHouse) {
 }
 
 // Listy narzędzi pod przyciskami „Kuchnia” i „Szafki”
-for (const [id, list] of [['kitchen', [['Zabudowa przy ścianie', 'początek i koniec', 'i-x-cabinet', 'DRAW_KITCHEN'], ['Wyspa', 'początek i koniec', 'i-x-island', 'DRAW_ISLAND']]], ['wardrobe', [['Szafa', 'początek i koniec', 'i-x-wardrobe', 'DRAW_WARDROBE'], ['Zabudowa przedpokoju', 'szafa i ławka', 'i-x-bench', 'DRAW_HALLWAY'], ['Garderoba', 'jedna, dwie lub trzy ściany', 'i-x-closet', 'DRAW_CLOSET']]]]) {
+for (const [id, list] of [['kitchen', [['Zabudowa przy ścianie', 'początek i koniec', 'i-x-cabinet', 'DRAW_KITCHEN'], ['Wyspa', 'początek i koniec', 'i-x-island', 'DRAW_ISLAND']]], ['wardrobe', [['Szafa', 'początek i koniec', 'i-x-wardrobe', 'DRAW_WARDROBE'], ['Zabudowa przedpokoju', 'szafa i ławka', 'i-x-bench', 'DRAW_HALLWAY'], ['Garderoba', 'jedna, dwie lub trzy ściany', 'i-x-closet', 'DRAW_CLOSET'], ['Szafka pod umywalkę', 'umywalka, słupek, woda', 'i-x-vanity', 'DRAW_VANITY']]]]) {
     const menu = Object.assign(document.createElement('div'), { id: `menu-${id}`, className: 'dropdown-panel mep-menu' });
     menu.setAttribute('role', 'menu');
     for (const [label, note, icon, tool] of list) {
@@ -16244,7 +16538,7 @@ const CABINET_NAMES = { kitchen_base: 'Szafka dolna', kitchen_drawers: 'Szafka d
 const CABINET_COLUMNS = ['Nr', 'Szafka', 'Miejsce', 'Szerokość (mm)', 'Wysokość (mm)', 'Głębokość (mm)', 'Fronty i wnętrze, od dołu'];
 const TOP_COLUMNS = ['Blat', 'Długość (mm)', 'Głębokość (mm)', 'Grubość (mm)', 'Materiał', 'Wycięcia: od lewej, od przodu, szerokość × głębokość (mm)'];
 const inMm = v => String(Math.round(v * 1000));
-const hasCabinets = () => projectData.floors.some(floor => (floor.furnitures || []).some(f => isCabinet(f.assetId)));
+const hasCabinets = () => projectData.floors.some(floor => (floor.furnitures || []).some(f => isCabinet(f.assetId) && !isBath(f.assetId)));
 
 /** Meble kuchenne domu z położeniem w swoim rzędzie; group to ściana kuchni, a bez ściany kondygnacja. */
 function kitchenUnits() {
@@ -17913,8 +18207,8 @@ function handleSelectionByObject(curr, additive = false) {
         if (yEl) yEl.value = size.y.toFixed(2);
         if (rotEl) rotEl.value = String(Math.round(((furn.rotY || 0) * 180 / Math.PI) % 360));
         const configure = document.getElementById('btn-furn-configure');
-        configure.style.display = cat.configurable || furn.assetId === 'wardrobe' || isCabinet(furn.assetId) ? '' : 'none';
-        configure.textContent = isCabinet(furn.assetId) ? 'Urządź szafkę…' : 'Urządź szafę…';
+        configure.style.display = cat.configurable || furn.assetId === 'wardrobe' || isVanity(furn.assetId) || isCabinet(furn.assetId) ? '' : 'none';
+        configure.textContent = isCabinet(furn.assetId) || isVanity(furn.assetId) ? 'Urządź szafkę…' : 'Urządź szafę…';
         setTelemetry(`Zaznaczono mebel: ${cat.name} [${furn.id}] | Wymiary: ${(size.x * 100).toFixed(0)}×${(size.z * 100).toFixed(0)}×${(size.y * 100).toFixed(0)} cm (Wymiary możesz edytować w pasku opcji lub Delete)`);
     } else if (kind === 'MEP' || kind === 'CEILING_LIGHT') {
         selectedItem = { type: kind, id: mep.id };
@@ -19497,6 +19791,7 @@ function updateActiveToolSummary() {
         case 'DRAW_WARDROBE':
         case 'DRAW_HALLWAY':
         case 'DRAW_CLOSET':
+        case 'DRAW_VANITY':
             summaryEl.textContent = WARDROBE_TOOLS[activeTool].name;
             break;
         case 'CEILING':
@@ -21585,8 +21880,9 @@ function initContextMenuAndModals() {
     document.getElementById('btn-kitchen-front')?.addEventListener('click', changeKitchenFronts);
     initCabinetEditor();
     initWardrobeEditor();
+    initVanityEditor();
     initKitchenEditor();
-    document.getElementById('btn-furn-configure').addEventListener('click', () => selectedCabinets().length ? configureCabinet() : configureWardrobe());
+    document.getElementById('btn-furn-configure').addEventListener('click', () => selectedCabinets().length || selectedVanity() ? configureCabinet() : configureWardrobe());
     document.getElementById('btn-open-fronts').addEventListener('click', () => {
         setOpeningFronts(!isOpeningFronts);
         if (isOpeningFronts) selectTool('SELECT');

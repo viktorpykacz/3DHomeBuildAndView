@@ -19,7 +19,8 @@ for (const [id, item] of Object.entries(FURNITURE)) {
             for (const p of parts) assert.ok([p.w, p.h, p.d].every(v => v > 0) && [p.x, p.y, p.z].every(Number.isFinite));
             const b = bounds(parts);
             near(b.x[0], -size.x / 2, 0.03, 'lewy bok'); near(b.x[1], size.x / 2, 0.03, 'prawy bok');
-            near(b.y[0], 0, 0.3, 'spód'); near(b.y[1], size.y, id === 'tv_unit' ? 0.5 : 0.01, 'wierzch');
+            near(b.y[0], 0, id.startsWith('bath_') ? 0.95 : 0.3, 'spód'); // szafki łazienkowe wiszą
+            near(b.y[1], size.y, id === 'tv_unit' ? 0.5 : id === 'bath_vanity' ? 0.16 : 0.01, 'wierzch'); // bateria nad blatem
             near(b.z[0], 0, 0.05, 'tył'); near(b.z[1], size.z, 0.04, 'przód');
         }
     });

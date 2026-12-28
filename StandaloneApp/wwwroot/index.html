@@ -1011,8 +1011,8 @@
         .cabinet-column .form-row input[type="number"] { width: 100px; }
         .cabinet-column > .opt-hint { white-space: normal; text-align: left; }
         .cabinet-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
-        #cabinet-preview, #cabinet-front, #wardrobe-preview, #wardrobe-front { width: 100%; height: 380px; border: 1px solid var(--ui-field-line); border-radius: 5px; background: var(--ui-bg-deep); }
-        #cabinet-preview, #wardrobe-preview { cursor: grab; touch-action: none; }
+        #cabinet-preview, #cabinet-front, #wardrobe-preview, #wardrobe-front, #vanity-preview, #vanity-front { width: 100%; height: 380px; border: 1px solid var(--ui-field-line); border-radius: 5px; background: var(--ui-bg-deep); }
+        #cabinet-preview, #wardrobe-preview, #vanity-preview { cursor: grab; touch-action: none; }
         .cabinet-body { fill: var(--ui-bg-raised); stroke: var(--ui-field-line); stroke-width: 3; }
         .cabinet-zone { cursor: pointer; outline: none; }
         .cabinet-zone rect { fill: var(--ui-field); stroke: var(--ui-muted); stroke-width: 3; }
@@ -1543,6 +1543,7 @@
         <symbol id="i-x-wardrobe" viewBox="0 0 24 24"><path d="M4 3h16v16H4zM12 3v16M6 19v2M18 19v2M10 10v3M14 10v3"/></symbol>
         <symbol id="i-x-bench" viewBox="0 0 24 24"><path d="M3 3h18v18M3 3v18M3 14h18M5 14v7M19 14v7M8 6v3M12 6v3M16 6v3"/></symbol>
         <symbol id="i-x-closet" viewBox="0 0 24 24"><path d="M3 3h18v18h-6V9H9v12H3zM3 9h6M15 9h6M9 3v6M15 3v6M3 15h6M15 15h6"/></symbol>
+        <symbol id="i-x-vanity" viewBox="0 0 24 24"><path d="M3 11h18v9H3zM3 15.5h18M6 11c0-2 2-3 6-3s6 1 6 3M12 8V4h3"/></symbol>
         <symbol id="i-x-cabinet" viewBox="0 0 24 24"><path d="M3 5h18M4 5v14h16V5M12 5v14M6 19v2M18 19v2M10 10v3M14 10v3"/></symbol>
         <symbol id="i-x-sink" viewBox="0 0 24 24"><path d="M2 12h20M4 12v2a6 6 0 0 0 6 6h4a6 6 0 0 0 6-6v-2M12 12V6a2.5 2.5 0 0 1 5 0v1"/></symbol>
         <symbol id="i-x-cabinet-wall" viewBox="0 0 24 24"><path d="M2 3h20M4 6h16v10H4zM12 6v10M10 11v2M14 11v2M7 3v3M17 3v3"/></symbol>
@@ -1774,7 +1775,7 @@
                         <button id="btn-furniture-catalog" class="ribbon-tool-btn lg" title="Wszystkie meble i wyposażenie, z podglądem"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Katalog mebli</span></button>
                         <button id="tool-furniture" class="ribbon-tool-btn lg" data-tool="PLACE_FURNITURE" title="Aktywuj wstawianie wyposażenia"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Wstaw mebel</span></button>
                         <button id="tool-kitchen" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Nowa kuchnia: zabudowa przy ścianie albo wyspa. Kliknij początek i koniec albo wpisz długość"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Kuchnia ▾</span></button>
-                        <button id="tool-wardrobe" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Nowa szafa, zabudowa przedpokoju albo garderoba: kliknij na ścianie początek i koniec albo wpisz długość"><svg class="ico" aria-hidden="true"><use href="#i-x-wardrobe"/></svg><span class="ribbon-label">Szafki ▾</span></button>
+                        <button id="tool-wardrobe" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Nowa szafa, zabudowa przedpokoju, garderoba albo szafka pod umywalkę: kliknij na ścianie początek i koniec albo wpisz długość"><svg class="ico" aria-hidden="true"><use href="#i-x-wardrobe"/></svg><span class="ribbon-label">Szafki ▾</span></button>
                         <button id="btn-kitchen-front" class="ribbon-tool-btn lg" title="Kolor frontów i uchwyty zaznaczonych szafek albo całej kuchni na tym piętrze"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Fronty</span></button>
                         <div class="ribbon-btn-column">
                             <button id="btn-open-fronts" class="ribbon-tool-btn sm" title="Kliknięcie w widoku 3D otwiera drzwiczki i szuflady zamiast zaznaczać" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Otwieraj fronty</span></button>
@@ -3059,6 +3060,69 @@
             <div class="cad-modal-footer">
                 <button id="kitchen-cancel" class="cad-btn">Anuluj</button>
                 <button id="kitchen-ok" class="cad-btn primary">Zastosuj</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="cad-vanity-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="vanity-dialog-title">
+        <div class="cad-modal-box cabinet-box">
+            <div class="cad-modal-header">
+                <div id="vanity-dialog-title" class="cad-modal-title">Szafka pod umywalkę</div>
+                <button id="vanity-close" class="cad-modal-close" aria-label="Zamknij" title="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="cad-modal-body">
+                <div class="cabinet-editor">
+                    <div class="cabinet-column">
+                        <canvas id="vanity-preview" aria-label="Podgląd szafki pod umywalkę"></canvas>
+                        <div class="cabinet-buttons"><button id="vanity-open" class="cad-btn">Otwórz wszystko</button><button id="vanity-shut" class="cad-btn">Zamknij wszystko</button></div>
+                        <span class="opt-hint">Kliknij szufladę albo drzwiczki, aby je otworzyć. Przeciągnij, aby obrócić szafkę.</span>
+                    </div>
+                    <div class="cabinet-column">
+                        <svg id="vanity-front" role="group" aria-label="Szafka z przodu, wymiary w centymetrach"></svg>
+                        <span class="opt-hint">Kliknij kolumnę, którą chcesz zmienić. Wymiary w cm.</span>
+                        <span id="vanity-notes" class="opt-hint" role="status"></span>
+                    </div>
+                    <div class="cabinet-column">
+                        <div id="vanity-tabs" class="dialog-tabs" role="tablist" aria-label="Ustawienia szafki pod umywalkę"><button id="vanity-tab-layout" role="tab" data-vanity-tab="LAYOUT" aria-controls="vanity-panel-layout" aria-selected="true">Układ</button><button id="vanity-tab-inside" role="tab" data-vanity-tab="INSIDE" aria-controls="vanity-panel-inside" aria-selected="false">Wnętrze</button><button id="vanity-tab-style" role="tab" data-vanity-tab="STYLE" aria-controls="vanity-panel-style" aria-selected="false">Wygląd</button></div>
+                        <div id="vanity-panel-layout" class="cabinet-column" role="tabpanel" aria-labelledby="vanity-tab-layout">
+                            <div class="form-row"><label for="vanity-width">Szerokość razem [cm]</label><input id="vanity-width" class="dark-input" type="number" min="40" max="400" step="1" /></div>
+                            <div class="form-row"><label for="vanity-rim">Wysokość umywalki [cm]</label><input id="vanity-rim" class="dark-input" type="number" min="60" max="110" step="1" /></div>
+                            <div class="form-row"><label for="vanity-depth">Głębokość [cm]</label><input id="vanity-depth" class="dark-input" type="number" min="30" max="70" step="1" /></div>
+                            <div class="form-row"><label for="vanity-mount">Montaż</label><select id="vanity-mount" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-body">Wysokość szafki [cm]</label><input id="vanity-body" class="dark-input" type="number" min="20" max="90" step="1" /></div>
+                            <div class="form-row"><label for="vanity-count">Umywalki</label><select id="vanity-count" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-at">Miejsce umywalki</label><select id="vanity-at" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-tall">Słupek</label><select id="vanity-tall" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-tall-width">Szerokość słupka [cm]</label><input id="vanity-tall-width" class="dark-input" type="number" min="20" max="80" step="1" /></div>
+                            <div class="form-row"><label for="vanity-tall-height">Góra słupka [cm]</label><input id="vanity-tall-height" class="dark-input" type="number" min="80" max="260" step="1" /></div>
+                            <div class="form-row"><label for="vanity-tall-depth">Głębokość słupka [cm]</label><input id="vanity-tall-depth" class="dark-input" type="number" min="15" max="70" step="1" /></div>
+                            <div class="form-row"><label for="vanity-points">Dodaj punkty wody i odpływu</label><input id="vanity-points" type="checkbox" /></div>
+                            <span id="vanity-points-hint" class="opt-hint"></span>
+                        </div>
+                        <div id="vanity-panel-inside" class="cabinet-column" role="tabpanel" aria-labelledby="vanity-tab-inside" hidden>
+                            <div id="vanity-part-title" class="cad-modal-section"></div>
+                            <div class="form-row"><label for="vanity-columns">Kolumny</label><select id="vanity-columns" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-preset">Gotowe wnętrze</label><select id="vanity-preset" class="dark-input"></select></div>
+                            <div class="cabinet-buttons"><button id="vanity-details" class="cad-btn">Szczegóły…</button></div>
+                            <span class="opt-hint">Wycięcie na syfon w szufladzie robi się samo pod każdą umywalką.</span>
+                        </div>
+                        <div id="vanity-panel-style" class="cabinet-column" role="tabpanel" aria-labelledby="vanity-tab-style" hidden>
+                            <div class="form-row"><label for="vanity-basin">Umywalka</label><select id="vanity-basin" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-tap">Bateria</label><select id="vanity-tap" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-top">Blat</label><select id="vanity-top" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-thickness">Grubość blatu</label><select id="vanity-thickness" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-front-color">Fronty</label><select id="vanity-front-color" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-body-color">Korpus</label><select id="vanity-body-color" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-handle">Uchwyty</label><select id="vanity-handle" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-handle-color">Kolor uchwytów</label><select id="vanity-handle-color" class="dark-input"></select></div>
+                            <div class="form-row"><label for="vanity-sides">Boki w kolorze frontów</label><input id="vanity-sides" type="checkbox" /></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="cad-modal-footer">
+                <button id="vanity-cancel" class="cad-btn">Anuluj</button>
+                <button id="vanity-ok" class="cad-btn primary">Zastosuj</button>
             </div>
         </div>
     </div>

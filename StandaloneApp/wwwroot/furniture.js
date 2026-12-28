@@ -63,6 +63,8 @@ export const FURNITURE = {
     toilet: item('BATH', 'WC', 0.38, 0.80, 0.65),
     washbasin: item('BATH', 'Umywalka', 0.50, 0.97, 0.45),
     vanity: item('BATH', 'Szafka z umywalką', 0.90, 0.97, 0.50),
+    bath_vanity: item('BATH', 'Szafka pod umywalkę (konfigurowana)', 0.80, 0.85, 0.48),
+    bath_tall: item('BATH', 'Słupek łazienkowy (konfigurowany)', 0.35, 1.80, 0.35),
     bathtub: item('BATH', 'Wanna', 1.70, 0.62, 0.75),
     shower: item('BATH', 'Prysznic', 0.90, 2.05, 0.90),
     shower_tray: item('BATH', 'Brodzik', 0.90, 0.05, 0.90),
