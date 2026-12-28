@@ -52,6 +52,7 @@ import {
 import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
 import { noteLeader } from './notes.js';
 import { countHidden, hideItems, isHidden, isolateItems, NOTHING_HIDDEN } from './hiding.js';
+import { editBlocks } from './ribbon-context.js';
 import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, itemsTransform, mirrorAcross, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { moveWall, moveWallEnd, clearances, clearanceDelta, snapOffset, wallNormal,
     splitWall, trimWalls, offsetWall, lengthPoint, rectangleWalls, rectangleCorner, parseSize } from './wall-edit.js';
@@ -3362,6 +3363,7 @@ function rebuildEntireScene() {
     applyTimeOfDay(projectData.timeOfDayHours ?? 14.5);
     updateViewDependentVisibility();
     syncHidingUI();
+    syncEditCommands();
 }
 
 /** Własne wykończenie słupa (na zewnątrz albo w środku); null to surowy beton. */
@@ -7057,13 +7059,17 @@ const CLIP_LISTS = {
     CEILING_LIGHT: ['ceilingLights', 'mep'], MEP: ['mepPoints', 'mep'], PAVING: [null, 'pav'], NOTE: ['notes', 'note']
 };
 
+/** Dane elementu, które można skopiować, albo undefined (dachy, kominy, okna, drzwi i punkty na ścianach). */
+function copySource(item) {
+    const [list] = CLIP_LISTS[item.type] || [];
+    return (item.type === 'PAVING' ? pavingAreas() : list && getActiveFloor()[list])?.find(x => x.id === item.id);
+}
+
 /** Kopie danych zaznaczonych elementów. Otwory i punkty na ścianach jadą w swoich ścianach, a same nie są kopiowane. */
 function copySelection() {
     const floor = getActiveFloor(), items = withoutCovered(selectionList()), entries = [];
     for (const item of items) {
-        const [list] = CLIP_LISTS[item.type] || [];
-        const source = item.type === 'PAVING' ? pavingAreas() : list && floor[list];
-        const data = source?.find(x => x.id === item.id);
+        const data = copySource(item);
         if (data) entries.push({ type: item.type, data: JSON.parse(JSON.stringify(data)) });
     }
     const ids = new Set(entries.flatMap(e => [e.data.id, ...(e.data.mep || []).map(m => m.id)]));
@@ -7115,6 +7121,30 @@ function insertCopies(clip, floor) {
         if (links.length) floor.mepLinks = [...(floor.mepLinks || []), ...links];
     }
     return items;
+}
+
+// ---- Karta „Modyfikuj”: wyszarzone polecenia mówią w dymku, czego im brakuje ----
+
+const editButtons = [...document.querySelectorAll('[data-edit]')].map(button => ({ button, title: button.title }));
+
+function syncEditCommands() {
+    const items = withoutCovered(selectionList()).map(i => {
+        const source = copySource(i);
+        return { type: i.type, isStrip: source?.kind === 'STRIP', canCopy: !!source && source.kind !== 'STRIP' };
+    });
+    const blocks = editBlocks({ items, isSection: isSectionView(), isWalk: isWalkthroughFPP, hasClipboard: !!clipboard });
+    for (const { button, title } of editButtons) {
+        const reason = blocks[button.dataset.edit], text = reason ? `${title}. ${reason}.` : title;
+        if (button.disabled !== !!reason) button.disabled = !!reason;
+        if (button.title !== text) button.title = text;
+    }
+}
+
+for (const [id, key] of [['btn-copy-selected', 'c'], ['btn-paste', 'v'], ['btn-duplicate', 'd']]) {
+    document.getElementById(id).addEventListener('click', () => {
+        if (activeTool === 'MOVE_OBJECT') selectTool('SELECT');
+        handleClipboardKey(key);
+    });
 }
 
 // ---- Lustro, obrót o kąt, szyk, wyrównanie ----
@@ -8294,6 +8324,7 @@ function handleClipboardKey(key) {
     const note = clip.skipped ? ` Pominięto ${clip.skipped}: dachy, okna dachowe, przekroje oraz otwory i punkty bez swojej ściany.` : '';
     if (key === 'd') { pasteEntries(clip, 'Powiel'); return true; }
     clipboard = clip;
+    syncEditCommands();
     if (key === 'x') {
         deleteSelectedItem();
         setTelemetry(`Wycięto do schowka ${countOf(clip.entries.length)} (Ctrl+V: wklej).${note}`);
@@ -16241,6 +16272,7 @@ function updateUndoRedoUI() {
 
 function updateActiveToolSummary() {
     syncHidingUI();
+    syncEditCommands();
     const summaryEl = document.getElementById('lbl-active-tool-summary');
     if (!summaryEl) return;
 

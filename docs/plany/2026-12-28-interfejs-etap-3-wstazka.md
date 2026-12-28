@@ -1,6 +1,6 @@
 # Interfejs, etap 3: karta „Modyfikuj” i menu „Plik”
 
-Stan: projekt zaakceptowany 2026-12-28. Krok 1 (menu „Plik”) zrobiony; kroki 2 i 3 niezaczęte. „Widok 2D ściany” na karcie „Instalacje” zostaje do kroku 3, a „Notatka” na „Architekturze” do kroku 2.
+Stan: projekt zaakceptowany 2026-12-28. Kroki 1 (menu „Plik”) i 2 (stała część karty „Modyfikuj”) zrobione; krok 3 niezaczęty. „Widok 2D ściany” na karcie „Instalacje” zostaje do kroku 3.
 
 ## Po co
 

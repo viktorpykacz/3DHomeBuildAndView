@@ -360,7 +360,11 @@
             border-color: var(--ui-accent);
             color: var(--ui-accent);
         }
-        .ribbon-tool-btn.danger:hover {
+        .ribbon-tool-btn:disabled {
+            opacity: 0.38;
+            cursor: default;
+        }
+        .ribbon-tool-btn.danger:hover:not(:disabled) {
             color: var(--ui-danger);
         }
         .ribbon-tool-btn.lg {
@@ -1430,6 +1434,8 @@
         <symbol id="i-flip-horizontal-2" viewBox="0 0 24 24"><path d="m3 7 5 5-5 5V7" /> <path d="m21 7-5 5 5 5V7" /> <path d="M12 20v2" /> <path d="M12 14v2" /> <path d="M12 8v2" /> <path d="M12 2v2" /></symbol>
         <symbol id="i-flip-vertical-2" viewBox="0 0 24 24"><path d="m17 3-5 5-5-5h10" /> <path d="m17 21-5-5-5 5h10" /> <path d="M4 12H2" /> <path d="M10 12H8" /> <path d="M16 12h-2" /> <path d="M22 12h-2" /></symbol>
         <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
+        <symbol id="i-clipboard" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" /> <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /></symbol>
+        <symbol id="i-copy-plus" viewBox="0 0 24 24"><path d="M15 12v6" /> <path d="M12 15h6" /> <rect width="14" height="14" x="8" y="8" rx="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
         <symbol id="i-align-start-vertical" viewBox="0 0 24 24"><rect width="9" height="6" x="6" y="14" rx="2" /> <rect width="16" height="6" x="6" y="4" rx="2" /> <path d="M2 2v20" /></symbol>
         <symbol id="i-x-camera" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z" /><circle cx="12" cy="13" r="3.5" /></symbol>
         <symbol id="i-x-moulding" viewBox="0 0 24 24"><path d="M3 4h18M3 7h18M6 7v3M18 7v3M3 20h18M3 17h18" /><path d="M9 12h6" /></symbol>
@@ -1494,6 +1500,7 @@
                 <button class="ribbon-tab-btn" data-tab="tab-outdoor" role="tab" aria-selected="false">OTOCZENIE</button>
                 <button class="ribbon-tab-btn" data-tab="tab-insert" role="tab" aria-selected="false">PROJEKT</button>
                 <button class="ribbon-tab-btn" data-tab="tab-view" role="tab" aria-selected="false">WIDOK & ŚWIATŁO</button>
+                <button class="ribbon-tab-btn" data-tab="tab-modify" role="tab" aria-selected="false">MODYFIKUJ</button>
             </div>
             <div class="ribbon-tabs-right">
                 <button id="btn-toggle-ribbon-min" class="ribbon-min-btn" title="Zwiń / Rozwiń wstążkę (Maksymalizuj rzutnię 3D)"><svg class="ico" aria-hidden="true"><use href="#i-chevron-up"/></svg></button>
@@ -1502,44 +1509,17 @@
 
         <!-- 3. Ribbon Body Panels -->
         <div id="cad-ribbon-body">
+            <!-- Na każdej karcie -->
+            <div class="ribbon-panel">
+                <div class="ribbon-panel-content">
+                    <button id="tool-select" class="ribbon-tool-btn lg active" data-tool="SELECT" title="Wybierz i nawiguj (Esc)"><svg class="ico" aria-hidden="true"><use href="#i-mouse-pointer-2"/></svg><span class="ribbon-label">Wybierz</span></button>
+                </div>
+                <div class="ribbon-panel-footer">WYBÓR</div>
+            </div>
+            <div class="ribbon-divider"></div>
+
             <!-- TAB 1: ARCHITEKTURA -->
             <div id="tab-arch" class="ribbon-tab-panel active" role="tabpanel">
-                <!-- Panel: Selekcja i Edycja -->
-                <div class="ribbon-panel">
-                    <div class="ribbon-panel-content">
-                        <button id="tool-select" class="ribbon-tool-btn lg active" data-tool="SELECT" title="Tryb bezpiecznej nawigacji i wyboru obiektów (Esc)"><svg class="ico" aria-hidden="true"><use href="#i-mouse-pointer-2"/></svg><span class="ribbon-label">Wybierz</span></button>
-                        <button id="btn-move-selected" class="ribbon-tool-btn lg" title="Przesuń zaznaczony obiekt (M / PPM -> Przesuń)"><svg class="ico" aria-hidden="true"><use href="#i-move"/></svg><span class="ribbon-label">Przesuń</span></button>
-                        <button id="btn-delete-selected" class="ribbon-tool-btn lg danger" title="Usuń zaznaczony obiekt (Delete / PPM na obiekcie)"><svg class="ico" aria-hidden="true"><use href="#i-trash-2"/></svg><span class="ribbon-label">Usuń</span></button>
-                    </div>
-                    <div class="ribbon-panel-footer">SELEKCJA</div>
-                </div>
-
-                <div class="ribbon-divider"></div>
-
-                <!-- Panel: Przekształcenia i notatki -->
-                <div class="ribbon-panel" data-collapse="1">
-                    <div class="ribbon-panel-content">
-                        <div class="ribbon-btn-column">
-                            <button id="btn-mirror-x" class="ribbon-tool-btn sm" title="Odbij zaznaczone względem pionowej osi przez ich środek"><svg class="ico" aria-hidden="true"><use href="#i-flip-horizontal-2"/></svg><span class="ribbon-label">Lustro ↔</span></button>
-                            <button id="btn-mirror-z" class="ribbon-tool-btn sm" title="Odbij zaznaczone względem poziomej osi przez ich środek"><svg class="ico" aria-hidden="true"><use href="#i-flip-vertical-2"/></svg><span class="ribbon-label">Lustro ↕</span></button>
-                        </div>
-                        <div class="ribbon-btn-column">
-                            <button id="btn-mirror-axis" class="ribbon-tool-btn sm" title="Odbij zaznaczone względem osi wskazanej dwoma punktami, z możliwością zostawienia oryginału"><svg class="ico" aria-hidden="true"><use href="#i-flip-horizontal-2"/></svg><span class="ribbon-label">Lustro: oś</span></button>
-                            <button id="btn-rotate-angle" class="ribbon-tool-btn sm" title="Obróć zaznaczone o wpisany kąt wokół ich środka"><svg class="ico" aria-hidden="true"><use href="#i-rotate-cw"/></svg><span class="ribbon-label">Obróć o kąt</span></button>
-                        </div>
-                        <div class="ribbon-btn-column">
-                            <button id="btn-array" class="ribbon-tool-btn sm" title="Szyk: kopie zaznaczonych co wpisany odstęp"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="ribbon-label">Szyk</span></button>
-                            <button id="btn-align" class="ribbon-tool-btn sm" title="Wyrównaj zaznaczone albo rozłóż je co równy odstęp"><svg class="ico" aria-hidden="true"><use href="#i-align-start-vertical"/></svg><span class="ribbon-label">Wyrównaj</span></button>
-                        </div>
-                        <div class="ribbon-btn-column">
-                            <button id="tool-note" class="ribbon-tool-btn sm" data-tool="PLACE_NOTE" title="Notatka tekstowa na planie (drukuje się z rzutem)"><svg class="ico" aria-hidden="true"><use href="#i-type"/></svg><span class="ribbon-label">Notatka</span></button>
-                        </div>
-                    </div>
-                    <div class="ribbon-panel-footer">EDYCJA</div>
-                </div>
-
-                <div class="ribbon-divider"></div>
-
                 <!-- Panel: Konstrukcja Ścian -->
                 <div class="ribbon-panel">
                     <div class="ribbon-panel-content">
@@ -1548,11 +1528,6 @@
                         <div class="ribbon-btn-column">
                             <button id="btn-wall-24" class="ribbon-tool-btn sm" title="Grubość ściany nośnej 24 cm"><svg class="ico" aria-hidden="true"><use href="#i-x-wall-thick"/></svg><span class="ribbon-label">Nośna 24 cm</span></button>
                             <button id="btn-wall-12" class="ribbon-tool-btn sm" title="Grubość ściany działowej 12 cm"><svg class="ico" aria-hidden="true"><use href="#i-x-wall-thin"/></svg><span class="ribbon-label">Działowa 12 cm</span></button>
-                        </div>
-                        <div class="ribbon-btn-column">
-                            <button id="tool-wall-split" class="ribbon-tool-btn sm" data-tool="SPLIT_WALL" title="Podziel ścianę w klikniętym miejscu"><svg class="ico" aria-hidden="true"><use href="#i-x-wall-split"/></svg><span class="ribbon-label">Podziel</span></button>
-                            <button id="tool-wall-trim" class="ribbon-tool-btn sm" data-tool="TRIM_WALL" title="Przytnij albo przedłuż ściany do przecięcia"><svg class="ico" aria-hidden="true"><use href="#i-x-wall-trim"/></svg><span class="ribbon-label">Przytnij</span></button>
-                            <button id="tool-wall-offset" class="ribbon-tool-btn sm" data-tool="OFFSET_WALL" title="Kopia ściany równolegle, w podanym odstępie"><svg class="ico" aria-hidden="true"><use href="#i-x-wall-offset"/></svg><span class="ribbon-label">Odsuń</span></button>
                         </div>
                     </div>
                     <div class="ribbon-panel-footer">ŚCIANY I SŁUPY</div>
@@ -1920,9 +1895,10 @@
                         <div class="ribbon-btn-column">
                             <button id="tool-dimension" class="ribbon-tool-btn sm" data-tool="DRAW_DIMENSION" title="Dodaj na rzucie linię wymiarową, wskazując początek, koniec i odsunięcie. Zapisuje się w projekcie"><svg class="ico" aria-hidden="true"><use href="#i-x-dimension"/></svg><span class="ribbon-label">Linia wymiarowa</span></button>
                             <button id="tool-room-size" class="ribbon-tool-btn sm" data-tool="ROOM_SIZE" title="Pokaż szerokość i długość pokoju w świetle ścian"><svg class="ico" aria-hidden="true"><use href="#i-x-room-size"/></svg><span class="ribbon-label">Wymiary pokoju</span></button>
+                            <button id="tool-note" class="ribbon-tool-btn sm" data-tool="PLACE_NOTE" title="Notatka tekstowa na planie (drukuje się z rzutem)"><svg class="ico" aria-hidden="true"><use href="#i-type"/></svg><span class="ribbon-label">Notatka</span></button>
                         </div>
                     </div>
-                    <div class="ribbon-panel-footer">WYMIARY</div>
+                    <div class="ribbon-panel-footer">WYMIARY I OPISY</div>
                 </div>
 
                 <div class="ribbon-divider"></div>
@@ -1933,6 +1909,53 @@
                         <button id="tool-section" class="ribbon-tool-btn lg" data-tool="DRAW_SECTION" title="Narysuj na planie linię cięcia i zobacz dom w przekroju"><svg class="ico" aria-hidden="true"><use href="#i-x-section"/></svg><span class="ribbon-label">Nowy przekrój</span></button>
                     </div>
                     <div class="ribbon-panel-footer">PRZEKRÓJ</div>
+                </div>
+            </div>
+
+            <!-- TAB 7: MODYFIKUJ. Przyciski z data-edit wyszarza syncEditCommands (ribbon-context.js) -->
+            <div id="tab-modify" class="ribbon-tab-panel" role="tabpanel">
+                <div class="ribbon-panel">
+                    <div class="ribbon-panel-content">
+                        <button id="btn-move-selected" class="ribbon-tool-btn lg" data-edit="MOVE" title="Przesuń zaznaczone (M)"><svg class="ico" aria-hidden="true"><use href="#i-move"/></svg><span class="ribbon-label">Przesuń</span></button>
+                        <button id="btn-delete-selected" class="ribbon-tool-btn lg danger" data-edit="DELETE" title="Usuń zaznaczone (Delete)"><svg class="ico" aria-hidden="true"><use href="#i-trash-2"/></svg><span class="ribbon-label">Usuń</span></button>
+                        <div class="ribbon-btn-column">
+                            <button id="btn-copy-selected" class="ribbon-tool-btn sm" data-edit="COPY" title="Skopiuj zaznaczone do schowka (Ctrl+C)"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="ribbon-label">Kopiuj</span></button>
+                            <button id="btn-paste" class="ribbon-tool-btn sm" data-edit="PASTE" title="Wklej ze schowka, także na innym piętrze (Ctrl+V)"><svg class="ico" aria-hidden="true"><use href="#i-clipboard"/></svg><span class="ribbon-label">Wklej</span></button>
+                            <button id="btn-duplicate" class="ribbon-tool-btn sm" data-edit="COPY" title="Wstaw kopię zaznaczonych (Ctrl+D)"><svg class="ico" aria-hidden="true"><use href="#i-copy-plus"/></svg><span class="ribbon-label">Powiel</span></button>
+                        </div>
+                    </div>
+                    <div class="ribbon-panel-footer">EDYCJA</div>
+                </div>
+
+                <div class="ribbon-divider"></div>
+
+                <div class="ribbon-panel" data-collapse="1">
+                    <div class="ribbon-panel-content">
+                        <div class="ribbon-btn-column">
+                            <button id="btn-mirror-x" class="ribbon-tool-btn sm" data-edit="MIRROR" title="Odbij zaznaczone względem pionowej osi przez ich środek"><svg class="ico" aria-hidden="true"><use href="#i-flip-horizontal-2"/></svg><span class="ribbon-label">Lustro ↔</span></button>
+                            <button id="btn-mirror-z" class="ribbon-tool-btn sm" data-edit="MIRROR" title="Odbij zaznaczone względem poziomej osi przez ich środek"><svg class="ico" aria-hidden="true"><use href="#i-flip-vertical-2"/></svg><span class="ribbon-label">Lustro ↕</span></button>
+                        </div>
+                        <div class="ribbon-btn-column">
+                            <button id="btn-mirror-axis" class="ribbon-tool-btn sm" data-edit="MIRROR" title="Odbij zaznaczone względem osi wskazanej dwoma punktami, z możliwością zostawienia oryginału"><svg class="ico" aria-hidden="true"><use href="#i-flip-horizontal-2"/></svg><span class="ribbon-label">Lustro: oś</span></button>
+                            <button id="btn-rotate-angle" class="ribbon-tool-btn sm" data-edit="ROTATE" title="Obróć zaznaczone o wpisany kąt wokół ich środka"><svg class="ico" aria-hidden="true"><use href="#i-rotate-cw"/></svg><span class="ribbon-label">Obróć o kąt</span></button>
+                        </div>
+                        <div class="ribbon-btn-column">
+                            <button id="btn-array" class="ribbon-tool-btn sm" data-edit="ARRAY" title="Szyk: kopie zaznaczonych co wpisany odstęp"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg><span class="ribbon-label">Szyk</span></button>
+                            <button id="btn-align" class="ribbon-tool-btn sm" data-edit="ALIGN" title="Wyrównaj zaznaczone albo rozłóż je co równy odstęp"><svg class="ico" aria-hidden="true"><use href="#i-align-start-vertical"/></svg><span class="ribbon-label">Wyrównaj</span></button>
+                        </div>
+                    </div>
+                    <div class="ribbon-panel-footer">USTAWIENIE</div>
+                </div>
+
+                <div class="ribbon-divider"></div>
+
+                <div class="ribbon-panel">
+                    <div class="ribbon-panel-content">
+                        <button id="tool-wall-split" class="ribbon-tool-btn lg" data-tool="SPLIT_WALL" title="Podziel ścianę w klikniętym miejscu"><svg class="ico" aria-hidden="true"><use href="#i-x-wall-split"/></svg><span class="ribbon-label">Podziel</span></button>
+                        <button id="tool-wall-trim" class="ribbon-tool-btn lg" data-tool="TRIM_WALL" title="Przytnij albo przedłuż ściany do przecięcia"><svg class="ico" aria-hidden="true"><use href="#i-x-wall-trim"/></svg><span class="ribbon-label">Przytnij</span></button>
+                        <button id="tool-wall-offset" class="ribbon-tool-btn lg" data-tool="OFFSET_WALL" title="Kopia ściany równolegle, w podanym odstępie"><svg class="ico" aria-hidden="true"><use href="#i-x-wall-offset"/></svg><span class="ribbon-label">Odsuń</span></button>
+                    </div>
+                    <div class="ribbon-panel-footer">ŚCIANY</div>
                 </div>
             </div>
         </div>
