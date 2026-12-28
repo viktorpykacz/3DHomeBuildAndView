@@ -3161,8 +3161,8 @@ function updateViewDependentVisibility() {
     show(pavingGroup, isPavingShown());
     show(terraceGroup, isPavingShown() || (isOutdoorOn() && isSectionView()));
     (isPlan ? coverSolids : coverPlans).forEach(g => show(g, false));
-    // Podkład leży na poziomie podłogi i rozjaśniałby teren: w 3D znika, a na planie nawierzchnie są nad nim
-    if (pavingGroup) terraceGroup.position.y = pavingGroup.position.y = isPlan ? Math.max(groundLevel(projectData), getActiveFloor().elevationY) : groundLevel(projectData);
+    // Podkład leży na poziomie podłogi i rozjaśniałby teren: w 3D znika, a na planie nawierzchnie są nad nim (nie przy odczycie domu: przekrój i słońce biorą prawdziwe wysokości)
+    if (pavingGroup) terraceGroup.position.y = pavingGroup.position.y = isPlan && !isReadingHouse ? Math.max(groundLevel(projectData), getActiveFloor().elevationY) : groundLevel(projectData);
     if (groundBlueprintMesh) groundBlueprintMesh.visible = isPlan || !(hasGrass || (isPavingShown() && pavingAreas().some(a => !isPlotArea(a))));
     show(plotMarks, isPlan && isPavingShown() && showPlotDistances);
     show(gridHelper, !isSectionView() && !hasGrass);
