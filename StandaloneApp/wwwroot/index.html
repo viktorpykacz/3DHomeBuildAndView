@@ -661,6 +661,7 @@
         .view-menu .view-btn { display: flex; width: 100%; height: 28px; justify-content: flex-start; gap: 9px; padding: 0 9px; border: 0; font: inherit; }
         .view-menu .view-btn:disabled { opacity: 0.45; cursor: default; }
         .view-menu .view-btn.active::after { content: '✓'; margin-left: auto; padding-left: 14px; }
+        .view-menu kbd { margin-left: auto; padding-left: 18px; font: inherit; font-size: 11px; color: var(--ui-muted); }
         .view-menu h3 { margin: 8px 9px 4px; font-size: 11px; font-weight: 600; color: var(--ui-muted); }
         .view-menu .layer-grid { display: grid; grid-template-columns: 1fr 1fr; }
         .sun-menu { width: 300px; padding: 10px; }
@@ -1023,6 +1024,8 @@
         #view-properties dd { margin: 0; text-align: right; }
         #history-status { min-width: 0; margin-left: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
         #telemetry-text { white-space: nowrap; }
+        #hidden-status { flex: none; margin-left: 14px; padding: 2px 9px; border: 1px solid var(--ui-accent); border-radius: 3px; background: var(--ui-accent-soft); color: var(--ui-accent); font: inherit; white-space: nowrap; cursor: pointer; }
+        #hidden-status[hidden] { display: none; }
         #side-resizer { position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; cursor: ew-resize; touch-action: none; }
         #side-resizer:hover { background: var(--ui-accent-soft); }
 
@@ -2473,7 +2476,7 @@
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-mouse-pointer-2"/></svg>WYBIERZ I MODYFIKUJ</span>
                 <span id="opt-selection-info" class="opt-text">Brak zaznaczenia</span>
                 <div id="view-properties"></div>
-                <span class="opt-hint">LPM: zaznacz | Ctrl/Shift+LPM: dodaj lub ujmij | Ctrl+A: wszystko | Shift+drag (rzut): prostokąt | LPM drag: obrót | ŚPM: pan | R: obrót mebla | Del: usuń | Esc: odznacz | Tab: Spacer FPP</span>
+                <span class="opt-hint">LPM: zaznacz | Ctrl/Shift+LPM: dodaj lub ujmij | Ctrl+A: wszystko | Shift+drag (rzut): prostokąt | LPM drag: obrót | ŚPM: pan | R: obrót mebla | Del: usuń | H: ukryj | Esc: odznacz | Tab: Spacer FPP</span>
             </div>
         </div>
 
@@ -2549,6 +2552,14 @@
                 <button class="view-btn" data-quality="HIGH" title="Zawsze pełna rozdzielczość">Wysoka</button>
             </div>
         </div>
+        <div class="view-menu-wrap">
+            <button id="btn-hide-menu" class="view-btn wide" data-dropdown-toggle="menu-hide" aria-haspopup="true" aria-expanded="false" title="Ukryj elementy na ekranie; projekt, zestawienia i wydruki się nie zmieniają">Ukryj<svg class="ico" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+            <div id="menu-hide" class="dropdown-panel view-menu" role="group" aria-label="Ukryj">
+                <button id="btn-hide-selected" class="view-btn" disabled>Ukryj zaznaczone<kbd>H</kbd></button>
+                <button id="btn-isolate-selected" class="view-btn" disabled>Pokaż tylko zaznaczone<kbd>Shift+H</kbd></button>
+                <button id="btn-show-hidden" class="view-btn" disabled>Pokaż wszystko<kbd>Alt+H</kbd></button>
+            </div>
+        </div>
         <span class="view-divider"></span>
         <button id="nav-zoom-out" class="view-btn" title="Oddal" aria-label="Oddal"><svg class="ico" aria-hidden="true"><use href="#i-zoom-out"/></svg></button>
         <button id="nav-zoom-in" class="view-btn" title="Przybliż" aria-label="Przybliż"><svg class="ico" aria-hidden="true"><use href="#i-zoom-in"/></svg></button>
@@ -2577,6 +2588,7 @@
     <!-- Bottom Telemetry & Status Bar -->
     <div id="bottom-statusbar">
         <div id="telemetry-text">Gotowy | Tryb: Wybierz i Nawiguj (Kliknij obiekt aby zaznaczyć, przeciągnij LPM/PPM aby obrócić widok 3D)</div>
+        <button id="hidden-status" type="button" title="Pokaż wszystkie elementy (Alt+H)" hidden></button>
         <div id="history-status" style="color:#8b96ab;">Nawigacja: LPM / PPM = Obrót 3D | ŚPM = Przesuwanie | Rolka = Zoom | Tab = Spacer FPP</div>
     </div>
 
@@ -2594,6 +2606,12 @@
         </div>
         <div id="ctx-action-props" class="ctx-item">
             <span>📐</span> <span>Właściwości / Wymiary</span>
+        </div>
+        <div id="ctx-action-hide" class="ctx-item">
+            <span>◌</span> <span>Ukryj na ekranie (H)</span>
+        </div>
+        <div id="ctx-action-isolate" class="ctx-item">
+            <span>◉</span> <span>Pokaż tylko to (Shift+H)</span>
         </div>
         <div class="ctx-divider"></div>
         <div id="ctx-action-delete" class="ctx-item danger">

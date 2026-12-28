@@ -111,6 +111,7 @@
 * **Kreator kuchni (karta *Wnętrza i meble*, przycisk *Kuchnia*):** kliknij początek i koniec ciągu na ścianie, wybierz zlew, zmywarkę, płytę, okap, szafki wiszące, słupek z lodówką, fartuch i kolor frontów; program dobiera szerokości szafek, blendy i blat, a szafki wiszące omijają okna i drzwi. Drugie kliknięcie na sąsiedniej ścianie daje kuchnię w kształcie L z szafką narożną. Po wstawieniu pokazuje się zestawienie elementów, a przycisk *Fronty* zmienia kolor frontów zaznaczonych szafek albo całej kuchni.
 * **Edycja precyzyjna (karta *Architektura*, grupa *Selekcja i edycja*):** lustro zaznaczenia (drzwi otwierają się na odbitą stronę), obrót o wpisany kąt, szyk kopii co odstęp, wyrównanie do krawędzi lub środka i rozłożenie co równy odstęp, notatki tekstowe na planie drukowane z rzutem.
 * **Zaznaczanie wielu elementów:** Ctrl/Shift+klik, Ctrl+A i prostokąt na rzucie; grupę można usunąć, przesunąć, obrócić, skopiować na inne piętro i powielić, a pasek opcji pokazuje, co jest zaznaczone, z przyciskami ujmującymi dany rodzaj.
+* **Ukrywanie na ekranie:** H chowa zaznaczone elementy, Shift+H zostawia tylko zaznaczone, Alt+H pokazuje wszystko (także lista „Ukryj” na pasku widoku i menu pod prawym przyciskiem). Projekt, zestawienia, wydruki i spacer mają zawsze cały dom.
 * **Pełny system Undo/Redo:** Historia poleceń z obsługą skrótów `Ctrl+Z` i `Ctrl+Y`.
 
 ---

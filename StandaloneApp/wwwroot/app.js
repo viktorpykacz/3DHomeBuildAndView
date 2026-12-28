@@ -51,6 +51,7 @@ import {
 } from './terrace.js';
 import { PLOT_KINDS, limitCheck, movePoints, northFor, planAngle, plotBalance, plotDistances, plotShape, recognizePlot, resizeSide } from './plot.js';
 import { noteLeader } from './notes.js';
+import { countHidden, hideItems, isHidden, isolateItems, NOTHING_HIDDEN } from './hiding.js';
 import { alignShifts, canTurn, countByType, polishNounForm, dragMode, itemKey, itemsTransform, mirrorAcross, moveItems, rectSelect, selectionSummary, toggleItem, withoutCovered } from './selection.js';
 import { moveWall, moveWallEnd, clearances, clearanceDelta, snapOffset, wallNormal,
     splitWall, trimWalls, offsetWall, lengthPoint, rectangleWalls, rectangleCorner, parseSize } from './wall-edit.js';
@@ -1087,6 +1088,7 @@ function addHighlight(parent, geometry, place, isSelected, isOpening = false) {
     for (const mark of marks) {
         mark.applyMatrix4(place);
         mark.renderOrder = 9;
+        mark.userData.keepShown = true;
         parent.add(mark);
     }
 }
@@ -1622,6 +1624,7 @@ function pavingLines(lines, color, isOnTop = true) {
     const geom = new THREE.BufferGeometry().setFromPoints(lines.flat().map(([x, z, y = 0]) => new THREE.Vector3(x, y + 0.06, z)));
     const object = new THREE.LineSegments(geom, new THREE.LineBasicMaterial({ color, depthTest: !isOnTop, transparent: true }));
     object.renderOrder = 20;
+    object.userData.keepShown = true;
     return object;
 }
 
@@ -1634,6 +1637,7 @@ function addPavingHandles(area) {
         const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), new THREE.MeshBasicMaterial({ color: isPicked ? 0xff922b : hasSteps ? 0x51cf66 : isNew ? 0xa5d8ff : 0x1971c2, depthTest: false, transparent: true, opacity: isNew ? 0.8 : 1 }));
         mesh.position.set(p.x, height, p.z);
         mesh.renderOrder = 21;
+        mesh.userData.keepShown = true;
         pavingGroup.add(mesh);
         pavingHandles.push({ mesh, index, isNew });
     };
@@ -3014,7 +3018,86 @@ let roofPlanGroup = null;  // linie dachu: widok z góry, żeby nie zasłaniać 
 
 let shadowsForPlan = null;
 
+// ---- Ukrywanie elementów (hiding.js): tylko na ekranie, bez zapisu; spacer, wydruki, eksport i zestawienia mają cały dom ----
+let hiding = NOTHING_HIDDEN;
+const hiddenLayers = new Map(); // ukryty obiekt sceny -> jego warstwy, żeby dało się je przywrócić
+const isHiding = () => (hiding.rest || hiding.hidden.size > 0) && !isReadingHouse && !isWalkthroughFPP;
+const isRoofDrawn = roof => isRoofShown(roof) && !(isHiding() && isHidden(hiding, { type: 'ROOF', id: roof.id }));
+
+/** Element, do którego należy obiekt sceny, razem z tym, na czym wisi. Części bez własnego rodzaju mają `part`. */
+function hidingItem(object) {
+    const d = object.userData, item = d.part || objectItem(object);
+    if (!item || item.host) return item;
+    const host = item.type === 'OPENING' || item.type === 'MEP' ? d.wall && `WALL:${d.wall.id}`
+        : item.type === 'GATE' ? `PAVING:${item.areaId}` : ROOF_ITEMS[item.type] ? `ROOF:${d.roof.id}` : null;
+    return host ? { ...item, host } : item;
+}
+
+/** Zdejmuje z warstw to, co ukryte: znika z obrazu, cieni i wskazywania. Światła zostają, bo zmiana ich liczby przelicza materiały. */
+function hideElements() {
+    if (!isHiding()) return;
+    const visit = (object, parent) => {
+        const { kind, keepShown, isCaption } = object.userData, item = hidingItem(object);
+        let state = parent;
+        if (keepShown) state = { isOff: false, isOwned: true };
+        else if (isCaption) state = { isOff: false, isOwned: false };
+        else if (item) state = { isOff: isHidden(hiding, item), isOwned: true };
+        else if (kind && !parent.isOwned) state = { isOff: hiding.rest, isOwned: false };
+        if (state.isOff && !object.isLight && !hiddenLayers.has(object)) {
+            hiddenLayers.set(object, object.layers.mask);
+            object.layers.disableAll();
+        }
+        object.children.forEach(child => visit(child, state));
+    };
+    visit(buildingGroup, { isOff: hiding.rest, isOwned: false });
+}
+
+function setHiding(next, message) {
+    hiding = next;
+    rebuildEntireScene();
+    updateActiveToolSummary();
+    setTelemetry(message);
+}
+
+const hiddenCountText = () => countOf(countHidden(hiding, projectData));
+
+function hideSelected() {
+    const items = activeTool === 'SELECT' ? selectionList() : [];
+    if (!items.length) { setTelemetry('Zaznacz, co ukryć (Ctrl/Shift+klik dodaje kolejne elementy), i naciśnij H.', true); return; }
+    setSelection([]);
+    const next = hideItems(hiding, items);
+    setHiding(next, `Ukryto ${countOf(items.length)}, tylko na ekranie. Alt+H pokazuje wszystko.`);
+}
+
+function isolateSelected() {
+    const items = activeTool === 'SELECT' ? selectionList() : [];
+    if (!items.length) { setTelemetry('Zaznacz, co ma zostać widoczne, i naciśnij Shift+H.', true); return; }
+    setHiding(isolateItems(projectData, items), `Widać tylko zaznaczone (${countOf(items.length)}). Alt+H pokazuje wszystko.`);
+}
+
+function showHidden() {
+    if (hiding === NOTHING_HIDDEN) { setTelemetry('Nic nie jest ukryte.'); return; }
+    setHiding(NOTHING_HIDDEN, 'Widać wszystkie elementy.');
+}
+
+function syncHidingUI() {
+    const isOn = hiding.rest || countHidden(hiding, projectData) > 0, hasItems = activeTool === 'SELECT' && selectionList().length > 0;
+    const button = document.getElementById('btn-hide-menu'), status = document.getElementById('hidden-status');
+    if (button.classList.contains('active') !== isOn) button.classList.toggle('active', isOn);
+    for (const [id, isEnabled] of [['btn-hide-selected', hasItems], ['btn-isolate-selected', hasItems], ['btn-show-hidden', isOn]]) {
+        const row = document.getElementById(id);
+        if (row.disabled === isEnabled) row.disabled = !isEnabled;
+    }
+    status.hidden = !isOn || isWalkthroughFPP;
+    status.textContent = `${hiding.rest ? 'Widać tylko wybrane' : 'Ukryte'}: ${hiding.rest ? `ukryto ${hiddenCountText()}` : hiddenCountText()} · Pokaż wszystko`;
+}
+document.getElementById('hidden-status').addEventListener('click', showHidden);
+for (const [id, run] of [['btn-hide-selected', hideSelected], ['btn-isolate-selected', isolateSelected], ['btn-show-hidden', showHidden]])
+    document.getElementById(id).addEventListener('click', () => { closeAllDropdownMenus(); run(); });
+
 function updateViewDependentVisibility() {
+    hiddenLayers.forEach((mask, object) => { object.layers.mask = mask; });
+    hiddenLayers.clear();
     applyEnvironment();
     const isPlan = is2DOrthoMode && !isWallElevation2DMode && !isWalkthroughFPP;
     if (raisedBlueprintMesh) raisedBlueprintMesh.visible = isPlan;
@@ -3033,7 +3116,7 @@ function updateViewDependentVisibility() {
     show(sectionMarks, isPlan);
     // Z boku siatka byłaby kreską przez opisy, a trawa zasłaniałaby piwnicę, gdy się ją projektuje
     const isSpatial = isWalkthroughFPP || !(is2DOrthoMode || isWallElevation2DMode);
-    const hasGrass = isSpatial && (isWalkthroughFPP ? projectData.showGrass !== false : isGrassOn()) && (isWalkthroughFPP || showAllFloorsInCad || getActiveFloor().elevationY > groundLevel(projectData) - 0.05);
+    const hasGrass = isSpatial && !(isHiding() && hiding.rest) && (isWalkthroughFPP ? projectData.showGrass !== false : isGrassOn()) && (isWalkthroughFPP || showAllFloorsInCad || getActiveFloor().elevationY > groundLevel(projectData) - 0.05);
     show(grass, hasGrass);
     show(sky, isWalkthroughFPP || hasGrass);
     show(pavingGroup, isPavingShown());
@@ -3050,6 +3133,7 @@ function updateViewDependentVisibility() {
     planOnlyLines.forEach(l => { l.visible = isPlan; });
     roomLabels.forEach(l => { l.visible = isPlan && showRoomLabels; });
     noteSprites.forEach(l => { l.visible = isPlan; });
+    hideElements();
 }
 
 // Podkład ma kilkanaście MB, więc nie wczytuje się ponownie przy każdej przebudowie
@@ -3171,7 +3255,9 @@ function rebuildEntireScene() {
             const shape = computeWallShape(wall, miter, floor, wallRoofFaces);
             const paint = wallPaint(fIdx, wall);
             const wallMesh = paintedWall(wall, miter, shape, paint);
+            const partsFrom = floorGroup.children.length;
             if (!isPlainScene || reliefInPlain) addCladding(floorGroup, wall, miter, shape, paint, beltOf(fIdx, wall), isFloorShown(fIdx + 1) ? side => wallBands(fIdx, wall, side).filter(c => !c.face.rank) : undefined);
+            floorGroup.children.slice(partsFrom).forEach(o => { o.userData.part = { type: 'WALL', id: wall.id }; });
             wallMesh.castShadow = true;
             wallMesh.receiveShadow = true;
             wallMesh.userData = { kind: 'WALL', floorIdx: fIdx, wall, miter };
@@ -3275,6 +3361,7 @@ function rebuildEntireScene() {
     switchTilts.forEach(update => update());
     applyTimeOfDay(projectData.timeOfDayHours ?? 14.5);
     updateViewDependentVisibility();
+    syncHidingUI();
 }
 
 /** Własne wykończenie słupa (na zewnątrz albo w środku); null to surowy beton. */
@@ -4114,7 +4201,7 @@ function addCanopies(floorGroup, floor, floorIdx) {
         group.traverse(o => { o.castShadow = o.receiveShadow = true; });
         group.position.set(centre[0], y0, centre[1]);
         group.rotation.y = Math.atan2(dir[0], dir[1]);
-        group.userData = { kind: 'CANOPY', floorIdx, wall, opening: op };
+        group.userData = { kind: 'CANOPY', floorIdx, wall, opening: op, part: { type: 'OPENING', id: op.id, host: `WALL:${wall.id}` } };
         floorGroup.add(group);
     }
 }
@@ -5129,7 +5216,7 @@ function trussMaterial(color) {
 }
 
 function addTruss(parent) {
-    const truss = getTruss(), shown = new Set((projectData.roofs || []).filter(isRoofShown).map(r => r.id)), byKind = new Map();
+    const truss = getTruss(), shown = new Set((projectData.roofs || []).filter(isRoofDrawn).map(r => r.id)), byKind = new Map();
     const dormerOwner = new Map((projectData.roofs || []).flatMap(r => (r.dormers || []).map(d => [d.id, r.id])));
     for (const m of [...truss.members, ...(trussSettings().showBattens ? truss.battens : [])]) {
         if (shown.has(dormerOwner.get(m.roofId) || m.roofId)) byKind.set(m.kind, [...(byKind.get(m.kind) || []), m]);
@@ -5147,7 +5234,7 @@ function addTruss(parent) {
             mesh.setMatrixAt(i, matrix.compose(middle.set((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2), turn, size.set(length, h, w)));
         });
         mesh.castShadow = mesh.receiveShadow = true;
-        mesh.userData = { kind: 'TRUSS' };
+        mesh.userData = { kind: 'TRUSS', keepShown: true };
         parent.add(mesh);
     }
 }
@@ -6117,7 +6204,10 @@ function buildRoofs() {
         const isSelected = selectedItem?.id === roof.id;
         const mesh = new THREE.Mesh(buildRoofGeometry(own), [isSelected ? MAT.roofSelected : finishMaterial(roofFinish(roof)), finishMaterial(houseFinish('trim'))]);
         const ceiling = isOpen ? null : roofCeiling(roof, own);
-        if (ceiling) roofSolidGroup.add(ceiling);
+        if (ceiling) {
+            ceiling.userData.part = roof.parent ? { type: 'DORMER', id: roof.dormer.id, host: `ROOF:${roof.parent.id}` } : { type: 'ROOF', id: roof.id };
+            roofSolidGroup.add(ceiling);
+        }
         mesh.castShadow = true;
         mesh.receiveShadow = true;
 
@@ -6153,17 +6243,19 @@ function buildRoofs() {
 
     if (isBare) addTruss(roofSolidGroup);
     else {
-        addGutters(pieces.filter(p => !p.roof.parent), roofSolidGroup);
-        addSoffits(pieces.filter(p => !p.roof.parent), roofSolidGroup);
+        const main = pieces.filter(p => !p.roof.parent && isRoofDrawn(p.roof));
+        addGutters(main, roofSolidGroup);
+        addSoffits(main, roofSolidGroup);
     }
     if (!isBare) addPanels(roofSolidGroup, roofPlanGroup);
     addGableFrames(roofSolidGroup);
-    const points = roofLines(pieces).flatMap(([p, q]) => [p, q]).map(p => new THREE.Vector3(p.x, 20, p.z));
+    const points = roofLines(pieces.filter(p => isRoofDrawn(p.roof.parent || p.roof))).flatMap(([p, q]) => [p, q]).map(p => new THREE.Vector3(p.x, 20, p.z));
     const lines = new THREE.LineSegments(
         new THREE.BufferGeometry().setFromPoints(points),
         new THREE.LineBasicMaterial({ color: 0xe8590c, depthTest: false })
     );
     lines.renderOrder = 5;
+    lines.userData.keepShown = true;
     roofPlanGroup.add(lines);
 }
 
@@ -6315,7 +6407,7 @@ function addGutters(pieces, parent) {
         tube(knee, knee.clone().setY(base));
     }
     group.traverse(o => { o.castShadow = true; });
-    group.userData = { kind: 'GUTTER' };
+    group.userData = { kind: 'GUTTER', keepShown: true };
     parent.add(group);
 }
 
@@ -6391,7 +6483,7 @@ function addSoffits(pieces, parent) {
         group.add(mesh);
     }
     if (!group.children.length) return;
-    group.userData = { kind: 'GUTTER' };
+    group.userData = { kind: 'GUTTER', keepShown: true };
     parent.add(group);
 }
 
@@ -6420,11 +6512,11 @@ function panelGeometry(solid) {
 
 /** Bryły modułów na połaciach i ich obrysy na rzucie. */
 function addPanels(solidGroup, planGroup) {
-    const layouts = getPvLayouts().filter(l => isRoofShown(l.roof));
+    const layouts = getPvLayouts().filter(l => isRoofDrawn(l.roof));
     if (!layouts.length) return;
     const material = MAT.pvPanel;
     const group = new THREE.Group(), outlines = [];
-    group.userData = { kind: 'PV' };
+    group.userData = { kind: 'PV', keepShown: true };
     for (const panel of layouts.flatMap(l => l.panels).filter(p => !p.off)) {
         const solid = panelSolid(panel.corners), mesh = new THREE.Mesh(panelGeometry(solid), material);
         mesh.castShadow = true;
@@ -6439,6 +6531,7 @@ function addPanels(solidGroup, planGroup) {
     solidGroup.add(group);
     const lines = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(outlines), new THREE.LineBasicMaterial({ color: 0x1971c2, depthTest: false }));
     lines.renderOrder = 6;
+    lines.userData.keepShown = true;
     planGroup.add(lines);
 }
 
@@ -6848,7 +6941,7 @@ const SELECTION_NAMES = {
 function floorObjects() {
     const skip = new Set(['ROOF', 'SECTION', 'GATE', ...Object.keys(ROOF_ITEMS)]), seen = new Set(), found = [];
     for (const object of selectableObjects) {
-        const item = objectItem(object);
+        const item = !hiddenLayers.has(object) && objectItem(object);
         if (!item || skip.has(item.type) || seen.has(itemKey(item))) continue;
         if (item.type === 'PAVING' && isPlotArea(object.userData.area)) continue;
         seen.add(itemKey(item));
@@ -6919,6 +7012,7 @@ function addSelectionMarks() {
     const box = new THREE.Box3(), all = new THREE.Box3(), material = new THREE.LineBasicMaterial({ color: 0x1971c2, depthTest: false, transparent: true });
     const outer = new THREE.Group(), inner = new THREE.Group();
     outer.add(inner);
+    outer.userData.keepShown = true;
     buildingGroup.add(outer);
     for (const object of selectableObjects) {
         const item = objectItem(object);
@@ -9942,6 +10036,7 @@ function addMepPlan() {
     })));
     for (const { mep } of visible.filter(p => p.mep.category === 'CAMERA')) {
         const group = createCameraCone(mep, floor.walls, selectedItem?.id === mep.id);
+        group.userData.part = { type: 'MEP', id: mep.id };
         buildingGroup.add(group);
         mepPlanItems.push({ group, layer: typeOf(mep.category).layer });
     }
@@ -11135,6 +11230,7 @@ function buildSection() {
     if (!isSectionView()) return;
     const section = viewedSection(), frame = sectionFrame(section), cuts = cutHouse(frame);
     sectionGroup = placeOnSection(new THREE.Group(), frame);
+    sectionGroup.userData.isCaption = true;
 
     // Jedno wypełnienie na obiekt i kolor, żeby przeciętą ścianę dało się zaznaczyć
     const byOwner = new Map();
@@ -11350,6 +11446,7 @@ function refreshSection() {
     addDimensions();
     updateCameraTransform();
     wakeRenderer();
+    hideElements();
 }
 
 /** Punkt płaszczyzny cięcia pod kursorem. */
@@ -11541,7 +11638,7 @@ function measureGeometry() {
     buildingGroup.updateMatrixWorld(true);
     buildingGroup.traverse(object => {
         const { kind, floorIdx, furn } = object.userData;
-        if (!kind || object.userData.isCut || (view === 'PLAN' && floorIdx !== projectData.activeFloorIndex)) return;
+        if (!kind || hiddenLayers.has(object) || object.userData.isCut || (view === 'PLAN' && floorIdx !== projectData.activeFloorIndex)) return;
         if (isPavingKind(kind)) return;
         if (['WALL', 'BALCONY', 'STAIR', 'COLUMN', 'ROOF', 'DORMER', 'ROOF_WINDOW'].includes(kind)) addEdges(object, kind === 'WALL');
         else if (kind === 'FURNITURE') {
@@ -11558,7 +11655,7 @@ function measureGeometry() {
     });
     projectData.floors.forEach((floor, floorIdx) => {
         if (view === 'PLAN' ? floorIdx !== projectData.activeFloorIndex : !showAllFloorsInCad && !isSectionView() && floorIdx > projectData.activeFloorIndex) return;
-        for (const { x, z, height } of wallCorners(floor.walls)) {
+        for (const { x, z, height } of wallCorners(isHiding() ? floor.walls.filter(w => !isHidden(hiding, { type: 'WALL', id: w.id })) : floor.walls)) {
             const p = new THREE.Vector3(x, floor.elevationY, z);
             points.set(key(p), p);
             segments.set(`${key(p)}|`, [p, new THREE.Vector3(x, floor.elevationY + height, z)]);
@@ -14799,7 +14896,7 @@ function pickedObject(hit) {
     const { wall } = object.userData, length = dist2D(wall.start, wall.end);
     const along = ((hit.point.x - wall.start.x) * (wall.end.x - wall.start.x) + (hit.point.z - wall.start.z) * (wall.end.z - wall.start.z)) / length;
     const opening = (wall.openings || []).find(o => Math.abs(along - o.dist) <= o.width / 2);
-    return selectableObjects.find(o => opening && o.userData.kind === 'OPENING' && o.userData.opening?.id === opening.id) || object;
+    return selectableObjects.find(o => opening && !hiddenLayers.has(o) && o.userData.kind === 'OPENING' && o.userData.opening?.id === opening.id) || object;
 }
 
 function handleSelectionByObject(curr, additive = false) {
@@ -15008,7 +15105,7 @@ function handleRightClickContextMenu(clientX, clientY) {
 
     // Constrain position to viewport
     const menuWidth = 195;
-    const menuHeight = 185;
+    const menuHeight = 250;
     const posX = Math.min(clientX, window.innerWidth - menuWidth - 8);
     const posY = Math.min(clientY, window.innerHeight - menuHeight - 8);
 
@@ -15567,6 +15664,7 @@ function closeView(key) {
 /** Nowy albo wczytany projekt zaczyna od karty 3D. */
 function resetViewTabs() {
     viewTabs = [];
+    hiding = NOTHING_HIDDEN;
     is2DOrthoMode = isWallElevation2DMode = false;
     if (camOrbit.pitch > 1.35) camOrbit.pitch = 0.68;
 }
@@ -16150,6 +16248,7 @@ function updateUndoRedoUI() {
 }
 
 function updateActiveToolSummary() {
+    syncHidingUI();
     const summaryEl = document.getElementById('lbl-active-tool-summary');
     if (!summaryEl) return;
 
@@ -17477,6 +17576,11 @@ window.addEventListener('keydown', e => {
         e.preventDefault();
         document.getElementById('cad-new-project-dialog')?.classList.add('show');
     }
+    if (e.key.toLowerCase() === 'h' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        if (e.altKey) showHidden(); else if (e.shiftKey) isolateSelected(); else hideSelected();
+        return;
+    }
     if (e.key.toLowerCase() === 'm' && selectedItem && activeTool === 'SELECT') {
         startMovingSelectedItem();
         return;
@@ -18455,6 +18559,8 @@ function initContextMenuAndModals() {
     document.getElementById('btn-move-selected')?.addEventListener('click', () => {
         startMovingSelectedItem();
     });
+
+    for (const [id, run] of [['ctx-action-hide', hideSelected], ['ctx-action-isolate', isolateSelected]]) document.getElementById(id).addEventListener('click', () => { hideContextMenu(); run(); });
 
     document.getElementById('ctx-action-delete')?.addEventListener('click', () => {
         hideContextMenu();
