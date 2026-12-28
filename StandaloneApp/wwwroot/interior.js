@@ -87,11 +87,17 @@ export function insetOutline(outline, d) {
 
 export const subRun = (r, s, e) => ({ a: [r.a[0] + (r.b[0] - r.a[0]) * s / r.length, r.a[1] + (r.b[1] - r.a[1]) * s / r.length], b: [r.a[0] + (r.b[0] - r.a[0]) * e / r.length, r.a[1] + (r.b[1] - r.a[1]) * e / r.length], nx: r.nx, nz: r.nz, length: e - s });
 
-// ---- Listwy na wybranych ścianach: wyjątki leżą przy ścianie, wall.mouldings [{ side, at, part, height, color }] ----
-/** Rodzaje listew: pola ustawień pokoju i domu, nazwa. */
+// ---- Listwy na wybranych ścianach: wyjątki leżą przy ścianie, wall.mouldings [{ side, at, part, height, color, panel? }] ----
+/** Rodzaje listew i boazeria: pola ustawień pokoju i domu, nazwa, największa wysokość. */
 export const MOULDINGS = {
-    BASE: { height: 'base', color: 'baseColor', name: 'Listwa podłogowa' },
-    CROWN: { height: 'crown', color: 'crownColor', name: 'Listwa sufitowa' }
+    BASE: { height: 'base', color: 'baseColor', name: 'Listwa podłogowa', max: 0.3 },
+    CROWN: { height: 'crown', color: 'crownColor', name: 'Listwa sufitowa', max: 0.3 },
+    WAINSCOT: { height: 'wainscot', color: 'panelColor', style: 'panel', name: 'Boazeria', max: 1.8 }
+};
+/** Listwa albo boazeria { height, color, panel? } jako pola ustawień pokoju i domu. */
+export const mouldingFields = (part, value) => {
+    const { height, color, style } = MOULDINGS[part];
+    return { [height]: value.height, [color]: value.color, ...(style && { [style]: value.panel }) };
 };
 
 /**
@@ -133,6 +139,17 @@ export function onWalls(parts, isWall) {
     });
 }
 
+/** Stykające się odcinki [{ r, group, height, color, ... }] jednego boku pokoju o tych samych ustawieniach połączone w jeden. */
+export function joinRuns(parts) {
+    const out = [], same = (p, q) => Object.keys(p).every(k => k === 'r' || p[k] === q[k]);
+    for (const p of parts) {
+        const last = out.at(-1), { r } = p;
+        if (last && same(p, last) && Math.hypot(last.r.b[0] - r.a[0], last.r.b[1] - r.a[1]) < 0.005 && last.r.nx * r.nx + last.r.nz * r.nz > 0.999) last.r = { ...last.r, b: r.b, length: last.r.length + r.length };
+        else out.push({ ...p });
+    }
+    return out;
+}
+
 const inSpan = (m, { side, u0, u1 }, part) => m.side === side && m.part === part && m.at >= u0 - 1e-6 && m.at <= u1 + 1e-6;
 
 /** Wyjątek danego rodzaju zapisany na odcinku lica (listwa, pas sufitu, taśma LED). */
@@ -140,9 +157,9 @@ export const spanItem = (list, span, part) => (list || []).findLast(m => inSpan(
 
 /** Listwa na odcinku lica { side, u0, u1 }: { height, color }, z wyjątku ściany albo z ustawień pokoju; height 0 = bez listwy. */
 export function mouldingAt(list, span, part, set) {
-    const own = spanItem(list, span, part), base = { height: set[MOULDINGS[part].height], color: set[MOULDINGS[part].color] };
+    const own = spanItem(list, span, part), { height, color, style, max } = MOULDINGS[part], base = { height: set[height], color: set[color], ...(style && { panel: set[style] }) };
     if (!own) return base;
-    return { height: Math.max(0, Math.min(0.3, Number(own.height) || 0)), color: HEX.test(own.color) ? own.color.toLowerCase() : base.color };
+    return { ...base, height: Math.max(0, Math.min(max, Number(own.height) || 0)), ...(HEX.test(own.color) && { color: own.color.toLowerCase() }), ...(style && PANEL_STYLES[own.panel] && { panel: own.panel }) };
 }
 
 /** Lista wyjątków z nową listwą na odcinku; value null usuwa wyjątek (wraca ustawienie pokoju). Pusta lista to undefined. */
@@ -152,10 +169,9 @@ export function putMoulding(list, span, part, value) {
     return next.length ? next : undefined;
 }
 
-/** Listwa w całym domu: ustawienie domu zastępuje wyjątki pokoi i ścian tego rodzaju; drugi rodzaj i sufity zostają. */
-export function putHouseMoulding(project, part, { height, color }) {
-    const { height: h, color: c } = MOULDINGS[part];
-    putHouseSettings(project, { [h]: height, [c]: color });
+/** Listwa w całym domu: ustawienie domu zastępuje wyjątki pokoi i ścian tego rodzaju; inne rodzaje i sufity zostają. */
+export function putHouseMoulding(project, part, value) {
+    putHouseSettings(project, mouldingFields(part, value));
     for (const floor of project.floors) {
         for (const wall of floor.walls) {
             const rest = (wall.mouldings || []).filter(m => m.part !== part);
@@ -167,6 +183,9 @@ export function putHouseMoulding(project, part, { height, color }) {
 
 /** Obniżenie sufitu w całym domu zamiast ustawień pokoi; pasy przy ścianach i prostokąty zostają. */
 export const putHouseCeiling = (project, { drop, width, led, light, color }) => putHouseSettings(project, { drop, frame: width, led, light, dropColor: color });
+
+/** Belki sufitowe w całym domu zamiast ustawień pokoi. */
+export const putHouseBeams = (project, { spacing, color }) => putHouseSettings(project, { beams: spacing, beamColor: color });
 
 function putHouseSettings(project, values) {
     project.interior = { ...project.interior, ...values };

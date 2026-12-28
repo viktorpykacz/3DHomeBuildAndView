@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ceilingLayout, dropAt, readCeiling, shapePieces, splitByDrop, wallCeiling } from '../StandaloneApp/wwwroot/ceilings.js';
+import { beamRuns, ceilingLayout, dropAt, readCeiling, shapePieces, splitByDrop, wallCeiling } from '../StandaloneApp/wwwroot/ceilings.js';
 import { baseboardRuns, putHouseCeiling, putMoulding, readInterior } from '../StandaloneApp/wwwroot/interior.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
@@ -122,4 +122,14 @@ test('sufit kończy się na otworze w stropie i ma tam krawędź', () => {
     near(s.area, 18);
     near(edgeLength(s), 6);
     assert.equal(dropAt([s], 2, 1.5), 0);
+});
+
+test('belka jest prosta i wisi pod najniższym sufitem na swojej drodze, a pod otworem w stropie jej nie ma', () => {
+    const layout = ceilingLayout([room], [{ id: 'r', kind: 'RECT', rect: { x0: 0, z0: 0, x1: 5, z1: 1 }, drop: 0.2 }]);
+    const beams = beamRuns(room, 1, layout, [{ x0: 1.5, z0: 3, x1: 2.5, z1: 4 }]);
+    assert.equal(new Set(beams.map(b => b.a[0])).size, 4);
+    assert.equal(beams.length, 4);
+    assert.ok(beams.every(b => b.low === 0.2));
+    near(beams.reduce((s, b) => s + b.length, 0), 4 * 4 - 1);
+    assert.ok(beamRuns(room, 1, []).every(b => b.low === 0));
 });

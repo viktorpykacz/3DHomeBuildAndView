@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assignFaces, onWalls, baseboardRuns, insetOutline, mouldingAt, putMoulding, readInterior, putHouseMoulding, runsLength, INTERIOR_DEFAULTS } from '../StandaloneApp/wwwroot/interior.js';
+import { assignFaces, onWalls, baseboardRuns, insetOutline, mouldingAt, putMoulding, readInterior, putHouseMoulding, putHouseBeams, joinRuns, runsLength, INTERIOR_DEFAULTS } from '../StandaloneApp/wwwroot/interior.js';
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} ≠ ${b}`);
 const room = [[0, 0], [5, 0], [5, 4], [0, 4]];
@@ -170,4 +170,32 @@ test('listwa nie biegnie przez otwartą podłogę, a koniec ścianki idzie z są
     const isWall = (x, z) => x < 2 && z < 0 && z > -0.12;
     const kept = onWalls(parts, isWall);
     assert.deepEqual(kept.map(p => [p.length.toFixed(2), p.face]), [['2.00', wallFace], ['0.12', wallFace]]);
+});
+
+test('boazeria na jednej ścianie: wysokość do 1,8 m, rodzaj i kolor z wyjątku albo z pokoju', () => {
+    const set = readInterior({ wainscot: 1, panel: 'FRAMES', panelColor: '#112233' }), span = { side: 1, u0: 0, u1: 3 };
+    assert.deepEqual(mouldingAt(undefined, span, 'WAINSCOT', set), { height: 1, color: '#112233', panel: 'FRAMES' });
+    const list = putMoulding(undefined, span, 'WAINSCOT', { height: 9, color: '#445566', panel: 'BOARD' });
+    assert.deepEqual(mouldingAt(list, span, 'WAINSCOT', set), { height: 1.8, color: '#445566', panel: 'BOARD' });
+    assert.deepEqual(mouldingAt(putMoulding(list, span, 'WAINSCOT', { height: 0 }), span, 'WAINSCOT', set).height, 0);
+});
+
+test('boazeria w całym domu zastępuje rodzaj i wyjątki, listwy zostają', () => {
+    const project = { floors: [{ finishes: { rooms: [{ x: 1, z: 1, interior: { base: 0.2, wainscot: 1.2, panel: 'BOARD' } }] }, walls: [{ mouldings: [{ side: 1, at: 1, part: 'WAINSCOT', height: 0 }, { side: 1, at: 1, part: 'BASE', height: 0 }] }] }] };
+    putHouseMoulding(project, 'WAINSCOT', { height: 0.9, color: '#445566', panel: 'FRAMES' });
+    const [floor] = project.floors, set = readInterior(project.interior, floor.finishes.rooms[0].interior);
+    assert.deepEqual([set.wainscot, set.panel, set.panelColor, set.base], [0.9, 'FRAMES', '#445566', 0.2]);
+    assert.deepEqual(floor.walls[0].mouldings.map(m => m.part), ['BASE']);
+});
+
+test('belki w całym domu zastępują belki pokoi', () => {
+    const project = { floors: [{ finishes: { rooms: [{ x: 1, z: 1, interior: { beams: 2 } }] }, walls: [] }] };
+    putHouseBeams(project, { spacing: 0.8, color: '#445566' });
+    assert.deepEqual([project.interior.beams, project.interior.beamColor, project.floors[0].finishes.rooms.length], [0.8, '#445566', 0]);
+});
+
+test('odcinki boazerii z kilku kawałków ściany łączą się, a różne i rozdzielone drzwiami nie', () => {
+    const run = (x0, x1, group = 'g', height = 1) => ({ r: { a: [x0, 0], b: [x1, 0], nx: 0, nz: 1, length: x1 - x0 }, group, height, color: '#ffffff' });
+    const joined = joinRuns([run(0, 2), run(2, 3), run(4, 5), run(5, 6, 'g', 0.5)]);
+    assert.deepEqual(joined.map(p => [p.r.a[0], p.r.b[0], p.r.length]), [[0, 3, 3], [4, 5, 1], [5, 6, 1]]);
 });

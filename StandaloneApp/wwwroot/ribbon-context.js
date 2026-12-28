@@ -18,7 +18,7 @@ function moveBlock(items, isSection) {
     if (!item) return NONE;
     if (items.length > 1 || GROUP_MOVE.has(item.type)) return isSection ? FROM_PLAN : items.some(canTransform) ? '' : 'Tych elementów nie przesuwa się w grupie';
     if (item.type === 'GATE') return 'Bramę przeciąga się myszą wzdłuż płotu';
-    if (item.type === 'MOULDING') return 'Listwa trzyma się ściany: usuń ją i kliknij inną ścianę';
+    if (item.type === 'MOULDING') return 'Listwy i boazeria trzymają się ściany: usuń i kliknij inną ścianę';
     if (item.type === 'CEILING') return 'Ten sufit wynika z pokoju albo ściany: usuń go i kliknij inne miejsce';
     if (item.isStrip) return 'Opaska zawsze biegnie wzdłuż ścian';
     return NOT_ALONE.has(item.type) ? 'Tego elementu nie przesuwa się pojedynczo' : '';
@@ -55,7 +55,7 @@ const SINGLE = {
     PAVING: s => ({ FENCE: ['GATE_SWING', 'GATE_SLIDING', 'GATE_WICKET'], PLOT: ['PLOT_DIALOG', 'PLOT_FENCE'], LIMIT: ['PLOT_DIALOG'] }[s.kind] || [s.canRaise && 'PAVING_TOP']),
     GATE: () => ['GATE_FLIP'],
     MOULDING: () => ['MOULDING_ROOM', 'MOULDING_HOUSE'],
-    CEILING: s => [s.kind === 'ROOM' ? 'CEILING_HOUSE' : 'CEILING_ROOM'],
+    CEILING: s => [s.kind === 'ROOM' || s.kind === 'BEAMS' ? 'CEILING_HOUSE' : 'CEILING_ROOM'],
     SECTION: () => ['SECTION_VIEW', 'SECTION_FLIP', 'SECTION_PRINT'],
     DIMENSION: () => ['DIMENSION_POINTS']
 };

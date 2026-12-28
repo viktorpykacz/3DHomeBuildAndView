@@ -1,11 +1,11 @@
 // Sufity podwieszane: cały pokój, pas przy ścianach, prostokąt; ich widoczne części, otwarte krawędzie i pole.
 // Czyste funkcje bez DOM i Three.js (testy: tests/ceilings.test.mjs). Punkty to [x, z] w metrach.
 
-import { insetOutline, spanItem, subRun } from './interior.js';
+import { ceilingBeams, insetOutline, spanItem, subRun } from './interior.js';
 import { convexPieces, intersectPieces, piecesArea, subtractPieces } from './paving.js';
 import { polygonContains } from './rooms.js';
 
-export const CEILING_KINDS = { ROOM: 'Cały pokój', BAND: 'Pas przy ścianie', RECT: 'Prostokąt', LED: 'Taśma LED przy ścianie' };
+export const CEILING_KINDS = { ROOM: 'Cały pokój', BAND: 'Pas przy ścianie', RECT: 'Prostokąt', LED: 'Taśma LED przy ścianie', BEAMS: 'Belki sufitowe' };
 export const LED_LIGHTS = { 2700: 'ciepła 2700 K', 3000: 'ciepła 3000 K', 4000: 'neutralna 4000 K', 5000: 'chłodna 5000 K' };
 export const MAX_CEILING_DROP = 0.6, MAX_BAND = 3;
 const HEX = /^#[0-9a-f]{6}$/i, EPS = 1e-3;
@@ -91,6 +91,13 @@ function joinEdges(edges) {
 
 /** O ile sufit jest obniżony w punkcie; layout z ceilingLayout. */
 export const dropAt = (layout, x, z) => layout.find(s => s.pieces.some(p => polygonContains(p, x, z)))?.drop || 0;
+
+/** Belki pokoju bez części pod otworami w stropie; każda jest prosta i wisi pod najniższym sufitem na swojej drodze (low): [{ a, b, nx, nz, length, low }] (oś belki). */
+export function beamRuns(outline, spacing, layout, holes = []) {
+    const open = holes.map(h => ({ drop: 1, pieces: [rectangle(h)] }));
+    return ceilingBeams(outline, spacing).flatMap(b => splitByDrop({ ...b, nx: -(b.b[1] - b.a[1]) / b.length, nz: (b.b[0] - b.a[0]) / b.length }, open))
+        .filter(r => !r.low && r.length > 0.05).map(r => ({ ...r, low: Math.max(...splitByDrop(r, layout).map(p => p.low)) }));
+}
 
 /** Odcinek przy ścianie podzielony tam, gdzie zmienia się wysokość sufitu; low to obniżenie nad odcinkiem. */
 export function splitByDrop(run, layout) {

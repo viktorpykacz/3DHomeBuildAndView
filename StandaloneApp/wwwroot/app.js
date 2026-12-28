@@ -79,8 +79,8 @@ import {
     COLORS, DEFAULT_FINISHES, FACADE_SCHEMES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, REPORT_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, tileSize, usedCustomMaterials
 } from './materials.js';
 import { bandBoxes, claddingBoxes } from './cladding.js';
-import { CEILING_KINDS, LED_LIGHTS, ceilingLayout, dropAt, readCeiling, splitByDrop, wallCeiling } from './ceilings.js';
-import { MOULDINGS, PANEL_STYLES, assignFaces, baseboardRuns, ceilingBeams, mouldingAt, onWalls, putHouseCeiling, putHouseMoulding, putMoulding, readInterior, runsLength, wainscotItems } from './interior.js';
+import { CEILING_KINDS, LED_LIGHTS, beamRuns, ceilingLayout, dropAt, readCeiling, splitByDrop, wallCeiling } from './ceilings.js';
+import { MOULDINGS, PANEL_STYLES, assignFaces, baseboardRuns, joinRuns, mouldingAt, mouldingFields, onWalls, putHouseBeams, putHouseCeiling, putHouseMoulding, putMoulding, readInterior, runsLength, wainscotItems } from './interior.js';
 import { planeFaces, splitAcross } from './wall-plane.js';
 import { JOINERY_COLUMNS, joinerySchedule, joineryTableRows } from './schedules.js';
 import { toDxf } from './dxf.js';
@@ -4959,14 +4959,13 @@ function addRoomFloors(floorIdx, slabs, floorGroup) {
 // ---- Wnętrze: listwy i sufit podwieszany (projectData.interior dla domu, interior przy pokoju w floor.finishes.rooms) ----
 const roomInterior = (floorIdx, room) => readInterior(projectData.interior, roomEntry(floorIdx, room)?.interior);
 const interiorMaterials = new Map();
-function interiorMaterial(color, glow = false) {
-    const key = `${color}|${glow}`;
-    let material = interiorMaterials.get(key);
+function interiorMaterial(color) {
+    let material = interiorMaterials.get(color);
     if (!material) {
-        material = glow ? new THREE.MeshBasicMaterial({ color: 0xfff1d0 }) : new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
-        if (!glow) material.color.multiply(toneLift(color));
+        material = new THREE.MeshStandardMaterial({ color, roughness: 0.55 });
+        material.color.multiply(toneLift(color));
         material.userData.shared = true;
-        interiorMaterials.set(key, material);
+        interiorMaterials.set(color, material);
     }
     return material;
 }
@@ -4987,9 +4986,6 @@ function floorWindows(floor, drop, base) {
     });
 }
 
-/** Boazeria pokoju jako elementy listew. */
-const roomWainscot = (floor, { set, runs, drop }) => wainscotItems(runs, { height: set.wainscot, style: set.panel, base: set.base, windows: floorWindows(floor, drop, set.base), reach: Math.max(...floor.walls.map(w => w.thickness), 0.1) / 2 + 0.1 });
-
 /** Boki ścian w pokojach piętra: klucz pokoju -> [{ wall, side, u0, u1, a, b, n, group }]; group = { id, spans } to jeden bok pokoju, choćby z kilku kawałków ściany. */
 function mouldingWalls(floorIdx) {
     if (mouldingCache.has(floorIdx)) return mouldingCache.get(floorIdx);
@@ -5007,14 +5003,15 @@ function mouldingWalls(floorIdx) {
 /** Pod połacią najwyższego piętra nie ma listew sufitowych, obniżeń i belek. */
 const isUnderSlopes = floorIdx => floorIdx === projectData.floors.length - 1 && (projectData.roofs || []).some(isPitched);
 
-/** Odcinki jednego rodzaju listwy w pokoju: [{ part, r, height, color, group }]; value zastępuje wysokość i kolor (podgląd). */
+/** Odcinki jednego rodzaju listwy albo boazerii w pokoju: [{ part, r, height, color, group }], dla boazerii także panel i base (wysokość listwy podłogowej pod ramkami). */
 function mouldingParts({ runs, room, set, faces, isWall, layout }, part) {
     // Listwa sufitowa biegnie nad drzwiami bez przerwy
-    const parts = onWalls(assignFaces(part === 'BASE' ? runs : baseboardRuns(room.outline), faces), isWall);
-    return (part === 'CROWN' ? parts.flatMap(p => splitByDrop(p, layout)) : parts).map(({ face, ...r }) => ({
+    const parts = onWalls(assignFaces(part === 'CROWN' ? baseboardRuns(room.outline) : runs, faces), isWall);
+    const list = (part === 'CROWN' ? parts.flatMap(p => splitByDrop(p, layout)) : parts).map(({ face, ...r }) => ({
         part, r, group: face?.group || null,
-        ...(face ? mouldingAt(face.wall.mouldings, face, part, set) : { height: set[MOULDINGS[part].height], color: set[MOULDINGS[part].color] })
+        ...mouldingAt(face?.wall.mouldings, face || {}, part, set), ...(part === 'WAINSCOT' && { base: mouldingAt(face?.wall.mouldings, face || {}, 'BASE', set).height })
     }));
+    return part === 'WAINSCOT' ? joinRuns(list) : list; // ramki dzielą cały bok pokoju, nie kawałki ściany
 }
 
 /** Bryła odcinka listwy: podłogowa na podłodze pokoju, sufitowa pod stropem albo pod sufitem podwieszanym. */
@@ -5023,13 +5020,17 @@ function mouldingStrip({ part, r, height }, { drop }, ceiling) {
     return part === 'BASE' ? { r, y0: drop, y1: drop + height, depth: 0.015 } : { r, y0: y1 - height, y1, depth: height * 0.6 };
 }
 
-/** Listwy każdego pokoju danej kondygnacji: [{ room, key, set, runs, drop, faces, parts }]; drop to podłoga pokoju względem kondygnacji, parts bez usuniętych listew. */
+/** Bryły odcinka: jedna listwa albo elementy boazerii (pod oknami do parapetu). */
+const mouldingItems = (p, m, ceiling) => p.part !== 'WAINSCOT' ? [mouldingStrip(p, m, ceiling)]
+    : wainscotItems([p.r], { height: p.height, style: p.panel, base: p.base, windows: m.windows, reach: m.reach }).map(i => ({ ...i, y0: i.y0 + m.drop, y1: i.y1 + m.drop }));
+
+/** Listwy i boazeria każdego pokoju danej kondygnacji: [{ room, key, set, runs, drop, faces, parts }]; drop to podłoga pokoju względem kondygnacji, parts bez usuniętych listew. */
 function roomMouldings(floorIdx) {
     const floor = projectData.floors[floorIdx], reach = Math.max(...floor.walls.map(w => w.thickness), 0.1) / 2 + 0.1;
-    const walls = mouldingWalls(floorIdx), kinds = isUnderSlopes(floorIdx) ? ['BASE'] : ['BASE', 'CROWN'];
+    const walls = mouldingWalls(floorIdx), kinds = isUnderSlopes(floorIdx) ? ['BASE', 'WAINSCOT'] : ['BASE', 'CROWN', 'WAINSCOT'];
     return getRooms(floorIdx).map((room, i) => ({ room, key: `${floorIdx}:${i}` })).filter(({ room }) => !room.unlisted).map(({ room, key }) => {
         const set = roomInterior(floorIdx, room), { x, z } = labelPlace(room.outline), drop = floorDrop(floor, x, z);
-        const mouldings = { room, key, set, drop, runs: baseboardRuns(room.outline, floorGaps(floor, drop, set.base), reach), faces: walls.get(key) || [], isWall: (px, pz) => insideWall(floor.walls, px, pz), layout: floorCeilings(floorIdx).layout };
+        const mouldings = { room, key, set, drop, reach, windows: floorWindows(floor, drop, set.base), runs: baseboardRuns(room.outline, floorGaps(floor, drop, set.base), reach), faces: walls.get(key) || [], isWall: (px, pz) => insideWall(floor.walls, px, pz), layout: floorCeilings(floorIdx).layout };
         return { ...mouldings, parts: kinds.flatMap(part => mouldingParts(mouldings, part)).filter(p => p.height > 0) };
     });
 }
@@ -5041,27 +5042,30 @@ const stripMatrix = ({ r, y0, y1, depth }, m) => m.compose(
     new THREE.Vector3(r.length, y1 - y0, depth)
 );
 
+/** Elementy listew jako jedna bryła: ramki boazerii to dziesiątki prostopadłościanów na ścianie. */
+function stripsGeometry(items) {
+    const m = new THREE.Matrix4(), boxes = items.map(item => claddingBox.clone().applyMatrix4(stripMatrix(item, m))), geometry = new THREE.BufferGeometry(), index = [];
+    for (const name of ['position', 'normal', 'uv']) {
+        const { itemSize } = claddingBox.attributes[name], data = new Float32Array(boxes.length * claddingBox.attributes[name].array.length);
+        boxes.forEach((box, i) => data.set(box.attributes[name].array, i * box.attributes[name].array.length));
+        geometry.setAttribute(name, new THREE.BufferAttribute(data, itemSize));
+    }
+    boxes.forEach((box, i) => { for (const v of box.index.array) index.push(v + i * box.attributes.position.count); box.dispose(); });
+    geometry.setIndex(index);
+    return geometry;
+}
+
 function addInterior(floorIdx, floorGroup) {
     // Osobne obiekty tylko tam, gdzie listwę można zaznaczyć albo ukryć; w spacerze i na innych piętrach wspólne paczki
     const isPicked = !isWalkthroughFPP && (floorIdx === projectData.activeFloorIndex || isHiding()), objects = new Map();
     const floor = projectData.floors[floorIdx];
-    const underSlopes = isUnderSlopes(floorIdx), height = floor.defaultHeight, byColor = new Map();
-    const strip = (color, glow, item) => { const key = `${color}|${glow}`; (byColor.get(key) || byColor.set(key, { color, glow, items: [] }).get(key)).items.push(item); };
+    const height = floor.defaultHeight, byColor = new Map();
+    const strip = (color, item) => (byColor.get(color) || byColor.set(color, []).get(color)).push(item);
     for (const mouldings of roomMouldings(floorIdx)) {
-        const { room, set, drop } = mouldings;
-        if (set.wainscot > 0) roomWainscot(floor, mouldings).forEach(item => strip(set.panelColor, false, { ...item, y0: item.y0 + drop, y1: item.y1 + drop }));
-        if (set.beams > 0 && !underSlopes && isWalkthroughFPP) { // z góry zasłaniałyby pokój, jak sufit podwieszany
-            const below = height - set.drop;
-            for (const b of ceilingBeams(room.outline, set.beams)) {
-                const dx = b.b[0] - b.a[0], dz = b.b[1] - b.a[1], ux = dx / b.length, uz = dz / b.length;
-                // Belka 12 × 16 cm: odcinek przesunięty o pół szerokości, bo strip stawia element przed linią
-                const r = { a: [b.a[0] + uz * 0.06, b.a[1] - ux * 0.06], b: [b.b[0] + uz * 0.06, b.b[1] - ux * 0.06], nx: -uz, nz: ux, length: b.length };
-                strip(set.beamColor, false, { r, y0: below - 0.16, y1: below, depth: 0.12 });
-            }
-        }
         for (const p of mouldings.parts) {
-            const item = mouldingStrip(p, mouldings, height);
-            if (!p.group || !isPicked) { strip(p.color, false, item); continue; }
+            const items = mouldingItems(p, mouldings, height);
+            if (!items.length) continue;
+            if (!p.group || !isPicked) { items.forEach(item => strip(p.color, item)); continue; }
             const id = `${p.part}|${p.group.id}`, wall = p.group.spans[0].wall;
             let object = objects.get(id);
             if (!object) {
@@ -5071,17 +5075,17 @@ function addInterior(floorIdx, floorGroup) {
                 floorGroup.add(object);
                 if (floorIdx === projectData.activeFloorIndex) selectableObjects.push(object);
             }
-            const mesh = new THREE.Mesh(claddingBox, interiorMaterial(p.color));
-            mesh.applyMatrix4(stripMatrix(item, new THREE.Matrix4()));
+            const mesh = new THREE.Mesh(items.length > 1 ? stripsGeometry(items) : claddingBox, interiorMaterial(p.color));
+            if (items.length === 1) mesh.applyMatrix4(stripMatrix(items[0], new THREE.Matrix4()));
             mesh.receiveShadow = true;
             object.add(mesh);
-            if (isItemSelected('MOULDING', id)) addHighlight(object, claddingBox, mesh.matrix, true);
+            if (isItemSelected('MOULDING', id)) addHighlight(object, mesh.geometry, mesh.matrix, true);
         }
     }
     addCeilings(floorIdx, floorGroup);
     const m = new THREE.Matrix4();
-    for (const { color, glow, items } of byColor.values()) {
-        const mesh = new THREE.InstancedMesh(claddingBox, interiorMaterial(color, glow), items.length);
+    for (const [color, items] of byColor) {
+        const mesh = new THREE.InstancedMesh(claddingBox, interiorMaterial(color), items.length);
         items.forEach((item, i) => mesh.setMatrixAt(i, stripMatrix(item, m)));
         mesh.receiveShadow = true;
         mesh.userData = { kind: 'MOULDING' };
@@ -5090,10 +5094,10 @@ function addInterior(floorIdx, floorGroup) {
 }
 
 // ---- Sufity podwieszane i taśmy LED: pokoje (interior), pasy i taśmy przy ścianach (wall.mouldings), prostokąty (floor.ceilings) ----
-/** Sufity piętra: { layout, leds }, liczone raz na przebudowę. layout z ceilingLayout, leds: [{ id, wall, runs, light }], runs z odległością gap od sufitu. */
+/** Sufity piętra: { layout, leds, beams }, liczone raz na przebudowę. beams: [{ id, room, spacing, color, runs }], runs z beamRuns. layout z ceilingLayout, leds: [{ id, wall, runs, light }], runs z odległością gap od sufitu. */
 function floorCeilings(floorIdx) {
     if (ceilingCache.has(floorIdx)) return ceilingCache.get(floorIdx);
-    const floor = projectData.floors[floorIdx], shapes = [], leds = [], found = { layout: [], leds };
+    const floor = projectData.floors[floorIdx], shapes = [], leds = [], beams = [], found = { layout: [], leds, beams };
     ceilingCache.set(floorIdx, found);
     if (isUnderSlopes(floorIdx)) return found;
     const rooms = getRooms(floorIdx).map((room, i) => ({ room, key: `${floorIdx}:${i}` })).filter(({ room }) => !room.unlisted);
@@ -5113,6 +5117,10 @@ function floorCeilings(floorIdx) {
     }
     for (const field of floor.ceilings || []) shapes.push({ ...readCeiling(field), id: field.id, kind: 'RECT', rect: field, field });
     if (shapes.length) found.layout = ceilingLayout(rooms.map(r => r.room.outline), shapes, ceilingHoles(floorIdx));
+    for (const { room } of rooms) {
+        const { beams: spacing, beamColor: color } = roomInterior(floorIdx, room), runs = spacing > 0 ? beamRuns(room.outline, spacing, found.layout, ceilingHoles(floorIdx)) : [];
+        if (runs.length) beams.push({ id: ceilingId(room, 'BEAMS'), room, spacing, color, runs });
+    }
     return found;
 }
 
@@ -5121,7 +5129,12 @@ const ceilingHoles = floorIdx => slabHoles(floorIdx + 1);
 
 /** Odcinki obrysu pokoju, za którymi stoi ściana, z jej licem (jak listwa sufitowa). */
 const roomWallRuns = (floor, room, faces) => onWalls(assignFaces(baseboardRuns(room.outline), faces), (x, z) => insideWall(floor.walls, x, z)).filter(r => r.face);
-const ceilingId = room => { const { x, z } = labelPlace(room.outline); return `ROOM|${x.toFixed(2)}|${z.toFixed(2)}`; };
+/** Bryła belki 12 × 16 cm pod sufitem; run to jej oś z beamRuns. */
+const beamItem = (r, ceiling, size = { width: 0.12, height: 0.16 }) => {
+    const shift = p => [p[0] - r.nx * size.width / 2, p[1] - r.nz * size.width / 2];
+    return { r: { ...r, a: shift(r.a), b: shift(r.b) }, y0: ceiling - r.low - size.height, y1: ceiling - r.low, depth: size.width };
+};
+const ceilingId = (room, kind = 'ROOM') => { const { x, z } = labelPlace(room.outline); return `${kind}|${x.toFixed(2)}|${z.toFixed(2)}`; };
 
 /** O ile sufit jest obniżony w punkcie piętra. */
 const ceilingDrop = (floorIdx, x, z) => dropAt(floorCeilings(floorIdx).layout, x, z);
@@ -5199,7 +5212,7 @@ function addLedStrip(group, lit, a, b, n, y, light, wash) {
 
 function addCeilings(floorIdx, floorGroup) {
     if (!isCeilingShown(floorIdx)) return;
-    const floor = projectData.floors[floorIdx], height = floor.defaultHeight - 0.002, { layout, leds } = floorCeilings(floorIdx), isGhost = !isWalkthroughFPP;
+    const floor = projectData.floors[floorIdx], height = floor.defaultHeight - 0.002, { layout, leds, beams } = floorCeilings(floorIdx), isGhost = !isWalkthroughFPP;
     const outlines = getRooms(floorIdx).map(r => r.outline), holes = ceilingHoles(floorIdx), packs = { strips: new Map(), glow: [] };
     const isOpenAt = (x, z) => outlines.some(o => polygonContains(o, x, z)) && !holes.some(h => x > h.x0 && x < h.x1 && z > h.z0 && z < h.z1);
     const add = (userData, id) => {
@@ -5234,6 +5247,14 @@ function addCeilings(floorIdx, floorGroup) {
             packs.glow.push(...[0, 1, 2, 3, 4, 5].map(i => ({ points: [{ x: e.b[0], y: e.top - 0.006, z: e.b[1] }, rim(i), rim(i + 1)], uv: [[0.5, 0], [0, 1], [1, 1]], material: ceilingMaterial('WASH', shape.light) })));
         }
     }
+    for (const { id, runs, color } of beams) {
+        const { group, isSelected } = add({ kind: 'CEILING', floorIdx, id }, id);
+        const mesh = new THREE.Mesh(stripsGeometry(runs.map(r => beamItem(r, height))), ceilingMaterial('SLAB', color, isGhost));
+        mesh.receiveShadow = !isGhost;
+        if (isGhost) mesh.renderOrder = 4;
+        group.add(mesh);
+        if (isSelected) addHighlight(group, mesh.geometry, mesh.matrix, true);
+    }
     for (const led of leds) {
         const { group, isSelected } = add({ kind: 'CEILING', floorIdx, id: led.id, wall: led.wall }, led.id);
         for (const run of led.runs) for (const r of splitByDrop(run, layout)) {
@@ -5252,44 +5273,6 @@ function addCeilings(floorIdx, floorGroup) {
         glow.renderOrder = 2;
         addPack(glow);
     }
-}
-
-async function editInterior() {
-    const floorIdx = projectData.activeFloorIndex, floor = projectData.floors[floorIdx], rooms = getRooms(floorIdx).filter(r => !r.unlisted);
-    const roomName = r => [r.number, r.name].filter(Boolean).join(' ') || 'pokój bez nazwy';
-    const house = readInterior(projectData.interior);
-    const values = await askValues(`Boazeria i belki (${floor.name})`, [
-        { id: 'where', label: 'Dotyczy', value: 'house', options: [['house', 'cały dom'], ...rooms.map((r, i) => [String(i), roomName(r)])] },
-        { id: 'wainscot', label: 'Boazeria: wysokość [cm] (0 = bez)', value: Math.round(house.wainscot * 100), step: 5, min: 0, max: 180 },
-        { id: 'panel', label: 'Boazeria: rodzaj', value: house.panel, options: Object.entries(PANEL_STYLES) },
-        { id: 'panelColor', label: 'Kolor boazerii', value: house.panelColor, type: 'color' },
-        { id: 'beams', label: 'Belki sufitowe: rozstaw [cm] (0 = bez)', value: Math.round(house.beams * 100), step: 10, min: 0, max: 300 },
-        { id: 'beamColor', label: 'Kolor belek', value: house.beamColor, type: 'color' }
-    ]);
-    if (!values) return;
-    const room = values.where === 'house' ? null : rooms[Number(values.where)];
-    const KEPT = ['base', 'crown', 'baseColor', 'crownColor', 'drop', 'frame', 'led', 'light', 'dropColor']; // listwy i sufity zmienia się w pokoju
-    const keepOthers = values => Object.fromEntries(KEPT.map(k => [k, values[k]]));
-    const set = readInterior({
-        ...keepOthers(room ? roomInterior(floorIdx, room) : house),
-        wainscot: values.wainscot / 100, panel: values.panel, panelColor: String(values.panelColor || '').trim(), beams: values.beams / 100, beamColor: String(values.beamColor || '').trim()
-    });
-    executeWithUndo(room ? `Boazeria i belki: ${roomName(room)}` : 'Boazeria i belki', () => {
-        if (room) ensureRoomEntry(floorIdx, room).interior = set;
-        else {
-            // Ustawienie domu zastępuje wyjątki pokoi, poza listwami i sufitami
-            for (const f of projectData.floors) if (f.finishes?.rooms) f.finishes.rooms = f.finishes.rooms.filter(r => {
-                if (r.interior) {
-                    const own = keepOthers(readInterior(projectData.interior, r.interior));
-                    if (KEPT.some(k => own[k] !== house[k])) r.interior = own;
-                    else delete r.interior;
-                }
-                return r.floors || r.walls || r.interior;
-            });
-            projectData.interior = set;
-        }
-    });
-    setTelemetry(`Boazeria i belki${room ? ` (${roomName(room)})` : ' w całym domu'}: zapisane.`);
 }
 
 /** Sufit pod połacią, gdy spód dachu ma na zewnątrz własny materiał. */
@@ -5349,17 +5332,14 @@ function getMaterialReport() {
             if (area) add('fronts', finish, area);
         }
         for (const room of getRooms(floorIdx).filter(r => !r.unlisted)) add('floors', roomFinish(floorIdx, room, 'floors'), room.area);
-        const underSlopes = isUnderSlopes(floorIdx);
         for (const m of roomMouldings(floorIdx)) {
-            const length = runsLength(m.runs), cm = v => Math.round(v * 100);
-            for (const p of m.parts) entries.push({ place: 'mouldings', label: `${p.part === 'BASE' ? 'Przypodłogowa' : 'Sufitowa'} ${formatCm(p.height)} cm`, amount: p.r.length, unit: 'm' });
-            if (m.set.wainscot > 0) {
-                const panels = roomWainscot(floor, m).filter(i => i.depth === 0.012); // pełne płyty; przy ramkach liczy się pas ściany pod listwą
-                const area = m.set.panel === 'BOARD' ? panels.reduce((s, i) => s + i.r.length * (i.y1 - i.y0), 0) : length * m.set.wainscot;
-                entries.push({ place: 'wainscot', label: `${m.set.panel === 'BOARD' ? 'Pełna' : 'Z ramkami'}, do ${cm(m.set.wainscot)} cm`, amount: area, unit: 'm²' });
+            for (const p of m.parts) if (p.part !== 'WAINSCOT') entries.push({ place: 'mouldings', label: `${p.part === 'BASE' ? 'Przypodłogowa' : 'Sufitowa'} ${formatCm(p.height)} cm`, amount: p.r.length, unit: 'm' });
+            for (const p of m.parts.filter(p => p.part === 'WAINSCOT')) { // pole ściany pod listwą, bez okien; ramki tak samo jak pełna
+                const area = mouldingItems({ ...p, panel: 'BOARD' }, m, 0).filter(i => i.depth === 0.012).reduce((s, i) => s + i.r.length * (i.y1 - i.y0), 0);
+                entries.push({ place: 'wainscot', label: `${p.panel === 'BOARD' ? 'Pełna' : 'Z ramkami'}, do ${formatCm(p.height)} cm`, amount: area, unit: 'm²' });
             }
-            if (m.set.beams > 0 && !underSlopes) entries.push({ place: 'beams', label: `12 × 16 cm co ${cm(m.set.beams)} cm`, amount: ceilingBeams(m.room.outline, m.set.beams).reduce((s, b) => s + b.length, 0), unit: 'm' });
         }
+        for (const b of floorCeilings(floorIdx).beams) entries.push({ place: 'beams', label: `12 × 16 cm co ${formatCm(b.spacing)} cm`, amount: runsLength(b.runs), unit: 'm' });
     });
     for (const { area, size, kerbLength } of getPavingLayout()) {
         add('paving', pavingFinish(area), size);
@@ -9675,7 +9655,8 @@ function tileRoom(clientX, clientY) {
 }
 
 // ---- Listwy: narzędzie „Listwa podłogowa / sufitowa” i zmiana zaznaczonej listwy ----
-const mouldingDraft = { part: 'BASE', BASE: { height: 0.08, color: '#f2f2f2' }, CROWN: { height: 0.06, color: '#f2f2f2' } }; // ustawienie narzędzia, nie projektu
+const mouldingDraft = { part: 'BASE', BASE: { height: 0.08, color: '#f2f2f2' }, CROWN: { height: 0.06, color: '#f2f2f2' }, WAINSCOT: { height: 1, color: '#d9cdb8', panel: 'BOARD' } }; // ustawienie narzędzia, nie projektu
+const noMoulding = part => part === 'WAINSCOT' ? 'bez boazerii' : 'bez listwy';
 const formatCm = v => String(Math.round(v * 1000) / 10).replace('.', ',');
 
 /** Listwa aktywnego piętra o danym identyfikatorze: { part, group, room, key, floorIdx, value }. */
@@ -9702,7 +9683,7 @@ function putMouldings(floorIdx, spans, part, value) {
 function setRoomMoulding({ floorIdx, room, key }, part, value) {
     executeWithUndo(`${MOULDINGS[part].name}: ${room.name || 'pokój'}`, () => {
         const entry = ensureRoomEntry(floorIdx, room);
-        entry.interior = { ...entry.interior, [MOULDINGS[part].height]: value.height, [MOULDINGS[part].color]: value.color };
+        entry.interior = { ...entry.interior, ...mouldingFields(part, value) };
         putMouldings(floorIdx, mouldingWalls(floorIdx).get(key) || [], part, null);
     });
 }
@@ -9715,13 +9696,13 @@ function mouldingSpot(clientX, clientY, isRoom, part = mouldingDraft.part) {
         target = isRoom && tileTarget(clientX, clientY);
         if (!target) return { error: isRoom ? 'Wskaż pokój' : 'Wskaż ścianę (Shift: cały pokój)' };
     } else {
-        if (part === 'ROOM' && hit.place?.kind !== 'ROOM') return { error: 'Wskaż podłogę albo ścianę w pokoju' };
+        if (['ROOM', 'BEAMS'].includes(part) && hit.place?.kind !== 'ROOM') return { error: 'Wskaż podłogę albo ścianę w pokoju' };
         if (hit.error) return hit;
         if (hit.place?.kind !== 'ROOM') return { error: 'Wskaż ścianę od strony pokoju' };
         if (hit.place.floorIdx !== hit.floorIdx) return { error: 'Nad otworem w stropie ściana należy do niższego piętra' };
         target = { floorIdx: hit.floorIdx, room: hit.place.room, key: hit.place.key };
     }
-    if (part !== 'BASE' && isUnderSlopes(target.floorIdx)) return { error: `Pod skosami dachu ${part === 'CROWN' ? 'listwy sufitowej' : 'obniżeń i taśm LED'} się nie wstawia` };
+    if (!['BASE', 'WAINSCOT'].includes(part) && isUnderSlopes(target.floorIdx)) return { error: `Pod skosami dachu ${{ CROWN: 'listwy sufitowej', BEAMS: 'belek' }[part] || 'obniżeń i taśm LED'} się nie wstawia` };
     if (target.room.unlisted) return { error: 'Tej przestrzeni nie ma na liście pokoi' };
     const faces = mouldingWalls(target.floorIdx).get(target.key) || [];
     const groups = isRoom ? [...new Set(faces.map(f => f.group))] : [faces.find(f => f.wall === hit.wall && f.side === hit.side && hit.u >= f.u0 - 0.3 && hit.u <= f.u1 + 0.3)?.group].filter(Boolean);
@@ -9734,13 +9715,15 @@ function previewMoulding(clientX, clientY, isRoom) {
     const floor = projectData.floors[spot.floorIdx], room = roomMouldings(spot.floorIdx).find(m => m.key === spot.key);
     const parts = mouldingParts(room, part).filter(p => spot.groups.includes(p.group));
     for (const p of parts) {
-        const item = mouldingStrip({ ...p, height: height || p.height || 0.02 }, room, floor.defaultHeight);
-        const mesh = new THREE.Mesh(claddingBox, height ? MAT.previewValid : MAT.previewInvalid);
-        mesh.applyMatrix4(stripMatrix({ ...item, y0: item.y0 - 0.002, y1: item.y1 + 0.002, depth: isPlanMode() ? 0.08 : item.depth + 0.006 }, new THREE.Matrix4()));
-        mesh.position.y += floor.elevationY;
-        previewGroup.add(mesh);
+        // Boazeria jako pełna płyta, żeby było widać całe pole; przy usuwaniu dotychczasowa
+        for (const item of mouldingItems({ ...p, height: height || p.height || 0.02, panel: 'BOARD' }, room, floor.defaultHeight)) {
+            const mesh = new THREE.Mesh(claddingBox, height ? MAT.previewValid : MAT.previewInvalid);
+            mesh.applyMatrix4(stripMatrix({ ...item, y0: item.y0 - 0.002, y1: item.y1 + 0.002, depth: isPlanMode() ? 0.08 : item.depth + 0.006 }, new THREE.Matrix4()));
+            mesh.position.y += floor.elevationY;
+            previewGroup.add(mesh);
+        }
     }
-    showFloatingBadge(clientX, clientY, `${spot.room.name || 'Pokój'}: ${isRoom ? 'cały pokój' : 'ta ściana'}, ${height ? `${MOULDINGS[part].name.toLowerCase()} ${formatCm(height)} cm` : 'bez listwy'}`);
+    showFloatingBadge(clientX, clientY, `${spot.room.name || 'Pokój'}: ${isRoom ? 'cały pokój' : 'ta ściana'}, ${height ? `${MOULDINGS[part].name.toLowerCase()} ${formatCm(height)} cm` : noMoulding(part)}`);
 }
 
 function clickMoulding(clientX, clientY, isRoom) {
@@ -9748,11 +9731,12 @@ function clickMoulding(clientX, clientY, isRoom) {
     if (spot.error) { setTelemetry(`${name}: ${spot.error}.`, true); return; }
     if (isRoom) setRoomMoulding(spot, part, value);
     else executeWithUndo(`${name}: ${spot.room.name || 'pokój'}`, () => putMouldings(spot.floorIdx, spot.groups[0].spans, part, value.height ? value : { height: 0 }));
-    setTelemetry(`${name}: ${spot.room.name || 'pokój'}, ${isRoom ? 'cały pokój' : 'jedna ściana'}, ${value.height ? `${formatCm(value.height)} cm` : 'bez listwy'}. Ctrl+Z cofa, Esc kończy.`);
+    setTelemetry(`${name}: ${spot.room.name || 'pokój'}, ${isRoom ? 'cały pokój' : 'jedna ściana'}, ${value.height ? `${formatCm(value.height)} cm` : noMoulding(part)}. Ctrl+Z cofa, Esc kończy.`);
 }
 
-function startMoulding(part) {
+function startMoulding(part, panel) {
     mouldingDraft.part = part;
+    if (panel) mouldingDraft[part].panel = panel;
     selectTool('MOULDING');
 }
 
@@ -9761,9 +9745,12 @@ function syncMouldingOptions() {
     const select = document.getElementById('sel-moulding-part'), height = document.getElementById('inp-moulding-height');
     select.value = part;
     select.disabled = !!current;
+    document.getElementById('field-moulding-panel').style.display = value.panel ? '' : 'none';
+    if (value.panel) document.getElementById('sel-moulding-panel').value = value.panel;
+    height.max = MOULDINGS[part].max * 100;
     if (document.activeElement !== height) height.value = Math.round(value.height * 1000) / 10;
     document.getElementById('inp-moulding-color').value = value.color;
-    document.getElementById('moulding-hint').textContent = current ? 'Zmiana działa od razu na tej ścianie | Del: usuń' : 'LPM: ta ściana | Shift+LPM: cały pokój | wysokość 0: bez listwy | Esc: zakończ';
+    document.getElementById('moulding-hint').textContent = current ? 'Zmiana działa od razu na tej ścianie | Del: usuń' : 'LPM: ta ściana | Shift+LPM: cały pokój | wysokość 0: usuń | Esc: zakończ';
 }
 
 /** Zmiana wysokości albo koloru: zaznaczonej listwy od razu, inaczej ustawienia narzędzia. */
@@ -9789,10 +9776,13 @@ function spreadMoulding(isHouse) {
 {
     document.getElementById('sel-moulding-part').addEventListener('change', e => { mouldingDraft.part = e.target.value; clearPreviews(); updateActiveToolSummary(); });
     document.getElementById('inp-moulding-height').addEventListener('change', e => {
-        const cm = Math.max(0, Math.min(30, typedNumber(e) || 0));
+        const { max } = MOULDINGS[(activeTool === 'SELECT' && selectedMoulding()?.part) || mouldingDraft.part], cm = Math.max(0, Math.min(max * 100, typedNumber(e) || 0));
         e.target.value = cm;
         editMoulding({ height: Math.round(cm * 10) / 1000 });
     });
+    document.getElementById('sel-moulding-part').append(...Object.entries(MOULDINGS).map(([value, { name }]) => new Option(name, value)));
+    document.getElementById('sel-moulding-panel').append(...Object.entries(PANEL_STYLES).map(([value, text]) => new Option(text, value)));
+    document.getElementById('sel-moulding-panel').addEventListener('change', e => editMoulding({ panel: e.target.value }));
     document.getElementById('inp-moulding-color').addEventListener('change', e => editMoulding({ color: e.target.value }));
     document.getElementById('btn-moulding-room').addEventListener('click', () => spreadMoulding(false));
     document.getElementById('btn-moulding-house').addEventListener('click', () => spreadMoulding(true));
@@ -9800,7 +9790,8 @@ function spreadMoulding(isHouse) {
     menu.setAttribute('role', 'menu');
     for (const [label, note, run] of [['Listwa podłogowa', 'klik po ścianach', () => startMoulding('BASE')], ['Listwa sufitowa', 'klik po ścianach', () => startMoulding('CROWN')],
         ['Sufit podwieszany: cały pokój', 'klik w pokój', () => startCeiling('ROOM')], ['Sufit podwieszany: pas', 'klik po ścianach', () => startCeiling('BAND')], ['Sufit podwieszany: prostokąt', 'dwa narożniki', () => startCeiling('RECT')],
-        ['Taśma LED przy ścianie', 'klik po ścianach', () => startCeiling('LED')], ['Boazeria i belki…', 'okno', editInterior]]) {
+        ['Taśma LED przy ścianie', 'klik po ścianach', () => startCeiling('LED')], ['Belki sufitowe', 'klik w pokój', () => startCeiling('BEAMS')],
+        ['Boazeria pełna', 'klik po ścianach', () => startMoulding('WAINSCOT', 'BOARD')], ['Sztukateria: ramki', 'klik po ścianach', () => startMoulding('WAINSCOT', 'FRAMES')]]) {
         const item = Object.assign(document.createElement('button'), { type: 'button', className: 'mep-menu-item', innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-x-moulding"/></svg><span></span><small></small>' });
         item.setAttribute('role', 'menuitem');
         item.children[1].textContent = label;
@@ -9815,13 +9806,13 @@ function spreadMoulding(isHouse) {
 // ---- Sufit podwieszany i taśma LED: narzędzie „CEILING” i zmiana zaznaczonego sufitu ----
 const ceilingDraft = { // ustawienia narzędzia, nie projektu
     kind: 'ROOM', ROOM: { drop: 0.1, width: 0, led: false, light: 3000, color: '#f2f2f2' }, BAND: { drop: 0.1, width: 0.5, led: true, light: 3000, color: '#f2f2f2' },
-    RECT: { drop: 0.1, led: true, light: 3000, color: '#f2f2f2' }, LED: { gap: 0.05, light: 3000 }
+    RECT: { drop: 0.1, led: true, light: 3000, color: '#f2f2f2' }, LED: { gap: 0.05, light: 3000 }, BEAMS: { spacing: 1, color: '#8a5a35' }
 };
 const CEILING_HINTS = {
-    ROOM: 'kliknij pokój (Esc: zakończ).', BAND: 'kliknij ścianę w pokoju (Shift + kliknięcie: przy wszystkich ścianach, Esc: zakończ).',
+    ROOM: 'kliknij pokój (Esc: zakończ).', BEAMS: 'kliknij pokój (Esc: zakończ).', BAND: 'kliknij ścianę w pokoju (Shift + kliknięcie: przy wszystkich ścianach, Esc: zakończ).',
     RECT: 'wskaż dwa przeciwległe narożniki; prostokąt sam kończy się na ścianach (Esc: zakończ).', LED: 'kliknij ścianę w pokoju (Shift + kliknięcie: przy wszystkich ścianach, Esc: zakończ).'
 };
-const ceilingName = kind => ({ ROOM: 'sufit podwieszany w pokoju', BAND: 'pas sufitu przy ścianie', RECT: 'prostokąt sufitu', LED: 'taśma LED przy ścianie' })[kind];
+const ceilingName = kind => ({ ROOM: 'sufit podwieszany w pokoju', BAND: 'pas sufitu przy ścianie', RECT: 'prostokąt sufitu', LED: 'taśma LED przy ścianie', BEAMS: 'belki sufitowe' })[kind];
 let ceilingStart = null;
 
 /** Zaznaczony sufit: { kind, value, floorIdx, room, key, spans } albo { kind: 'RECT', value, field }. */
@@ -9832,14 +9823,19 @@ function findCeiling({ type, id }) {
         return field ? { kind: 'RECT', value: readCeiling(field), field, floorIdx } : null;
     }
     const [kind, ...rest] = id.split('|');
-    if (kind !== 'ROOM') {
+    if (kind !== 'ROOM' && kind !== 'BEAMS') {
         const found = findMoulding(id), face = found?.group.spans.find(s => wallCeiling(s.wall.mouldings, s, kind));
         return face ? { kind, value: wallCeiling(face.wall.mouldings, face, kind), floorIdx, room: found.room, key: found.key, spans: found.group.spans } : null;
     }
     const rooms = getRooms(floorIdx), i = rooms.findIndex(r => polygonContains(r.outline, Number(rest[0]), Number(rest[1])));
     if (i < 0) return null;
-    const { drop, frame, led, light, dropColor } = roomInterior(floorIdx, rooms[i]);
-    return { kind, value: { drop, width: frame, led, light, color: dropColor }, floorIdx, room: rooms[i], key: `${floorIdx}:${i}` };
+    const { drop, frame, led, light, dropColor, beams, beamColor } = roomInterior(floorIdx, rooms[i]);
+    return { kind, value: kind === 'BEAMS' ? { spacing: beams, color: beamColor } : { drop, width: frame, led, light, color: dropColor }, floorIdx, room: rooms[i], key: `${floorIdx}:${i}` };
+}
+/** Nazwa zaznaczonego elementu do napisów: nawierzchnia, listwa i sufit mają własny rodzaj. */
+function selectedName() {
+    const { type } = selectedItem, moulding = selectedMoulding(), ceiling = selectedCeiling();
+    return selectedPaving() ? pavingName(selectedPaving()).toLowerCase() : moulding ? MOULDINGS[moulding.part].name.toLowerCase() : ceiling ? ceilingName(ceiling.kind) : SELECTION_LABELS[type] || type;
 }
 const selectedCeiling = () => ['CEILING', 'CEILING_FIELD'].includes(selectedItem?.type) && selectionList().length === 1 ? findCeiling(selectedItem) : null;
 
@@ -9848,6 +9844,9 @@ function putCeiling({ kind, floorIdx, room, spans, field }, value) {
     if (kind === 'ROOM') {
         const entry = ensureRoomEntry(floorIdx, room), { drop = 0, width = 0, led = false, light = 3000, color = '#f2f2f2' } = value || {};
         entry.interior = { ...entry.interior, drop, frame: width, led, light, dropColor: color };
+    } else if (kind === 'BEAMS') {
+        const entry = ensureRoomEntry(floorIdx, room);
+        entry.interior = { ...entry.interior, beams: value?.spacing || 0, ...(value && { beamColor: value.color }) };
     } else if (kind === 'RECT') Object.assign(projectData.floors[floorIdx].ceilings.find(c => c.id === field.id), value);
     else putMouldings(floorIdx, spans, kind, value && (kind === 'LED' ? { gap: value.gap, light: value.light } : value));
 }
@@ -9868,8 +9867,9 @@ function ceilingSpot(clientX, clientY, isRoom) {
         const rect = ceilingRect(clientX, clientY), value = movingObject ? readCeiling(movingObject.rect) : ceilingDraft.RECT;
         return rect ? { kind, floorIdx, rect, value, shapes: [{ kind, rect }] } : { error: 'Wskaż miejsce w pokoju' };
     }
-    const spot = mouldingSpot(clientX, clientY, isRoom || kind === 'ROOM', kind), value = ceilingDraft[kind];
+    const spot = mouldingSpot(clientX, clientY, isRoom || kind === 'ROOM' || kind === 'BEAMS', kind), value = ceilingDraft[kind];
     if (spot.error) return spot;
+    if (kind === 'BEAMS') return { ...spot, kind, value };
     if (kind === 'ROOM') return { ...spot, kind, value, shapes: [{ kind, outline: spot.room.outline, width: value.width }] };
     const runs = roomWallRuns(projectData.floors[spot.floorIdx], spot.room, mouldingWalls(spot.floorIdx).get(spot.key) || []).filter(r => spot.groups.includes(r.face.group));
     return { ...spot, kind, value, runs, spans: spot.groups.flatMap(g => g.spans), shapes: spot.groups.map(g => ({ kind, outline: spot.room.outline, width: value.width, runs: runs.filter(r => r.face.group === g) })) };
@@ -9890,6 +9890,12 @@ function previewCeiling(clientX, clientY, isRoom = false) {
             group.add(mesh);
         }
         showFloatingBadge(clientX, clientY, `${where}${isRoom ? 'wszystkie ściany' : 'ta ściana'}, taśma LED ${LED_LIGHTS[value.light]}`);
+        return;
+    }
+    if (kind === 'BEAMS') {
+        const runs = beamRuns(room.outline, value.spacing || floorCeilings(floorIdx).beams.find(b => b.room === room)?.spacing || 0, floorCeilings(floorIdx).layout, ceilingHoles(floorIdx));
+        if (runs.length) group.add(new THREE.Mesh(stripsGeometry(runs.map(r => beamItem(r, height, { width: 0.13, height: 0.17 }))), value.spacing ? MAT.previewValid : MAT.previewInvalid));
+        showFloatingBadge(clientX, clientY, `${where}${value.spacing ? `belki co ${formatCm(value.spacing)} cm, ${new Set(runs.map(r => `${(r.a[0] * r.nx + r.a[1] * r.nz).toFixed(2)}`)).size} szt.` : 'bez belek'}`);
         return;
     }
     if (kind === 'RECT' && !ceilingStart && !movingObject) { showFloatingBadge(clientX, clientY, 'Pierwszy narożnik prostokąta'); return; }
@@ -9925,9 +9931,9 @@ function clickCeiling(clientX, clientY, isRoom = false) {
         setTelemetry(`Prostokąt sufitu ${formatCm(rect.x1 - rect.x0)} × ${formatCm(rect.z1 - rect.z0)} cm, obniżony o ${formatCm(value.drop)} cm.`);
         return;
     }
-    const isRemoving = kind !== 'LED' && !value.drop;
+    const isRemoving = kind === 'BEAMS' ? !value.spacing : kind !== 'LED' && !value.drop;
     executeWithUndo(`${name}: ${spot.room.name || 'pokój'}`, () => putCeiling(spot, isRemoving ? null : value));
-    setTelemetry(`${name}: ${spot.room.name || 'pokój'}${kind === 'ROOM' ? '' : isRoom ? ', wszystkie ściany' : ', jedna ściana'}${kind === 'LED' ? '' : isRemoving ? ', bez obniżenia' : `, sufit niżej o ${formatCm(value.drop)} cm`}. Ctrl+Z cofa, Esc kończy.`);
+    setTelemetry(`${name}: ${spot.room.name || 'pokój'}${kind === 'ROOM' || kind === 'BEAMS' ? '' : isRoom ? ', wszystkie ściany' : ', jedna ściana'}${kind === 'LED' ? '' : kind === 'BEAMS' ? isRemoving ? ', bez belek' : `, co ${formatCm(value.spacing)} cm` : isRemoving ? ', bez obniżenia' : `, sufit niżej o ${formatCm(value.drop)} cm`}. Ctrl+Z cofa, Esc kończy.`);
 }
 
 function startCeiling(kind) {
@@ -9935,21 +9941,23 @@ function startCeiling(kind) {
     selectTool('CEILING');
 }
 
-const ceilingInputs = Object.fromEntries(['kind', 'drop', 'width', 'gap', 'led', 'light', 'color', 'dx', 'dz'].map(k => [k, document.getElementById(`inp-ceiling-${k}`)]));
+const ceilingInputs = Object.fromEntries(['kind', 'drop', 'width', 'gap', 'spacing', 'led', 'light', 'color', 'dx', 'dz'].map(k => [k, document.getElementById(`inp-ceiling-${k}`)]));
 
 function syncCeilingOptions() {
     const current = activeTool === 'SELECT' ? selectedCeiling() : null, kind = current?.kind || ceilingDraft.kind, value = current?.value || ceilingDraft[kind], { field } = current || {};
     const show = (id, isOn) => { document.getElementById(`field-ceiling-${id}`).style.display = isOn ? '' : 'none'; };
-    show('drop', kind !== 'LED');
+    const isDrop = kind !== 'LED' && kind !== 'BEAMS';
+    show('drop', isDrop);
+    show('spacing', kind === 'BEAMS');
     show('width', kind === 'ROOM' || kind === 'BAND');
     show('gap', kind === 'LED');
-    show('led', kind !== 'LED');
+    show('led', isDrop);
     show('light', kind === 'LED' || value.led);
     show('color', kind !== 'LED');
     show('size', !!field);
     ceilingInputs.kind.value = kind;
     ceilingInputs.kind.disabled = !!current;
-    for (const [key, v] of [['drop', value.drop], ['width', value.width], ['gap', value.gap], ['dx', field && field.x1 - field.x0], ['dz', field && field.z1 - field.z0]]) {
+    for (const [key, v] of [['drop', value.drop], ['width', value.width], ['gap', value.gap], ['spacing', value.spacing], ['dx', field && field.x1 - field.x0], ['dz', field && field.z1 - field.z0]]) {
         if (document.activeElement !== ceilingInputs[key]) ceilingInputs[key].value = Math.round((v || 0) * 1000) / 10;
     }
     document.getElementById('field-ceiling-width').title = kind === 'ROOM' ? '0: cały sufit, więcej: tylko pas przy ścianach' : '';
@@ -9957,14 +9965,14 @@ function syncCeilingOptions() {
     ceilingInputs.light.value = value.light;
     if (value.color) ceilingInputs.color.value = value.color;
     document.getElementById('ceiling-hint').textContent = current ? 'Zmiana działa od razu | Del: usuń'
-        : { ROOM: 'LPM: cały pokój | obniżenie 0: usuń | Esc: zakończ', RECT: 'LPM: dwa narożniki | Esc: zakończ' }[kind] || `LPM: ta ściana | Shift+LPM: wszystkie ściany pokoju |${kind === 'BAND' ? ' obniżenie 0: usuń |' : ''} Esc: zakończ`;
+        : { ROOM: 'LPM: cały pokój | obniżenie 0: usuń | Esc: zakończ', BEAMS: 'LPM: cały pokój | rozstaw 0: usuń | Esc: zakończ', RECT: 'LPM: dwa narożniki | Esc: zakończ' }[kind] || `LPM: ta ściana | Shift+LPM: wszystkie ściany pokoju |${kind === 'BAND' ? ' obniżenie 0: usuń |' : ''} Esc: zakończ`;
 }
 
 /** Zmiana ustawienia: zaznaczonego sufitu od razu, inaczej narzędzia. Obniżenie 0 usuwa zaznaczony. */
 function editCeiling(change) {
     const current = activeTool === 'SELECT' && selectedCeiling();
     if (!current) { Object.assign(ceilingDraft[ceilingDraft.kind], change); clearPreviews(); updateActiveToolSummary(); return; }
-    if (change.drop === 0 || change.width === 0 && current.kind === 'BAND') { deleteSelectedItem(); return; }
+    if (change.drop === 0 || change.spacing === 0 || change.width === 0 && current.kind === 'BAND') { deleteSelectedItem(); return; }
     executeWithUndo(`Zmień: ${ceilingName(current.kind)}`, () => putCeiling(current, { ...current.value, ...change }));
     updateActiveToolSummary();
 }
@@ -9974,10 +9982,11 @@ function spreadCeiling() {
     const current = selectedCeiling();
     if (!current || current.kind === 'RECT') return;
     const { kind, value, room, key, floorIdx } = current;
-    if (kind === 'ROOM') executeWithUndo('Sufit podwieszany: cały dom', () => putHouseCeiling(projectData, value));
+    if (kind === 'BEAMS') executeWithUndo('Belki sufitowe: cały dom', () => putHouseBeams(projectData, value));
+    else if (kind === 'ROOM') executeWithUndo('Sufit podwieszany: cały dom', () => putHouseCeiling(projectData, value));
     else executeWithUndo(`${CEILING_KINDS[kind]}: ${room.name || 'pokój'}`, () => putCeiling({ ...current, spans: mouldingWalls(floorIdx).get(key) || [] }, value));
     updateActiveToolSummary();
-    setTelemetry(kind === 'ROOM' ? `Sufit niżej o ${formatCm(value.drop)} cm we wszystkich pokojach domu.` : `${CEILING_KINDS[kind]}: wszystkie ściany pokoju${room.name ? ` ${room.name}` : ''}.`);
+    setTelemetry(kind === 'BEAMS' ? `Belki co ${formatCm(value.spacing)} cm we wszystkich pokojach domu.` : kind === 'ROOM' ? `Sufit niżej o ${formatCm(value.drop)} cm we wszystkich pokojach domu.` : `${CEILING_KINDS[kind]}: wszystkie ściany pokoju${room.name ? ` ${room.name}` : ''}.`);
 }
 
 {
@@ -9985,13 +9994,13 @@ function spreadCeiling() {
     ceilingInputs.light.append(...Object.entries(LED_LIGHTS).map(([value, text]) => new Option(text, value)));
     ceilingInputs.kind.addEventListener('change', e => startCeiling(e.target.value));
     const length = (key, max, min = 0) => ceilingInputs[key].addEventListener('change', e => {
-        const cm = Math.max(min, Math.min(max, typedNumber(e) || 0)), m = Math.round(cm * 10) / 1000;
+        const typed = Math.max(min, Math.min(max, typedNumber(e) || 0)), cm = key === 'spacing' && typed ? Math.max(40, typed) : typed, m = Math.round(cm * 10) / 1000;
         e.target.value = cm;
         if (key !== 'dx' && key !== 'dz') { editCeiling({ [key]: m }); return; }
         const { field } = selectedCeiling() || {};
         if (field) editCeiling(key === 'dx' ? { x1: field.x0 + m } : { z1: field.z0 + m });
     });
-    length('drop', 60); length('width', 300); length('gap', 100); length('dx', 3000, 10); length('dz', 3000, 10);
+    length('drop', 60); length('width', 300); length('gap', 100); length('spacing', 300); length('dx', 3000, 10); length('dz', 3000, 10);
     ceilingInputs.led.addEventListener('change', e => editCeiling({ led: e.target.checked }));
     ceilingInputs.light.addEventListener('change', e => editCeiling({ light: Number(e.target.value) }));
     ceilingInputs.color.addEventListener('change', e => editCeiling({ color: e.target.value }));
@@ -17042,7 +17051,7 @@ function handleSelectionByObject(curr, additive = false) {
     } else if (isCeilingObject(curr)) {
         selectedItem = { type: kind, id: curr.userData.id ?? curr.userData.field.id };
         const found = findCeiling(selectedItem);
-        setTelemetry(`Zaznaczono: ${ceilingName(found.kind)}${found.kind === 'LED' ? '' : ` −${formatCm(found.value.drop)} cm`}${found.room ? `, ${found.room.name || 'pokój'}` : ''} | Ustawienia są w panelu „Właściwości” (${found.kind === 'RECT' ? 'M: przesuń, ' : ''}Delete: usuń)`);
+        setTelemetry(`Zaznaczono: ${ceilingName(found.kind)}${found.kind === 'LED' ? '' : found.kind === 'BEAMS' ? ` co ${formatCm(found.value.spacing)} cm` : ` −${formatCm(found.value.drop)} cm`}${found.room ? `, ${found.room.name || 'pokój'}` : ''} | Ustawienia są w panelu „Właściwości” (${found.kind === 'RECT' ? 'M: przesuń, ' : ''}Delete: usuń)`);
     } else if (kind === 'GATE') {
         const { gate, area } = curr.userData;
         selectedItem = { type: 'GATE', id: gate.id, areaId: area.id };
@@ -17219,7 +17228,7 @@ function startMovingSelectedItem() {
     const item = selectedItem;
     const floor = getActiveFloor();
     hideContextMenu();
-    if (item.type === 'MOULDING') { setTelemetry('Listwa trzyma się ściany: usuń ją i kliknij inną ścianę narzędziem z listy „Listwy i sufity”.'); return; }
+    if (item.type === 'MOULDING') { setTelemetry('Listwy i boazeria trzymają się ściany: usuń i kliknij inną ścianę narzędziem z listy „Listwy i sufity”.'); return; }
     if (item.type === 'CEILING') { setTelemetry('Ten sufit wynika z pokoju albo ściany: usuń go i kliknij inne miejsce narzędziem z listy „Listwy i sufity”.'); return; }
     if (item.type === 'GATE') { setTelemetry('Bramę przeciąga się myszą wzdłuż płotu.'); return; }
     if (item.type === 'PAVING') { startMovingPaving(); return; }
@@ -18496,7 +18505,7 @@ function updateActiveToolSummary() {
                     row.append(chip(`${(SELECTION_NAMES[type] || [type, type, type])[1]}: ${count}`, 'Zostaw zaznaczone tylko ten rodzaj', () => keep(list.filter(i => i.type === type))),
                         Object.assign(chip('', 'Ujmij ten rodzaj z zaznaczenia', () => keep(list.filter(i => i.type !== type))), { innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-x"/></svg>' }));
                 });
-            } else selInfo.textContent = selectedItem ? `Zaznaczono: ${(selectedPaving() ? pavingName(selectedPaving()).toLowerCase() : SELECTION_LABELS[selectedItem.type]) || selectedItem.type} [${selectedItem.id.slice(0, 8)}]` : 'Brak zaznaczenia';
+            } else selInfo.textContent = selectedItem ? `Zaznaczono: ${selectedName()} [${selectedItem.id.slice(0, 8)}]` : 'Brak zaznaczenia';
         }
     }
 
@@ -18637,7 +18646,7 @@ function updateActiveToolSummary() {
             summaryEl.textContent = 'Przesuwanie obiektu';
             break;
         case 'SELECT':
-            summaryEl.textContent = selectedItem ? `Zaznaczono: ${(selectedPaving() ? pavingName(selectedPaving()).toLowerCase() : SELECTION_LABELS[selectedItem.type]) || selectedItem.type}` : isSectionView() ? `Przekrój ${viewedSection().name}` : 'Wybierz / Nawiguj';
+            summaryEl.textContent = selectedItem ? `Zaznaczono: ${selectedName()}` : isSectionView() ? `Przekrój ${viewedSection().name}` : 'Wybierz / Nawiguj';
             break;
         default:
             summaryEl.textContent = activeTool;

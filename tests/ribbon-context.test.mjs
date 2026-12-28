@@ -58,7 +58,7 @@ test('polecenia dla każdego rodzaju elementu', () => {
     assert.equal(commands({ type: 'SLAB_OPENING' }), 'VOID_RAIL');
     assert.equal(commands({ type: 'GATE' }), 'GATE_FLIP');
     assert.equal(commands({ type: 'MOULDING' }), 'MOULDING_ROOM MOULDING_HOUSE');
-    assert.deepEqual(['ROOM', 'BAND', 'LED'].map(kind => commands({ type: 'CEILING', kind })), ['CEILING_HOUSE', 'CEILING_ROOM', 'CEILING_ROOM']);
+    assert.deepEqual(['ROOM', 'BAND', 'LED', 'BEAMS'].map(kind => commands({ type: 'CEILING', kind })), ['CEILING_HOUSE', 'CEILING_ROOM', 'CEILING_ROOM', 'CEILING_HOUSE']);
     assert.equal(commands({ type: 'CEILING_FIELD' }), '');
     assert.equal(commands({ type: 'DIMENSION' }), 'DIMENSION_POINTS');
     assert.equal(commands({ type: 'SECTION' }), 'SECTION_VIEW SECTION_FLIP SECTION_PRINT');

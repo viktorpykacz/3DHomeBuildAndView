@@ -1741,7 +1741,7 @@
                 <div class="ribbon-panel">
                     <div class="ribbon-panel-content">
                         <button id="tool-paint" class="ribbon-tool-btn lg" data-tool="PAINT" title="Pomaluj ścianę, elewację, podłogę, dach, okno albo drzwi"><svg class="ico" aria-hidden="true"><use href="#i-paint-roller"/></svg><span class="ribbon-label">Maluj</span></button>
-                        <button id="btn-interior" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Listwy, sufity podwieszane i taśmy LED klikane w pokoju oraz okno z boazerią i belkami"><svg class="ico" aria-hidden="true"><use href="#i-x-moulding"/></svg><span class="ribbon-label">Listwy i sufity ▾</span></button>
+                        <button id="btn-interior" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Listwy, boazeria, sufity podwieszane, taśmy LED i belki: wybierz z listy i klikaj ściany albo pokoje"><svg class="ico" aria-hidden="true"><use href="#i-x-moulding"/></svg><span class="ribbon-label">Listwy i sufity ▾</span></button>
                         <button id="tool-tile" class="ribbon-tool-btn lg" data-tool="TILE" title="Płytki w pomieszczeniu: kliknij ścianę albo podłogę; w pasku opcji możesz też wybrać cały pokój naraz"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg><span class="ribbon-label">Płytki</span></button>
                         <button id="btn-materials" class="ribbon-tool-btn lg" title="Materiały całego domu, pięter i pokoi w jednym oknie"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Materiały</span></button>
                         <button id="btn-custom-materials" class="ribbon-tool-btn lg" title="Własny materiał ze zrzutu ekranu ze sklepu (płytki, blaty, fronty, panele)"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="ribbon-label">Własne materiały</span></button>
@@ -2135,9 +2135,9 @@
                         <button class="ribbon-tool-btn lg" data-context="GATE_WICKET" data-gate-kind="WICKET" title="Wstaw furtkę: kliknij płot"><svg class="ico" aria-hidden="true"><use href="#i-door-open"/></svg><span class="ribbon-label">Furtka</span></button>
                         <button id="btn-gate-flip" class="ribbon-tool-btn lg" data-context="GATE_FLIP" title="Otwieraj w drugą stronę"><svg class="ico" aria-hidden="true"><use href="#i-flip-horizontal-2"/></svg><span class="ribbon-label">Odwróć</span></button>
                         <button id="btn-ceiling-room" class="ribbon-tool-btn lg" data-context="CEILING_ROOM" title="To samo przy wszystkich ścianach tego pokoju"><svg class="ico" aria-hidden="true"><use href="#i-x-rooms"/></svg><span class="ribbon-label">Wszystkie ściany</span></button>
-                        <button id="btn-ceiling-house" class="ribbon-tool-btn lg" data-context="CEILING_HOUSE" title="Taki sam sufit podwieszany we wszystkich pokojach domu"><svg class="ico" aria-hidden="true"><use href="#i-house"/></svg><span class="ribbon-label">W całym domu</span></button>
-                        <button id="btn-moulding-room" class="ribbon-tool-btn lg" data-context="MOULDING_ROOM" title="Taka sama listwa na wszystkich ścianach tego pokoju"><svg class="ico" aria-hidden="true"><use href="#i-x-rooms"/></svg><span class="ribbon-label">W całym pokoju</span></button>
-                        <button id="btn-moulding-house" class="ribbon-tool-btn lg" data-context="MOULDING_HOUSE" title="Taka sama listwa we wszystkich pokojach domu"><svg class="ico" aria-hidden="true"><use href="#i-house"/></svg><span class="ribbon-label">W całym domu</span></button>
+                        <button id="btn-ceiling-house" class="ribbon-tool-btn lg" data-context="CEILING_HOUSE" title="To samo we wszystkich pokojach domu"><svg class="ico" aria-hidden="true"><use href="#i-house"/></svg><span class="ribbon-label">W całym domu</span></button>
+                        <button id="btn-moulding-room" class="ribbon-tool-btn lg" data-context="MOULDING_ROOM" title="To samo na wszystkich ścianach tego pokoju"><svg class="ico" aria-hidden="true"><use href="#i-x-rooms"/></svg><span class="ribbon-label">W całym pokoju</span></button>
+                        <button id="btn-moulding-house" class="ribbon-tool-btn lg" data-context="MOULDING_HOUSE" title="To samo we wszystkich pokojach domu"><svg class="ico" aria-hidden="true"><use href="#i-house"/></svg><span class="ribbon-label">W całym domu</span></button>
                         <button id="btn-paving-plot" class="ribbon-tool-btn lg" data-context="PLOT_DIALOG" title="Długości boków, odległości od granic i procent zabudowy"><svg class="ico" aria-hidden="true"><use href="#i-ruler"/></svg><span class="ribbon-label">Wymiary działki</span></button>
                         <button id="btn-plot-fence" class="ribbon-tool-btn lg" data-context="PLOT_FENCE" title="Postaw płot po wszystkich granicach działki"><svg class="ico" aria-hidden="true"><use href="#i-x-fence"/></svg><span class="ribbon-label">Płot po granicach</span></button>
                         <button id="btn-paving-top" class="ribbon-tool-btn lg" data-context="PAVING_TOP" title="Połóż to pole nad innymi, które na nie zachodzą"><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg><span class="ribbon-label">Na wierzch</span></button>
@@ -2438,12 +2438,13 @@
                 <span class="opt-hint">LPM na ścianie albo podłodze: płytki tylko tam | Ctrl+Z: cofnij | Esc: zakończ</span>
             </div>
             <div id="opt-moulding" class="cad-opt-group">
-                <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-moulding"/></svg>LISTWA</span>
+                <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-moulding"/></svg>LISTWY I BOAZERIA</span>
                 <div class="opt-field type-field">
                     <label for="sel-moulding-part">Rodzaj:</label>
-                    <select id="sel-moulding-part"><option value="BASE">Listwa podłogowa</option><option value="CROWN">Listwa sufitowa</option></select>
+                    <select id="sel-moulding-part"></select>
                 </div>
-                <div class="opt-field" title="0: bez listwy">
+                <div id="field-moulding-panel" class="opt-field"><label for="sel-moulding-panel">Wygląd:</label><select id="sel-moulding-panel"></select></div>
+                <div class="opt-field" title="0: usuń">
                     <label for="inp-moulding-height">Wysokość:</label>
                     <input id="inp-moulding-height" type="number" min="0" max="30" step="0.5" />
                     <span class="opt-unit">cm</span>
@@ -2460,6 +2461,7 @@
                 <div id="field-ceiling-drop" class="opt-field" title="0: bez obniżenia"><label for="inp-ceiling-drop">Obniżenie:</label><input id="inp-ceiling-drop" type="number" min="0" max="60" step="1" /><span class="opt-unit">cm</span></div>
                 <div id="field-ceiling-width" class="opt-field"><label for="inp-ceiling-width">Szerokość pasa:</label><input id="inp-ceiling-width" type="number" min="0" max="300" step="5" /><span class="opt-unit">cm</span></div>
                 <div id="field-ceiling-gap" class="opt-field"><label for="inp-ceiling-gap">Od sufitu:</label><input id="inp-ceiling-gap" type="number" min="0" max="100" step="1" /><span class="opt-unit">cm</span></div>
+                <div id="field-ceiling-spacing" class="opt-field" title="0: bez belek"><label for="inp-ceiling-spacing">Rozstaw:</label><input id="inp-ceiling-spacing" type="number" min="0" max="300" step="10" /><span class="opt-unit">cm</span></div>
                 <div id="field-ceiling-size" class="opt-field"><label for="inp-ceiling-dx">Wymiary:</label><input id="inp-ceiling-dx" type="number" min="10" step="5" aria-label="Szerokość w cm" />×<input id="inp-ceiling-dz" type="number" min="10" step="5" aria-label="Długość w cm" /><span class="opt-unit">cm</span></div>
                 <label id="field-ceiling-led" class="opt-field"><input id="inp-ceiling-led" type="checkbox" /> LED na krawędzi</label>
                 <div id="field-ceiling-light" class="opt-field"><label for="inp-ceiling-light">Barwa LED:</label><select id="inp-ceiling-light"></select></div>
