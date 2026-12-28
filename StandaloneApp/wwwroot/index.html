@@ -611,10 +611,7 @@
            ========================================================================== */
         #view-toolbar {
             position: absolute;
-            left: calc(var(--side-width, 0px) + 12px); /* wyśrodkowany w polu rysunku */
-            right: 12px;
-            width: max-content;
-            margin: 0 auto;
+            left: calc(var(--side-width, 0px) + 12px);
             bottom: 42px;
             z-index: 16;
             display: flex;
@@ -654,6 +651,22 @@
             background: var(--ui-line);
             margin: 0 5px;
         }
+
+        /* Rozwijane listy paska widoku; otwierają się w górę */
+        .view-menu-wrap { position: relative; }
+        .view-btn.wide { width: auto; padding: 0 6px 0 9px; gap: 4px; font: inherit; font-size: 12.5px; }
+        .view-btn.wide .ico { width: 13px; height: 13px; transform: rotate(180deg); }
+        .view-btn.open { background: var(--ui-hover); }
+        .view-menu { color-scheme: dark; position: absolute; left: 0; bottom: calc(100% + 9px); width: max-content; min-width: 210px; max-height: calc(100vh - var(--ribbon-height, 150px) - 130px); overflow-y: auto; padding: 6px; background: var(--ui-bg-raised); border: 1px solid var(--ui-line); border-radius: 5px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45); font-size: 12.5px; color: var(--ui-text); }
+        .view-menu .view-btn { display: flex; width: 100%; height: 28px; justify-content: flex-start; gap: 9px; padding: 0 9px; border: 0; font: inherit; }
+        .view-menu .view-btn:disabled { opacity: 0.45; cursor: default; }
+        .view-menu .view-btn.active::after { content: '✓'; margin-left: auto; padding-left: 14px; }
+        .view-menu h3 { margin: 8px 9px 4px; font-size: 11px; font-weight: 600; color: var(--ui-muted); }
+        .view-menu .layer-grid { display: grid; grid-template-columns: 1fr 1fr; }
+        .sun-menu { width: 300px; padding: 10px; }
+        .sun-menu input[type=range] { width: 100%; margin: 6px 0; }
+        .sun-menu-row { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+        .sun-menu-row .cad-btn { flex: 1; justify-content: center; }
 
         /* Legacy cad-btn styling used by HUD and CTAs */
         button.cad-btn {
@@ -1854,8 +1867,8 @@
                     <div class="ribbon-panel-content">
                         <div class="ribbon-inputs-column">
                             <div class="ribbon-input-row">
-                                <label>Słońce: <strong id="lbl-time">14:30</strong></label>
-                                <input id="inp-time-of-day" type="range" min="0" max="24" step="0.25" value="14.5" style="width:110px;" />
+                                <label>Słońce: <strong class="time-text">14:30</strong></label>
+                                <input id="inp-time-of-day" class="time-input" type="range" min="0" max="24" step="0.25" value="14.5" style="width:110px;" />
                             </div>
                             <div class="ribbon-btn-row">
                                 <button class="ribbon-tool-btn sm time-preset-btn" data-time="8.5"><svg class="ico" aria-hidden="true"><use href="#i-sunrise"/></svg><span class="ribbon-label">08:30</span></button>
@@ -1866,7 +1879,7 @@
                         <div class="ribbon-inputs-column">
                             <div class="ribbon-input-row">
                                 <input class="sun-date-input" type="date" aria-label="Data" title="Dzień, dla którego liczone jest słońce" />
-                                <span id="lbl-sun-times" title="Wschód i zachód słońca"></span>
+                                <span class="sun-times" title="Wschód i zachód słońca"></span>
                             </div>
                             <div class="ribbon-btn-row">
                                 <button class="ribbon-tool-btn sm" data-sun-day="12-21" title="Najkrótszy dzień roku"><span class="ribbon-label">21 grudnia</span></button>
@@ -2502,21 +2515,46 @@
         <button id="qs-view-wall" class="view-btn" title="Widok 2D ściany (V)" aria-label="Widok 2D ściany (V)"><svg class="ico" aria-hidden="true"><use href="#i-x-elevation"/></svg></button>
         <button id="qs-view-section" class="view-btn" title="Przekrój pionowy" aria-label="Przekrój pionowy"><svg class="ico" aria-hidden="true"><use href="#i-x-section"/></svg></button>
         <span class="view-divider"></span>
+        <div class="view-menu-wrap">
+            <button class="view-btn wide" data-dropdown-toggle="menu-visibility" aria-haspopup="true" aria-expanded="false" title="Co widać na rysunku">Widoczność<svg class="ico" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+            <div id="menu-visibility" class="dropdown-panel view-menu" role="group" aria-label="Widoczność">
+                        <button id="btn-toggle-grid" class="view-btn active" title="Pokaż / ukryj siatkę" aria-label="Pokaż / ukryj siatkę"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg></button>
+                        <button id="btn-toggle-rooms" class="view-btn active" title="Pokaż / ukryj nazwy pomieszczeń na planie" aria-label="Pokaż / ukryj nazwy pomieszczeń na planie"><svg class="ico" aria-hidden="true"><use href="#i-x-rooms"/></svg></button>
+                        <button id="btn-toggle-dimensions" class="view-btn active" title="Pokaż / ukryj linie wymiarowe na planie" aria-label="Pokaż / ukryj linie wymiarowe na planie"><svg class="ico" aria-hidden="true"><use href="#i-x-dimension"/></svg></button>
+                        <button id="btn-toggle-auto-dimensions" class="view-btn" title="Automatyczne wymiary na rzucie: otwory, całość i pokoje w świetle" aria-label="Automatyczne wymiary na rzucie"><svg class="ico" aria-hidden="true"><use href="#i-x-auto-dimension"/></svg></button>
+                        <button id="btn-toggle-roof" class="view-btn" title="Pokaż / ukryj dach" aria-label="Pokaż / ukryj dach"><svg class="ico" aria-hidden="true"><use href="#i-x-roof"/></svg></button>
+                        <button id="btn-toggle-truss" class="view-btn" title="Więźba: drewno zamiast pokrycia dachu" aria-label="Więźba zamiast pokrycia dachu"><svg class="ico" aria-hidden="true"><use href="#i-x-truss"/></svg></button>
+                        <button id="btn-toggle-pipes" class="view-btn" title="Rury i kanały: woda, kanalizacja, ogrzewanie, wentylacja, gaz i przyłącza" aria-label="Rury i kanały"><svg class="ico" aria-hidden="true"><use href="#i-droplet"/></svg></button>
+                        <button id="btn-toggle-cables" class="view-btn" title="Trasy przewodów: obwody, internet i kamery" aria-label="Trasy przewodów"><svg class="ico" aria-hidden="true"><use href="#i-cable"/></svg></button>
+                        <button id="qs-full-house" class="view-btn" title="Pokaż wszystkie kondygnacje" aria-label="Pokaż wszystkie kondygnacje"><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg></button>
+                <h3>Instalacje na rzucie</h3>
+                <div id="view-layer-toggles" class="layer-grid"></div>
+            </div>
+        </div>
+        <div class="view-menu-wrap">
+            <button class="view-btn wide" data-dropdown-toggle="menu-sun" aria-haspopup="true" aria-expanded="false" title="Godzina i dzień, dla których świeci słońce">Słońce<svg class="ico" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+            <div id="menu-sun" class="dropdown-panel view-menu sun-menu" role="group" aria-label="Słońce">
+                <label for="inp-view-time">Godzina: <strong class="time-text">14:30</strong></label>
+                <input id="inp-view-time" class="time-input" type="range" min="0" max="24" step="0.25" value="14.5" />
+                <div class="sun-menu-row"><button class="cad-btn time-preset-btn" data-time="8.5">08:30</button><button class="cad-btn time-preset-btn" data-time="14.5">14:30</button><button class="cad-btn time-preset-btn" data-time="19.0">19:00</button></div>
+                <div class="sun-menu-row"><input class="sun-date-input dark-input" type="date" aria-label="Data" /><span class="sun-times" title="Wschód i zachód słońca"></span></div>
+                <div class="sun-menu-row"><button class="cad-btn" data-sun-day="12-21">21 grudnia</button><button class="cad-btn" data-sun-day="03-21">21 marca</button><button class="cad-btn" data-sun-day="06-21">21 czerwca</button></div>
+            </div>
+        </div>
+        <div class="view-menu-wrap">
+            <button class="view-btn wide" data-dropdown-toggle="menu-quality" aria-haspopup="true" aria-expanded="false" title="Jakość obrazu na tym komputerze">Jakość<svg class="ico" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
+            <div id="menu-quality" class="dropdown-panel view-menu" role="group" aria-label="Jakość">
+                <button class="view-btn" data-quality="FAST" title="Mniejsza rozdzielczość, najpłynniejszy ruch">Szybka</button>
+                <button class="view-btn" data-quality="AUTO" title="Obniża rozdzielczość tylko w ruchu i tylko wtedy, gdy brakuje płynności">Automatyczna</button>
+                <button class="view-btn" data-quality="HIGH" title="Zawsze pełna rozdzielczość">Wysoka</button>
+            </div>
+        </div>
+        <span class="view-divider"></span>
         <button id="nav-zoom-out" class="view-btn" title="Oddal" aria-label="Oddal"><svg class="ico" aria-hidden="true"><use href="#i-zoom-out"/></svg></button>
         <button id="nav-zoom-in" class="view-btn" title="Przybliż" aria-label="Przybliż"><svg class="ico" aria-hidden="true"><use href="#i-zoom-in"/></svg></button>
         <button id="nav-zoom-fit" class="view-btn" title="Dopasuj widok do budynku" aria-label="Dopasuj widok do budynku"><svg class="ico" aria-hidden="true"><use href="#i-maximize"/></svg></button>
         <span class="view-divider"></span>
         <button id="qs-measure" class="view-btn" data-tool="MEASURE" title="Miarka: zmierz odległość dwóch punktów" aria-label="Miarka"><svg class="ico" aria-hidden="true"><use href="#i-ruler"/></svg></button>
-        <span class="view-divider"></span>
-        <button id="btn-toggle-grid" class="view-btn active" title="Pokaż / ukryj siatkę" aria-label="Pokaż / ukryj siatkę"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg></button>
-        <button id="btn-toggle-rooms" class="view-btn active" title="Pokaż / ukryj nazwy pomieszczeń na planie" aria-label="Pokaż / ukryj nazwy pomieszczeń na planie"><svg class="ico" aria-hidden="true"><use href="#i-x-rooms"/></svg></button>
-        <button id="btn-toggle-dimensions" class="view-btn active" title="Pokaż / ukryj linie wymiarowe na planie" aria-label="Pokaż / ukryj linie wymiarowe na planie"><svg class="ico" aria-hidden="true"><use href="#i-x-dimension"/></svg></button>
-        <button id="btn-toggle-auto-dimensions" class="view-btn" title="Automatyczne wymiary na rzucie: otwory, całość i pokoje w świetle" aria-label="Automatyczne wymiary na rzucie"><svg class="ico" aria-hidden="true"><use href="#i-x-auto-dimension"/></svg></button>
-        <button id="btn-toggle-roof" class="view-btn" title="Pokaż / ukryj dach" aria-label="Pokaż / ukryj dach"><svg class="ico" aria-hidden="true"><use href="#i-x-roof"/></svg></button>
-        <button id="btn-toggle-truss" class="view-btn" title="Więźba: drewno zamiast pokrycia dachu" aria-label="Więźba zamiast pokrycia dachu"><svg class="ico" aria-hidden="true"><use href="#i-x-truss"/></svg></button>
-        <button id="btn-toggle-pipes" class="view-btn" title="Rury i kanały: woda, kanalizacja, ogrzewanie, wentylacja, gaz i przyłącza" aria-label="Rury i kanały"><svg class="ico" aria-hidden="true"><use href="#i-droplet"/></svg></button>
-        <button id="btn-toggle-cables" class="view-btn" title="Trasy przewodów: obwody, internet i kamery" aria-label="Trasy przewodów"><svg class="ico" aria-hidden="true"><use href="#i-cable"/></svg></button>
-        <button id="qs-full-house" class="view-btn" title="Pokaż wszystkie kondygnacje" aria-label="Pokaż wszystkie kondygnacje"><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg></button>
         <span class="view-divider"></span>
         <button id="btn-toggle-view-toolbar" class="view-btn" title="Zwiń / rozwiń pasek widoku" aria-label="Zwiń / rozwiń pasek widoku"><svg class="ico" aria-hidden="true"><use href="#i-chevron-down"/></svg></button>
     </div>

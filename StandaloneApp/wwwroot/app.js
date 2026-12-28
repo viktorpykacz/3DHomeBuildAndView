@@ -416,6 +416,7 @@ const viewChecks = VIEW_TOGGLES.map(([id, name]) => {
     const button = document.getElementById(id), label = viewProperties.appendChild(document.createElement('label'));
     const box = label.appendChild(Object.assign(document.createElement('input'), { type: 'checkbox' }));
     label.append(name);
+    button.append(Object.assign(document.createElement('span'), { textContent: name })); // wiersz listy „Widoczność”
     box.addEventListener('change', () => { button.click(); syncViewChecks(); });
     return { button, box };
 });
@@ -423,6 +424,7 @@ function syncViewChecks() {
     for (const { button, box } of viewChecks) {
         box.checked = button.classList.contains('active');
         box.disabled = button.disabled;
+        button.setAttribute('aria-pressed', String(box.checked));
     }
 }
 new MutationObserver(() => { syncViewChecks(); scheduleBrowser(); }).observe(document.getElementById('view-toolbar'), { subtree: true, attributes: true, attributeFilter: ['class', 'disabled'] });
@@ -10353,15 +10355,20 @@ function buildMepRibbon() {
         toggle.innerHTML = `<span class="layer-dot" style="background:#${color.toString(16).padStart(6, '0')}"></span><span class="ribbon-label">${name}</span>`;
         toggle.addEventListener('click', () => setMepLayer(layer, !mepLayersOn.has(layer)));
         columns[Math.floor(i / 2)].append(toggle);
+        const row = toggle.cloneNode(true); // to samo w liście „Widoczność” na pasku widoku
+        row.className = 'view-btn active';
+        row.addEventListener('click', () => setMepLayer(layer, !mepLayersOn.has(layer)));
+        document.getElementById('view-layer-toggles').append(row);
     });
     toggles.append(...columns);
 }
 
 function setMepLayer(layer, isOn) {
     if (isOn) mepLayersOn.add(layer); else mepLayersOn.delete(layer);
-    const toggle = document.querySelector(`[data-mep-toggle="${layer}"]`);
-    toggle.classList.toggle('active', isOn);
-    toggle.setAttribute('aria-pressed', String(isOn));
+    document.querySelectorAll(`[data-mep-toggle="${layer}"]`).forEach(toggle => {
+        toggle.classList.toggle('active', isOn);
+        toggle.setAttribute('aria-pressed', String(isOn));
+    });
     rebuildEntireScene();
 }
 
@@ -10771,7 +10778,8 @@ const sunDate = () => projectData.sunDate || `${new Date().getFullYear()}-06-21`
 function syncSunUI() {
     syncHudNavigationUI(); // kostka pokazuje kierunek północy
     const times = sunTimes(sunDate(), sunPlace());
-    document.getElementById('lbl-sun-times').textContent = times ? `${formatHour(times.rise)} – ${formatHour(times.set)}` : 'bez wschodu i zachodu';
+    const span = times ? `${formatHour(times.rise)} – ${formatHour(times.set)}` : 'bez wschodu i zachodu';
+    document.querySelectorAll('.sun-times').forEach(label => { label.textContent = span; });
     document.querySelectorAll('.sun-date-input').forEach(input => { if (document.activeElement !== input) input.value = sunDate(); });
     document.querySelectorAll('[data-sun-day]').forEach(btn => btn.classList.toggle('active', sunDate().endsWith(btn.dataset.sunDay)));
 }
@@ -15666,8 +15674,14 @@ function enterWallElevation2D() {
 
 function closeAllDropdownMenus() {
     document.querySelectorAll('.dropdown-panel.show').forEach(panel => panel.classList.remove('show'));
-    document.querySelectorAll('[data-dropdown-toggle].open').forEach(btn => btn.classList.remove('open'));
+    document.querySelectorAll('[data-dropdown-toggle].open').forEach(btn => { btn.classList.remove('open'); btn.setAttribute('aria-expanded', 'false'); });
 }
+// Esc najpierw zamyka listę paska widoku, dopiero następny odznacza element
+window.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !document.querySelector('.view-menu.show')) return;
+    e.stopImmediatePropagation();
+    closeAllDropdownMenus();
+}, true);
 
 // Top Bar Dropdown Toggle Logic
 document.querySelectorAll('[data-dropdown-toggle]').forEach(toggleBtn => {
@@ -15681,6 +15695,7 @@ document.querySelectorAll('[data-dropdown-toggle]').forEach(toggleBtn => {
         if (!isAlreadyOpen) {
             menuEl.classList.add('show');
             toggleBtn.classList.add('open');
+            toggleBtn.setAttribute('aria-expanded', 'true');
         }
     });
 });
@@ -15772,9 +15787,9 @@ function applyTimeOfDay(hours) {
     projectData.timeOfDayHours = hours;
     const hInt = Math.floor(hours);
     const mInt = Math.floor((hours - hInt) * 60);
-    document.getElementById('lbl-time').textContent = `${String(hInt).padStart(2, '0')}:${String(mInt).padStart(2, '0')}`;
-    const slider = document.getElementById('inp-time-of-day');
-    if (slider && parseFloat(slider.value) !== hours) slider.value = String(hours);
+    const time = `${String(hInt).padStart(2, '0')}:${String(mInt).padStart(2, '0')}`;
+    document.querySelectorAll('.time-text').forEach(label => { label.textContent = time; });
+    document.querySelectorAll('.time-input').forEach(slider => { if (parseFloat(slider.value) !== hours) slider.value = String(hours); });
 
     const position = sunPosition(sunDate(), hours, sunPlace());
     paintSky(position.altitude, sunDirection(position, sunNorth()));
@@ -16098,7 +16113,18 @@ qualitySelect.addEventListener('change', () => {
     localStorage.setItem(QUALITY_KEY, renderQuality);
     motionScale.reset();
     applyRenderSize();
+    syncQualityMenu();
 });
+const qualityButtons = document.querySelectorAll('[data-quality]');
+const syncQualityMenu = () => qualityButtons.forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.quality === renderQuality);
+    btn.setAttribute('aria-pressed', String(btn.dataset.quality === renderQuality));
+});
+qualityButtons.forEach(btn => btn.addEventListener('click', () => {
+    qualitySelect.value = btn.dataset.quality;
+    qualitySelect.dispatchEvent(new Event('change'));
+}));
+syncQualityMenu();
 counterCheck.checked = localStorage.getItem(COUNTER_KEY) === '1';
 counterCheck.addEventListener('change', () => setFrameCounter(counterCheck.checked));
 frameCounter.hidden = !counterCheck.checked;
@@ -17068,7 +17094,7 @@ document.getElementById('btn-mode-project')?.addEventListener('click', () => {
     if (isWalkthroughFPP) toggleWalkthroughFPP();
 });
 document.getElementById('btn-start-fpp-side').addEventListener('click', toggleWalkthroughFPP);
-document.getElementById('inp-time-of-day').addEventListener('input', e => applyTimeOfDay(parseFloat(e.target.value)));
+document.querySelectorAll('.time-input').forEach(slider => slider.addEventListener('input', () => applyTimeOfDay(parseFloat(slider.value))));
 
 document.querySelectorAll('.time-preset-btn').forEach(btn => {
     btn.addEventListener('click', () => {
