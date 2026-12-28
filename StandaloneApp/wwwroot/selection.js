@@ -5,6 +5,7 @@
 // Kształt na rzucie: { key, points: [[x, z], ...], closed }, prostokąt: { x0, z0, x1, z1 }.
 
 import { mirrorCabinet } from './cabinet.js';
+import { mirrorWardrobe } from './wardrobe.js';
 
 const EPS = 1e-12;
 
@@ -189,6 +190,7 @@ export function moveItems(floor, areas, items, move, chimneys = []) {
         f.pos = t.point(f.pos);
         if (t.mirrored || move.angle || move.quarter) f.rotY = normalAngle(t.yaw(f.rotY || 0));
         if (t.mirrored && f.cabinet) f.cabinet = mirrorCabinet(f.cabinet);
+        if (t.mirrored && f.wardrobe) f.wardrobe = mirrorWardrobe(f.wardrobe);
         if (f.wallId && !wallIds.has(f.wallId)) f.wallId = null;
     });
     each(floor.columns, 'COLUMN', c => {

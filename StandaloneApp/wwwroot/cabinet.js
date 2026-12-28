@@ -115,10 +115,10 @@ export function cabinetZones(assetId, dims, config) {
 }
 
 /** Długość prowadnicy: co 5 cm, najwyżej 55 cm. */
-const railLength = depth => Math.max(0.15, Math.min(0.55, Math.floor((depth - 0.03) * 20 + 1e-6) / 20));
+export const railLength = depth => Math.max(0.15, Math.min(0.55, Math.floor((depth - 0.03) * 20 + 1e-6) / 20));
 
 /** Skrzynka szuflady między x0 i x1, od y do y + h, wysunięta do z1; tray to wkład. */
-function drawerBox(x0, x1, y, h, z1, length, tray = 'NONE') {
+export function drawerBox(x0, x1, y, h, z1, length, tray = 'NONE') {
     const t = 0.012, z0 = z1 - length, parts = [];
     if (tray === 'SINK') { // wycięcie na syfon: z tyłu zostają dwie boczne komory
         const cx = (x0 + x1) / 2, gap = Math.min(0.12, (x1 - x0) * 0.2), mid = z1 - length * 0.35;
@@ -141,7 +141,7 @@ function drawerBox(x0, x1, y, h, z1, length, tray = 'NONE') {
 }
 
 /** Druciany kosz: dno i niska obwódka. */
-const basket = (x0, x1, y, z0, z1, rim = 0.06, mat = 'inox') => {
+export const basket = (x0, x1, y, z0, z1, rim = 0.06, mat = 'inox') => {
     const t = 0.008;
     return [span(mat, x0, x1, y, y + t, z0, z1), span(mat, x0, x0 + t, y + rim - t, y + rim, z0, z1), span(mat, x1 - t, x1, y + rim - t, y + rim, z0, z1),
         span(mat, x0 + t, x1 - t, y + rim - t, y + rim, z0, z0 + t), span(mat, x0 + t, x1 - t, y + rim - t, y + rim, z1 - t, z1)];
@@ -407,20 +407,25 @@ export function kitchenCabinet(kind, width, inside = 'SHELF') {
 }
 
 // ---- Kolejność otwierania ----
-// states: Map id -> { id, behind, isOpen, value }, value od 0 (zamknięte) do 1.
+// states: Map id -> { id, behind, isOpen, value, clash?, sweep?, isLeaf? }, value od 0 (zamknięte) do 1.
+// Szafa z drzwiami przesuwnymi: clash to części, które się chowają przy otwieraniu tej, sweep to szuflady na drodze skrzydła (isLeaf).
 
 /** Otwarcie wewnętrznej części otwiera też front przed nią; zamknięcie frontu chowa to, co za nim. */
 export function toggleFront(states, id, isOpen = !states.get(id).isOpen) {
     const state = states.get(id);
-    state.isOpen = isOpen;
-    if (isOpen) state.behind.forEach(b => { states.get(b).isOpen = true; });
-    else for (const s of states.values()) if (s.behind.includes(id)) s.isOpen = false;
+    if (isOpen) {
+        for (const s of [state, ...state.behind.map(b => states.get(b))]) for (const other of s.clash || []) if (states.get(other).isOpen) toggleFront(states, other, false);
+        for (const s of [state, ...state.behind.map(b => states.get(b))]) s.isOpen = true;
+    } else {
+        state.isOpen = false;
+        for (const s of states.values()) if (s.behind.includes(id)) s.isOpen = false;
+    }
 }
 
-/** Wysunięcie części przy „Otwórz wszystkie”: Map id -> 0..1. Szuflady w kolumnie schodkami, żeby było widać każdą; karuzela stoi. */
+/** Wysunięcie części przy „Otwórz wszystkie”: Map id -> 0..1. Szuflady w kolumnie schodkami, żeby było widać każdą; karuzela i część skrzydeł przesuwnych stoją. */
 export function openReach(moving) {
     const column = p => p.zone.split('.')[0];
-    return new Map(moving.filter(p => p.motion.kind !== 'SPIN').map(p => {
+    return new Map(moving.filter(p => p.motion.kind !== 'SPIN' && !p.isAside).map(p => {
         const slides = moving.filter(q => q.motion.kind === 'SLIDE' && column(q) === column(p)), i = slides.indexOf(p);
         return [p.id, i < 0 || slides.length < 2 ? 1 : Math.round((1 - 0.7 * i / (slides.length - 1)) * 100) / 100];
     }));
@@ -428,6 +433,9 @@ export function openReach(moving) {
 
 /** Dokąd teraz zmierza część: szuflada czeka na otwarte drzwi, drzwi czekają na schowaną szufladę. */
 export function frontTarget(states, state) {
-    if (state.isOpen) return state.behind.every(b => states.get(b).value > 0.8) ? 1 : 0;
+    if (state.isOpen) {
+        if (state.isLeaf) return state.value < 0.97 && state.sweep.some(id => states.get(id).value > 0.05) ? 0 : 1; // na miejscu już nikomu nie zagraża
+        return state.behind.every(b => states.get(b).value > (states.get(b).isLeaf ? 0.97 : 0.8)) && !(state.clash || []).some(id => states.get(id).value > 0.03) ? 1 : 0;
+    }
     return [...states.values()].some(s => s.behind.includes(state.id) && s.value > 0.05) ? 1 : 0;
 }

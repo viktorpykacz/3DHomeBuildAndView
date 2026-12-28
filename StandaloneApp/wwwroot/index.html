@@ -1009,9 +1009,10 @@
         .cabinet-column .form-row[hidden], .cabinet-buttons[hidden] { display: none; }
         .cabinet-column .form-row select { width: 100%; }
         .cabinet-column .form-row input[type="number"] { width: 100px; }
+        .cabinet-column > .opt-hint { white-space: normal; text-align: left; }
         .cabinet-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
-        #cabinet-preview, #cabinet-front { width: 100%; height: 380px; border: 1px solid var(--ui-field-line); border-radius: 5px; background: var(--ui-bg-deep); }
-        #cabinet-preview { cursor: grab; touch-action: none; }
+        #cabinet-preview, #cabinet-front, #wardrobe-preview, #wardrobe-front { width: 100%; height: 380px; border: 1px solid var(--ui-field-line); border-radius: 5px; background: var(--ui-bg-deep); }
+        #cabinet-preview, #wardrobe-preview { cursor: grab; touch-action: none; }
         .cabinet-body { fill: var(--ui-bg-raised); stroke: var(--ui-field-line); stroke-width: 3; }
         .cabinet-zone { cursor: pointer; outline: none; }
         .cabinet-zone rect { fill: var(--ui-field); stroke: var(--ui-muted); stroke-width: 3; }
@@ -1539,6 +1540,7 @@
         <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z" /> <path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12" /> <path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17" /></symbol>
         <symbol id="i-sofa" viewBox="0 0 24 24"><path d="M20 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v3" /> <path d="M2 16a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0z" /> <path d="M4 18v2" /> <path d="M20 18v2" /> <path d="M12 4v9" /></symbol>
         <symbol id="i-x-island" viewBox="0 0 24 24"><path d="M2 7h20v3H2zM4 10v7h16v-7M10 10v7M15 10v7M7 17v4M17 17v4"/></symbol>
+        <symbol id="i-x-wardrobe" viewBox="0 0 24 24"><path d="M4 3h16v16H4zM12 3v16M6 19v2M18 19v2M10 10v3M14 10v3"/></symbol>
         <symbol id="i-x-cabinet" viewBox="0 0 24 24"><path d="M3 5h18M4 5v14h16V5M12 5v14M6 19v2M18 19v2M10 10v3M14 10v3"/></symbol>
         <symbol id="i-x-sink" viewBox="0 0 24 24"><path d="M2 12h20M4 12v2a6 6 0 0 0 6 6h4a6 6 0 0 0 6-6v-2M12 12V6a2.5 2.5 0 0 1 5 0v1"/></symbol>
         <symbol id="i-x-cabinet-wall" viewBox="0 0 24 24"><path d="M2 3h20M4 6h16v10H4zM12 6v10M10 11v2M14 11v2M7 3v3M17 3v3"/></symbol>
@@ -1770,11 +1772,12 @@
                         <button id="btn-furniture-catalog" class="ribbon-tool-btn lg" title="Wszystkie meble i wyposażenie, z podglądem"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Katalog mebli</span></button>
                         <button id="tool-furniture" class="ribbon-tool-btn lg" data-tool="PLACE_FURNITURE" title="Aktywuj wstawianie wyposażenia"><svg class="ico" aria-hidden="true"><use href="#i-sofa"/></svg><span class="ribbon-label">Wstaw mebel</span></button>
                         <button id="tool-kitchen" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Nowa kuchnia: zabudowa przy ścianie albo wyspa. Kliknij początek i koniec albo wpisz długość"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Kuchnia ▾</span></button>
+                        <button id="tool-wardrobe" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Nowa szafa: kliknij na ścianie początek i koniec albo wpisz długość"><svg class="ico" aria-hidden="true"><use href="#i-x-wardrobe"/></svg><span class="ribbon-label">Szafki ▾</span></button>
                         <button id="btn-kitchen-front" class="ribbon-tool-btn lg" title="Kolor frontów i uchwyty zaznaczonych szafek albo całej kuchni na tym piętrze"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Fronty</span></button>
                         <div class="ribbon-btn-column">
                             <button id="btn-open-fronts" class="ribbon-tool-btn sm" title="Kliknięcie w widoku 3D otwiera drzwiczki i szuflady zamiast zaznaczać" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Otwieraj fronty</span></button>
-                            <button id="btn-open-all" class="ribbon-tool-btn sm" title="Otwórz wszystkie szafki kuchenne na tym piętrze"><svg class="ico" aria-hidden="true"><use href="#i-arrow-down-to-line"/></svg><span class="ribbon-label">Otwórz wszystkie</span></button>
-                            <button id="btn-close-all" class="ribbon-tool-btn sm" title="Zamknij wszystkie szafki kuchenne na tym piętrze"><svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg><span class="ribbon-label">Zamknij wszystkie</span></button>
+                            <button id="btn-open-all" class="ribbon-tool-btn sm" title="Otwórz wszystkie szafki i szafy na tym piętrze"><svg class="ico" aria-hidden="true"><use href="#i-arrow-down-to-line"/></svg><span class="ribbon-label">Otwórz wszystkie</span></button>
+                            <button id="btn-close-all" class="ribbon-tool-btn sm" title="Zamknij wszystkie szafki i szafy na tym piętrze"><svg class="ico" aria-hidden="true"><use href="#i-arrow-up"/></svg><span class="ribbon-label">Zamknij wszystkie</span></button>
                         </div>
                         <div class="ribbon-btn-column">
                             <button class="ribbon-tool-btn sm catalog-btn active" data-catalog="cabinet_base_60" title="Szafka dolna stojąca 60 cm"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Szafka dolna 60</span></button>
@@ -2134,7 +2137,8 @@
                         <button id="btn-context-kitchen" class="ribbon-tool-btn lg" data-context="KITCHEN" title="Widok ściany kuchni: szerokości, kolejność i kolory szafek"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet-wall"/></svg><span class="ribbon-label">Kuchnia</span></button>
                         <button id="btn-context-joiner" class="ribbon-tool-btn lg" data-context="JOINER" title="Sprawdzenie kuchni, lista formatek i okuć, karty szafek: PDF i CSV"><svg class="ico" aria-hidden="true"><use href="#i-clipboard"/></svg><span class="ribbon-label">Dla stolarza</span></button>
                         <button id="btn-context-cabinet" class="ribbon-tool-btn lg" data-context="CABINET" title="Podział frontu, szuflady, półki i okucia zaznaczonych szafek"><svg class="ico" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg><span class="ribbon-label">Urządź szafkę</span></button>
-                        <button id="btn-context-open" class="ribbon-tool-btn lg" data-context="OPEN_FRONTS" title="Otwórz albo zamknij zaznaczone szafki"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Otwórz / zamknij</span></button>
+                        <button id="btn-context-wardrobe" class="ribbon-tool-btn lg" data-context="WARDROBE" title="Układ, wnętrze, drzwi i wygląd zaznaczonej szafy"><svg class="ico" aria-hidden="true"><use href="#i-sliders-horizontal"/></svg><span class="ribbon-label">Urządź szafę</span></button>
+                        <button id="btn-context-open" class="ribbon-tool-btn lg" data-context="OPEN_FRONTS" title="Otwórz albo zamknij zaznaczone szafki i szafy"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg><span class="ribbon-label">Otwórz / zamknij</span></button>
                         <button id="btn-context-fronts" class="ribbon-tool-btn lg" data-context="FRONTS" title="Kolor frontów i uchwyty zaznaczonych szafek"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Fronty</span></button>
                         <button id="btn-pipe-via" class="ribbon-tool-btn lg" data-context="PIPE_VIA" title="Poprowadź rurę tego punktu przez wskazane miejsce na planie"><svg class="ico" aria-hidden="true"><use href="#i-x-path"/></svg><span class="ribbon-label">Punkt trasy</span></button>
                         <button id="btn-pipe-straight" class="ribbon-tool-btn lg" data-context="PIPE_STRAIGHT" title="Usuń punkty pośrednie: trasa znowu wyznaczana automatycznie"><svg class="ico" aria-hidden="true"><use href="#i-rotate-ccw"/></svg><span class="ribbon-label">Prosta trasa</span></button>
@@ -2434,6 +2438,10 @@
             </div>
 
             <!-- Section Options -->
+            <div id="opt-wardrobe" class="cad-opt-group">
+                <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-wardrobe"/></svg>SZAFA</span>
+                <span class="opt-hint">LPM na ścianie: początek, drugi LPM: koniec na tej samej ścianie lub wpisz długość i Enter | Shift: bez przyciągania | Esc: anuluj</span>
+            </div>
             <div id="opt-kitchen" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-x-cabinet"/></svg>KUCHNIA</span>
                 <span class="opt-hint" data-kitchen-hint="DRAW_ISLAND" hidden>LPM na podłodze: początek krawędzi od strony przejścia, drugi LPM: koniec, lub wpisz długość i Enter | R: fronty z drugiej strony | Shift: co 1 cm | Esc: anuluj</span>
@@ -3089,6 +3097,65 @@
             <div class="cad-modal-footer">
                 <button id="cabinet-cancel" class="cad-btn">Anuluj</button>
                 <button id="cabinet-ok" class="cad-btn primary">Zastosuj</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="cad-wardrobe-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="wardrobe-dialog-title">
+        <div class="cad-modal-box cabinet-box">
+            <div class="cad-modal-header">
+                <div id="wardrobe-dialog-title" class="cad-modal-title">Szafa</div>
+                <button id="wardrobe-close" class="cad-modal-close" aria-label="Zamknij" title="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="cad-modal-body">
+                <div class="cabinet-editor">
+                    <div class="cabinet-column">
+                        <canvas id="wardrobe-preview" aria-label="Podgląd szafy"></canvas>
+                        <div class="cabinet-buttons"><button id="wardrobe-open" class="cad-btn">Otwórz wszystko</button><button id="wardrobe-shut" class="cad-btn">Zamknij wszystko</button><button id="wardrobe-bare" class="cad-btn" aria-pressed="false">Ukryj drzwi</button></div>
+                        <span class="opt-hint">Kliknij skrzydło, szufladę albo kosz, aby je otworzyć. Przeciągnij, aby obrócić szafę.</span>
+                    </div>
+                    <div class="cabinet-column">
+                        <svg id="wardrobe-front" role="group" aria-label="Wnętrze szafy z przodu, wymiary w centymetrach"></svg>
+                        <span class="opt-hint">Kliknij część, którą chcesz zmienić. Wymiary w cm.</span>
+                        <span id="wardrobe-notes" class="opt-hint" role="status"></span>
+                    </div>
+                    <div class="cabinet-column">
+                        <div id="wardrobe-tabs" class="dialog-tabs" role="tablist" aria-label="Ustawienia szafy"><button id="wardrobe-tab-layout" role="tab" data-wardrobe-tab="LAYOUT" aria-controls="wardrobe-panel-layout" aria-selected="true">Układ</button><button id="wardrobe-tab-inside" role="tab" data-wardrobe-tab="INSIDE" aria-controls="wardrobe-panel-inside" aria-selected="false">Wnętrze</button><button id="wardrobe-tab-style" role="tab" data-wardrobe-tab="STYLE" aria-controls="wardrobe-panel-style" aria-selected="false">Wygląd</button></div>
+                        <div id="wardrobe-panel-layout" class="cabinet-column" role="tabpanel" aria-labelledby="wardrobe-tab-layout">
+                            <div class="form-row"><label for="wardrobe-width">Szerokość [cm]</label><input id="wardrobe-width" class="dark-input" type="number" min="40" max="800" step="1" /></div>
+                            <div class="form-row"><label for="wardrobe-height">Wysokość [cm]</label><input id="wardrobe-height" class="dark-input" type="number" min="50" max="300" step="1" /></div>
+                            <div class="form-row"><label for="wardrobe-depth">Głębokość [cm]</label><input id="wardrobe-depth" class="dark-input" type="number" min="35" max="90" step="1" /></div>
+                            <div class="form-row"><label for="wardrobe-doors">Drzwi</label><select id="wardrobe-doors" class="dark-input"></select></div>
+                            <div class="form-row"><label for="wardrobe-leaves">Skrzydła</label><select id="wardrobe-leaves" class="dark-input"></select></div>
+                            <div class="form-row"><label for="wardrobe-columns">Kolumny</label><select id="wardrobe-columns" class="dark-input"></select></div>
+                            <div class="cabinet-buttons"><button id="wardrobe-even" class="cad-btn">Kolumny równej szerokości</button></div>
+                        </div>
+                        <div id="wardrobe-panel-inside" class="cabinet-column" role="tabpanel" aria-labelledby="wardrobe-tab-inside" hidden>
+                            <div id="wardrobe-column-title" class="cad-modal-section"></div>
+                            <div class="form-row"><label for="wardrobe-preset">Gotowe wnętrze</label><select id="wardrobe-preset" class="dark-input"></select></div>
+                            <div class="form-row"><label for="wardrobe-column-width">Szerokość [cm]</label><input id="wardrobe-column-width" class="dark-input" type="number" min="8" max="300" step="1" /></div>
+                            <div class="form-row"><label for="wardrobe-hinge">Zawiasy</label><select id="wardrobe-hinge" class="dark-input"></select></div>
+                            <div id="wardrobe-zone-title" class="cad-modal-section"></div>
+                            <div class="form-row"><label for="wardrobe-kind">Co w niej jest</label><select id="wardrobe-kind" class="dark-input"></select></div>
+                            <div class="form-row"><label for="wardrobe-zone-height">Wysokość [cm]</label><input id="wardrobe-zone-height" class="dark-input" type="number" min="8" max="300" step="1" /></div>
+                            <div class="form-row"><label id="wardrobe-count-label" for="wardrobe-count">Liczba</label><input id="wardrobe-count" class="dark-input" type="number" min="1" max="10" step="1" /></div>
+                            <div class="cabinet-buttons"><button id="wardrobe-add" class="cad-btn">Dodaj część wyżej</button><button id="wardrobe-remove" class="cad-btn">Usuń część</button></div>
+                        </div>
+                        <div id="wardrobe-panel-style" class="cabinet-column" role="tabpanel" aria-labelledby="wardrobe-tab-style" hidden>
+                            <div class="form-row"><label for="wardrobe-front-color">Drzwi i fronty</label><select id="wardrobe-front-color" class="dark-input"></select></div>
+                            <div class="form-row"><label for="wardrobe-mirror">Lustro</label><select id="wardrobe-mirror" class="dark-input"></select></div>
+                            <div class="form-row"><label for="wardrobe-body">Korpus</label><select id="wardrobe-body" class="dark-input"></select></div>
+                            <div class="form-row"><label for="wardrobe-plinth">Cokół</label><select id="wardrobe-plinth" class="dark-input"></select></div>
+                            <div class="form-row"><label for="wardrobe-handle">Uchwyty</label><select id="wardrobe-handle" class="dark-input"></select></div>
+                            <div class="form-row"><label for="wardrobe-handle-color">Kolor uchwytów</label><select id="wardrobe-handle-color" class="dark-input"></select></div>
+                            <div class="form-row"><label for="wardrobe-sides">Boki w kolorze frontów</label><input id="wardrobe-sides" type="checkbox" /></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="cad-modal-footer">
+                <button id="wardrobe-cancel" class="cad-btn">Anuluj</button>
+                <button id="wardrobe-ok" class="cad-btn primary">Zastosuj</button>
             </div>
         </div>
     </div>

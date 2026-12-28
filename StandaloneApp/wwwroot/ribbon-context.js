@@ -48,7 +48,7 @@ export function editBlocks({ items, isSection = false, isWalk = false, hasClipbo
 const SINGLE = {
     WALL: () => ['WINDOW', 'DOOR', 'ELEVATION', 'PAINT'],
     OPENING: s => [s.isSliding && 'OPENING_FLIP', 'ELEVATION', 'PAINT'],
-    FURNITURE: s => [s.hasKitchen && 'KITCHEN', s.hasKitchen && 'JOINER', s.hasCabinet && 'CABINET', s.hasCabinet && 'OPEN_FRONTS', s.hasFronts && 'FRONTS'],
+    FURNITURE: s => [s.hasKitchen && 'KITCHEN', s.hasKitchen && 'JOINER', s.hasCabinet && 'CABINET', s.hasWardrobe && 'WARDROBE', s.hasOpening && 'OPEN_FRONTS', s.hasFronts && 'FRONTS'],
     MEP: s => [s.hasRun && 'PIPE_VIA', s.hasRun && s.hasVia && 'PIPE_STRAIGHT', s.canLink && 'LINK'],
     ROOF: s => [s.isPitched && 'ROOF_WINDOW', s.isGable && 'DORMER', 'PV', 'PAINT'],
     SLAB_OPENING: () => ['VOID_RAIL'],
@@ -63,7 +63,7 @@ SINGLE.CEILING_LIGHT = SINGLE.MEP;
 
 /** Polecenia (data-context przycisków) dla zaznaczenia: type, count i cechy elementu; bez nich pusta lista. */
 export function contextCommands(s) {
-    if (s.count > 1) return [s.hasKitchen && 'KITCHEN', s.hasKitchen && 'JOINER', s.hasCabinet && 'CABINET', s.hasCabinet && 'OPEN_FRONTS', s.hasFronts && 'FRONTS', 'HIDE', 'ISOLATE'].filter(Boolean);
+    if (s.count > 1) return [s.hasKitchen && 'KITCHEN', s.hasKitchen && 'JOINER', s.hasCabinet && 'CABINET', s.hasOpening && 'OPEN_FRONTS', s.hasFronts && 'FRONTS', 'HIDE', 'ISOLATE'].filter(Boolean);
     return (SINGLE[s.type]?.(s) || []).filter(Boolean);
 }
 

@@ -99,7 +99,7 @@
 * **Słońce:** położenie słońca dla miejsca, daty i godziny, wschód i zachód, kompas z prawdziwą północą oraz godziny, w których słońce wpada do każdego pokoju (karta *Widok & Światło*).
 * **Jakość obrazu:** automatyczna, wysoka lub szybka, z licznikiem klatek (karta *Widok & Światło*). Automatyczna obniża rozdzielczość tylko w ruchu i tylko wtedy, gdy brakuje płynności.
 * **Schody i balustrady:** schody proste, dwubiegowe, w kształcie L (zabiegowe albo ze spocznikiem) i kręcone, pełne albo ażurowe; balustrada po bokach wolnych od ścian i wokół otworów w stropie (antresola).
-* **Szafa wnękowa:** segmenty wnętrza (drążek z półką, dwa drążki, drążek na długie ubrania, półki, szuflady) i drzwi przesuwne, z lustrem, uchylne albo bez drzwi; przycisk *Konfiguruj szafę* na pasku opcji mebla.
+* **Kreator szaf (karta *Wnętrza i meble*, przycisk *Szafki*, *Szafa*):** kliknij na ścianie początek i koniec albo wpisz długość. W jednym oknie ustawisz wymiary, kolumny co do centymetra, wnętrze (drążki, półki, szuflady, kosze, wieszak na spodnie), drzwi przesuwne lub uchylne, lustro i kolory. Drzwi i szuflady otwierają się w oknie, w 3D i w spacerze (E). *Urządź szafę* zmienia stojącą szafę, także odczytaną z rzutu.
 * **Tekstylia i dekoracje:** zasłony, rolety i żaluzje dopasowujące się do okna, dywany, rośliny w donicach, telewizor na ścianie, obraz, lustro, lampa podłogowa.
 * **Import DXF:** rysunek DXF (tekstowy) wczytuje się jak PDF: przez okno Auto-BIM z wyborem warstw ścian, okien i drzwi, jako podkład i źródło rozpoznawania.
 * **Eksport:** rzut aktywnej kondygnacji do DXF (milimetry, warstwy ściany, stolarka, meble, wymiary, opisy), cały dom do GLB albo OBJ z MTL (menu *Plik*).

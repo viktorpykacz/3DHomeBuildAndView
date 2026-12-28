@@ -77,7 +77,7 @@ test('zasłony, rolety i żaluzje dopasowane do okna', async () => {
 });
 
 test('szafa wnękowa: segmenty, drzwi i domyślne ustawienia', async () => {
-    const { readWardrobe, wardrobeSectionCount, furnitureParts: parts } = await import('../StandaloneApp/wwwroot/furniture.js');
+    const { readWardrobe, wardrobeSectionCount } = await import('../StandaloneApp/wwwroot/wardrobe.js'), parts = furnitureParts;
     assert.equal(wardrobeSectionCount(2.0), 3);
     assert.deepEqual(readWardrobe(null, 1.6), { inside: ['RAIL', 'SHELVES'], doors: 'SLIDING' });
     assert.deepEqual(readWardrobe({ inside: ['DRAWERS', 'X', 'LONG'], doors: 'BAD' }, 3), { inside: ['DRAWERS', 'LONG'], doors: 'SLIDING' });
