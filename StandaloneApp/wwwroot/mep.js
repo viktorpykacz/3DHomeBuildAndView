@@ -107,7 +107,7 @@ export const defaultSize = (category, mount) => {
 // ---- Ustawienia urządzeń ----
 
 /** Pola punktu inne niż położenie. Zostają przy nim po przesunięciu. */
-export const POINT_SETTINGS = ['name', 'style', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation', 'capacity', 'cooling', 'maxLength', 'maxRise', 'layout', 'diagonal', 'screen', 'channel', 'cable', 'kw', 'minKw', 'functions', 'dhwFlow', 'efficiency', 'heatKind', 'coldKw', 'cop', 'scop', 'heaterKw', 'volume'];
+export const POINT_SETTINGS = ['name', 'style', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'finish', 'drop', 'beam', 'heads', 'dim', 'circuit', 'power', 'section', 'circulation', 'capacity', 'cooling', 'maxLength', 'maxRise', 'layout', 'diagonal', 'screen', 'channel', 'cable', 'kw', 'minKw', 'functions', 'dhwFlow', 'efficiency', 'heatKind', 'coldKw', 'cop', 'scop', 'heaterKw', 'volume'];
 export const pointSettings = mep => Object.fromEntries(POINT_SETTINGS.filter(k => mep?.[k] !== undefined).map(k => [k, mep[k]]));
 export const BOARDS = ['SWITCHBOARD', 'SUBBOARD'];
 /** Rodzaje z oknem ustawień w pasku opcji. */

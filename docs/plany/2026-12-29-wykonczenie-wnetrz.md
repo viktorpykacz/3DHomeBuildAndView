@@ -1,6 +1,6 @@
 # Wykończenie wnętrz na poziomie pracowni projektowej
 
-Stan: plan z 2026-12-29, zlecenia dla Gemini opisane. Fala 1 odebrana, wn1-c zrobione. Falę 2 (wn4-a, wn4-b, wn5-a) napisał Claude, bo limit Gemini był wyczerpany; wn4-c i wn5-c zrobione. Falę 3 (wn6-a, wn7-a, wn7-b, wn8-a) też napisał Claude; wn6-c i wn7-c zrobione, moduł wn8-a czeka na wn8-c. Dalsze kroki na sygnał.
+Stan: plan z 2026-12-29, zlecenia dla Gemini opisane. Fala 1 odebrana, wn1-c zrobione. Falę 2 (wn4-a, wn4-b, wn5-a) napisał Claude, bo limit Gemini był wyczerpany; wn4-c i wn5-c zrobione. Falę 3 (wn6-a, wn7-a, wn7-b, wn8-a) też napisał Claude; wn6-c, wn7-c i wn2-c zrobione, moduł wn8-a czeka na wn8-c. Dalsze kroki na sygnał.
 
 ## Po co
 Program dobrze liczy i rysuje bryłę, zabudowy i instalacje. Brakuje wyboru tego, co widać na końcu: osprzętu, lamp, tkanin i dodatków, oraz dokumentów, które pracownia oddaje wykonawcy.
@@ -42,7 +42,7 @@ Gemini pisze czyste moduły z testami, każde zlecenie na własnej gałęzi. Cla
 | Stan | Zadanie | Fala | Co powstaje | Pliki |
 |---|---|---|---|---|
 | [x] | wn1-a | 1 | serie, kolory, ramki wielokrotne, zestawienie osprzętu | `devices-style.js`, `devices-style.test.mjs` |
-| [?] | wn2-a | 1 | 7 nowych opraw, kolor, zwis, kąt, siatka oczek | `luminaires.js`, `luminaires.test.mjs` |
+| [x] | wn2-a | 1 | 7 nowych opraw, kolor, zwis, kąt, siatka oczek | `luminaires.js`, `luminaires.test.mjs` |
 | [x] | wn3-a | 1 | oprawy elewacyjne i smugi na ścianie | `facade-lights.js`, `facade-lights.test.mjs` |
 | [x] | wn4-a | 2 | widoki ścian pokoju z wymiarami | `room-walls.js`, `room-walls.test.mjs` |
 | [x] | wn4-b | 2 | pola podłogi, listwy między materiałami, wzór na rzut posadzek | `floor-zones.js`, `floor-zones.test.mjs` |
@@ -59,7 +59,7 @@ Moduły są w `StandaloneApp/wwwroot/`, testy w `tests/`, opisy w `tools/zleceni
 | Stan | Zadanie | Potrzebuje | Co robi |
 |---|---|---|---|
 | [x] | wn1-c | wn1-a | nowe rodzaje w `mep.js` i `circuits.js` (USB, krzyżowy, ściemniacz, rolety, czujnik, termostat), rysowanie ramek, okno stylu dla punktu, pokoju i domu, przyciąganie do ramki, zestawienie |
-| [ ] | wn2-c | wn2-a | okno „Oprawa…”, kolory opraw, plamy światła pod oprawami kierunkowymi, świecące lampy z katalogu, narzędzie „Oczka w siatce”, ściemnianie w scenach; w wąskim pokoju (poniżej 1,2 m) zmniejszyć `margin` w `spotGrid`, inaczej korytarz dostaje jedno oczko; gałąź `agy/wn2-a` sprawdzona 2026-12-29, gotowa do scalenia |
+| [x] | wn2-c | wn2-a | okno „Oprawa…”, kolory opraw, plamy światła pod oprawami kierunkowymi, świecące lampy z katalogu, narzędzie „Oczka w siatce”, ściemnianie w scenach |
 | [ ] | wn3-c | wn3-a, wn2-c | wstawianie na ścianie, terenie i w podbitce, smugi jako świecące powierzchnie, scena „Wieczór”, obwód zewnętrzny z czujnikiem zmierzchu, smugi na zrzucie HQ; krzywa jasności smug do dobrania na ekranie (wprost z `a` smuga kinkietu ma tylko ok. 0,8 m) |
 | [x] | wn4-c | wn4-a, wn4-b | zebranie treści ścian z projektu, arkusze „Ściany: pokój” i „Rzut posadzek”, wejścia w przeglądarce projektu |
 | [x] | wn5-c | wn5-a | kolory części w panelu „Właściwości”, materiały na meblach, własny obraz w ramie |
@@ -73,7 +73,7 @@ Moduły są w `StandaloneApp/wwwroot/`, testy w `tests/`, opisy w `tools/zleceni
 2. **Fala 1**, trzy polecenia, każde w tle. Limit pięciogodzinny sprawdza skrypt; gdy odmówi, zlecenie czeka na odnowienie.
 3. W tym czasie Claude robi części, które nie zależą od wyników: nowe rodzaje punktów w `mep.js` (wn1-c), plamy światła (wn2-c).
 4. **Odbiór każdego zlecenia:** raport skryptu, `git diff main...agy/<zadanie>`, pełne testy, jeden commit na `main`, stan `[x]` w tabeli, `--sprzataj`.
-5. wn2-a i wn6-a czekają na gałęzi ze stanem `[?]`, aż gotowe będzie podłączenie (wn2-c, wn6-c), i wchodzą razem z nim: okna aplikacji czytają listy opraw i materiałów wprost z tych modułów, więc niegotowe pozycje byłyby od razu do wyboru. Pozostałe można scalić od razu po odbiorze.
+5. (zrobione) wn2-a i wn6-a czekały na gałęzi ze stanem `[?]`, aż gotowe będzie podłączenie (wn2-c, wn6-c), i wchodzą razem z nim: okna aplikacji czytają listy opraw i materiałów wprost z tych modułów, więc niegotowe pozycje byłyby od razu do wyboru. Pozostałe można scalić od razu po odbiorze.
 6. Podłączenie w aplikacji, jeden etap to jeden commit. Potem następna fala, najlepiej przed końcem poprzedniego etapu.
 7. Zlecenie nieudane dwa razy Claude kończy sam, na podstawie tego, co zostało na gałęzi.
 

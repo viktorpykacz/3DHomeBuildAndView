@@ -55,7 +55,7 @@ import { clearSpan, dimensionDrawing, dimensionOffset, formatLength, insideWall,
 import { MATERIAL_COLUMNS, ROOM_COLUMNS, buildingStats, floorRows, houseRows, materialCells, roomCells, statsToCsv, tablesToCsv } from './stats.js';
 import { MAX_PLINTH as TERRAIN_MAX_PLINTH, groundAround, groundHatch, groundLevel as flatGroundLevel, hasTerrain as hasFlatTerrain, openSpans, plinth, plinthArea } from './outdoor.js';
 import { contourStep, levelLabel, terrainSurface } from './terrain.js';
-import { kerbStrips, pavingTotals, piecesArea, stitchPieces } from './paving.js';
+import { convexPieces, intersectPieces, kerbStrips, pavingTotals, piecesArea, stitchPieces } from './paving.js';
 import {
     DEFAULT_TREAD, RULES, boundary, coverPosts, coverRect, describeRaised, doorSteps, gateRamp, surfaceHeight, isRaised, outdoorLayout, outdoorShape,
     outsideOfOpening, railLength, railRuns, raisedAt, raisedBy, stepsFor
@@ -102,7 +102,7 @@ import { SIDES_OF_CUBE, cubeCells, cubeView, ringTurn, sideLabels, turnTo } from
 import { closeTab, pruneTabs, rememberTab, tabCamera } from './view-tabs.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
-import { FIXTURES, KELVINS, LED_LENGTH, applyScene, fixtureParts, kelvinColor, lampPower, readLamp } from './luminaires.js';
+import { FIXTURES, KELVINS, LAMP_FINISHES, LED_LENGTH, applyScene, beamOf, beamPool, dropOf, fixtureParts, furnitureLamp, kelvinColor, lampPower, readLamp, spotGrid } from './luminaires.js';
 import { DEVICE_COLORS, DEVICE_MODULES, DEVICE_SERIES, GANG, deviceFrames, deviceRows, isDefaultStyle, pointParts, readDeviceStyle, snapGang } from './devices-style.js';
 import { mergeGeometries } from './lib/BufferGeometryUtils.js';
 import { CUBE_FACES, equirect } from './panorama.js';
@@ -779,6 +779,7 @@ let animatedDoors = [];
 let switchLightMap = new Map(); // switchId -> [{ key, ref }]
 const lampRefs = new Map();     // id lampy -> { light, bulbMat, power, floorIdx, id, on }, odświeżane przy przebudowie sceny
 const lampsOff = new Set();     // lampy zgaszone w spacerze
+const lampDims = new Map();     // id lampy -> jasność w procentach z włączonej sceny; bez wpisu własne ściemnienie lampy
 let isSceneSet = false;         // światła ustawione oknem „Sceny światła” zostają przy wejściu do spaceru
 let switchTilts = [];           // ustawiają klawisze włączników po zmianie świateł
 
@@ -3393,6 +3394,7 @@ function rebuildEntireScene() {
             furnGroup.rotation.y = furn.rotY || 0;
             furnGroup.userData = { kind: 'FURNITURE', floorIdx: fIdx, furn };
             floorGroup.add(furnGroup);
+            if (furn.light) addFurnitureLight(furn, fIdx, furnGroup);
             if (selectedItem?.type === 'FURNITURE' && selectedItem.id === furn.id && isGardenAsset(furn.assetId)) {
                 const strip = serviceStrip(furn);
                 if (strip) { strip.position.copy(furnGroup.position); strip.rotation.y = furnGroup.rotation.y; floorGroup.add(strip); }
@@ -3402,6 +3404,7 @@ function rebuildEntireScene() {
 
         // 7. Instalacje: punkty, podłogówka i połączenia włączników z lampami
         addMepFixtures(floor, fIdx, floorGroup);
+        addLightPools(floor, fIdx, floorGroup);
     });
 
     buildRoofs();
@@ -4083,6 +4086,7 @@ function createCatalogModel(assetId, size, material = null, front = null, option
         mesh.position.set(p.x, p.y + (at < 0 ? p.h / 2 : isFlat ? p.h : p.h / 2), p.z + (at >= 0 && !isFlat ? p.d / 2 : 0));
         mesh.castShadow = !material && p.mat !== 'glass';
         mesh.receiveShadow = !material;
+        if (p.mat === 'linen') mesh.userData.isShade = true;
         group.add(mesh);
     }
     return group;
@@ -8223,7 +8227,7 @@ async function clickMirrorAxis(clientX, clientY, shiftHeld) {
     setTelemetry(`Lustro: wstawiono odbitą kopię. ${selectionSummary(copies, SELECTION_NAMES)}.${clip.skipped ? ` Pominięto ${clip.skipped}.` : ''}`);
 }
 
-/** Okno z polami: fields = [{ id, label, value, step?, min?, max?, options? }]. Zwraca wartości albo null. */
+/** Okno z polami: fields = [{ id, label, value, step?, min?, max?, options?, when? }]. Zwraca wartości albo null. */
 function askValues(title, fields) {
     const dialog = document.getElementById('cad-values-dialog'), box = document.getElementById('values-dialog-fields');
     document.getElementById('values-dialog-title').textContent = title;
@@ -8239,6 +8243,13 @@ function askValues(title, fields) {
         input.value = f.value;
         box.append(label, input);
     }
+    // Pole z `when` widać tylko przy pasujących wartościach pozostałych
+    const syncShown = () => {
+        const now = Object.fromEntries(fields.map(f => [f.id, document.getElementById(`values-${f.id}`).value]));
+        for (const f of fields) if (f.when) { const input = document.getElementById(`values-${f.id}`); input.style.display = input.previousElementSibling.style.display = f.when(now) ? '' : 'none'; }
+    };
+    box.onchange = syncShown;
+    syncShown();
     dialog.classList.add('show');
     box.querySelector('input, select')?.focus();
     box.querySelector('input')?.select();
@@ -13186,12 +13197,17 @@ function createMepFixture(mep, floorIdx, isSelected = false, device = null) {
         const bulbMat = MAT.mepEmissiveOn.clone();
         bulbMat.userData = {}; // własny materiał lampy, zwalniany razem z nią
         const lamp = readLamp(mep), { parts, lightZ } = fixtureParts(lamp.fixture, { w, h, d }, lamp), tint = kelvinColor(lamp.kelvin);
-        const partMat = { body: MAT.mepWhite, cord: MAT.frameAnthracite, glow: bulbMat };
+        const partMat = { body: lampFinish(lamp.finish), cord: MAT.frameAnthracite, glow: bulbMat };
         for (const p of parts) add(p.shape === 'tube' ? mepCylinder(p.w / 2, p.d) : boxGeometry(p.w, p.h, p.d), partMat[p.mat], p.x, p.y, p.z);
         const light = new THREE.PointLight(tint, 0, mount === 'CEILING' ? 22 : 9, 1);
         light.position.z = lightZ;
         group.add(light); // poza bryłą: światło nie znika, gdy plan ukrywa bryły
-        const ref = { light, bulbMat, power: lampPower(lamp.lumen), tint, floorIdx, id: mep.id, on: true };
+        const ref = { light, bulbMat, power: lampPower(lamp.lumen), dim: lamp.dim, tint, floorIdx, id: mep.id, on: true };
+        // Dawne oczka bez zapisanego kąta zostają bez plamy, żeby starsze projekty wyglądały jak dotąd
+        if (lamp.beam || (beamOf(lamp) && lamp.fixture !== 'SPOT')) {
+            ref.spots = lampSpots(mep, lamp, parts);
+            ref.power *= 0.4; // reszta światła idzie w plamę, nie na ściany i sufit
+        }
         setLamp(ref, !lampsOff.has(mep.id));
         lampRefs.set(mep.id, ref);
         return group;
@@ -13284,13 +13300,126 @@ function groundFixture(mep, floorIdx, group, solid, isSelected) {
     return group;
 }
 
+const lampFinishes = new Map();
+/** Materiał obudowy oprawy; bez wyboru biały jak dotąd. */
+function lampFinish(id) {
+    if (!LAMP_FINISHES[id]) return MAT.mepWhite;
+    if (!lampFinishes.has(id)) {
+        const { color, roughness, metalness } = LAMP_FINISHES[id], material = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+        material.userData.shared = true;
+        lampFinishes.set(id, material);
+    }
+    return lampFinishes.get(id);
+}
+
+/** Lampa podłogowa albo stołowa z włączonym polem „Świeci”: światło w kloszu i rozjaśniony klosz. */
+function addFurnitureLight(furn, floorIdx, group) {
+    const size = drawnSize(furn, projectData.floors[floorIdx]), lamp = furnitureLamp(furn.assetId, size);
+    if (!lamp) return;
+    const light = new THREE.PointLight(kelvinColor(lamp.kelvin), 0, 9, 1), shade = [];
+    light.position.set(0, lamp.y, size.z / 2);
+    group.add(light);
+    group.children.filter(m => m.userData.isShade).forEach(mesh => {
+        mesh.material = mesh.material.clone(); // własny materiał lampy, zwalniany razem z nią
+        mesh.material.userData = { ...mesh.material.userData, shared: false };
+        mesh.castShadow = false;
+        shade.push(mesh.material);
+    });
+    const ref = { light, shade, power: lampPower(lamp.lumen), tint: kelvinColor(lamp.kelvin), floorIdx, id: furn.id, on: true };
+    setLamp(ref, !lampsOff.has(furn.id));
+    lampRefs.set(furn.id, ref);
+}
+
+// ---- Plamy światła pod oprawami kierunkowymi: świecące powierzchnie, bo prawdziwych świateł może być najwyżej MAX_LAMPS ----
+const POOL_TOPS = /^(dining_table|dining_table_round|dining_bench|coffee_table|side_table|console_table|desk|kitchen_countertop|kitchen_worktop|kitchen_island|furniture_table_160)$/;
+
+/** Miejsca, z których świeci oprawa: { spots: [{ x, z }], y (nad kondygnacją), beam, lumen jednej głowicy }. */
+function lampSpots(mep, lamp, parts) {
+    const { x, y, z } = mep.worldPos, glow = parts.filter(p => p.mat === 'glow');
+    // Układ sufitu: x oprawy to x planu, y oprawy to z planu; oprawa schodowa świeci na podłogę tuż przed ścianą
+    const spots = mep.mount === 'WALL' ? [{ x: x + mep.normal.x * 0.25, z: z + mep.normal.z * 0.25 }] : glow.map(p => ({ x: x + p.x, z: z + p.y }));
+    return { spots, y: mep.mount === 'WALL' ? y : y - glow[0].z, beam: beamOf(lamp), lumen: lamp.lumen / spots.length };
+}
+
+let poolMap = null;
+function poolTexture() {
+    if (poolMap) return poolMap;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 128;
+    const ctx = canvas.getContext('2d'), fade = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    Array.from({ length: 11 }, (_, i) => [i / 10, (1 - (i / 10) ** 2) ** 2]).forEach(([at, alpha]) => fade.addColorStop(at, `rgb(${[255, 255, 255].map(v => Math.round(v * alpha))})`));
+    ctx.fillStyle = fade;
+    ctx.fillRect(0, 0, 128, 128);
+    return poolMap = new THREE.CanvasTexture(canvas);
+}
+
+/** Jasność plamy: w słońcu prawie jej nie widać. */
+function setPool(ref) {
+    if (!ref.pool) return;
+    ref.pool.color.set(ref.tint).lerp(new THREE.Color(0xffffff), 0.5).multiplyScalar(ref.on ? ref.poolPower * (lampDims.get(ref.id) ?? ref.dim ?? 100) / 100 * (1 - 0.65 * daylight) : 0);
+}
+
+/** Plamy lamp jednego piętra na podłodze pokoju i na blatach stołów; tylko w spacerze, jak poświata taśm LED. */
+function addLightPools(floor, floorIdx, floorGroup) {
+    const refs = isWalkthroughFPP && !isPlainScene ? [...lampRefs.values()].filter(r => r.floorIdx === floorIdx && r.spots) : [];
+    if (!refs.length) return;
+    const rooms = getRooms(floorIdx), slabs = floorSlabs(floorIdx), covered = new Map(), lit = [];
+    const tables = (floor.furnitures || []).filter(f => POOL_TOPS.test(f.assetId)).map(f => ({ y: furnitureY(floor, f) + furnitureSize(f).y, outline: f.assetId === 'dining_table_round' ? circlePoints(...furnitureCentre(f), furnitureSize(f).x / 2) : furnitureCorners(f) }));
+    for (const ref of refs) {
+        const { spots, y, beam, lumen } = ref.spots, polygons = [];
+        // Obraz pod plamą razy (1 + plama): widać materiał podłogi i nic się nie zalewa kolorem
+        const material = new THREE.MeshBasicMaterial({
+            map: poolTexture(), transparent: true, depthWrite: false, toneMapped: false, blending: THREE.CustomBlending,
+            blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor
+        });
+        const floorY = floorDrop(floor, spots[0].x, spots[0].z), typical = beamPool(y - floorY, beam);
+        if (typical < 0.02) { material.dispose(); continue; }
+        for (const { x, z } of spots) {
+            const room = rooms.find(r => polygonContains(r.outline, x, z));
+            if (!room) continue;
+            const pattern = r => ([px, pz]) => [0.5 + (px - x) / (2 * r), 0.5 + (pz - z) / (2 * r)], disc = r => convexPieces(circlePoints(x, z, r));
+            for (const piece of intersectPieces(disc(typical), convexPieces(room.outline))) polygons.push(...floorPieces(slabs, piece, material, pattern(typical), 0.012));
+            for (const table of tables) {
+                const r = beamPool(y - table.y, beam);
+                if (r < 0.02) continue;
+                for (const piece of intersectPieces(disc(r), convexPieces(table.outline))) polygons.push(...floorPieces([{ level: table.y, footprint: { rects: [{ x0: x - r, x1: x + r, z0: z - r, z1: z + r }] } }], piece, material, pattern(r), 0.006));
+            }
+        }
+        if (!polygons.length) { material.dispose(); continue; }
+        const mesh = groupedMesh(polygons);
+        mesh.renderOrder = 2;
+        mesh.userData.isGlow = true;
+        floorGroup.add(mesh);
+        ref.pool = material;
+        ref.poolPower = Math.max(0.12, Math.min(0.45, lumen / (Math.PI * typical * typical) / 400));
+        const room = rooms.find(r => polygonContains(r.outline, spots[0].x, spots[0].z));
+        if (room) covered.set(room, (covered.get(room) || 0) + spots.length * Math.PI * typical * typical);
+        lit.push([ref, room]);
+    }
+    // Gęsto rozstawione plamy zachodzą na siebie, więc każda jest odpowiednio słabsza
+    for (const [ref, room] of lit) {
+        if (room) ref.poolPower /= Math.max(1, covered.get(room) / Math.abs(polygonAreaOf(room.outline)));
+        setPool(ref);
+    }
+}
+
+/** Okrąg jako wielokąt [[x, z], ...]. */
+const circlePoints = (x, z, r, n = 28) => Array.from({ length: n }, (_, i) => [x + Math.cos(i / n * 2 * Math.PI) * r, z + Math.sin(i / n * 2 * Math.PI) * r]);
+
 /** Lampy zgaszone w spacerze. Nie zapisują się w projekcie. */
 function setLamp(ref, on) {
+    const dim = (lampDims.get(ref.id) ?? ref.dim ?? 100) / 100;
     ref.on = on;
-    ref.light.intensity = on ? ref.power : 0;
-    ref.bulbMat.color.setHex(on ? 0xffffff : 0x212529);
-    ref.bulbMat.emissive.setHex(on ? ref.tint ?? 0xffea75 : 0x000000);
-    ref.bulbMat.emissiveIntensity = on ? 4 : 0;
+    ref.light.intensity = on ? ref.power * dim : 0;
+    if (ref.shade) for (const material of ref.shade) { // klosz mebla zostaje w swoim kolorze i tylko się rozjaśnia
+        material.emissive.setHex(on ? ref.tint : 0x000000);
+        material.emissiveIntensity = on ? 0.15 + 0.55 * dim : 0;
+    } else {
+        ref.bulbMat.color.setHex(on ? 0xffffff : 0x212529);
+        ref.bulbMat.emissive.setHex(on ? ref.tint ?? 0xffea75 : 0x000000);
+        ref.bulbMat.emissiveIntensity = on ? 1 + 3 * dim : 0;
+    }
+    setPool(ref);
     if (on) lampsOff.delete(ref.id); else lampsOff.add(ref.id);
 }
 
@@ -13298,12 +13427,18 @@ function setLamp(ref, on) {
 async function editLamp() {
     if (!isMepItem(selectedItem)) return;
     const floor = getActiveFloor(), { mep } = currentPoint(selectedItem.id), lamp = readLamp(mep), mount = mep.mount === 'WALL' ? 'WALL' : 'CEILING';
+    const has = feature => values => !!FIXTURES[values.fixture][feature];
     const values = await askValues(`Oprawa: ${typeOf(mep.category).name}`, [
         { id: 'fixture', label: 'Rodzaj oprawy', value: lamp.fixture, options: Object.entries(FIXTURES).filter(([, f]) => f.mount === mount).map(([id, f]) => [id, f.name]) },
         { id: 'kelvin', label: 'Barwa światła', value: String(lamp.kelvin), options: Object.entries(KELVINS) },
         { id: 'lumen', label: 'Jasność [lm] (0 = typowa dla oprawy)', value: mep.lumen ? lamp.lumen : 0, step: 50, min: 0, max: 5000 },
-        { id: 'length', label: 'Długość profilu / taśmy LED [m]', value: lamp.length ?? LED_LENGTH.typical, step: 0.1, min: LED_LENGTH.min, max: LED_LENGTH.max },
-        ...(mount === 'CEILING' ? [{ id: 'turn', label: 'Kierunek profilu LED na planie', value: lamp.turn ?? 'X', options: [['X', 'poziomo'], ['Z', 'pionowo']] }] : []),
+        { id: 'dim', label: 'Ściemnienie [%] (100 = pełna jasność)', value: lamp.dim ?? 100, step: 5, min: 1, max: 100 },
+        { id: 'finish', label: 'Kolor oprawy', value: lamp.finish || 'white', options: Object.entries(LAMP_FINISHES).map(([id, f]) => [id, f.name]) },
+        { id: 'length', label: 'Długość oprawy [m]', value: lamp.length ?? LED_LENGTH.typical, step: 0.1, min: LED_LENGTH.min, max: LED_LENGTH.max, when: has('linear') },
+        ...(mount === 'CEILING' ? [{ id: 'turn', label: 'Kierunek oprawy na planie', value: lamp.turn ?? 'X', options: [['X', 'poziomo'], ['Z', 'pionowo']], when: has('linear') }] : []),
+        { id: 'heads', label: 'Liczba reflektorów albo kloszy (0 = typowa)', value: mep.heads ? lamp.heads ?? 0 : 0, step: 1, min: 0, max: 8, when: has('heads') },
+        { id: 'drop', label: 'Zwis od sufitu do dołu oprawy [m]', value: dropOf({ ...mep, mount }) || 0.7, step: 0.05, min: 0.2, max: 2.5, when: has('hangs') },
+        { id: 'beam', label: 'Kąt świecenia [°] (0 = typowy)', value: lamp.beam ?? 0, step: 2, min: 0, max: 120, when: has('beam') },
         { id: 'scope', label: 'Dotyczy', value: 'one', options: [['one', 'tej lampy'], ['all', `wszystkich lamp „${typeOf(mep.category).name}” na kondygnacji`]] }
     ]);
     if (!values) return;
@@ -13317,10 +13452,59 @@ async function editLamp() {
                 t.length = values.length > 0 ? values.length : LED_LENGTH.typical;
                 t.turn = values.turn || 'X';
             } else { delete t.length; delete t.turn; }
+            const spec = FIXTURES[values.fixture];
+            setOrDelete(t, 'finish', values.finish !== 'white' && values.finish);
+            setOrDelete(t, 'dim', values.dim >= 1 && values.dim < 100 && values.dim);
+            setOrDelete(t, 'heads', spec.heads && values.heads > 0 && values.heads);
+            setOrDelete(t, 'drop', spec.hangs && values.drop > 0 && values.drop !== 0.7 && values.drop);
+            setOrDelete(t, 'beam', spec.beam && (values.beam > 0 ? values.beam : spec.beam));
+            lampDims.delete(t.id); // własne ściemnienie zamiast tego ze sceny
         }
     });
     const set = readLamp({ ...mep, mount, fixture: values.fixture, kelvin: values.kelvin, lumen: values.lumen || undefined });
     setTelemetry(`Oprawa: ${FIXTURES[set.fixture].name}, ${KELVINS[set.kelvin]}, ${set.lumen} lm. Światło widać w spacerze i o zmroku.`);
+}
+
+// ---- Oczka w siatce: równe rozstawienie w pokoju, zapisane jako zwykłe lampy sufitowe ----
+async function placeSpotGrid() {
+    const floorIdx = projectData.activeFloorIndex, floor = getActiveFloor(), rooms = listedRooms(floorIdx);
+    if (!rooms.length) { setTelemetry('Na tej kondygnacji nie ma zamkniętych pokoi.', true); return; }
+    const at = isMepItem(selectedItem) ? currentPoint(selectedItem.id)?.mep.worldPos : null, chosen = at ? rooms.findIndex(r => inRoom(r, at.x, at.z)) : -1;
+    const lampsIn = room => (floor.ceilingLights || []).filter(l => inRoom(room, l.worldPos.x, l.worldPos.z));
+    const values = await askValues('Oczka w siatce', [
+        { id: 'room', label: 'Pokój', value: String(Math.max(0, chosen)), options: rooms.map((r, i) => [String(i), `${[r.number, r.name].filter(Boolean).join(' ') || 'pokój'} (${formatArea(r.area)})`]) },
+        { id: 'fixture', label: 'Oprawa', value: 'SPOT', options: ['SPOT', 'TUBE'].map(id => [id, FIXTURES[id].name]) },
+        { id: 'spacing', label: 'Największy odstęp [m]', value: 1.2, step: 0.1, min: 0.4, max: 4 },
+        { id: 'margin', label: 'Odległość od ścian [m]', value: 0.6, step: 0.05, min: 0.1, max: 2 },
+        { id: 'kelvin', label: 'Barwa światła', value: '3000', options: Object.entries(KELVINS) },
+        { id: 'lumen', label: 'Jasność jednej [lm] (0 = typowa)', value: 0, step: 50, min: 0, max: 5000 },
+        { id: 'beam', label: 'Kąt świecenia [°]', value: 38, step: 2, min: 10, max: 120 },
+        { id: 'finish', label: 'Kolor oprawy', value: 'white', options: Object.entries(LAMP_FINISHES).map(([id, f]) => [id, f.name]) },
+        { id: 'old', label: 'Obecne lampy sufitowe w tym pokoju', value: 'KEEP', options: [['KEEP', 'zostaw'], ['REPLACE', 'zastąp oczkami']] }
+    ]);
+    if (!values) return;
+    const room = rooms[Number(values.room)], isReplacing = values.old === 'REPLACE', old = lampsIn(room), limit = (v, min, max, typical) => Number.isFinite(v) ? Math.max(min, Math.min(max, v)) : typical;
+    const spots = spotGrid(room.outline, { spacing: limit(values.spacing, 0.4, 4, 1.2), margin: limit(values.margin, 0.1, 2, 0.6), holes: ceilingHoles(floorIdx) })
+        .filter(p => isReplacing || !old.some(l => Math.hypot(l.worldPos.x - p.x, l.worldPos.z - p.z) < 0.25));
+    if (!spots.length) { setTelemetry('W tym pokoju nie ma miejsca na oczka przy takich odległościach.', true); return; }
+    executeWithUndo(`Oczka w siatce (${spots.length})`, () => {
+        const target = getActiveFloor(), links = isReplacing ? (target.mepLinks || []).filter(l => old.some(o => o.id === l.lightId)) : [];
+        if (isReplacing) old.forEach(l => removePoint(target, l.id));
+        const made = spots.map(({ x, z }) => {
+            const slope = undersideAt(currentRoofFaces, x, z), elev = Math.max(0.5, Math.min(target.defaultHeight, slope ? slope.y - target.elevationY : Infinity) - 0.02);
+            return {
+                id: nextId('mep'), category: 'CEILING_LIGHT', elev, worldPos: { x: round3(x), y: elev, z: round3(z) }, normal: { x: 0, y: -1, z: 0 }, fixture: values.fixture, kelvin: Number(values.kelvin),
+                beam: limit(values.beam, 10, 120, 38), ...(values.lumen > 0 && { lumen: values.lumen }), ...(values.finish !== 'white' && { finish: values.finish })
+            };
+        });
+        (target.ceilingLights ||= []).push(...made);
+        // Włącznik zastąpionej lampy zapala wszystkie oczka
+        const keys = new Map(links.map(l => [`${l.switchId}|${l.key ?? ''}`, l]));
+        target.mepLinks = (target.mepLinks || []).filter(l => !links.some(k => k.id === l.id));
+        for (const link of keys.values()) for (const lamp of made) target.mepLinks.push({ ...link, id: nextId('lnk'), lightId: lamp.id });
+    });
+    showMepLayer('POWER');
+    setTelemetry(`Oczka w siatce: ${spots.length} szt.${isReplacing && old.length ? `, usunięte lampy: ${old.length}` : ''}. Plamy światła widać w spacerze.`);
 }
 
 // ---- Wygląd osprzętu: seria, kolor i ramka ----
@@ -13496,11 +13680,15 @@ function rotateDevice() {
     return true;
 }
 
-// ---- Sceny światła: zapalone lampy domu albo pokoju (projectData.lightScenes: { id, name, scope?, on }) ----
-const allLamps = () => projectData.floors.flatMap((floor, floorIdx) => floorPoints(floor).filter(p => typeOf(p.mep.category).isLamp).map(p => ({ floorIdx, mep: p.mep })));
+// ---- Sceny światła: zapalone lampy domu albo pokoju (projectData.lightScenes: { id, name, scope?, on, dim? }) ----
+const allLamps = () => projectData.floors.flatMap((floor, floorIdx) => [
+    ...floorPoints(floor).filter(p => typeOf(p.mep.category).isLamp).map(p => ({ floorIdx, mep: p.mep })),
+    ...(floor.furnitures || []).filter(f => f.light && furnitureLamp(f.assetId)).map(f => { const [x, z] = furnitureCentre(f); return { floorIdx, mep: { id: f.id, worldPos: { x, z } } }; })
+]);
 
 function setLampsById(changes) {
-    for (const { id, on } of changes) {
+    for (const { id, on, dim } of changes) {
+        if (on && dim) lampDims.set(id, dim); else lampDims.delete(id);
         const ref = lampRefs.get(id);
         if (ref) setLamp(ref, on); else if (on) lampsOff.delete(id); else lampsOff.add(id);
     }
@@ -13512,13 +13700,15 @@ function setLampsById(changes) {
 async function lightScenes() {
     const scenes = projectData.lightScenes || [], floorIdx = projectData.activeFloorIndex, rooms = getRooms(floorIdx).filter(r => !r.unlisted);
     const roomName = r => [r.number, r.name].filter(Boolean).join(' ') || 'pokój bez nazwy';
+    const isSaving = v => v.action === 'save';
     const values = await askValues('Sceny światła', [
         { id: 'action', label: 'Co zrobić', value: scenes.length ? `apply:${scenes[0].id}` : 'save', options: [
             ...scenes.map(sc => [`apply:${sc.id}`, `Włącz scenę „${sc.name}”`]), ['all-on', 'Zapal wszystkie lampy'], ['all-off', 'Zgaś wszystkie lampy'],
             ['save', 'Zapisz obecne światła jako nową scenę'], ...scenes.map(sc => [`delete:${sc.id}`, `Usuń scenę „${sc.name}”`])
         ] },
-        { id: 'name', type: 'text', label: 'Nazwa nowej sceny', value: `Scena ${scenes.length + 1}` },
-        { id: 'scope', label: 'Zakres nowej sceny', value: 'house', options: [['house', 'cały dom'], ...rooms.map((r, i) => [String(i), `${projectData.floors[floorIdx].name}: ${roomName(r)}`])] }
+        { id: 'name', type: 'text', label: 'Nazwa nowej sceny', value: `Scena ${scenes.length + 1}`, when: isSaving },
+        { id: 'scope', label: 'Zakres nowej sceny', value: 'house', options: [['house', 'cały dom'], ...rooms.map((r, i) => [String(i), `${projectData.floors[floorIdx].name}: ${roomName(r)}`])], when: isSaving },
+        { id: 'dim', label: 'Jasność zapalonych lamp w nowej scenie [%]', value: 100, step: 5, min: 1, max: 100, when: isSaving }
     ]);
     if (!values) return;
     const lamps = allLamps(), ids = lamps.map(l => l.mep.id), [action, id] = values.action.split(':');
@@ -13536,7 +13726,10 @@ async function lightScenes() {
     if (scope && !scope.length) { setTelemetry('W tym pokoju nie ma lamp.', true); return; }
     const name = String(values.name || '').trim() || `Scena ${scenes.length + 1}`;
     executeWithUndo('Zapisz scenę światła', () => {
-        (projectData.lightScenes ||= []).push({ id: nextId('sc'), name, ...(scope && { scope }), on: (scope || ids).filter(x => !lampsOff.has(x)) });
+        const on = (scope || ids).filter(x => !lampsOff.has(x));
+        // Bez podanej jasności scena pamięta tę, którą lampy mają teraz z innej sceny
+        const dim = Object.fromEntries(on.map(x => [x, values.dim >= 1 && values.dim < 100 ? values.dim : lampDims.get(x)]).filter(([, v]) => v));
+        (projectData.lightScenes ||= []).push({ id: nextId('sc'), name, ...(scope && { scope }), on, ...(Object.keys(dim).length && { dim }) });
     });
     setTelemetry(`Zapisano scenę „${name}”${room ? ` dla pokoju ${roomName(room)}` : ''}: zapalone lampy zapamiętane, reszta zgaszona.`);
 }
@@ -14168,6 +14361,10 @@ function buildMepRibbon() {
             menu.append(item);
         }
         if (layer === 'POWER') {
+            const grid = Object.assign(document.createElement('button'), { className: 'mep-menu-item', innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-lamp-ceiling"/></svg><span>Oczka w siatce…</span><small>równo w pokoju</small>' });
+            grid.setAttribute('role', 'menuitem');
+            grid.addEventListener('click', () => { closeAllDropdownMenus(); placeSpotGrid(); });
+            menu.append(grid);
             const item = Object.assign(document.createElement('button'), { className: 'mep-menu-item', innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-zap"/></svg><span>Wygląd osprzętu…</span><small>seria i kolory</small>' });
             item.setAttribute('role', 'menuitem');
             item.addEventListener('click', () => { closeAllDropdownMenus(); editDeviceStyle(); });
@@ -16602,6 +16799,8 @@ const inRoom = (room, x, z) => polygonContains(room.outline, x, z);
 const lampRoom = (floorIdx, mep) => listedRooms(floorIdx).find(r => inRoom(r, mep.worldPos.x + (mep.normal?.x || 0) * 0.1, mep.worldPos.z + (mep.normal?.z || 0) * 0.1));
 const floorLamps = floorIdx => floorPoints(projectData.floors[floorIdx]).map(p => p.mep).filter(m => ['CEILING_LIGHT', 'WALL_LIGHT'].includes(m.category) && m.mount !== 'GROUND');
 
+const lampName = (fixture, finish) => FIXTURES[fixture].name + (LAMP_FINISHES[finish] ? `, ${LAMP_FINISHES[finish].name.toLowerCase()}` : '');
+
 /** Równe rzeczy w jednym wierszu z liczbą sztuk. */
 function counted(list, keyOf) {
     const out = new Map();
@@ -16616,7 +16815,7 @@ function roomCardDrawing(floorIdx, room, name) {
     }));
     const items = counted((floor.furnitures || []).filter(f => !isGardenAsset(f.assetId) && !['kitchen_filler', 'kitchen_upstand'].includes(f.assetId) && inRoom(room, ...furnitureCentre(f)))
         .map(f => ({ name: CATALOG_ITEMS[f.assetId]?.name || 'Mebel', size: cmSize(drawnSize(f, floor)), colors: furnitureTints(f) })), i => JSON.stringify(i));
-    const lamps = counted(floorLamps(floorIdx).filter(m => lampRoom(floorIdx, m) === room).map(m => { const { fixture, kelvin, lumen } = readLamp(m); return { name: FIXTURES[fixture].name, kelvin, lumen }; }), i => JSON.stringify(i));
+    const lamps = counted(floorLamps(floorIdx).filter(m => lampRoom(floorIdx, m) === room).map(m => { const { fixture, kelvin, lumen, finish } = readLamp(m); return { name: lampName(fixture, finish), kelvin, lumen }; }), i => JSON.stringify(i));
     const style = readDeviceStyle(roomEntry(floorIdx, room)?.devices, projectData.devices), text = [
         drops.length && `Sufit podwieszany: ${drops.map(d => `niżej o ${formatCm(d.drop)} cm, ${formatArea(d.area)}`).join('; ')}`, led >= 0.05 && `Taśmy LED: ${led.toFixed(1).replace('.', ',')} m`,
         `Gniazda i włączniki: ${DEVICE_SERIES[style.series].name}, ${DEVICE_COLORS[style.color].name.toLowerCase()}`
@@ -16644,8 +16843,8 @@ function projectPurchases() {
     const roomName = room => rooms.find(r => r.room === room)?.name || '', { frames, inserts } = deviceRows(projectData.floors.flatMap((_, i) => deviceFrames(devicePoints(i))));
     const look = r => `${DEVICE_SERIES[r.series].name}, ${DEVICE_COLORS[r.color].name.toLowerCase()}`, device = (text, r) => ({ key: `${text}|${r.series}|${r.color}`, name: `${text}, ${look(r)}`, count: r.count });
     const lamps = projectData.floors.flatMap((_, i) => floorLamps(i).map(m => {
-        const { fixture, kelvin, lumen, length } = readLamp(m);
-        return { key: [fixture, kelvin, lumen, length].filter(Boolean).join('|'), room: roomName(lampRoom(i, m)), count: 1, name: `${FIXTURES[fixture].name}${length ? ` ${String(length).replace('.', ',')} m` : ''}, ${kelvin} K, ${lumen} lm` };
+        const { fixture, kelvin, lumen, length, finish } = readLamp(m);
+        return { key: [fixture, kelvin, lumen, length, finish].filter(Boolean).join('|'), room: roomName(lampRoom(i, m)), count: 1, name: `${lampName(fixture, finish)}${length ? ` ${String(length).replace('.', ',')} m` : ''}, ${kelvin} K, ${lumen} lm` };
     }));
     const furniture = projectData.floors.flatMap((floor, i) => (floor.furnitures || []).filter(f => !isGardenAsset(f.assetId)).flatMap(f => {
         const at = furnitureCentre(f), spec = CATALOG_ITEMS[f.assetId], size = cmSize(furnitureSize(f)), room = roomName(listedRooms(i).find(r => inRoom(r, ...at))), out = [];
@@ -19555,7 +19754,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
                 rotY: snap.rotY,
                 wallId: snap.wallId,
                 hazard: cat.hazard,
-                ...(snap.size && { customSize: snap.size })
+                ...(snap.size && { customSize: snap.size }), ...(furnitureLamp(activeCatalogId) && { light: true })
             });
             if (supply) (getActiveFloor().mepPoints ||= []).push(supply);
             if (activeCatalogId === 'wc_hung') { added = missingWcPoints(getActiveFloor(), getActiveFloor().furnitures.at(-1)); addWallPoints(getActiveFloor(), added.points); }
@@ -19696,7 +19895,7 @@ function onFurniturePicture(dataUrl) {
 function syncFurnitureLooks(furn) {
     const box = document.getElementById('furn-looks'), slots = furnitureSlots(furn.assetId), colors = cleanColors(furn.assetId, furn.colors) || {};
     const own = Object.entries(MATERIALS).filter(([, m]) => m.custom), hasSame = getActiveFloor().furnitures?.some(f => f.assetId === furn.assetId && f.id !== furn.id);
-    const shown = JSON.stringify([furn.id, furn.assetId, colors, furn.photo?.dataUrl.length, hasSame, own.map(([id, m]) => [id, m.name])]);
+    const shown = JSON.stringify([furn.id, furn.assetId, !!furn.light, colors, furn.photo?.dataUrl.length, hasSame, own.map(([id, m]) => [id, m.name])]);
     if (shown === looksShown) return;
     looksShown = shown;
     const focused = box.contains(document.activeElement) ? document.activeElement.id : null;
@@ -19720,6 +19919,15 @@ function syncFurnitureLooks(furn) {
     }));
     if (PHOTO_PARTS[furn.assetId]) box.append(button(pictured ? 'Zmień obraz…' : 'Wybierz obraz…', 'Własne zdjęcie albo wzór z pliku PNG lub JPG', () => { pictureFor = furn.id; postToHost({ type: 'OPEN_BLUEPRINT_IMAGE', purpose: 'PICTURE' }); }));
     if (pictured) box.append(button('Usuń obraz', 'Wróć do koloru z katalogu', () => setFurniturePhoto(furn.id, null)));
+    if (furnitureLamp(furn.assetId)) {
+        const row = document.createElement('div'), label = document.createElement('label'), check = document.createElement('input');
+        row.className = 'opt-field';
+        Object.assign(label, { textContent: 'Świeci:', htmlFor: 'furn-light', title: 'Lampa daje światło w spacerze i o zmroku i można ją zapisać w scenie światła' });
+        Object.assign(check, { type: 'checkbox', id: 'furn-light', checked: !!furn.light });
+        check.addEventListener('change', () => { executeWithUndo(check.checked ? 'Włącz światło lampy' : 'Wyłącz światło lampy', () => setOrDelete(furnitureById(furn.id), 'light', check.checked)); updateActiveToolSummary(); });
+        row.append(label, check);
+        box.append(row);
+    }
     if (slots.length && hasSame) box.append(button('Nadaj takim samym na piętrze', 'Te same kolory, materiały i obraz wszystkim takim samym meblom na tym piętrze', () => copyLookToSame(furn.id)));
     if (focused) document.getElementById(focused)?.focus();
 }
@@ -20759,7 +20967,7 @@ function toggleWalkthroughFPP() {
     });
 
     if (isWalkthroughFPP) {
-        if (!isSceneSet) lampsOff.clear();
+        if (!isSceneSet) { lampsOff.clear(); lampDims.clear(); }
         isRoomLightingOn = !isSceneSet || allLamps().some(l => !lampsOff.has(l.mep.id));
         activeCamera = perspCamera;
         perspCamera.fov = 70; // 20mm Full-Frame architectural wide angle
@@ -20770,7 +20978,7 @@ function toggleWalkthroughFPP() {
     } else {
         if (document.pointerLockElement) document.exitPointerLock();
         isRoomLightingOn = true;
-        if (!isSceneSet) lampsOff.clear();
+        if (!isSceneSet) { lampsOff.clear(); lampDims.clear(); }
         interiorLight.intensity = interiorSideLight.intensity = 0;
         applyTimeOfDay(projectData.timeOfDayHours);
         updateCameraTransform();
@@ -20839,6 +21047,7 @@ function applyTimeOfDay(hours) {
         hemiLight.intensity = 0.08;
         scene.background.setHex(0x090b10);
     }
+    lampRefs.forEach(setPool);
     bakeEnvironment();
     if (isSectionView()) lightSection();
     else if (!isWalkthroughFPP) {
