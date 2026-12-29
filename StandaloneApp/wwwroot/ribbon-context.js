@@ -48,7 +48,7 @@ export function editBlocks({ items, isSection = false, isWalk = false, hasClipbo
 const SINGLE = {
     WALL: () => ['WINDOW', 'DOOR', 'ELEVATION', 'PAINT'],
     OPENING: s => [s.isSliding && 'OPENING_FLIP', 'ELEVATION', 'PAINT'],
-    FURNITURE: s => [s.hasKitchen && 'KITCHEN', s.hasJoinery && 'JOINER', s.hasCabinet && 'CABINET', s.hasWardrobe && 'WARDROBE', s.hasOpening && 'OPEN_FRONTS', s.hasFronts && 'FRONTS'],
+    FURNITURE: s => [s.hasKitchen && 'KITCHEN', s.hasJoinery && 'JOINER', s.hasCabinet && 'CABINET', s.hasWardrobe && 'WARDROBE', s.hasOpening && 'OPEN_FRONTS', s.hasFronts && 'FRONTS', s.hasWc && 'WC'],
     MEP: s => [s.hasRun && 'PIPE_VIA', s.hasRun && s.hasVia && 'PIPE_STRAIGHT', s.canLink && 'LINK'],
     ROOF: s => [s.isPitched && 'ROOF_WINDOW', s.isGable && 'DORMER', 'PV', 'PAINT'],
     SLAB_OPENING: () => ['VOID_RAIL'],

@@ -7,6 +7,7 @@
 import { closedParts, handledFronts, isCabinet } from './cabinet.js';
 import { sinkBowl, topParts } from './kitchen-wall.js';
 import { closedWardrobe, wardrobeFronts } from './wardrobe.js';
+import { wcParts } from './wc.js';
 
 const item = (group, name, x, y, z, extra = {}) => ({
     group, name, size: { x, y, z }, mountY: 0, snapWall: true, hazard: false, hasDoor: false, ...extra
@@ -60,7 +61,8 @@ export const FURNITURE = {
     dresser: item('STORAGE', 'Komoda', 1.20, 0.85, 0.45),
     block: item('STORAGE', 'Prosta bryła', 0.60, 0.85, 0.60),
 
-    toilet: item('BATH', 'WC', 0.38, 0.80, 0.65),
+    wc_hung: item('BATH', 'WC na stelażu', 0.90, 1.20, 0.74, { configurable: true }),
+    toilet: item('BATH', 'WC stojące', 0.38, 0.80, 0.65),
     washbasin: item('BATH', 'Umywalka', 0.50, 0.97, 0.45),
     vanity: item('BATH', 'Szafka z umywalką', 0.90, 0.97, 0.50),
     bath_vanity: item('BATH', 'Szafka pod umywalkę (konfigurowana)', 0.80, 0.85, 0.48),
@@ -221,6 +223,7 @@ const MODELS = {
     dresser: (w, h, d) => cabinet(w, h, d, { plinth: 0.05, module: 0.8, rows: 3, front: 'wood' }),
     block: (w, h, d) => [box('white', 0, 0, d / 2, w, h - 0.02, d), box('metal', 0, h - 0.02, d / 2, w, 0.02, d)],
 
+    wc_hung: (w, h, d, options) => wcParts({ x: w, y: h, z: d }, options),
     toilet: (w, h, d) => [
         box('ceramic', 0, 0.36, 0.06, w * 0.92, h - 0.36, 0.12),
         tube('ceramic', 0, 0.08, 0.12 + (d - 0.12) / 2, w * 0.36, 0.28, (d - 0.12) * 0.42),

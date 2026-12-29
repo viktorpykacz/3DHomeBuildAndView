@@ -4,6 +4,7 @@ import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, fitToWindow, frontHandles, furnitureParts, hasHandles, isWardrobe } from './furniture.js';
 import { WARDROBE_DOORS, WARDROBE_GAP, WARDROBE_MIRRORS, WARDROBE_PRESETS, WARDROBE_ZONES, alignToSlope, closedWardrobe, flatWidth, fullWardrobe, isDesigned, leafCount, lineOver, newCloset, newHallway, newUnderSlope, newWardrobe, packWardrobe, slidingRun, slopeColumn, trimFall, wardrobeFronts, wardrobeHull, wardrobeModel, wardrobeNotes, wardrobeProfile, wardrobeSides, wardrobeZones } from './wardrobe.js';
+import { WC, loftGeometry, packWc, readWc, wcSupply } from './wc.js';
 import { BASINS, BASIN_PLACES, BATH_MOUNTS, TAPS, basinParts, basinsOf, readBath, refitColumns, rimHeight, vanityNotes, vanityPoints } from './vanity.js';
 import { CABINET_PRESETS, FITTING_NAMES, FRONTS, KITCHEN_INSIDE, cabinetDevices, cabinetModel, cabinetZones, fitDoors, fittingsFor, frontTarget, frontsFor, handledFronts, hasInterior, isAppliance, isBath, isCabinet, isDoor, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, sidePanels, toggleFront, underLight } from './cabinet.js';
 import { WIDTHS, addItem, isTall, kitchenLook, mergeItem, moveItem, removeItem as removeCabinet, setKind, setWidth, splitItem, splitWorktop, widthLimits } from './kitchen-wall.js';
@@ -3885,6 +3886,7 @@ const FURNITURE_MATERIALS = {
     fabric: matte(0x8796a8, 0.95), linen: MAT.linen, ceramic: MAT.mepWhite, glass: MAT.windowGlass, glow: MAT.glow, mirror: new THREE.MeshStandardMaterial({ color: 0xe4eaee, metalness: 0.95, roughness: 0.06 }),
     led: new THREE.MeshStandardMaterial({ color: 0xfff1d6, emissive: 0xffe2ad, emissiveIntensity: 1.6 }) // świeci sama listwa, bez światła w scenie
 };
+FURNITURE_MATERIALS.boxing = FURNITURE_MATERIALS.white; // zabudowa stelaża WC: biała, chyba że ma własny kolor
 // Jedna geometria na wszystkie bryły mebli, wymiar nadaje skala
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1), UNIT_TUBE = new THREE.CylinderGeometry(0.5, 0.5, 1, 28);
 const HANDLE_MATERIALS = Object.fromEntries(Object.entries(HANDLE_COLORS).map(([id, [, color]]) => [id, matte(new THREE.Color(color).getHex(), 0.35)]));
@@ -3903,7 +3905,17 @@ const prismGeometry = p => cachedGeometry(`prism:${JSON.stringify([p.points, p.a
     return new THREE.ExtrudeGeometry(outline, { depth: p.d, bevelEnabled: false }).translate(0, 0, -p.d / 2);
 });
 
+/** Zaokrąglona bryła (miska WC) rozpięta na obrysach z p.rings, ze środkiem w środku jej prostopadłościanu. */
+const loftBuffer = p => cachedGeometry(`loft:${JSON.stringify(p.rings)}`, () => {
+    const { positions, index } = loftGeometry(p), geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(index);
+    geometry.computeVertexNormals();
+    return geometry;
+});
+
 function partMesh(p, material, own) {
+    if (p.shape === 'loft') return new THREE.Mesh(loftBuffer(p), material);
     if (p.shape === 'prism') return new THREE.Mesh(prismGeometry(p), own ? frontMaterial(own) : material);
     if (own && WORKTOPS[own] && p.shape !== 'tube') return new THREE.Mesh(metricBox(p.w, p.h, p.d), worktopMaterial(own));
     const mesh = new THREE.Mesh(p.shape === 'tube' ? UNIT_TUBE : UNIT_BOX, own ? frontMaterial(own) : material);
@@ -3917,7 +3929,7 @@ function createCatalogModel(assetId, size, material = null, front = null, option
     if (!parts) return null;
     const group = new THREE.Group();
     for (const p of parts) {
-        const own = !material && (p.mat === 'front' ? front : p.mat === 'wood' ? top : null);
+        const own = !material && (p.mat === 'front' ? front : p.mat === 'wood' ? top : p.mat === 'boxing' ? options?.color : null);
         const mesh = partMesh(p, material || FURNITURE_MATERIALS[p.mat], own);
         mesh.position.set(p.x, p.y + p.h / 2, p.z);
         mesh.castShadow = !material && p.mat !== 'glass';
@@ -4122,7 +4134,7 @@ function drawnSize(furn, floor) {
 function createFurniture3DInstance(furn, elevation = null) {
     const size = isGardenAsset(furn.assetId) ? gardenSize(furn) : furn.customSize || CATALOG_ITEMS[furn.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 };
     if (isOpenable(furn.assetId)) return placeCabinet(furn, elevation === null ? size : sizeUnderRoof(furn, size, elevation));
-    const model = createCatalogModel(furn.assetId, elevation === null || isGardenAsset(furn.assetId) ? size : { ...size, y: heightUnderRoof(furn, size, elevation) }, null, furn.front, KITCHEN_TOP.test(furn.assetId) || furn.under ? { holes: kitchenAround.holes.get(furn.id), under: furn.under, depth: kitchenAround.depths.get(furn.id) } : furn.wardrobe, KITCHEN_TOP.test(furn.assetId) ? furn.top : null);
+    const model = createCatalogModel(furn.assetId, elevation === null || isGardenAsset(furn.assetId) ? size : { ...size, y: heightUnderRoof(furn, size, elevation) }, null, furn.front, KITCHEN_TOP.test(furn.assetId) || furn.under ? { holes: kitchenAround.holes.get(furn.id), under: furn.under, depth: kitchenAround.depths.get(furn.id) } : furn.assetId === 'wc_hung' ? furn.wc : furn.wardrobe, KITCHEN_TOP.test(furn.assetId) ? furn.top : null);
     if (model) return model;
 
     const group = new THREE.Group();
@@ -7768,7 +7780,7 @@ function contextState() {
     const furniture = getActiveFloor().furnitures || [], hasFronts = list.every(i => i.type === 'FURNITURE' && furniture.find(f => f.id === i.id)?.assetId.startsWith('kitchen_'));
     const hasCabinet = selectedCabinets().length > 0 || !!selectedVanity(), hasOpening = selectedCabinets(isOpenable).length > 0, hasWardrobe = !!selectedWardrobe(), hasKitchen = kitchenSeeds().length > 0, hasJoinery = hasKitchen || hasOpening;
     if (list.length > 1) return { type: item.type, count: list.length, hasFronts, hasCabinet, hasOpening, hasWardrobe, hasKitchen, hasJoinery, name: 'zaznaczone' };
-    const state = { type: item.type, hasFronts, hasCabinet, hasOpening, hasWardrobe, hasKitchen, hasJoinery, name: SELECTION_LABELS[item.type] };
+    const state = { type: item.type, hasWc: !!selectedWc(), hasFronts, hasCabinet, hasOpening, hasWardrobe, hasKitchen, hasJoinery, name: SELECTION_LABELS[item.type] };
     if (item.type === 'MOULDING') { const found = findMoulding(item.id); if (found) state.name = MOULDINGS[found.part].name.toLowerCase(); }
     if (item.type === 'CEILING') { const found = findCeiling(item); if (found) Object.assign(state, { kind: found.kind, name: ceilingName(found.kind) }); }
     if (item.type === 'OPENING') { const op = selectedOpening(), wall = getActiveFloor().walls.find(w => w.id === item.wallId); state.isSliding = !!op && isSlidingOpening(wall, op); }
@@ -7841,7 +7853,7 @@ autoTabItem.addEventListener('click', () => {
     autoTabItem.setAttribute('aria-checked', String(isAutoTab));
     setTelemetry(isAutoTab ? 'Zaznaczenie elementu otwiera kartę „Modyfikuj”.' : 'Karta „Modyfikuj” nie otwiera się już sama.');
 });
-for (const [id, run] of [['btn-context-fronts', () => changeKitchenFronts()], ['btn-context-kitchen', () => openKitchen()], ['btn-context-joiner', () => openJoiner()], ['btn-context-cabinet', () => configureCabinet()], ['btn-context-wardrobe', configureWardrobe], ['btn-context-open', () => toggleSelectedCabinets()], ['btn-context-hide', hideSelected], ['btn-context-isolate', isolateSelected], ['btn-void-rail', toggleVoidRail], ['btn-opening-flip', flipOpening]]) document.getElementById(id).addEventListener('click', run);
+for (const [id, run] of [['btn-context-fronts', () => changeKitchenFronts()], ['btn-context-kitchen', () => openKitchen()], ['btn-context-joiner', () => openJoiner()], ['btn-context-cabinet', () => configureCabinet()], ['btn-context-wardrobe', configureWardrobe], ['btn-context-wc', configureWc], ['btn-context-open', () => toggleSelectedCabinets()], ['btn-context-hide', hideSelected], ['btn-context-isolate', isolateSelected], ['btn-void-rail', toggleVoidRail], ['btn-opening-flip', flipOpening]]) document.getElementById(id).addEventListener('click', run);
 
 for (const [id, key] of [['btn-copy-selected', 'c'], ['btn-paste', 'v'], ['btn-duplicate', 'd']]) {
     document.getElementById(id).addEventListener('click', () => {
@@ -9061,6 +9073,78 @@ function buildVanityPreview() {
     return { group, states: new Map(made.flatMap((m, i) => [...m.states].map(([id, s]) => [`${i}:${id}`, s]))), setAll: isOpen => made.forEach(m => m.setAll(isOpen)) };
 }
 
+/** Punkt do wall.mep na ścianie za meblem w miejscu u: { wall, point } albo null, gdy nie ma tam ściany albo jest otwór. */
+function wallPointBehind(floor, frame, u, y, category) {
+    const face = nearestFace(floor.walls, frame.at(u, 0.02), 0.1);
+    if (!face || face.normal.x * frame.n.x + face.normal.z * frame.n.z < 0.99 || pointOpening(floor, face.wall, face, y, defaultSize(category, 'WALL'), MEP_TYPES[category].fromBottom)) return null;
+    return { wall: face.wall, point: { category, elev: y, dist: Math.min(face.along, dist2D(face.wall.start, face.wall.end) - face.along), worldPos: { x: face.x, y, z: face.z }, normal: { x: face.normal.x, y: 0, z: face.normal.z } } };
+}
+
+// ---- WC na stelażu (wc.js) ----
+
+/** Brakujące przyłącza w ścianie za WC: { points: [{ wall, point }], noWall }. */
+function missingWcPoints(floor, furn) {
+    const own = faceFrame(furn.rotY || 0, 0), frame = faceFrame(furn.rotY || 0, own.v(furn.pos)), centre = frame.u(furn.pos);
+    const here = floorPoints(floor).map(({ mep }) => ({ category: mep.category, u: frame.u(mep.worldPos), v: frame.v(mep.worldPos) }));
+    const points = [];
+    let noWall = false;
+    for (const p of wcSupply()) {
+        if (here.some(h => h.category === p.category && Math.abs(h.u - centre - p.x) < 0.4 && Math.abs(h.v) < 0.3)) continue;
+        const found = wallPointBehind(floor, frame, centre + p.x, p.y, p.category);
+        if (found) points.push(found);
+        else noWall = true;
+    }
+    return { points, noWall };
+}
+
+const addWallPoints = (floor, points) => { for (const { wall, point } of points) (floor.walls.find(w => w.id === wall.id).mep ||= []).push({ id: nextId('mep'), ...point }); };
+
+/** Dopisek o przyłączach dodanych razem z WC; włącza ich warstwy na planie. */
+function wcPointsNote({ points, noWall }) {
+    if (points.length) { showMepLayer('WATER'); showMepLayer('SEWAGE'); }
+    return `${points.length ? ` Dodano ${countOf(points.length, ['punkt', 'punkty', 'punktów'])}: zimna woda i odpływ.` : ''}${noWall ? ' Za WC nie ma ściany, więc brakuje wody albo odpływu.' : ''}`;
+}
+
+/** Zaznaczone WC (także zwykłe, które okno zamienia na wiszące) albo null. */
+function selectedWc() {
+    const list = selectionList(), [item] = list;
+    if (list.length !== 1 || item.type !== 'FURNITURE') return null;
+    return (getActiveFloor().furnitures || []).find(f => f.id === item.id && (f.assetId === 'wc_hung' || f.assetId === 'toilet')) || null;
+}
+
+async function configureWc() {
+    const furn = selectedWc();
+    if (!furn) { setTelemetry('Zaznacz WC.', true); return; }
+    const floor = getActiveFloor(), isHung = furn.assetId === 'wc_hung', config = readWc(furn.wc);
+    const size = isHung ? furnitureSize(furn) : CATALOG_ITEMS.wc_hung.size, missing = missingWcPoints(floor, furn).points.length;
+    const cm = v => Math.round(v * 1000) / 10, field = (id, label, value, min, max) => ({ id, label, value: cm(value), step: 1, min, max }), white = '#f1f3f5';
+    const values = await askValues(isHung ? 'Urządź WC' : 'Zamień na WC na stelażu', [
+        field('width', 'Szerokość zabudowy [cm]', size.x, 40, 250),
+        field('height', 'Wysokość zabudowy [cm]', size.y, 80, 300),
+        field('frame', 'Głębokość zabudowy [cm]', config.frame, cm(WC.limits.frame[0]), cm(WC.limits.frame[1])),
+        field('length', 'Wysięg miski [cm]', size.z - config.frame, 35, 75),
+        field('rim', 'Wierzch miski [cm]', config.rim, cm(WC.limits.rim[0]), cm(WC.limits.rim[1])),
+        { id: 'plate', label: 'Przycisk', value: config.plate, options: Object.entries(WC.plates).map(([id, [name]]) => [id, name]) },
+        { id: 'color', label: 'Kolor zabudowy', value: config.color || white, type: 'color' },
+        ...(missing ? [{ id: 'points', label: 'Dodać wodę i odpływ', value: '1', options: [['1', 'Tak'], ['0', 'Nie']] }] : [])
+    ]);
+    if (!values) return;
+    const given = (v, usual, min, max) => Number.isFinite(v) ? Math.max(min, Math.min(max, v / 100)) : usual;
+    const next = readWc({ frame: given(values.frame, config.frame, 0, 1), rim: given(values.rim, config.rim, 0, 1), plate: values.plate, color: values.color === white ? null : values.color });
+    const made = { x: given(values.width, size.x, 0.4, 2.5), y: given(values.height, size.y, 0.8, 3), z: roundMm(next.frame + given(values.length, size.z - config.frame, 0.35, 0.75)) };
+    let added = { points: [], noWall: false };
+    executeWithUndo(isHung ? 'Urządź WC' : 'WC na stelażu', () => {
+        const target = projectData.floors.find(f => f.id === floor.id), piece = target.furnitures.find(f => f.id === furn.id), packed = packWc(next);
+        Object.assign(piece, { assetId: 'wc_hung', customSize: made });
+        if (packed) piece.wc = packed; else delete piece.wc;
+        if (values.points === '1') { added = missingWcPoints(target, piece); addWallPoints(target, added.points); }
+    });
+    setSelection([{ type: 'FURNITURE', id: furn.id }]);
+    rebuildEntireScene();
+    updateActiveToolSummary();
+    setTelemetry(`${isHung ? 'Zmieniono WC.' : 'Zamieniono na WC na stelażu.'}${wcPointsNote(added)}`);
+}
+
 /** Brakujące punkty wody i odpływu: [{ category, point (do wall.mep), wall }], a noWall, gdy za szafką nie ma ściany. */
 function missingVanityPoints({ floor, frame, base }) {
     const b = bathOf(base), reach = b.count === 2 ? base.customSize.x / 4 : 0.4, centre = frame.u(base.pos), here = floorPoints(floor).map(({ mep }) => ({ mep, u: frame.u(mep.worldPos), v: frame.v(mep.worldPos) }));
@@ -9070,9 +9154,9 @@ function missingVanityPoints({ floor, frame, base }) {
         const u = centre + p.x, axis = axes.reduce((a, c) => Math.abs(c - u) < Math.abs(a - u) ? c : a), re = p.category === 'SEWAGE_50' ? /^SEWAGE_(50|110)$/ : new RegExp(`^${p.category}$`);
         const found = here.find(h => !taken.has(h.mep.id) && re.test(h.mep.category) && Math.abs(h.u - axis) < reach + 0.005 && h.v > -0.25 && h.v < base.customSize.z);
         if (found) { taken.add(found.mep.id); continue; }
-        const spot = frame.at(u, 0.02), face = nearestFace(floor.walls, spot, 0.1), type = MEP_TYPES[p.category];
-        if (!face || face.normal.x * frame.n.x + face.normal.z * frame.n.z < 0.99 || pointOpening(floor, face.wall, face, p.y, defaultSize(p.category, 'WALL'), type.fromBottom)) { noWall = true; continue; }
-        out.push({ category: p.category, wall: face.wall, point: { category: p.category, elev: p.y, dist: Math.min(face.along, dist2D(face.wall.start, face.wall.end) - face.along), worldPos: { x: face.x, y: p.y, z: face.z }, normal: { x: face.normal.x, y: 0, z: face.normal.z } } });
+        const found2 = wallPointBehind(floor, frame, u, p.y, p.category);
+        if (!found2) { noWall = true; continue; }
+        out.push({ category: p.category, ...found2 });
     }
     return { points: out, noWall };
 }
@@ -9099,7 +9183,7 @@ function applyVanity() {
         const target = projectData.floors.find(f => f.id === floor.id), list = (target.furnitures ||= []).filter(f => f.id !== tallId || made.some(m => m.id === tallId));
         for (const f of made) { const at = list.findIndex(x => x.id === f.id); if (at < 0) list.push(f); else list[at] = f; }
         target.furnitures = list;
-        for (const { wall, point } of added) (target.walls.find(w => w.id === wall.id).mep ||= []).push({ id: nextId('mep'), ...point });
+        addWallPoints(target, added);
     });
     if (added.length) { showMepLayer('WATER'); showMepLayer('SEWAGE'); }
     if (isNew) selectTool('SELECT');
@@ -18246,6 +18330,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
         const snap = computeCabinetSnapping(clientX, clientY);
         if (!snap) return;
         const cat = CATALOG_ITEMS[activeCatalogId] || CATALOG_ITEMS.cabinet_base_60, supply = deviceSupply(activeCatalogId, snap.pos, snap.rotY, cat.size);
+        let added = null;
         executeWithUndo(`Wstaw: ${cat.name}`, () => {
             getActiveFloor().furnitures.push({
                 id: nextId('furn'),
@@ -18257,7 +18342,9 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
                 ...(snap.size && { customSize: snap.size })
             });
             if (supply) (getActiveFloor().mepPoints ||= []).push(supply);
+            if (activeCatalogId === 'wc_hung') { added = missingWcPoints(getActiveFloor(), getActiveFloor().furnitures.at(-1)); addWallPoints(getActiveFloor(), added.points); }
         });
+        if (added) { const note = wcPointsNote(added); setTelemetry(`Wstawiono: ${cat.name}.${note}`); }
         if (supply) { showMepLayer('POWER'); setTelemetry(`Wstawiono: ${cat.name} razem z punktem „${typeOf(supply.category).name}” za nim. Można go przesunąć albo usunąć.`); }
         return;
     }
@@ -18391,8 +18478,8 @@ function handleSelectionByObject(curr, additive = false) {
         if (yEl) yEl.value = size.y.toFixed(2);
         if (rotEl) rotEl.value = String(Math.round(((furn.rotY || 0) * 180 / Math.PI) % 360));
         const configure = document.getElementById('btn-furn-configure');
-        configure.style.display = cat.configurable || furn.assetId === 'wardrobe' || isVanity(furn.assetId) || isCabinet(furn.assetId) ? '' : 'none';
-        configure.textContent = isCabinet(furn.assetId) || isVanity(furn.assetId) ? 'Urządź szafkę…' : 'Urządź szafę…';
+        configure.style.display = cat.configurable || furn.assetId === 'wardrobe' || furn.assetId === 'toilet' || isVanity(furn.assetId) || isCabinet(furn.assetId) ? '' : 'none';
+        configure.textContent = furn.assetId === 'wc_hung' || furn.assetId === 'toilet' ? 'Urządź WC…' : isCabinet(furn.assetId) || isVanity(furn.assetId) ? 'Urządź szafkę…' : 'Urządź szafę…';
         setTelemetry(`Zaznaczono mebel: ${cat.name} [${furn.id}] | Wymiary: ${(size.x * 100).toFixed(0)}×${(size.z * 100).toFixed(0)}×${(size.y * 100).toFixed(0)} cm (Wymiary możesz edytować w pasku opcji lub Delete)`);
     } else if (kind === 'MEP' || kind === 'CEILING_LIGHT') {
         selectedItem = { type: kind, id: mep.id };
@@ -22066,7 +22153,7 @@ function initContextMenuAndModals() {
     initWardrobeEditor();
     initVanityEditor();
     initKitchenEditor();
-    document.getElementById('btn-furn-configure').addEventListener('click', () => selectedCabinets().length || selectedVanity() ? configureCabinet() : configureWardrobe());
+    document.getElementById('btn-furn-configure').addEventListener('click', () => selectedWc() ? configureWc() : selectedCabinets().length || selectedVanity() ? configureCabinet() : configureWardrobe());
     document.getElementById('btn-open-fronts').addEventListener('click', () => {
         setOpeningFronts(!isOpeningFronts);
         if (isOpeningFronts) selectTool('SELECT');
