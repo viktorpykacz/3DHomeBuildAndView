@@ -41,9 +41,9 @@ Gemini pisze czyste moduły z testami, każde zlecenie na własnej gałęzi. Cla
 
 | Stan | Zadanie | Fala | Co powstaje | Pliki |
 |---|---|---|---|---|
-| [ ] | wn1-a | 1 | serie, kolory, ramki wielokrotne, zestawienie osprzętu | `devices-style.js`, `devices-style.test.mjs` |
-| [ ] | wn2-a | 1 | 7 nowych opraw, kolor, zwis, kąt, siatka oczek | `luminaires.js`, `luminaires.test.mjs` |
-| [ ] | wn3-a | 1 | oprawy elewacyjne i smugi na ścianie | `facade-lights.js`, `facade-lights.test.mjs` |
+| [x] | wn1-a | 1 | serie, kolory, ramki wielokrotne, zestawienie osprzętu | `devices-style.js`, `devices-style.test.mjs` |
+| [~] | wn2-a | 1 | 7 nowych opraw, kolor, zwis, kąt, siatka oczek | `luminaires.js`, `luminaires.test.mjs` |
+| [~] | wn3-a | 1 | oprawy elewacyjne i smugi na ścianie | `facade-lights.js`, `facade-lights.test.mjs` |
 | [ ] | wn4-a | 2 | widoki ścian pokoju z wymiarami | `room-walls.js`, `room-walls.test.mjs` |
 | [ ] | wn4-b | 2 | pola podłogi, listwy między materiałami, wzór na rzut posadzek | `floor-zones.js`, `floor-zones.test.mjs` |
 | [ ] | wn5-a | 2 | 16 nowych mebli, części z własnym kolorem | `furniture.js`, `furniture.test.mjs` |
