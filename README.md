@@ -76,7 +76,7 @@
 * Trasy, dobory i kontrole są orientacyjne i nie zastępują projektu instalacji.
 
 ### 5. 🛋️ Wyposażenie i Meble Parametryczne
-* **Katalog mebli:** 57 modeli z podglądem (kuchnia, salon, sypialnia, przechowywanie, łazienka, tekstylia i dekoracje), każdy dopasowuje się do wpisanego wymiaru.
+* **Katalog mebli:** 73 modele z podglądem (kuchnia, salon, sypialnia, przechowywanie, łazienka, tekstylia i dekoracje), każdy dopasowuje się do wpisanego wymiaru.
 * **Meble z rzutu architekta:** import PDF rozpoznaje szafy, łóżka, stoły, biurka, blaty, AGD i sanitariaty, a potem stawia je w narysowanym miejscu i wymiarze. Wysokości są typowe, bo rzut ich nie podaje. Rodzaj można zmienić lub pominąć przed wczytaniem.
 * Wbudowany katalog szafek kuchennych, blatów dębowych, sof i sprzętów AGD z automatycznym przyciąganiem do lica ściany (Wall Snapping) i strefami kolizji.
 * Możliwość importu własnych modeli 3D w formacie `.gltf` / `.glb` (model jest dostępny do zamknięcia aplikacji — plik projektu JSON nie zawiera jego geometrii).
