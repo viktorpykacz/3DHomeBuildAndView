@@ -42,7 +42,7 @@ Gemini pisze czyste moduły z testami, każde zlecenie na własnej gałęzi. Cla
 | Stan | Zadanie | Fala | Co powstaje | Pliki |
 |---|---|---|---|---|
 | [x] | wn1-a | 1 | serie, kolory, ramki wielokrotne, zestawienie osprzętu | `devices-style.js`, `devices-style.test.mjs` |
-| [~] | wn2-a | 1 | 7 nowych opraw, kolor, zwis, kąt, siatka oczek | `luminaires.js`, `luminaires.test.mjs` |
+| [?] | wn2-a | 1 | 7 nowych opraw, kolor, zwis, kąt, siatka oczek | `luminaires.js`, `luminaires.test.mjs` |
 | [x] | wn3-a | 1 | oprawy elewacyjne i smugi na ścianie | `facade-lights.js`, `facade-lights.test.mjs` |
 | [ ] | wn4-a | 2 | widoki ścian pokoju z wymiarami | `room-walls.js`, `room-walls.test.mjs` |
 | [ ] | wn4-b | 2 | pola podłogi, listwy między materiałami, wzór na rzut posadzek | `floor-zones.js`, `floor-zones.test.mjs` |
@@ -59,7 +59,7 @@ Moduły są w `StandaloneApp/wwwroot/`, testy w `tests/`, opisy w `tools/zleceni
 | Stan | Zadanie | Potrzebuje | Co robi |
 |---|---|---|---|
 | [ ] | wn1-c | wn1-a | nowe rodzaje w `mep.js` i `circuits.js` (USB, krzyżowy, ściemniacz, rolety, czujnik, termostat), rysowanie ramek, okno stylu dla punktu, pokoju i domu, przyciąganie do ramki, zestawienie |
-| [ ] | wn2-c | wn2-a | okno „Oprawa…”, kolory opraw, plamy światła pod oprawami kierunkowymi, świecące lampy z katalogu, narzędzie „Oczka w siatce”, ściemnianie w scenach |
+| [ ] | wn2-c | wn2-a | okno „Oprawa…”, kolory opraw, plamy światła pod oprawami kierunkowymi, świecące lampy z katalogu, narzędzie „Oczka w siatce”, ściemnianie w scenach; w wąskim pokoju (poniżej 1,2 m) zmniejszyć `margin` w `spotGrid`, inaczej korytarz dostaje jedno oczko; gałąź `agy/wn2-a` sprawdzona 2026-12-29, gotowa do scalenia |
 | [ ] | wn3-c | wn3-a, wn2-c | wstawianie na ścianie, terenie i w podbitce, smugi jako świecące powierzchnie, scena „Wieczór”, obwód zewnętrzny z czujnikiem zmierzchu, smugi na zrzucie HQ; krzywa jasności smug do dobrania na ekranie (wprost z `a` smuga kinkietu ma tylko ok. 0,8 m) |
 | [ ] | wn4-c | wn4-a, wn4-b | zebranie treści ścian z projektu, arkusze „Ściany: pokój” i „Rzut posadzek”, wejścia w przeglądarce projektu |
 | [ ] | wn5-c | wn5-a | kolory części w panelu „Właściwości”, materiały na meblach, własny obraz w ramie |
