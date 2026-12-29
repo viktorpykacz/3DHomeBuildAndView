@@ -84,7 +84,7 @@ export const PLACE_NAMES = {
 };
 
 /** Nazwy grup zestawienia materiałów: miejsca wykończeń i elementy wnętrza bez własnego wykończenia (z etykietą zamiast materiału). */
-export const REPORT_NAMES = { ...PLACE_NAMES, columns: 'Słupy', canopies: 'Daszki', handles: 'Uchwyty kuchenne', kitchenLight: 'Oświetlenie szafek', mouldings: 'Listwy', wainscot: 'Boazeria', ceilings: 'Sufity podwieszane', led: 'Taśmy LED', beams: 'Belki sufitowe' };
+export const REPORT_NAMES = { ...PLACE_NAMES, columns: 'Słupy', canopies: 'Daszki', handles: 'Uchwyty kuchenne', kitchenLight: 'Oświetlenie szafek', mouldings: 'Listwy', wainscot: 'Boazeria', ceilings: 'Sufity podwieszane', led: 'Taśmy LED', beams: 'Belki sufitowe', floorTrims: 'Listwy między podłogami' };
 
 export const COLORS = [
     ['Biały', '#f3f2ee'], ['Chłodna biel', '#e9ecef'], ['Złamana biel', '#e8e2d4'], ['Jasnoszary', '#cfd2d4'], ['Betonowy', '#a3a6a8'], ['Szary', '#8f9498'], ['Ciemnoszary', '#5c6065'], ['Grafitowy', '#3d434b'], ['Antracyt', '#34383d'], ['Ciemny grafit', '#26292e'], ['Czarny', '#1b1c1e'],
@@ -191,13 +191,14 @@ const noise = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453
 /**
  * Powtarzalny kafel wzoru w metrach: { width, height, joint, jointColor?, cells: [{ x, y, w, h, shade, part }] } albo null dla gładkiego materiału.
  * y rośnie w górę. joint to jasność fugi względem koloru (0..1), jointColor to kolor fugi płytek, shade jasność elementu, part: 'wood', 'edge' (cień), 'light', 'grain' (owal) lub 'vein' (żyłka).
+ * polygonGap to szczelina między komórkami, które są wielokątami.
  * Komórka z points ([[x, y], ...]) jest wielokątem, a x, y, w, h to prostokąt, który go obejmuje.
  */
 export function patternTile(finish) {
     const spec = MATERIALS[finish.id], { pattern } = spec, size = finish.size;
     if (!pattern || size === 'bez podziału') return null;
     const [w, h] = (size || spec.size || '').split('x').map(v => parseFloat(v) / 100), cells = [];
-    let width, height, joint = 0.6, jointColor;
+    let width, height, joint = 0.6, jointColor, polygonGap;
     // Element wystający za kafel wraca z drugiej strony, żeby wzór się powtarzał
     const add = (x, y, cw, ch, shade, part) => {
         for (const dx of x + cw > width + 1e-9 ? [0, -width] : [0]) for (const dy of y + ch > height + 1e-9 ? [0, -height] : [0]) cells.push({ x: x + dx, y: y + dy, w: cw, h: ch, shade, ...(part && { part }) });
@@ -306,6 +307,7 @@ export function patternTile(finish) {
         // Deska pochylona o 45° i ścięta pionowo: w kolumnie o szerokości column zajmuje w pionie pitch
         const gap = 0.002, column = h * Math.SQRT1_2, pitch = w * Math.SQRT2, count = Math.ceil(Math.max(1.5, column + pitch) / pitch), high = pitch - gap * Math.SQRT2;
         joint = 0.5;
+        polygonGap = gap;
         width = 2 * column;
         height = count * pitch;
         for (let c = 0; c < 2; c++) for (let r = 0; r < count; r++) {
@@ -356,7 +358,7 @@ export function patternTile(finish) {
         height = 1;
         for (let c = 0; c < 2; c++) cells.push({ x: c * w, y: 0, w, h: 1, shade: 1 }, { x: c * w, y: 0, w: 0.025, h: 1, shade: 1.35, part: 'light' }, { x: c * w + 0.025, y: 0, w: 0.02, h: 1, shade: 0.55, part: 'edge' });
     }
-    const extra = jointColor ? { jointColor } : {};
+    const extra = { ...(jointColor && { jointColor }), ...(polygonGap && { polygonGap }) };
     if (!finish.turn) return { width, height, joint, ...extra, cells };
     return { width: height, height: width, joint, ...extra, cells: cells.map(c => ({ ...c, x: c.y, y: c.x, w: c.h, h: c.w, ...(c.points && { points: c.points.map(([x, y]) => [y, x]) }) })) };
 }

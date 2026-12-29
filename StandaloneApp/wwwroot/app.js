@@ -47,7 +47,7 @@ import {
 } from './stairs.js';
 import { rotatePlan, rotateUnderlay } from './plan-rotate.js';
 import { roomSheet, roomSides, sideMark, wallView } from './room-walls.js';
-import { floorLines, layingMark } from './floor-zones.js';
+import { ZONE_TRIMS, floorLines, layingMark, trimLength, trimOf, zoneAt, zoneSurface, zoneTrims } from './floor-zones.js';
 import { floorRooms, keepRenamed, labelPlace, polygonContains, recognizeRooms } from './rooms.js';
 import { clearSpan, dimensionDrawing, dimensionOffset, formatLength, insideWall, lockToAxis, measureBetween, measureText, snapToGeometry, wallCorners } from './measure.js';
 import { MATERIAL_COLUMNS, ROOM_COLUMNS, buildingStats, floorRows, houseRows, materialCells, roomCells, statsToCsv, tablesToCsv } from './stats.js';
@@ -82,7 +82,7 @@ import {
 } from './drawing.js';
 import { cornerViews, elevationSides } from './elevation.js';
 import {
-    COLORS, DEFAULT_FINISHES, FACADE_SCHEMES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, REPORT_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, tileSize, usedCustomMaterials
+    COLORS, DEFAULT_FINISHES, FACADE_SCHEMES, LAYING_NAMES, LAYOUT_NAMES, MATERIALS, ROOM_SCHEMES, PLACE_NAMES, REPORT_NAMES, carryFinishes, clipToRect, finishKey, finishName, isGrainFlat, isGreen, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, tileSize, usedCustomMaterials
 } from './materials.js';
 import { bandBoxes, claddingBoxes } from './cladding.js';
 import { CEILING_KINDS, LED_LIGHTS, beamRuns, ceilingLayout, ceilingSummary, dropAt, ledLengths, readCeiling, splitByDrop, wallCeiling } from './ceilings.js';
@@ -1143,7 +1143,7 @@ function pickAt(clientX, clientY) {
 
 function hoverOutline(clientX, clientY) {
     const object = pickAt(clientX, clientY)?.object, { kind, wall, opening, id, field } = object?.userData || {};
-    if (kind === 'MOULDING' || isCeilingObject(object)) {
+    if (kind === 'MOULDING' || kind === 'FLOOR_ZONE' || isCeilingObject(object)) {
         if (isItemSelected(kind, id ?? field.id)) return;
         object.updateWorldMatrix(true, true);
         object.children.filter(c => c.isMesh).forEach(mesh => addHighlight(previewGroup, mesh.geometry, mesh.matrixWorld, false));
@@ -4926,7 +4926,7 @@ function evictFinishes() {
 }
 
 // Głębokość faktury w metrach: fug i krawędzi we wzorach, ziarna na powierzchniach gładkich
-const PATTERN_DEPTH = { grid: 0.002, brick: 0.006, boards: 0.004, planks: 0.0012, slabs: 0.002, paver: 0.008, herringbone: 0.008, flagstone: 0.01, grains: 0.008, rooftile: 0.015, seam: 0.012 };
+const PATTERN_DEPTH = { grid: 0.002, brick: 0.006, boards: 0.004, planks: 0.0012, slabs: 0.002, paver: 0.008, herringbone: 0.008, marble: 0.001, flagstone: 0.01, grains: 0.008, rooftile: 0.015, seam: 0.012 };
 const GRAIN_DEPTH = { plaster: 0.0012, paint: 0.0004, concrete: 0.0008, carpet: 0.002, rustic: 0.0012, lawn: 0.004 };
 
 /** Wysokości 0..1 kafla wzoru (fugi nisko, elementy wysoko) albo sam szum dla powierzchni bez wzoru. */
@@ -4943,8 +4943,14 @@ function reliefHeights(finish, spec) {
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, w, h);
     for (const c of tile.cells) {
-        if (c.part === 'print' || c.part === 'light') continue;
+        if (c.part === 'print' || c.part === 'light' || c.part === 'vein') continue;
         ctx.fillStyle = c.part === 'edge' ? '#555' : '#ddd';
+        if (c.points) {
+            ctx.beginPath();
+            c.points.forEach(([px, py]) => ctx.lineTo(px * sx, h - py * sy));
+            ctx.fill();
+            continue;
+        }
         const x = c.x * sx, y = h - (c.y + c.h) * sy;
         if (c.part !== 'grain') { ctx.fillRect(x, y, c.w * sx, c.h * sy); continue; }
         ctx.beginPath();
@@ -4991,7 +4997,17 @@ function patternCanvas(finish, pxPerMeter = 512, maxSize = 1024) {
     const shaded = k => `rgb(${[base.r, base.g, base.b].map(v => Math.round(Math.max(0, Math.min(1, v * k)) * 255)).join()})`;
     ctx.fillStyle = tile.jointColor ? new THREE.Color(tile.jointColor).getStyle() : shaded(tile.joint);
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    const sx = canvas.width / tile.width, sy = canvas.height / tile.height, isFlat = isGrainFlat(finish);
+    const sx = canvas.width / tile.width, sy = canvas.height / tile.height, isDeck = isGrainFlat(finish);
+    // Słoje: cienkie pasy wzdłuż deski, zawsze takie same dla tej samej deski
+    const drawGrain = (across, shade, draw) => {
+        const count = Math.round(across / 3), key = Math.round(shade * 1e6);
+        for (let k = 0; k < count; k++) {
+            const r = Math.abs(Math.sin(key + k * 78.233) * 43758.5453) % 1, at = (k + r) / count * across, size = 0.6 + r * 1.6;
+            if (at + size > across) continue;
+            ctx.fillStyle = k % 3 ? `rgba(40, 20, 5, ${0.05 + r * 0.13})` : `rgba(255, 235, 205, ${0.04 + r * 0.08})`;
+            draw(at, size);
+        }
+    };
     tile.cells.forEach((c, i) => {
         const x = c.x * sx, y = canvas.height - (c.y + c.h) * sy, w = c.w * sx, h = c.h * sy;
         if (c.part === 'grain') { // ziarna żwiru, kawałki kory i źdźbła, lekko obrócone i powtórzone na krawędziach kafla
@@ -5011,18 +5027,19 @@ function patternCanvas(finish, pxPerMeter = 512, maxSize = 1024) {
             ctx.beginPath();
             c.points.forEach(([px, py]) => ctx.lineTo(px * sx, canvas.height - py * sy));
             ctx.fill();
+            if (c.part !== 'wood' || scale < 100) return;
+            const [p, q, , s] = c.points.map(([px, py]) => [px * sx, canvas.height - py * sy]), wide = Math.hypot(s[0] - p[0], s[1] - p[1]), n = [(s[0] - p[0]) / wide, (s[1] - p[1]) / wide];
+            drawGrain(wide, c.shade, (at, size) => {
+                ctx.beginPath();
+                for (const [o, d] of [[p, at], [q, at], [q, at + size], [p, at + size]]) ctx.lineTo(o[0] + n[0] * d, o[1] + n[1] * d);
+                ctx.fill();
+            });
             return;
         }
         ctx.fillRect(x, y, w, h);
         if (c.part !== 'wood' || scale < 100) return;
-        // Słoje: cienkie pasy wzdłuż deski, zawsze takie same dla tej samej deski
-        const across = isFlat ? h : w, count = Math.round(across / 3), key = Math.round(c.shade * 1e6);
-        for (let k = 0; k < count; k++) {
-            const r = Math.abs(Math.sin(key + k * 78.233) * 43758.5453) % 1, at = (k + r) / count * across, size = 0.6 + r * 1.6;
-            if (at + size > across) continue;
-            ctx.fillStyle = k % 3 ? `rgba(40, 20, 5, ${0.05 + r * 0.13})` : `rgba(255, 235, 205, ${0.04 + r * 0.08})`;
-            if (isFlat) ctx.fillRect(x, y + at, w, size); else ctx.fillRect(x + at, y, size, h);
-        }
+        const isFlat = finish.laying === 'HERRINGBONE' ? c.w > c.h : isDeck;
+        drawGrain(isFlat ? h : w, c.shade, (at, size) => { if (isFlat) ctx.fillRect(x, y + at, w, size); else ctx.fillRect(x + at, y, size, h); });
     });
     return canvas;
 }
@@ -5137,23 +5154,76 @@ function groupedMesh(polygons) {
     return new THREE.Mesh(reuseGeometry(geom), [...groups.keys()]);
 }
 
+/** Obrys na płytach piętra jako wielokąty dla groupedMesh, lift metrów nad każdą płytą; pattern: punkt -> współrzędne wzoru. */
+function floorPieces(slabs, outline, material, pattern, lift) {
+    const pieces = [], rects = slabs.flatMap(s => s.footprint.rects.map(rect => [rect, s.level]));
+    for (const t of THREE.ShapeUtils.triangulateShape(outline.map(([x, z]) => new THREE.Vector2(x, z)), [])) {
+        const corners = t.map(i => outline[i]);
+        for (const [r, level] of rects) {
+            const part = clipToRect(corners, { u0: r.x0, u1: r.x1, y0: r.z0, y1: r.z1 });
+            if (!part) continue;
+            const isClockwise = part.reduce((s, p, i) => { const q = part[(i + 1) % part.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) > 0;
+            const points = isClockwise ? [...part].reverse() : part;
+            pieces.push({ points: points.map(([x, z]) => ({ x, y: level + lift, z })), uv: points.map(pattern), material });
+        }
+    }
+    return pieces;
+}
+
+// ---- Pola podłogi z innego materiału: floor.zones[] { id, x0, z0, x1, z1, finish, trim? }, późniejsze leży na wierzchu ----
+const zoneFinish = zone => readFinish(zone.finish, 'floors') || houseFinish('floors');
+const zonePattern = zone => ([x, z]) => [x - zone.x0, z - zone.z0]; // wzór zaczyna się w rogu pola
+const listedRooms = floorIdx => getRooms(floorIdx).filter(r => !r.unlisted);
+/** Pola piętra bez przesuwanego: odsłania to, co pod nim leży. */
+const laidZones = floorIdx => (projectData.floors[floorIdx].zones || []).filter(z => activeTool !== 'MOVE_OBJECT' || movingObject?.id !== z.id);
+/** Widoczne pola w pokoju: [{ zone, polygons, area }]. */
+const roomZones = (floorIdx, room) => zoneSurface(room.outline, laidZones(floorIdx), slabHoles(floorIdx)).map(s => ({ ...s, area: s.polygons.reduce((sum, p) => sum + polygonAreaOf(p), 0) }));
+/** Listwy przy polach w pokoju, bez pól „bez listwy”: [{ a, b, zoneId, kind }]. */
+function roomTrims(floorIdx, room) {
+    const zones = laidZones(floorIdx);
+    return zoneTrims(room.outline, zones).map(t => ({ ...t, kind: trimOf(zones.find(z => z.id === t.zoneId)) })).filter(t => t.kind !== 'NONE');
+}
+/** Listwa jako płaski pasek szerokości 1 cm. */
+function trimStrip({ a, b }) {
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]), n = [-(b[1] - a[1]) / length * 0.005, (b[0] - a[0]) / length * 0.005];
+    return [[a[0] + n[0], a[1] + n[1]], [b[0] + n[0], b[1] + n[1]], [b[0] - n[0], b[1] - n[1]], [a[0] - n[0], a[1] - n[1]]];
+}
+const trimMaterials = {};
+function trimMaterial(kind) {
+    const material = trimMaterials[kind] ||= new THREE.MeshStandardMaterial({ color: ZONE_TRIMS[kind].color, roughness: 0.35, metalness: 0.5 });
+    material.userData.shared = true;
+    return material;
+}
+
+function addFloorZones(floorIdx, slabs, floorGroup) {
+    const zones = laidZones(floorIdx), packs = new Map(), isActive = floorIdx === projectData.activeFloorIndex;
+    if (!zones.length) return;
+    const pack = id => packs.get(id) || packs.set(id, []).get(id), keep = p => p;
+    for (const room of listedRooms(floorIdx)) {
+        for (const { zone, polygons } of roomZones(floorIdx, room)) for (const p of polygons) pack(zone.id).push(...floorPieces(slabs, p, finishMaterial(zoneFinish(zone)), zonePattern(zone), 0.006));
+        for (const t of roomTrims(floorIdx, room)) pack(t.zoneId).push(...floorPieces(slabs, trimStrip(t), trimMaterial(t.kind), keep, 0.008));
+    }
+    for (const field of zones) {
+        const pieces = packs.get(field.id);
+        if (!pieces?.length) continue;
+        const group = new THREE.Group(), mesh = groupedMesh(pieces);
+        group.userData = { kind: 'FLOOR_ZONE', floorIdx, field };
+        mesh.receiveShadow = true;
+        group.add(mesh);
+        floorGroup.add(group);
+        if (!isActive) continue;
+        selectableObjects.push(group);
+        if (isItemSelected('FLOOR_ZONE', field.id)) addHighlight(group, mesh.geometry, mesh.matrix, true);
+    }
+}
+
 /** Podłogi pokoi z innym materiałem niż w całym domu, 3 mm nad płytą, oraz pasy w przejściach między nimi. */
 function addRoomFloors(floorIdx, slabs, floorGroup) {
     const floor = projectData.floors[floorIdx];
     if (!floor.finishes?.rooms?.length) return;
     const common = finishKey(houseFinish('floors')), polygons = [];
     const add = (outline, finish, pattern) => {
-        const triangles = THREE.ShapeUtils.triangulateShape(outline.map(([x, z]) => new THREE.Vector2(x, z)), []), material = finishMaterial(finish);
-        for (const t of triangles) {
-            const corners = t.map(i => outline[i]);
-            for (const [r, level] of slabs.flatMap(s => s.footprint.rects.map(rect => [rect, s.level]))) {
-                const part = clipToRect(corners, { u0: r.x0, u1: r.x1, y0: r.z0, y1: r.z1 });
-                if (!part) continue;
-                const isClockwise = part.reduce((s, p, i) => { const q = part[(i + 1) % part.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) > 0;
-                const points = isClockwise ? [...part].reverse() : part;
-                polygons.push({ points: points.map(([x, z]) => ({ x, y: level + 0.003, z })), uv: points.map(pattern), material });
-            }
-        }
+        polygons.push(...floorPieces(slabs, outline, finishMaterial(finish), pattern, 0.003));
     };
     const rooms = getRooms(floorIdx);
     rooms.forEach(room => {
@@ -5553,7 +5623,12 @@ function getMaterialReport() {
                 .reduce((s, p) => { if (p.points) return s + polygonAreaOf(p.points); const [a, b] = [p.w, p.h, p.d].sort((x, y) => y - x); return s + a * b; }, 0);
             if (area) add('fronts', finish, area);
         }
-        for (const room of getRooms(floorIdx).filter(r => !r.unlisted)) add('floors', roomFinish(floorIdx, room, 'floors'), room.area);
+        for (const room of listedRooms(floorIdx)) {
+            const zones = roomZones(floorIdx, room);
+            add('floors', roomFinish(floorIdx, room, 'floors'), Math.max(0, room.area - zones.reduce((s, z) => s + z.area, 0)));
+            for (const { zone, area } of zones) add('floors', zoneFinish(zone), area);
+            for (const t of roomTrims(floorIdx, room)) entries.push({ place: 'floorTrims', label: `Listwa ${ZONE_TRIMS[t.kind].name}`, amount: trimLength([t]), unit: 'm' });
+        }
         for (const m of roomMouldings(floorIdx)) {
             for (const p of m.parts) if (p.part !== 'WAINSCOT') entries.push({ place: 'mouldings', label: `${p.part === 'BASE' ? 'Przypodłogowa' : 'Sufitowa'} ${formatCm(p.height)} cm`, amount: p.r.length, unit: 'm' });
             for (const p of m.parts.filter(p => p.part === 'WAINSCOT')) { // pole ściany pod listwą, bez okien; ramki tak samo jak pełna
@@ -6140,6 +6215,7 @@ function buildFloorSlabAndStats(floor, floorGroup, floorIdx) {
             floorGroup.add(slabMesh);
         }
         if (!isPlainScene) addRoomFloors(floorIdx, slabs, floorGroup);
+        if (!isPlainScene) addFloorZones(floorIdx, slabs, floorGroup);
         if (!isPlainScene) addInterior(floorIdx, floorGroup);
         if (floorIdx === 0 && (isPlainScene || isSectionView())) addFoundations(floor, floorGroup);
         if (base.index === floorIdx && base.height) addPlinth(base, floor, floorSlabs(floorIdx).length > 1 ? slabLevels(floor.walls, [], loweredFloor(floor).spaces) : [{ level: 0, footprint: outline }], thickness, floorGroup, isOuterEdge);
@@ -7688,7 +7764,7 @@ function objectItem(curr) {
     if (kind === 'WALL') return { type: 'WALL', id: d.wall.id };
     if (kind === 'MOULDING') return d.id ? { type: 'MOULDING', id: d.id, host: `WALL:${d.wall.id}` } : null;
     if (kind === 'CEILING') return d.id ? { type: kind, id: d.id, ...(d.wall && { host: `WALL:${d.wall.id}` }) } : null;
-    if (kind === 'CEILING_FIELD') return { type: kind, id: d.field.id };
+    if (kind === 'CEILING_FIELD' || kind === 'FLOOR_ZONE') return { type: kind, id: d.field.id };
     if (kind === 'GATE') return { type: 'GATE', id: d.gate.id, areaId: d.area.id };
     if (kind === 'OPENING') return { type: 'OPENING', id: d.opening.id, wallId: d.wall.id, opening: d.opening };
     if (kind === 'FURNITURE') return { type: 'FURNITURE', id: d.furn.id };
@@ -7714,7 +7790,7 @@ const SELECTION_NAMES = {
     HEATING_FIELD: ['pole podłogówki', 'pola podłogówki', 'pól podłogówki'], SLAB_OPENING: ['otwór w stropie', 'otwory w stropie', 'otworów w stropie'],
     ROOF_WINDOW: ['okno dachowe', 'okna dachowe', 'okien dachowych'], DORMER: ['lukarna', 'lukarny', 'lukarn'], BALCONY: ['balkon', 'balkony', 'balkonów'],
     PAVING: ['element otoczenia', 'elementy otoczenia', 'elementów otoczenia'], SECTION: ['przekrój', 'przekroje', 'przekrojów'],
-    CEILING: ['sufit podwieszany', 'sufity podwieszane', 'sufitów podwieszanych'], CEILING_FIELD: ['prostokąt sufitu', 'prostokąty sufitu', 'prostokątów sufitu'],
+    CEILING: ['sufit podwieszany', 'sufity podwieszane', 'sufitów podwieszanych'], CEILING_FIELD: ['prostokąt sufitu', 'prostokąty sufitu', 'prostokątów sufitu'], FLOOR_ZONE: ['pole podłogi', 'pola podłogi', 'pól podłogi'],
     MOULDING: ['listwa', 'listwy', 'listew'], GATE: ['brama', 'bramy', 'bram'], DIMENSION: ['wymiar', 'wymiary', 'wymiarów'], NOTE: ['notatka', 'notatki', 'notatek'], CHIMNEY: ['komin', 'kominy', 'kominów'], STAIR: ['schody', 'schody', 'schodów'], ROOF: ['dach', 'dachy', 'dachów'], COLUMN: ['słup', 'słupy', 'słupów']
 };
 
@@ -7834,7 +7910,7 @@ let clipboard = null; // { elevation, entries: [{ type, data }], links }: kopie 
 /** Lista piętra albo projektu, w której leży element danego rodzaju (do kopiowania i wklejania). */
 const CLIP_LISTS = {
     WALL: ['walls', 'w'], FURNITURE: ['furnitures', 'furn'], COLUMN: ['columns', 'col'], SLAB_OPENING: ['slabOpenings', 'so'],
-    HEATING_FIELD: ['floorHeating', 'fh'], CEILING_FIELD: ['ceilings', 'cf'], BALCONY: ['balconies', 'ba'], STAIR: ['stairs', 'st'], DIMENSION: ['dimensions', 'dim'],
+    HEATING_FIELD: ['floorHeating', 'fh'], CEILING_FIELD: ['ceilings', 'cf'], FLOOR_ZONE: ['zones', 'fz'], BALCONY: ['balconies', 'ba'], STAIR: ['stairs', 'st'], DIMENSION: ['dimensions', 'dim'],
     CEILING_LIGHT: ['ceilingLights', 'mep'], MEP: ['mepPoints', 'mep'], PAVING: [null, 'pav'], NOTE: ['notes', 'note']
 };
 
@@ -11288,11 +11364,12 @@ function spreadMoulding(isHouse) {
     document.getElementById('btn-moulding-house').addEventListener('click', () => spreadMoulding(true));
     const button = document.getElementById('btn-interior'), menu = Object.assign(document.createElement('div'), { id: 'menu-interior', className: 'dropdown-panel mep-menu' });
     menu.setAttribute('role', 'menu');
-    for (const [label, note, run] of [['Listwa podłogowa', 'klik po ścianach', () => startMoulding('BASE')], ['Listwa sufitowa', 'klik po ścianach', () => startMoulding('CROWN')],
+    for (const [label, note, run, icon = 'i-x-moulding'] of [['Listwa podłogowa', 'klik po ścianach', () => startMoulding('BASE')], ['Listwa sufitowa', 'klik po ścianach', () => startMoulding('CROWN')],
         ['Sufit podwieszany: cały pokój', 'klik w pokój', () => startCeiling('ROOM')], ['Sufit podwieszany: pas', 'klik po ścianach', () => startCeiling('BAND')], ['Sufit podwieszany: prostokąt', 'dwa narożniki', () => startCeiling('RECT')],
         ['Taśma LED przy ścianie', 'klik po ścianach', () => startCeiling('LED')], ['Belki sufitowe', 'klik w pokój', () => startCeiling('BEAMS')],
-        ['Boazeria pełna', 'klik po ścianach', () => startMoulding('WAINSCOT', 'BOARD')], ['Sztukateria: ramki', 'klik po ścianach', () => startMoulding('WAINSCOT', 'FRAMES')]]) {
-        const item = Object.assign(document.createElement('button'), { type: 'button', className: 'mep-menu-item', innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-x-moulding"/></svg><span></span><small></small>' });
+        ['Boazeria pełna', 'klik po ścianach', () => startMoulding('WAINSCOT', 'BOARD')], ['Sztukateria: ramki', 'klik po ścianach', () => startMoulding('WAINSCOT', 'FRAMES')],
+        ['Pole podłogi z innego materiału', 'dwa narożniki', () => selectTool('FLOOR_ZONE'), 'i-grid-3x3'], ['Zestaw kolorów pokoju', 'ściany i podłoga', applyRoomScheme, 'i-palette']]) {
+        const item = Object.assign(document.createElement('button'), { type: 'button', className: 'mep-menu-item', innerHTML: `<svg class="ico" aria-hidden="true"><use href="#${icon}"/></svg><span></span><small></small>` });
         item.setAttribute('role', 'menuitem');
         item.children[1].textContent = label;
         item.children[2].textContent = note;
@@ -11520,6 +11597,131 @@ function spreadCeiling() {
     ceilingInputs.color.addEventListener('change', e => editCeiling({ color: e.target.value }));
     document.getElementById('btn-ceiling-room').addEventListener('click', spreadCeiling);
     document.getElementById('btn-ceiling-house').addEventListener('click', spreadCeiling);
+}
+
+// ---- Pole podłogi: narzędzie „FLOOR_ZONE” i zmiana zaznaczonego pola ----
+const zoneDraft = { finish: readFinish({ id: 'tiles' }, 'floors'), trim: 'STEEL' }; // ustawienia narzędzia, nie projektu
+let zoneStart = null;
+const selectedZone = () => selectedItem?.type === 'FLOOR_ZONE' && selectionList().length === 1 ? getActiveFloor().zones?.find(z => z.id === selectedItem.id) || null : null;
+
+/** Krawędzie, do których przyciąga pole: ściany pokoi i inne pola. */
+function zoneEdges() {
+    const { zones = [] } = getActiveFloor(), points = listedRooms(projectData.activeFloorIndex).flatMap(r => r.outline), others = zones.filter(z => z.id !== movingObject?.id);
+    return { x: [...points.map(p => p[0]), ...others.flatMap(z => [z.x0, z.x1])], z: [...points.map(p => p[1]), ...others.flatMap(z => [z.z0, z.z1])] };
+}
+/** Przesunięcie, po którym jedna z wartości trafia na krawędź w zasięgu 8 cm, a bez niej na pełny centymetr. */
+function zoneSnap(values, edges, isFree) {
+    const near = isFree ? [] : values.flatMap(v => edges.map(e => e - v)).filter(d => Math.abs(d) < FIELD_SNAP).sort((a, b) => Math.abs(a) - Math.abs(b));
+    return near.length ? near[0] : Math.round(values[0] * 100) / 100 - values[0];
+}
+function zonePoint(clientX, clientY, isFree) {
+    const pt = getFloorIntersectionXZ(clientX, clientY), edges = pt && zoneEdges();
+    return pt && { x: pt.x + zoneSnap([pt.x], edges.x, isFree), z: pt.z + zoneSnap([pt.z], edges.z, isFree) };
+}
+
+/** Prostokąt rysowany dwoma narożnikami albo przesuwany. */
+function zoneRect(clientX, clientY, isFree) {
+    const mm = r => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Math.round(v * 1000) / 1000]));
+    if (!movingObject) { const pt = zonePoint(clientX, clientY, isFree); return pt && mm(rectFrom(zoneStart || pt, pt)); }
+    const rect = heatingRect(clientX, clientY), edges = rect && zoneEdges();
+    if (!rect) return null;
+    const dx = zoneSnap([rect.x0, rect.x1], edges.x, isFree), dz = zoneSnap([rect.z0, rect.z1], edges.z, isFree);
+    return mm({ x0: rect.x0 + dx, z0: rect.z0 + dz, x1: rect.x1 + dx, z1: rect.z1 + dz });
+}
+
+/** Części prostokąta leżące w pokojach: { polygons, area, room }. */
+function zoneSpot(rect) {
+    const floorIdx = projectData.activeFloorIndex, found = listedRooms(floorIdx).map(room => ({ room, polygons: zoneSurface(room.outline, [rect], slabHoles(floorIdx)).flatMap(s => s.polygons) })).filter(f => f.polygons.length);
+    const polygons = found.flatMap(f => f.polygons);
+    return { polygons, area: polygons.reduce((s, p) => s + polygonAreaOf(p), 0), room: found.length === 1 ? found[0].room : null };
+}
+
+function previewZone(clientX, clientY, isFree) {
+    if (!movingObject && !zoneStart) { showFloatingBadge(clientX, clientY, 'Pierwszy narożnik pola'); return; }
+    const rect = zoneRect(clientX, clientY, isFree);
+    if (!rect) return;
+    const { polygons, area, room } = zoneSpot(rect), floorIdx = projectData.activeFloorIndex, material = finishMaterial(movingObject ? zoneFinish(movingObject.rect) : zoneDraft.finish);
+    const pieces = polygons.flatMap(p => floorPieces(floorSlabs(floorIdx), p, material, zonePattern(rect), 0.01));
+    if (pieces.length) {
+        const mesh = groupedMesh(pieces);
+        mesh.position.y = getActiveFloor().elevationY;
+        previewGroup.add(mesh);
+        addHighlight(previewGroup, mesh.geometry, new THREE.Matrix4().makeTranslation(0, mesh.position.y, 0), false);
+    }
+    showFloatingBadge(clientX, clientY, area ? `${room ? `${room.name || 'Pokój'}: ` : ''}${formatCm(rect.x1 - rect.x0)} × ${formatCm(rect.z1 - rect.z0)} cm, ${formatArea(area)}` : 'Pole musi leżeć w pokoju');
+}
+
+function clickZone(clientX, clientY, isFree) {
+    if (!movingObject && !zoneStart) { zoneStart = zonePoint(clientX, clientY, isFree); return; }
+    const rect = zoneRect(clientX, clientY, isFree), spot = rect && zoneSpot(rect), moved = movingObject?.id;
+    if (!spot?.area || rect.x1 - rect.x0 < 0.05 || rect.z1 - rect.z0 < 0.05) { setTelemetry('Pole podłogi musi mieć co najmniej 5 × 5 cm i leżeć w pokoju zamkniętym ścianami.', true); return; }
+    zoneStart = null;
+    clearPreviews();
+    executeWithUndo(moved ? 'Przesuń pole podłogi' : 'Dodaj pole podłogi', () => {
+        const floor = getActiveFloor();
+        if (moved) Object.assign(floor.zones.find(z => z.id === moved), rect);
+        else (floor.zones ||= []).push({ id: nextId('fz'), ...rect, finish: { ...zoneDraft.finish }, ...(zoneDraft.trim !== 'STEEL' && { trim: zoneDraft.trim }) });
+    });
+    if (moved) finishMovingMep();
+    setTelemetry(`Pole podłogi ${formatCm(rect.x1 - rect.x0)} × ${formatCm(rect.z1 - rect.z0)} cm, ${formatArea(spot.area)}${moved ? '' : `: ${finishName(zoneDraft.finish)}`}.`);
+}
+
+/** Zmiana ustawienia: zaznaczonego pola od razu, inaczej narzędzia. */
+function editZone(change) {
+    const zone = activeTool === 'SELECT' && selectedZone();
+    if (!zone) Object.assign(zoneDraft, change);
+    else executeWithUndo('Zmień pole podłogi', () => {
+        const target = getActiveFloor().zones.find(z => z.id === zone.id);
+        Object.assign(target, change);
+        if (target.trim === 'STEEL') delete target.trim;
+    });
+    clearPreviews();
+    updateActiveToolSummary();
+}
+
+const zoneInputs = Object.fromEntries(['trim', 'dx', 'dz'].map(k => [k, document.getElementById(`inp-zone-${k}`)]));
+function syncZoneOptions() {
+    const zone = activeTool === 'SELECT' ? selectedZone() : null;
+    document.getElementById('box-zone-finish').replaceChildren(finishControls({ value: zone ? zoneFinish(zone) : zoneDraft.finish, place: 'floors', label: 'pole podłogi', onChange: finish => editZone({ finish }) }));
+    zoneInputs.trim.value = trimOf(zone || zoneDraft);
+    document.getElementById('field-zone-size').style.display = zone ? '' : 'none';
+    if (zone) for (const [key, v] of [['dx', zone.x1 - zone.x0], ['dz', zone.z1 - zone.z0]]) if (document.activeElement !== zoneInputs[key]) zoneInputs[key].value = Math.round(v * 1000) / 10;
+    document.getElementById('zone-hint').textContent = zone ? 'Zmiana działa od razu | M: przesuń | Del: usuń' : 'LPM: dwa narożniki, przyciąga do ścian | Shift: bez przyciągania | Esc: zakończ';
+}
+zoneInputs.trim.append(...Object.entries(ZONE_TRIMS).map(([value, { name }]) => new Option(name, value)));
+zoneInputs.trim.addEventListener('change', e => editZone({ trim: e.target.value }));
+for (const [key, from, to] of [['dx', 'x0', 'x1'], ['dz', 'z0', 'z1']]) zoneInputs[key].addEventListener('change', e => {
+    const zone = selectedZone();
+    if (zone) editZone({ [to]: Math.round((zone[from] + Math.max(5, Math.min(3000, typedNumber(e) || 0)) / 100) * 1000) / 1000 });
+});
+
+/** Gotowy zestaw kolorów pokoju: ściany i podłoga, na życzenie także tkaniny i metal mebli. */
+async function applyRoomScheme() {
+    const floorIdx = projectData.activeFloorIndex, rooms = getRooms(floorIdx), listed = rooms.filter(r => !r.unlisted);
+    if (!listed.length) { setTelemetry('Na tym piętrze nie ma pokoju zamkniętego ścianami.', true); return; }
+    const values = await askValues('Zestaw kolorów pokoju', [
+        { id: 'scheme', label: 'Zestaw (ściany i podłoga)', value: ROOM_SCHEMES[0].id, options: ROOM_SCHEMES.map(s => [s.id, s.name]) },
+        { id: 'room', label: 'Pokój', value: String(rooms.indexOf(listed[0])), options: [...listed.map(r => [String(rooms.indexOf(r)), [r.number, r.name || 'pokój', formatArea(r.area)].filter(Boolean).join(' ')]), ['', 'wszystkie na tym piętrze']] },
+        { id: 'own', label: 'Pojedyncze ściany pomalowane osobno', value: 'keep', options: [['keep', 'zostaw'], ['drop', 'zastąp zestawem']] },
+        { id: 'furniture', label: 'Tkaniny, dywany i metal mebli', value: 'keep', options: [['keep', 'zostaw'], ['paint', 'w kolorach zestawu']] }
+    ]);
+    const scheme = values && ROOM_SCHEMES.find(s => s.id === values.scheme);
+    if (!scheme) return;
+    const chosen = values.room ? [rooms[Number(values.room)]] : listed, metal = (HANDLE_COLORS[scheme.metal] || HANDLE_COLORS.inox)[1];
+    executeWithUndo(`Zestaw kolorów pokoju: ${scheme.name}`, () => {
+        for (const room of chosen) {
+            if (values.own === 'drop') clearSideFinishes(`${floorIdx}:${rooms.indexOf(room)}`, floorIdx);
+            for (const place of ['walls', 'floors']) setRoomFinish(floorIdx, room, place, readFinish(scheme.finishes[place], place));
+            if (values.furniture !== 'paint') continue;
+            for (const furn of (projectData.floors[floorIdx].furnitures || []).filter(f => polygonContains(room.outline, f.pos.x, f.pos.z))) {
+                const isRug = ['rug', 'rug_round'].includes(furn.assetId);
+                const colors = { ...furn.colors, metal, ...(!['picture', 'picture_set'].includes(furn.assetId) && { fabric: isRug ? scheme.accent : scheme.textile }), ...((isRug || furn.assetId === 'curtains') && { linen: scheme.textile }) };
+                setOrDelete(furn, 'colors', cleanColors(furn.assetId, colors));
+            }
+        }
+    });
+    const fields = values.own === 'keep' ? ' Ściany i prostokąty pomalowane osobno zostały bez zmian.' : ' Prostokąty na ścianach zostały bez zmian.';
+    setTelemetry(`Zestaw kolorów „${scheme.name}”: ${chosen.length === 1 ? chosen[0].name || 'pokój' : `pokoje na tym piętrze (${chosen.length})`}.${fields}`);
 }
 
 // ---- Notatki ----
@@ -12159,6 +12361,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     if (activeTool === 'TILE') { previewTile(clientX, clientY); return; }
     if (activeTool === 'MOULDING') { previewMoulding(clientX, clientY, shiftHeld); return; }
     if (activeTool === 'CEILING') { previewCeiling(clientX, clientY, shiftHeld); return; }
+    if (activeTool === 'FLOOR_ZONE') { previewZone(clientX, clientY, shiftHeld); return; }
     if (WALL_EDIT_TOOLS.includes(activeTool)) { previewWallEdit(clientX, clientY); return; }
     if (activeTool === 'PLACE_PV') { previewPv(clientX, clientY); return; }
     if (activeTool === 'PLACE_CHIMNEY') { showFloatingBadge(clientX, clientY, 'Kliknij środek komina'); return; }
@@ -12339,6 +12542,11 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
 
         if (movingObject.type === 'CEILING_FIELD') {
             previewCeiling(clientX, clientY);
+            return;
+        }
+
+        if (movingObject.type === 'FLOOR_ZONE') {
+            previewZone(clientX, clientY, shiftHeld);
             return;
         }
 
@@ -17165,7 +17373,7 @@ function finishesDrawing() {
         const { layout, leds } = floorCeilings(floorIdx), { drops, isWhole } = ceilingSummary(layout, leds, room.outline), heights = part => mouldingHeights(parts, part);
         const ceiling = !drops.length ? 'strop' : !isWhole ? 'częściowo niższy' : `podwieszany ${drops.map(d => `−${formatCm(d.drop)}`).join(', ')} cm`;
         const trims = [heights('BASE') && `przypodł. ${heights('BASE')} cm`, heights('CROWN') && `sufit. ${heights('CROWN')} cm`].filter(Boolean).join(', ') || '–';
-        return [floor.name, room.number || '', room.name || 'pokój', formatArea(room.area), finishName(roomFinish(floorIdx, room, 'floors')), finishName(roomFinish(floorIdx, room, 'walls')), ceiling, trims];
+        return [floor.name, room.number || '', room.name || 'pokój', formatArea(room.area), [...new Set([roomFinish(floorIdx, room, 'floors'), ...roomZones(floorIdx, room).map(z => zoneFinish(z.zone))].map(finishName))].join(' + '), finishName(roomFinish(floorIdx, room, 'walls')), ceiling, trims];
     }));
     return { title: 'Karta wykończeń pomieszczeń', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, tables: [{
         title: 'Pomieszczenia', rows,
@@ -17670,22 +17878,49 @@ function startInRoom(outline, finish, start) {
     return steps.map(([i, j]) => [start.x + i * tile.width, start.z + j * tile.height]).find(p => polygonContains(outline, ...p)) || null;
 }
 
+/** Punkt pokoju najdalej od pól i ścian; null, gdy pola zajmują cały pokój. */
+function besideZones(outline, zones) {
+    const xs = outline.map(p => p[0]), zs = outline.map(p => p[1]), [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+    const toEdge = (x, z) => Math.min(...outline.map(([ax, az], i) => { const [bx, bz] = outline[(i + 1) % outline.length], dx = bx - ax, dz = bz - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); return Math.hypot(x - ax - dx * t, z - az - dz * t); }));
+    const toZone = (x, z) => Math.min(...zones.map(r => Math.hypot(Math.max(r.x0 - x, 0, x - r.x1), Math.max(r.z0 - z, 0, z - r.z1))));
+    let best = null, far = 0.05;
+    for (let i = 1; i < 24; i++) for (let j = 1; j < 24; j++) {
+        const x = x0 + (x1 - x0) * i / 24, z = z0 + (z1 - z0) * j / 24;
+        if (!polygonContains(outline, x, z)) continue;
+        const distance = Math.min(toEdge(x, z), toZone(x, z));
+        if (distance > far) { far = distance; best = [x, z]; }
+    }
+    return best;
+}
+
 /** Arkusz „Rzut posadzek”: materiał, wzór, kierunek układania i punkt startu w każdym pokoju. */
 function flooringDrawing(floorIdx) {
-    const floor = projectData.floors[floorIdx], mm = printState.scale / 1000, ink = '#1b1f27', red = '#c92a2a', holes = slabHoles(floorIdx), kinds = new Map(), fills = [], marks = [];
+    const floor = projectData.floors[floorIdx], mm = printState.scale / 1000, ink = '#1b1f27', red = '#c92a2a', holes = slabHoles(floorIdx), kinds = new Map(), fills = [], marks = [], trims = new Map();
+    const kindOf = (finish, area) => { const key = finishKey(finish), kind = kinds.get(key) || kinds.set(key, { mark: `P${kinds.size + 1}`, finish, area: 0 }).get(key); kind.area += area; return kind; };
     const items = printedFloor(floorIdx, true).items.filter(i => i.layer !== 'MEBLE'), rooms = getRooms(floorIdx).filter(r => !r.unlisted);
     for (const room of rooms) {
-        const finish = roomFinish(floorIdx, room, 'floors'), key = finishKey(finish), kind = kinds.get(key) || kinds.set(key, { mark: `P${kinds.size + 1}`, finish, area: 0 }).get(key);
-        kind.area += room.area;
+        const finish = roomFinish(floorIdx, room, 'floors'), zones = roomZones(floorIdx, room), all = floor.zones || [], kind = kindOf(finish, Math.max(0, room.area - zones.reduce((s, z) => s + z.area, 0)));
         const entry = roomEntry(floorIdx, room), start = (entry?.floors && entry.floorStart) || null, { outline } = room;
-        fills.push({ type: 'area', polygons: [outline], fill: paperColor(finish.color) }, { type: 'lines', lines: floorLines({ outline, holes, finish, start }).lines, width: 0.07, color: '#8d939c' });
-        const text = printedRooms(floorIdx, ink, false, r => r === room ? [kind.mark] : null)[0], mark = layingMark(outline, finish);
+        fills.push({ type: 'area', polygons: [outline], fill: paperColor(finish.color) }, { type: 'lines', lines: floorLines({ outline, holes, finish, start, zones: all }).lines, width: 0.07, color: '#8d939c' });
+        // Nazwa pokoju stojąca na polu: znak i strzałka materiału pokoju idą obok pola
+        const label = rows => printedRooms(floorIdx, ink, false, r => r === room ? rows : null)[0], full = label([kind.mark]), spot = full && zoneAt(all, full.x, full.y) ? besideZones(outline, all) : null;
+        const text = spot ? label([]) : full, mark = layingMark(outline, finish), place = spot ? { type: 'text', x: spot[0], y: spot[1], rows: [kind.mark], size: 2.1, color: ink, maxWidth: 1 } : text;
+        if (spot) marks.push(place);
+        for (const { zone, polygons, area } of zones) {
+            const own = zoneFinish(zone), { mark: name } = kindOf(own, area), above = all.slice(all.indexOf(zone) + 1);
+            fills.push({ type: 'area', polygons, fill: paperColor(own.color) }, { type: 'lines', lines: floorLines({ outline, holes, finish: own, start: { x: zone.x0, z: zone.z0 }, zones: above, within: zone }).lines, width: 0.07, color: '#8d939c' });
+            // Znak w środku największej części; gdy stoi tam nazwa pokoju, w rogu
+            const xs = polygons.map(p => ({ p, size: polygonAreaOf(p) })).sort((a, b) => b.size - a.size)[0].p, [x0, x1] = [Math.min(...xs.map(q => q[0])), Math.max(...xs.map(q => q[0]))], [z0, z1] = [Math.min(...xs.map(q => q[1])), Math.max(...xs.map(q => q[1]))];
+            const at = [[0.5, 0.5], [0.15, 0.15], [0.85, 0.15], [0.15, 0.85], [0.85, 0.85]].map(([u, v]) => [x0 + (x1 - x0) * u, z0 + (z1 - z0) * v]).find(q => polygonContains(xs, ...q) && (!text || Math.abs(q[0] - text.x) > 12 * mm || Math.abs(q[1] - text.y) > 7 * mm));
+            if (at) marks.push({ type: 'text', x: at[0], y: at[1], rows: [name], size: 2.1, color: ink, maxWidth: x1 - x0 });
+        }
+        for (const t of roomTrims(floorIdx, room)) (trims.get(t.kind) || trims.set(t.kind, []).get(t.kind)).push(t);
         if (text) marks.push(text);
         if (mark) {
-            const [x, z] = text ? [text.x, text.y] : mark.at, turn = mark.angle * Math.PI / 180, d = [Math.cos(turn), Math.sin(turn)], down = ((text?.rows.length || 0) * 1.5 + 3) * mm;
+            const [x, z] = place ? [place.x, place.y] : mark.at, turn = mark.angle * Math.PI / 180, d = [Math.cos(turn), Math.sin(turn)], down = ((place?.rows.length || 0) * 1.5 + 3) * mm;
             // Strzałka pod nazwą, a gdy tam nie ma miejsca, nad nią albo obok; w małym pokoju krótsza
             const arrow = [6, 4, 2.5].flatMap(half => [[0, down], [0, -down], [11 * mm, 0], [-11 * mm, 0]].map(([dx, dz]) => ({ half: half * mm, at: [x + dx, z + dz + Math.sign(dz) * Math.abs(d[1]) * half * mm] })))
-                .find(({ half, at }) => [1, -1].every(s => polygonContains(outline, at[0] + s * d[0] * half * 1.15, at[1] + s * d[1] * half * 1.15)));
+                .find(({ half, at }) => [1, -1].every(s => polygonContains(outline, at[0] + s * d[0] * half * 1.15, at[1] + s * d[1] * half * 1.15) && (!spot || !zoneAt(all, at[0] + s * d[0] * half, at[1] + s * d[1] * half))));
             if (arrow) {
                 const p = (u, v) => [arrow.at[0] + d[0] * u - d[1] * v, arrow.at[1] + d[1] * u + d[0] * v], h = arrow.half, wing = 1.1 * mm;
                 marks.push({ type: 'lines', lines: [[p(-h, 0), p(h, 0)], [p(h - wing, wing), p(h, 0), p(h - wing, -wing)], [p(-h + wing, wing), p(-h, 0), p(-h + wing, -wing)]], width: 0.3, color: ink });
@@ -17703,6 +17938,11 @@ function flooringDrawing(floorIdx) {
         const [name, ...details] = finishName(finish).split(', '); // długa nazwa w jednym wierszu zmniejszyłaby całą legendę
         return { lines: [frame], color: '#5c636e', fill: paperColor(finish.color), rows: [`${mark}: ${name}`, [...details, formatArea(area)].join(', ')] };
     });
+    if (trims.size) {
+        const list = [...trims.values()].flat();
+        fills.push({ type: 'lines', lines: list.map(t => [t.a, t.b]), width: 0.4, color: '#5c4a1e' });
+        legend.push({ lines: [[[0, 0.3], [1, 0.3]]], color: '#5c4a1e', rows: [`Listwa: ${[...trims].map(([kind, own]) => `${ZONE_TRIMS[kind].name} ${trimLength(own).toFixed(2).replace('.', ',')} m`).join(', ')}`] });
+    }
     if (marks.some(i => i.type === 'lines' && i.color === ink)) legend.push({ lines: [[[0, 0.3], [1, 0.3]], [[0.8, 0.1], [1, 0.3], [0.8, 0.5]], [[0.2, 0.1], [0, 0.3], [0.2, 0.5]]], color: ink, rows: ['Kierunek układania'] });
     if (marks.some(i => i.color === red)) legend.push({ lines: [[[0, 0.5], [1, 0.5]], [[0.5, 0], [0.5, 1]]], color: red, rows: ['Punkt startu: róg płytki'] });
     return { title: `Rzut posadzek: ${floor.name}`, items: [...fills, ...items, ...marks], pad: { left: 4, right: 4, top: 4, bottom: 4 }, legend, isPlan: true };
@@ -17970,6 +18210,7 @@ function paintTargetAt(clientX, clientY) {
             const miter = solveWallMiters([front.wall]).get(front.wall.id);
             return wallTarget({ wall: front.wall, miter, holder: dormer, base: front.base, shape: computeWallShape(front.wall, miter, { elevationY: front.base }, currentRoofFaces, true), paint: front.paint }, hit.point);
         }
+        if (info?.kind === 'FLOOR_ZONE') return zoneTarget(info.floorIdx, info.field);
         if (info?.kind === 'SLAB' || info?.kind === 'FLOOR') {
             if (normal.y < -0.5) return { error: 'Sufity są zawsze białe' };
             if (normal.y < 0.5 && info.floorIdx === currentPlinth().index && currentPlinth().height) return plinthTarget();
@@ -18058,6 +18299,11 @@ function openingTarget(opening) {
         }
     };
 }
+
+const zoneTarget = (floorIdx, zone) => ({
+    place: 'floors', label: 'Pole podłogi', current: zoneFinish(zone), zone: { floorIdx, zone },
+    apply: (scope, finish) => { zone.finish = finish || { ...houseFinish('floors') }; }
+});
 
 function floorTarget(floorIdx, point) {
     const place = roomPlace(floorIdx, point.x, point.z);
@@ -18237,6 +18483,12 @@ function previewPaint(target, pieces = null) {
             }
         }
     }
+    if (target.zone) {
+        const { floorIdx, zone } = target.zone, { elevationY } = projectData.floors[floorIdx];
+        for (const piece of listedRooms(floorIdx).flatMap(room => roomZones(floorIdx, room)).filter(s => s.zone === zone).flatMap(s => s.polygons).flatMap(p => floorPieces(floorSlabs(floorIdx), p, material, zonePattern(zone), 0.01))) {
+            polygons.push({ ...piece, points: piece.points.map(p => ({ ...p, y: p.y + elevationY })) });
+        }
+    }
     if (target.room) {
         const { floorIdx, room } = target.room, { elevationY } = projectData.floors[floorIdx], pattern = floorPattern(floorIdx, room);
         for (const t of THREE.ShapeUtils.triangulateShape(room.outline.map(([x, z]) => new THREE.Vector2(x, z)), [])) {
@@ -18368,6 +18620,15 @@ function finishControls({ value, place = null, emptyLabel = '', label, onChange 
         check.addEventListener('change', () => onChange(readFinish({ ...value, turn: check.checked })));
         turn.append(check, caption);
         box.append(turn);
+    }
+    if (spec.laying) {
+        const laying = document.createElement('select');
+        laying.append(...spec.laying.map(id => new Option(LAYING_NAMES[id], id)));
+        laying.value = value.laying || 'DECK';
+        laying.title = 'Układ desek';
+        laying.setAttribute('aria-label', `Układ desek: ${label}`);
+        laying.addEventListener('change', () => onChange(readFinish({ ...value, laying: laying.value })));
+        box.append(laying);
     }
     if (spec.layouts) {
         const layout = document.createElement('select'), change = more => onChange(readFinish({ ...value, ...more }));
@@ -18811,6 +19072,10 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
     }
     if (activeTool === 'TILE') {
         tileRoom(clientX, clientY);
+        return;
+    }
+    if (activeTool === 'FLOOR_ZONE') {
+        clickZone(clientX, clientY, shiftHeld);
         return;
     }
     if (activeTool === 'CEILING') {
@@ -19262,6 +19527,10 @@ function handleSelectionByObject(curr, additive = false) {
         selectedItem = { type: kind, id: curr.userData.field.id };
         activeMepCategory = 'FLOOR_HEATING';
         setTelemetry('Zaznaczono: ogrzewanie podłogowe (M: przesuń, Delete: usuń)');
+    } else if (kind === 'FLOOR_ZONE') {
+        const { field } = curr.userData;
+        selectedItem = { type: kind, id: field.id };
+        setTelemetry(`Zaznaczono pole podłogi: ${finishName(zoneFinish(field))}, ${formatCm(field.x1 - field.x0)} × ${formatCm(field.z1 - field.z0)} cm (M: przesuń, Delete: usuń)`);
     } else if (kind === 'SLAB_OPENING') {
         const h = curr.userData.slabOpening;
         selectedItem = { type: 'SLAB_OPENING', id: h.id };
@@ -19511,6 +19780,13 @@ function startMovingSelectedItem() {
         selectTool('MOVE_OBJECT');
         rebuildEntireScene();
         setTelemetry('Przesuwanie pola podłogówki (LPM: postaw, Esc: anuluj).');
+    } else if (item.type === 'FLOOR_ZONE') {
+        const field = floor.zones?.find(f => f.id === item.id);
+        if (!field) return;
+        movingObject = { type: item.type, id: item.id, rect: { ...field }, basePt: null };
+        selectTool('MOVE_OBJECT');
+        rebuildEntireScene();
+        setTelemetry('Przesuwanie pola podłogi (LPM: postaw, Shift: bez przyciągania, Esc: anuluj).');
     } else if (item.type === 'CEILING_FIELD') {
         const field = floor.ceilings?.find(f => f.id === item.id);
         if (!field) return;
@@ -19592,6 +19868,10 @@ function commitMovingObject(clientX, clientY, shiftHeld) {
     }
     if (movingObject.type === 'CEILING_FIELD') {
         clickCeiling(clientX, clientY);
+        return;
+    }
+    if (movingObject.type === 'FLOOR_ZONE') {
+        clickZone(clientX, clientY, shiftHeld);
         return;
     }
     if (movingObject.type === 'PAVING') {
@@ -19769,6 +20049,8 @@ function requestDeleteSelectedItemWithConfirm() {
     } else if (selectedItem.type === 'CEILING' || selectedItem.type === 'CEILING_FIELD') {
         const found = findCeiling(selectedItem), name = ceilingName(found?.kind || 'RECT');
         itemLabel = `${name[0].toUpperCase()}${name.slice(1)}${found?.room ? ` (${found.room.name || 'pokój'})` : ''}`;
+    } else if (selectedItem.type === 'FLOOR_ZONE') {
+        itemLabel = 'Pole podłogi';
     } else if (selectedItem.type === 'MOULDING') {
         const found = findMoulding(selectedItem.id);
         itemLabel = found ? `${MOULDINGS[found.part].name} przy jednej ścianie (${found.room.name || 'pokój'})` : 'Listwa';
@@ -19811,6 +20093,8 @@ function removeItem(fl, item) {
     } else if (item.type === 'CEILING') {
         const found = findCeiling(item);
         if (found) putCeiling(found, null);
+    } else if (item.type === 'FLOOR_ZONE') {
+        fl.zones = (fl.zones || []).filter(z => z.id !== item.id);
     } else if (item.type === 'CEILING_FIELD') {
         fl.ceilings = (fl.ceilings || []).filter(c => c.id !== item.id);
     } else if (item.type === 'GATE') {
@@ -20682,12 +20966,15 @@ function updateActiveToolSummary() {
     const isCeilingActive = activeTool === 'CEILING' || (activeTool === 'SELECT' && !!selectedCeiling());
     document.getElementById('opt-ceiling').classList.toggle('active', isCeilingActive);
     if (isCeilingActive) syncCeilingOptions();
+    const isZoneActive = activeTool === 'FLOOR_ZONE' || (activeTool === 'SELECT' && !!selectedZone());
+    document.getElementById('opt-zone').classList.toggle('active', isZoneActive);
+    if (isZoneActive) syncZoneOptions();
     const isWallEditActive = WALL_EDIT_TOOLS.includes(activeTool);
     document.getElementById('opt-wall-edit').classList.toggle('active', isWallEditActive);
     document.getElementById('field-offset').style.display = activeTool === 'OFFSET_WALL' ? '' : 'none';
     document.getElementById('field-trim-single').style.display = activeTool === 'TRIM_WALL' ? '' : 'none';
     document.getElementById('field-wall-rect').style.display = activeTool === 'DRAW_WALL' ? '' : 'none';
-    const isSelectActive = !isMouldingActive && !isCeilingActive && !isWallEditActive && !isGateActive && !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isNoteActive && !isKitchenActive && !isWardrobeActive && !isTileActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive && !isPvActive;
+    const isSelectActive = !isMouldingActive && !isCeilingActive && !isZoneActive && !isWallEditActive && !isGateActive && !isPavingActive && !isPaintActive && !isSectionActive && !isMeasureActive && !isDimensionActive && !isNoteActive && !isKitchenActive && !isWardrobeActive && !isTileActive && !isWallActive && !isOpeningActive && !isGarageDoorActive && !isColumnActive && !isFurnitureActive && !isMepActive && !isCalibrateActive && !isRoofActive && !isStairActive && !isRoofWindowActive && !isDormerActive && !isBalconyActive && !isPvActive;
 
     if (optWall) optWall.classList.toggle('active', isWallActive);
     if (optOpening) optOpening.classList.toggle('active', isOpeningActive);
@@ -20699,7 +20986,7 @@ function updateActiveToolSummary() {
         if (isMepActive) syncMepOptions();
         const menuLayer = ['PLACE_MEP', 'DRAW_HEATING'].includes(activeTool) ? typeOf(activeMepCategory).layer : null;
         document.querySelectorAll('.mep-menu-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.mepLayer === menuLayer));
-        document.getElementById('btn-interior').classList.toggle('active', activeTool === 'MOULDING' || activeTool === 'CEILING');
+        document.getElementById('btn-interior').classList.toggle('active', ['MOULDING', 'CEILING', 'FLOOR_ZONE'].includes(activeTool));
         document.getElementById('tool-kitchen').classList.toggle('active', isKitchenActive);
     }
     document.getElementById('opt-roof-window')?.classList.toggle('active', isRoofWindowActive);
@@ -20840,6 +21127,9 @@ function updateActiveToolSummary() {
         case 'DRAW_VANITY':
             summaryEl.textContent = WARDROBE_TOOLS[activeTool].name;
             break;
+        case 'FLOOR_ZONE':
+            summaryEl.textContent = 'Pole podłogi';
+            break;
         case 'CEILING':
             summaryEl.textContent = CEILING_KINDS[ceilingDraft.kind];
             break;
@@ -20919,7 +21209,7 @@ function applyOpeningDefaults(toolName) {
     for (const id of ['chk-open-to-roof', 'chk-open-knee', 'chk-open-balcony']) document.getElementById(id).checked = false;
 }
 
-const SELECTION_LABELS = { CEILING: 'sufit podwieszany', CEILING_FIELD: 'prostokąt sufitu', MOULDING: 'listwa', GATE: 'brama', WALL: 'ściana', OPENING: 'okno lub drzwi', COLUMN: 'słup', FURNITURE: 'mebel', NOTE: 'notatka', CHIMNEY: 'komin', SLAB_OPENING: 'otwór w stropie', ROOF: 'dach', STAIR: 'schody', ROOF_WINDOW: 'okno dachowe', DORMER: 'lukarna', BALCONY: 'balkon', DIMENSION: 'linia wymiarowa', SECTION: 'przekrój', PAVING: 'nawierzchnia', MEP: 'punkt instalacji', CEILING_LIGHT: 'lampa sufitowa', HEATING_FIELD: 'ogrzewanie podłogowe' };
+const SELECTION_LABELS = { CEILING: 'sufit podwieszany', CEILING_FIELD: 'prostokąt sufitu', FLOOR_ZONE: 'pole podłogi', MOULDING: 'listwa', GATE: 'brama', WALL: 'ściana', OPENING: 'okno lub drzwi', COLUMN: 'słup', FURNITURE: 'mebel', NOTE: 'notatka', CHIMNEY: 'komin', SLAB_OPENING: 'otwór w stropie', ROOF: 'dach', STAIR: 'schody', ROOF_WINDOW: 'okno dachowe', DORMER: 'lukarna', BALCONY: 'balkon', DIMENSION: 'linia wymiarowa', SECTION: 'przekrój', PAVING: 'nawierzchnia', MEP: 'punkt instalacji', CEILING_LIGHT: 'lampa sufitowa', HEATING_FIELD: 'ogrzewanie podłogowe' };
 
 const ROOF_FIELDS = {
     pitch: { id: 'inp-roof-pitch', min: 5, max: 75, digits: 0 },
@@ -21146,7 +21436,7 @@ function selectTool(toolName) {
     stairStart = null;
     balconyStart = null;
     pendingSwitchId = null;
-    heatingStart = ceilingStart = null;
+    heatingStart = ceilingStart = zoneStart = null;
     sectionStart = null;
     paint.start = null;
     resetMeasure();
@@ -21190,6 +21480,9 @@ function selectTool(toolName) {
     } else if (toolName === 'ROOM_SIZE') {
         selectedItem = null;
         setTelemetry('Wymiary pokoju: wskaż miejsce w pokoju. Szerokość i długość liczą się od ściany do ściany przez to miejsce.');
+    } else if (toolName === 'FLOOR_ZONE') {
+        if (selectionList().length) { setSelection([]); rebuildEntireScene(); }
+        setTelemetry('Pole podłogi: wskaż dwa przeciwległe narożniki. Materiał i listwę wybierasz w panelu „Właściwości”.');
     } else if (toolName === 'CEILING') {
         if (selectionList().length) setSelection([]);
         showCeilings = false; // przebudowa także wtedy, gdy podgląd był już włączony

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { floorLines, layingMark, trimLength, zoneAt, zonePieces, zoneTrims } from '../StandaloneApp/wwwroot/floor-zones.js';
+import { floorLines, layingMark, trimLength, trimOf, zoneAt, zonePieces, zoneSurface, zoneTrims } from '../StandaloneApp/wwwroot/floor-zones.js';
 import { MATERIALS, patternTile, readFinish } from '../StandaloneApp/wwwroot/materials.js';
 import { polygonArea, polygonContains } from '../StandaloneApp/wwwroot/rooms.js';
 
@@ -128,6 +128,33 @@ test('kierunek układania i materiały bez wzoru', () => {
     assert.equal(layingMark(ROOM, { id: 'carpet' }), null);
     assert.deepEqual(lines(ROOM, { id: 'carpet' }), { lines: [], isDense: false });
     for (const id of Object.keys(MATERIALS).filter(id => MATERIALS[id].where.includes('floors'))) lines(ROOM, { id });
+});
+
+test('jodełka francuska: krawędzie desek pod skosem, wspólne dla sąsiadów i równoległe do osi kolumn', () => {
+    const room = [[0, 0], [3, 0], [3, 2.5], [0, 2.5]], column = 0.54 * Math.SQRT1_2, pitch = 0.09 * Math.SQRT2;
+    const { lines, isDense } = floorLines({ outline: room, finish: { id: 'planks', size: '9x54', laying: 'CHEVRON' } }), slanted = lines.filter(([a, b]) => Math.abs(a[0] - b[0]) > 1e-6);
+    assert.equal(isDense, false);
+    assert.equal(lines.length - slanted.length, Math.floor(3 / column)); // osie kolumn w całości, bez pionów w deskach
+    for (const [a, b] of slanted) near(Math.abs((b[1] - a[1]) / (b[0] - a[0])), 1, 1e-6);
+    // Długość krawędzi: jedna na deskę, deska ma pole column × pitch
+    const length = slanted.reduce((s, [a, b]) => s + Math.hypot(b[0] - a[0], b[1] - a[1]), 0);
+    near(length, 3 * 2.5 / pitch * Math.SQRT2, length * 0.02);
+    const turned = floorLines({ outline: room, finish: { id: 'planks', size: '9x54', laying: 'CHEVRON', turn: true } }).lines;
+    assert.equal(turned.filter(([a, b]) => Math.abs(a[1] - b[1]) < 1e-6).length, Math.floor(2.5 / column));
+    assert.deepEqual(['HERRINGBONE', 'CHEVRON'].map(laying => layingMark(room, { id: 'planks', size: '9x54', laying }).angle), [45, 90]);
+});
+
+test('wzór jednego pola i jego widoczne części', () => {
+    const room = [[0, 0], [4, 0], [4, 3], [0, 3]], zones = [{ id: 'a', x0: 1, z0: 1, x1: 3, z1: 2 }, { id: 'b', x0: 2.5, z0: 0, x1: 5, z1: 1.5 }, { id: 'c', x0: 9, z0: 9, x1: 10, z1: 10 }];
+    const finish = { id: 'tiles', size: '30x30', joint: 2 }, { lines } = floorLines({ outline: room, finish, within: zones[0], start: { x: 1, z: 1 }, zones: [zones[1]] });
+    assert.ok(lines.length);
+    for (const p of lines.flat()) assert.ok(p[0] >= 1 - 1e-6 && p[0] <= 3 + 1e-6 && p[1] >= 1 - 1e-6 && p[1] <= 2 + 1e-6 && !(p[0] > 2.5 + 1e-6 && p[1] < 1.5 - 1e-6));
+    const shown = zoneSurface(room, zones);
+    assert.deepEqual(shown.map(s => s.zone.id), ['a', 'b']);
+    const visible = zonePieces(room, zones).zones;
+    shown.forEach((s, i) => near(s.polygons.reduce((sum, p) => sum + polygonArea(p), 0), visible[i].visible, 1e-6));
+    assert.deepEqual([undefined, 'x', 'BRASS', 'NONE'].map(trim => trimOf({ trim })), ['STEEL', 'STEEL', 'BRASS', 'NONE']);
+    assert.deepEqual(zoneSurface(null, null), []);
 });
 
 test('puste i błędne dane', () => {

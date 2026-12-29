@@ -1,6 +1,6 @@
 # Wykończenie wnętrz na poziomie pracowni projektowej
 
-Stan: plan z 2026-12-29, zlecenia dla Gemini opisane. Fala 1 odebrana, wn1-c zrobione. Falę 2 (wn4-a, wn4-b, wn5-a) napisał Claude, bo limit Gemini był wyczerpany; wn4-c i wn5-c zrobione. Falę 3 (wn6-a, wn7-a, wn7-b, wn8-a) też napisał Claude; te moduły czekają na wn6-c, wn7-c i wn8-c. Dalsze kroki na sygnał.
+Stan: plan z 2026-12-29, zlecenia dla Gemini opisane. Fala 1 odebrana, wn1-c zrobione. Falę 2 (wn4-a, wn4-b, wn5-a) napisał Claude, bo limit Gemini był wyczerpany; wn4-c i wn5-c zrobione. Falę 3 (wn6-a, wn7-a, wn7-b, wn8-a) też napisał Claude; wn6-c zrobione, pozostałe moduły czekają na wn7-c i wn8-c. Dalsze kroki na sygnał.
 
 ## Po co
 Program dobrze liczy i rysuje bryłę, zabudowy i instalacje. Brakuje wyboru tego, co widać na końcu: osprzętu, lamp, tkanin i dodatków, oraz dokumentów, które pracownia oddaje wykonawcy.
@@ -63,7 +63,7 @@ Moduły są w `StandaloneApp/wwwroot/`, testy w `tests/`, opisy w `tools/zleceni
 | [ ] | wn3-c | wn3-a, wn2-c | wstawianie na ścianie, terenie i w podbitce, smugi jako świecące powierzchnie, scena „Wieczór”, obwód zewnętrzny z czujnikiem zmierzchu, smugi na zrzucie HQ; krzywa jasności smug do dobrania na ekranie (wprost z `a` smuga kinkietu ma tylko ok. 0,8 m) |
 | [x] | wn4-c | wn4-a, wn4-b | zebranie treści ścian z projektu, arkusze „Ściany: pokój” i „Rzut posadzek”, wejścia w przeglądarce projektu |
 | [x] | wn5-c | wn5-a | kolory części w panelu „Właściwości”, materiały na meblach, własny obraz w ramie |
-| [ ] | wn6-c | wn6-a, wn4-b | wybór układu desek (`laying`), równoległoboki w reliefie i w `floorLines` / `layingMark` (dziś biorą prostokąt obejmujący; tekstura już je rysuje), relief marmuru, słoje na jodełce francuskiej, narzędzie pola podłogi, listwy, zestawy kolorów pokoju, ilości w zestawieniu |
+| [x] | wn6-c | wn6-a, wn4-b | wybór układu desek (`laying`), równoległoboki w reliefie i w `floorLines` / `layingMark` (dziś biorą prostokąt obejmujący; tekstura już je rysuje), relief marmuru, słoje na jodełce francuskiej, narzędzie pola podłogi, listwy, zestawy kolorów pokoju, ilości w zestawieniu |
 | [ ] | wn7-c | wn7-a, wn7-b | arkusz karty pokoju, okno listy zakupów, CSV |
 | [ ] | wn8-c | wn8-a, wn2-c | luksy w „Statystykach” i w „Kontroli” |
 

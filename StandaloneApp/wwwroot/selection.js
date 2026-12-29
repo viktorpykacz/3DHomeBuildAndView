@@ -106,7 +106,7 @@ export function rectSelect(shapes, rect, mode) {
 
 const DIRECTIONS = { N: [0, -1], S: [0, 1], E: [1, 0], W: [-1, 0] };
 const round3 = v => Math.round(v * 1000) / 1000 + 0; // + 0 zamienia -0 na 0
-const RECT_TYPES = new Set(['SLAB_OPENING', 'HEATING_FIELD', 'CEILING_FIELD', 'BALCONY', 'STAIR', 'CHIMNEY']);
+const RECT_TYPES = new Set(['SLAB_OPENING', 'HEATING_FIELD', 'CEILING_FIELD', 'FLOOR_ZONE', 'BALCONY', 'STAIR', 'CHIMNEY']);
 
 /**
  * Przekształcenie płaszczyzny planu: odbicie względem osi przez c (mirror 'X' zmienia znak x, 'Z' znak z),
@@ -200,7 +200,7 @@ export function moveItems(floor, areas, items, move, chimneys = []) {
     const points = new Set([...ids('MEP'), ...ids('CEILING_LIGHT')]);
     [...(floor.ceilingLights || []), ...(floor.mepPoints || [])].forEach(m => { if (points.has(m.id)) { movePoint(m); turnDevice(m, false); moved++; } });
     if (t.square) {
-        for (const [list, type] of [[floor.slabOpenings, 'SLAB_OPENING'], [floor.floorHeating, 'HEATING_FIELD'], [floor.ceilings, 'CEILING_FIELD'], [floor.balconies, 'BALCONY']]) {
+        for (const [list, type] of [[floor.slabOpenings, 'SLAB_OPENING'], [floor.floorHeating, 'HEATING_FIELD'], [floor.ceilings, 'CEILING_FIELD'], [floor.zones, 'FLOOR_ZONE'], [floor.balconies, 'BALCONY']]) {
             each(list, type, r => Object.assign(r, t.rect(r)));
         }
         each(floor.stairs, 'STAIR', s => {

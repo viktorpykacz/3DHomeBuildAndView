@@ -17,7 +17,7 @@ export function projectItems(project) {
             add('OPENING', wall.openings, `WALL:${wall.id}`);
             add('MEP', wall.mep, `WALL:${wall.id}`);
         }
-        for (const [type, list] of [['COLUMN', 'columns'], ['FURNITURE', 'furnitures'], ['CEILING_LIGHT', 'ceilingLights'], ['MEP', 'mepPoints'], ['HEATING_FIELD', 'floorHeating'], ['CEILING_FIELD', 'ceilings'],
+        for (const [type, list] of [['COLUMN', 'columns'], ['FURNITURE', 'furnitures'], ['CEILING_LIGHT', 'ceilingLights'], ['MEP', 'mepPoints'], ['HEATING_FIELD', 'floorHeating'], ['CEILING_FIELD', 'ceilings'], ['FLOOR_ZONE', 'zones'],
             ['SLAB_OPENING', 'slabOpenings'], ['STAIR', 'stairs'], ['BALCONY', 'balconies'], ['DIMENSION', 'dimensions'], ['NOTE', 'notes']]) add(type, floor[list]);
     }
     add('ROOF', project.roofs);

@@ -1772,7 +1772,7 @@
                 <div class="ribbon-panel">
                     <div class="ribbon-panel-content">
                         <button id="tool-paint" class="ribbon-tool-btn lg" data-tool="PAINT" title="Pomaluj ścianę, elewację, podłogę, dach, okno albo drzwi"><svg class="ico" aria-hidden="true"><use href="#i-paint-roller"/></svg><span class="ribbon-label">Maluj</span></button>
-                        <button id="btn-interior" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Listwy, boazeria, sufity podwieszane, taśmy LED i belki: wybierz z listy i klikaj ściany albo pokoje"><svg class="ico" aria-hidden="true"><use href="#i-x-moulding"/></svg><span class="ribbon-label">Listwy i sufity ▾</span></button>
+                        <button id="btn-interior" class="ribbon-tool-btn lg mep-menu-btn" aria-haspopup="menu" title="Listwy, boazeria, sufity podwieszane, taśmy LED, belki, pola podłogi i zestawy kolorów pokoju"><svg class="ico" aria-hidden="true"><use href="#i-x-moulding"/></svg><span class="ribbon-label">Wykończenie ▾</span></button>
                         <button id="tool-tile" class="ribbon-tool-btn lg" data-tool="TILE" title="Płytki w pomieszczeniu: kliknij ścianę albo podłogę; w pasku opcji możesz też wybrać cały pokój naraz"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg><span class="ribbon-label">Płytki</span></button>
                         <button id="btn-materials" class="ribbon-tool-btn lg" title="Materiały całego domu, pięter i pokoi w jednym oknie"><svg class="ico" aria-hidden="true"><use href="#i-palette"/></svg><span class="ribbon-label">Materiały</span></button>
                         <button id="btn-custom-materials" class="ribbon-tool-btn lg" title="Własny materiał ze zrzutu ekranu ze sklepu (płytki, blaty, fronty, panele)"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span class="ribbon-label">Własne materiały</span></button>
@@ -2513,6 +2513,13 @@
                 <div id="field-ceiling-light" class="opt-field"><label for="inp-ceiling-light">Barwa LED:</label><select id="inp-ceiling-light"></select></div>
                 <label id="field-ceiling-color" class="opt-field">Kolor: <input id="inp-ceiling-color" type="color" value="#f2f2f2" /></label>
                 <span id="ceiling-hint" class="opt-hint"></span>
+            </div>
+            <div id="opt-zone" class="cad-opt-group">
+                <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-grid-3x3"/></svg>POLE PODŁOGI</span>
+                <div id="box-zone-finish" class="opt-field"></div>
+                <div class="opt-field" title="Na granicy z innym materiałem; przy ścianach listwy nie ma"><label for="inp-zone-trim">Listwa:</label><select id="inp-zone-trim"></select></div>
+                <div id="field-zone-size" class="opt-field"><label for="inp-zone-dx">Wymiary:</label><input id="inp-zone-dx" type="number" min="5" step="5" aria-label="Szerokość w cm" />×<input id="inp-zone-dz" type="number" min="5" step="5" aria-label="Długość w cm" /><span class="opt-unit">cm</span></div>
+                <span id="zone-hint" class="opt-hint"></span>
             </div>
             <div id="opt-note" class="cad-opt-group">
                 <span class="opt-badge"><svg class="ico" aria-hidden="true"><use href="#i-type"/></svg>NOTATKA</span>

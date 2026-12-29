@@ -11,6 +11,10 @@ const EPS = 1e-4;          // m, odsunięcie punktów sprawdzających strony odc
 const NARROW = 0.01;       // m, węższa fuga to jedna linia
 const MAX_WORK = 200000;   // odcinków przed połączeniem; powyżej rysuje się sam obrys
 
+/** Listwy na granicy pola: brak wpisu = STEEL. */
+export const ZONE_TRIMS = { STEEL: { name: 'stalowa', color: '#b9bcc0' }, BRASS: { name: 'mosiężna', color: '#b8954a' }, BLACK: { name: 'czarna', color: '#26282b' }, NONE: { name: 'bez listwy' } };
+export const trimOf = zone => (Object.hasOwn(ZONE_TRIMS, zone?.trim) ? zone.trim : 'STEEL');
+
 const isFinitePoint = p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]);
 const cleanOutline = outline => (Array.isArray(outline) ? outline.filter(isFinitePoint) : []);
 const rectOf = r => ({ u0: Math.min(r.x0, r.x1), u1: Math.max(r.x0, r.x1), y0: Math.min(r.z0, r.z1), y1: Math.max(r.z0, r.z1) });
@@ -61,6 +65,15 @@ export function zonePieces(outline, zones, holes = []) {
             return { id: zone.id, polygons, area: polygons.reduce((s, p) => s + polygonArea(p), 0), visible: seen.get(rects[i]) || 0 };
         })
     };
+}
+
+/** Widoczne części pól jako wypukłe wielokąty: [{ zone, polygons }], bez pól zakrytych w całości. */
+export function zoneSurface(outline, zones, holes = []) {
+    const list = rectsOf(zones), rects = list.map(rectOf), found = new Map();
+    for (const { polygon, rect } of convexPieces(cleanOutline(outline)).flatMap(p => splitFace(p, [...rects, ...rectsOf(holes).map(rectOf)]))) {
+        if (rects.includes(rect)) (found.get(rect) || found.set(rect, []).get(rect)).push(polygon);
+    }
+    return list.flatMap((zone, i) => (found.has(rects[i]) ? [{ zone, polygons: found.get(rects[i]) }] : []));
 }
 
 /** Pole leżące na wierzchu w punkcie albo null. */
@@ -118,7 +131,7 @@ const mod = (v, n) => ((v % n) + n) % n;
 
 /** Elementy kafla bez nadruków, cieni i ziaren, powiększone o połowę wąskiej fugi, żeby sąsiedzi mieli wspólną krawędź. */
 function tileCells(tile) {
-    const cells = tile.cells.filter(c => !c.part || c.part === 'wood');
+    const cells = tile.cells.filter(c => !c.points && (!c.part || c.part === 'wood'));
     // Odległość do sąsiada za prawą i górną krawędzią, także po drugiej stronie kafla
     const gapTo = (c, pos, size, side, across, period, periodAcross) => Math.min(...cells.map(o => {
         const gap = mod(o[pos] - c[pos] - c[size] + 1e-9, period) - 1e-9;
@@ -131,6 +144,33 @@ function tileCells(tile) {
     });
 }
 
+/** Boki desek ściętych pod kątem, odsunięte do środka szczeliny, żeby sąsiednie deski miały wspólną krawędź: [[a, b], ...]. */
+function polygonSides(tile) {
+    return tile.cells.filter(c => c.points && c.part === 'wood').flatMap(({ points }) => {
+        const turn = Math.sign(points.reduce((s, p, i) => { const q = points[(i + 1) % points.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)), n = points.length;
+        const lines = points.map((p, i) => {
+            const q = points[(i + 1) % n], length = Math.hypot(q[0] - p[0], q[1] - p[1]), d = [(q[0] - p[0]) / length, (q[1] - p[1]) / length], out = turn * (tile.polygonGap || 0) / 2;
+            return { p: [p[0] + d[1] * out, p[1] - d[0] * out], d };
+        });
+        const corners = lines.map((l, i) => { // przecięcie z poprzednim bokiem
+            const k = lines[(i + n - 1) % n], t = ((l.p[0] - k.p[0]) * l.d[1] - (l.p[1] - k.p[1]) * l.d[0]) / (k.d[0] * l.d[1] - k.d[1] * l.d[0]);
+            return [k.p[0] + k.d[0] * t, k.p[1] + k.d[1] * t];
+        });
+        return corners.map((p, i) => [p, corners[(i + 1) % n]]);
+    });
+}
+const isSlanted = ([a, b]) => Math.abs(a[0] - b[0]) > 1e-6 && Math.abs(a[1] - b[1]) > 1e-6;
+
+/** Ukośne krawędzie jednego kafla, każda raz. */
+function tileDiagonals(tile) {
+    const unique = new Map();
+    for (const side of polygonSides(tile).filter(isSlanted)) {
+        const [a, b] = side[0][0] < side[1][0] ? side : [side[1], side[0]], x = mod(a[0] + 1e-6, tile.width) - 1e-6, y = mod(a[1] + 1e-6, tile.height) - 1e-6;
+        unique.set([x, y, b[1] - a[1]].map(v => Math.round(v * 1e5)).join(), [[x, y], [x + b[0] - a[0], y + b[1] - a[1]]]);
+    }
+    return [...unique.values()];
+}
+
 /** Krawędzie elementów w jednym kaflu: [{ isVertical, pos, from, to }]. Element ciągnący się przez cały kafel nie ma tam końca. */
 function tileEdges(tile) {
     const edges = [];
@@ -138,6 +178,10 @@ function tileEdges(tile) {
         const isLong = c.x1 - c.x0 > tile.width - 1e-6, isTall = c.y1 - c.y0 > tile.height - 1e-6;
         if (!isLong) for (const pos of [c.x0, c.x1]) edges.push({ isVertical: true, pos, from: c.y0, to: c.y1 });
         if (!isTall) for (const pos of [c.y0, c.y1]) edges.push({ isVertical: false, pos, from: c.x0, to: c.x1 });
+    }
+    for (const [a, b] of polygonSides(tile).filter(s => !isSlanted(s))) {
+        const isVertical = Math.abs(a[0] - b[0]) < 1e-6, along = isVertical ? 1 : 0;
+        edges.push({ isVertical, pos: a[1 - along], from: Math.min(a[along], b[along]), to: Math.max(a[along], b[along]) });
     }
     // Położenie liczone w obrębie kafla; kopie z drugiej strony dają wtedy ten sam odcinek
     const unique = new Map();
@@ -160,14 +204,16 @@ const joined = spans => {
 /**
  * Linie wzoru posadzki przycięte do obrysu, bez pól i otworów: { lines: [[[x, z], [x, z]], ...], isDense }.
  * Fuga węższa niż 1 cm to jedna linia, a odcinki w jednej linii są połączone. Ponad `limit` odcinków zostaje co n-ty rząd,
- * a przy bardzo gęstym wzorze sam obrys.
+ * a przy bardzo gęstym wzorze sam obrys. within { x0, z0, x1, z1 } ogranicza wzór do jednego pola.
  */
-export function floorLines({ outline, holes = [], finish, start = null, zones = [], limit = 4000 } = {}) {
-    const room = cleanOutline(outline), clean = readFinish(finish), tile = room.length >= 3 && clean ? patternTile(clean) : null, edges = tile ? tileEdges(tile) : [];
-    if (!edges.length) return { lines: [], isDense: false };
+export function floorLines({ outline, holes = [], finish, start = null, zones = [], within = null, limit = 4000 } = {}) {
+    const room = cleanOutline(outline), clean = readFinish(finish), tile = room.length >= 3 && clean ? patternTile(clean) : null, edges = tile ? tileEdges(tile) : [], diagonals = tile ? tileDiagonals(tile) : [], only = isRect(within) ? rectOf(within) : null;
+    if (!edges.length && !diagonals.length) return { lines: [], isDense: false };
     const xs = room.map(p => p[0]), zs = room.map(p => p[1]), box = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs) };
+    if (only) Object.assign(box, { x0: Math.max(box.x0, only.u0), x1: Math.min(box.x1, only.u1), z0: Math.max(box.z0, only.y0), z1: Math.min(box.z1, only.y1) });
+    if (box.x1 <= box.x0 || box.z1 <= box.z0) return { lines: [], isDense: false };
     const sx = Number.isFinite(start?.x) ? start.x : 0, sz = Number.isFinite(start?.z) ? start.z : 0;
-    if ((box.x1 - box.x0) * (box.z1 - box.z0) / (tile.width * tile.height) * edges.length > MAX_WORK) return { lines: room.map((p, i) => [[...p], [...room[(i + 1) % room.length]]]), isDense: true };
+    if ((box.x1 - box.x0) * (box.z1 - box.z0) / (tile.width * tile.height) * (edges.length + diagonals.length) > MAX_WORK) return { lines: room.map((p, i) => [[...p], [...room[(i + 1) % room.length]]]), isDense: true };
 
     const rows = new Map(); // położenie linii → odcinki na niej
     for (const e of edges) {
@@ -179,13 +225,22 @@ export function floorLines({ outline, holes = [], finish, start = null, zones = 
             rows.set(key, row);
         }
     }
-    const covers = [...rectsOf(zones), ...rectsOf(holes)].map(rectOf), shapes = [room, ...covers.map(cornersOf)];
-    const isFloor = ([x, z]) => polygonContains(room, x, z) && !covers.some(r => isIn(r, x, z));
+    const covers = [...rectsOf(zones), ...rectsOf(holes)].map(rectOf), shapes = [room, ...[...covers, ...(only ? [only] : [])].map(cornersOf)];
+    const isFloor = ([x, z]) => polygonContains(room, x, z) && (!only || isIn(only, x, z)) && !covers.some(r => isIn(r, x, z));
     const groups = [...rows.values()].sort((a, b) => a.isVertical - b.isVertical || a.pos - b.pos).map(({ isVertical, pos, spans }) => {
         const [lo, hi] = isVertical ? [box.z0, box.z1] : [box.x0, box.x1], point = v => isVertical ? [pos, v] : [v, pos], axis = isVertical ? 1 : 0;
         const free = keptParts(point(lo), point(hi), shapes, (p, q) => isFloor(p) && isFloor(q)).map(([p, q]) => [p[axis], q[axis]]);
         return joined(spans).flatMap(([a, b]) => free.map(([c, d]) => [Math.max(a, c), Math.min(b, d)])).filter(([a, b]) => b - a > 1e-3).map(([a, b]) => [point(a), point(b)]);
     }).filter(g => g.length);
+    for (const [a, b] of diagonals) {
+        const [low, high] = [Math.min(a[1], b[1]), Math.max(a[1], b[1])];
+        for (let i = Math.floor((box.x0 - sx - b[0]) / tile.width); sx + a[0] + i * tile.width < box.x1; i++) {
+            for (let j = Math.floor((box.z0 - sz - high) / tile.height); sz + low + j * tile.height < box.z1; j++) {
+                const at = p => [sx + p[0] + i * tile.width, sz + p[1] + j * tile.height], parts = keptParts(at(a), at(b), shapes, (p, q) => isFloor(p) && isFloor(q));
+                if (parts.length) groups.push(parts);
+            }
+        }
+    }
     const count = groups.reduce((s, g) => s + g.length, 0);
     if (count <= limit) return { lines: groups.flat(), isDense: false };
     for (let n = Math.max(2, Math.ceil(count / Math.max(1, limit))); n <= groups.length; n++) {
@@ -201,6 +256,6 @@ export function layingMark(outline, finish) {
     const cells = tile ? tile.cells.filter(c => !c.part || c.part === 'wood') : [];
     if (!place || !cells.length) return null;
     const isFlat = cells.some(c => c.w > c.h * 1.02), isUpright = cells.some(c => c.h > c.w * 1.02);
-    const isHerringbone = clean.layout === 'HERRINGBONE' || clean.id === 'herringbone';
+    const isHerringbone = clean.layout === 'HERRINGBONE' || clean.laying === 'HERRINGBONE' || clean.id === 'herringbone';
     return { at: [place.x, place.z], angle: isHerringbone ? 45 : isUpright && !isFlat ? 90 : 0 };
 }
