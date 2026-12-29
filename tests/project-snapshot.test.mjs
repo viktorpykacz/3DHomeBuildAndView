@@ -59,3 +59,16 @@ test('mapa działki jest trzymana jak podkład piętra', () => {
     assert.deepEqual(store.unpack(json), project);
     assert.deepEqual(store.unpack(store.pack({ ...makeProject(), outdoor: { areas: [] } })).outdoor, { areas: [] });
 });
+
+test('obraz na meblu jest trzymany raz, także w wariantach', () => {
+    const store = makeStore(), project = makeProject(), before = store.pack(makeProject()), count = store.images.size;
+    const furnitures = () => [{ id: 'f1', assetId: 'picture', photo: { dataUrl: image('P'), width: 4, height: 3 } }, { id: 'f2', assetId: 'rug' }];
+    project.floors[0].furnitures = furnitures();
+    project.variants = [{ id: 'v1', name: 'A' }, { id: 'v2', name: 'B', data: { floors: [{ id: 'x', furnitures: furnitures() }] } }];
+    const copy = structuredClone(project), json = store.pack(project);
+    assert.equal(store.images.size, count + 1);
+    assert.ok(!json.includes(image('P')));
+    assert.deepEqual(project, copy);
+    assert.deepEqual(store.unpack(json), project);
+    assert.deepEqual(store.unpack(before), makeProject());
+});

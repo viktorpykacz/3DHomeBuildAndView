@@ -187,3 +187,36 @@ test('kolory części: obce części i błędne wartości odpadają', async () =
     assert.equal(cleanColors('kitchen_base', { front: '#ffffff' }), null);
     assert.equal(cleanColors('nie_ma', { front: '#ffffff' }), null);
 });
+
+test('wartość części mebla: kolor, materiał z rysunkiem, własny materiał', async () => {
+    const { readSurface, surfaceValue, slotTextures, TEXTURES, FURNITURE: all, furnitureSlots, cleanColors } = await import('../StandaloneApp/wwwroot/furniture.js');
+    assert.deepEqual(readSurface('#AABBCC'), { color: '#aabbcc' });
+    assert.deepEqual(readSurface('velvet-2f4a3c'), { color: '#2f4a3c', texture: 'velvet' });
+    assert.deepEqual(readSurface('u_len-1'), { custom: 'u_len-1' });
+    for (const bad of [null, undefined, 7, '', 'velvet', 'velvet-xyz', 'nieznany-2f4a3c', 'constructor-2f4a3c', '#fff']) assert.equal(readSurface(bad), null);
+    for (const texture of Object.keys(TEXTURES)) assert.deepEqual(readSurface(surfaceValue(texture, '#2F4A3C')), { color: '#2f4a3c', texture });
+    assert.equal(surfaceValue(null, '#2F4A3C'), '#2f4a3c');
+    for (const id of Object.keys(all)) for (const { mat } of furnitureSlots(id)) for (const t of slotTextures(mat)) {
+        assert.ok(TEXTURES[t]);
+        assert.deepEqual(cleanColors(id, { [mat]: surfaceValue(t, '#102030') }), { [mat]: `${t}-102030` });
+    }
+});
+
+test('własny obraz: przycięty bez zniekształceń, zestaw ram dzieli jeden obraz', async () => {
+    const { photoRects, PHOTO_PARTS, isFlatPhoto } = await import('../StandaloneApp/wwwroot/furniture.js');
+    for (const [id, mat] of Object.entries(PHOTO_PARTS)) {
+        const parts = furnitureParts(id, FURNITURE[id].size).filter(p => p.mat === mat), isFlat = isFlatPhoto(id);
+        assert.ok(parts.length);
+        for (const aspect of [0.5, 1, 2.4]) {
+            const rects = photoRects(parts, aspect, isFlat);
+            rects.forEach((r, i) => {
+                assert.ok(r.u0 >= -1e-9 && r.v0 >= -1e-9 && r.u1 <= 1 + 1e-9 && r.v1 <= 1 + 1e-9 && r.u1 > r.u0 && r.v1 > r.v0);
+                const p = parts[i], shape = p.w / (isFlat ? p.d : p.h);
+                near((r.u1 - r.u0) * aspect / (r.v1 - r.v0), shape, 1e-6, `${id}: proporcje`);
+            });
+            if (parts.length > 1) assert.ok(rects[0].u1 <= rects[1].u0 && rects[1].u1 <= rects[2].u0);
+            const us = [Math.min(...rects.map(r => r.u0)), Math.max(...rects.map(r => r.u1))], vs = [Math.min(...rects.map(r => r.v0)), Math.max(...rects.map(r => r.v1))];
+            assert.ok(Math.abs(us[1] - us[0] - 1) < 1e-9 || Math.abs(vs[1] - vs[0] - 1) < 1e-9); // jeden wymiar w całości
+        }
+    }
+});

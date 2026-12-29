@@ -1191,6 +1191,11 @@
         #properties-body .opt-field select { min-width: 0; max-width: 100%; }
         #properties-body .opt-field input[type="number"] { width: 70px; }
         #properties-body .opt-unit { min-width: 16px; }
+        #furn-looks { display: flex; gap: 9px; }
+        #furn-looks:empty { display: none; }
+        #furn-looks input[type="color"] { width: 30px; height: 22px; padding: 1px; background: var(--ui-field); border: 1px solid var(--ui-field-line); border-radius: 3px; cursor: pointer; }
+        #properties-body #furn-looks { flex-direction: column; padding-top: 9px; border-top: 1px solid var(--ui-line); }
+        #properties-body #furn-looks select { flex: 1 1 90px; max-width: 130px; }
         #properties-body .opt-text { white-space: normal; }
         #properties-body .opt-hint { display: none; }
         #properties-body .cad-btn { justify-content: center; }
@@ -2376,6 +2381,7 @@
                     <span class="opt-unit">°</span>
                 </div>
                 <button id="btn-furn-configure" class="cad-btn" style="display:none" title="Segmenty wnętrza (drążki, półki, szuflady) i rodzaj drzwi">Konfiguruj szafę</button>
+                <div id="furn-looks"></div>
                 <span class="opt-hint">Klawisz R: obróć o 45° | PPM: menu kontekstowe</span>
             </div>
 

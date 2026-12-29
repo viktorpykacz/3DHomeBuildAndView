@@ -31,6 +31,9 @@ export class SnapshotStore {
         const packed = { ...project, floors: project.floors.map(floor => floor.blueprint?.dataUrl ? { ...floor, blueprint: ref(floor.blueprint) } : floor) };
         if (project.outdoor?.map?.dataUrl) packed.outdoor = { ...project.outdoor, map: ref(project.outdoor.map) };
         if (project.journal?.length) packed.journal = project.journal.map(entry => entry.photos?.length ? { ...entry, photos: entry.photos.map(ref) } : entry);
+        const isPictured = f => !!f.photo?.dataUrl, withPhotos = floor => floor.furnitures?.some(isPictured) ? { ...floor, furnitures: floor.furnitures.map(f => isPictured(f) ? { ...f, photo: ref(f.photo) } : f) } : floor;
+        packed.floors = packed.floors.map(withPhotos);
+        if (project.variants?.some(v => v.data?.floors)) packed.variants = project.variants.map(v => v.data?.floors ? { ...v, data: { ...v.data, floors: v.data.floors.map(withPhotos) } } : v);
         return JSON.stringify(packed);
     }
 
@@ -47,6 +50,7 @@ export class SnapshotStore {
     }
 }
 
-/** Miejsca z odwołaniem do obrazu: podkłady pięter, mapa działki i zdjęcia dziennika budowy. */
-const holders = project => [...project.floors.map(floor => floor.blueprint), project.outdoor?.map, ...(project.journal || []).flatMap(entry => entry.photos || [])]
+const furniturePhotos = floors => (floors || []).flatMap(floor => (floor.furnitures || []).map(f => f.photo));
+/** Miejsca z odwołaniem do obrazu: podkłady pięter, mapa działki, zdjęcia dziennika budowy i obrazy na meblach (także w wariantach). */
+const holders = project => [...project.floors.map(floor => floor.blueprint), project.outdoor?.map, ...(project.journal || []).flatMap(entry => entry.photos || []), ...furniturePhotos(project.floors), ...(project.variants || []).flatMap(v => furniturePhotos(v.data?.floors))]
     .filter(holder => typeof holder?.dataUrl === 'string' && holder.dataUrl.startsWith(REF));

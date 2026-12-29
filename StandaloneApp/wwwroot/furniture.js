@@ -510,6 +510,38 @@ export function cleanColors(assetId, colors) {
     return kept.length ? Object.fromEntries(kept) : null;
 }
 
+/** Materiały z rysunkiem; wartość części to `<materiał>-<rrggbb>`, np. „velvet-2f4a3c”. */
+export const TEXTURES = { weave: 'Tkanina', boucle: 'Boucle', velvet: 'Welur', cord: 'Sztruks', leather: 'Skóra', grain: 'Drewno', stone: 'Kamień' };
+const SOFT_TEXTURES = ['weave', 'boucle', 'velvet', 'cord', 'leather'], HARD_TEXTURES = ['grain', 'stone'];
+const SLOT_TEXTURES = { fabric: SOFT_TEXTURES, linen: SOFT_TEXTURES, wood: HARD_TEXTURES, white: HARD_TEXTURES, front: HARD_TEXTURES, dark: HARD_TEXTURES, ceramic: ['stone'] };
+export const slotTextures = mat => SLOT_TEXTURES[mat] || [];
+
+/** Zapisana wartość części: { color, texture? } albo { custom: id własnego materiału }; null, gdy nieznana. */
+export function readSurface(value) {
+    if (typeof value !== 'string') return null;
+    if (/^#[0-9a-f]{6}$/i.test(value)) return { color: value.toLowerCase() };
+    if (/^u_[a-z0-9_-]+$/.test(value)) return { custom: value };
+    const [, texture, color] = /^([a-z]+)-([0-9a-f]{6})$/.exec(value) || [];
+    return texture && Object.hasOwn(TEXTURES, texture) ? { color: `#${color}`, texture } : null;
+}
+export const surfaceValue = (texture, color) => texture ? `${texture}-${color.slice(1).toLowerCase()}` : color.toLowerCase();
+
+/** Meble z własnym obrazem (furn.photo = { dataUrl, width, height }) i część, na której on leży. */
+export const PHOTO_PARTS = { picture: 'fabric', picture_set: 'fabric', rug: 'linen', rug_round: 'linen' };
+export const isFlatPhoto = assetId => assetId.startsWith('rug');
+
+/**
+ * Wycinek obrazu { u0, v0, u1, v1 } dla każdej bryły: obraz wypełnia całość bez zniekształceń (nadmiar jest ucinany po równo),
+ * a zestaw ram pokazuje kolejne fragmenty jednego obrazu. aspect = szerokość / wysokość; na dywanie góra obrazu leży z tyłu.
+ */
+export function photoRects(parts, aspect, isFlat) {
+    const spans = parts.map(p => ({ x0: p.x - p.w / 2, x1: p.x + p.w / 2, ...(isFlat ? { y0: -p.z - p.d / 2, y1: -p.z + p.d / 2 } : { y0: p.y, y1: p.y + p.h }) }));
+    const x0 = Math.min(...spans.map(s => s.x0)), x1 = Math.max(...spans.map(s => s.x1)), y0 = Math.min(...spans.map(s => s.y0)), y1 = Math.max(...spans.map(s => s.y1));
+    const k = (aspect > 0 ? aspect : 1) / ((x1 - x0) / (y1 - y0)), w = Math.min(1, 1 / k), h = Math.min(1, k); // widoczna część obrazu
+    const u = x => (1 - w) / 2 + w * (x - x0) / (x1 - x0), v = y => (1 - h) / 2 + h * (y - y0) / (y1 - y0);
+    return spans.map(s => ({ u0: u(s.x0), v0: v(s.y0), u1: u(s.x1), v1: v(s.y1) }));
+}
+
 // ---- Uchwyty frontów kuchni, zapisane w meblu jako handle i handleColor ----
 export const HANDLES = { NONE: 'Bez uchwytów', BAR: 'Relingi', KNOB: 'Gałki', EDGE: 'Listwy na krawędzi frontu' };
 export const HANDLE_COLORS = { inox: ['Stal', '#ced4da'], black: ['Czarne', '#22262a'], brass: ['Mosiądz', '#b08d4a'], white: ['Białe', '#f1f3f5'] };

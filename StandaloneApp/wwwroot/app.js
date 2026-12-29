@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
-import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, fitToWindow, frontHandles, furnitureParts, hasHandles, isWardrobe, SUPPLIES } from './furniture.js';
+import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, fitToWindow, frontHandles, furnitureParts, hasHandles, isWardrobe, SUPPLIES, PHOTO_PARTS, TEXTURES, cleanColors, furnitureSlots, isFlatPhoto, photoRects, readSurface, slotTextures, surfaceValue } from './furniture.js';
 import { WARDROBE_DOORS, WARDROBE_GAP, WARDROBE_MIRRORS, WARDROBE_PRESETS, WARDROBE_ZONES, alignToSlope, closedWardrobe, flatWidth, fullWardrobe, isDesigned, leafCount, lineOver, newCloset, newHallway, newUnderSlope, newWardrobe, packWardrobe, slidingRun, slopeColumn, trimFall, wardrobeFronts, wardrobeHull, wardrobeModel, wardrobeNotes, wardrobeProfile, wardrobeSides, wardrobeZones } from './wardrobe.js';
 import { WC, cabinetOverWc, loftGeometry, packWc, readWc, wcSupply } from './wc.js';
 import { BASINS, BASIN_PLACES, BATH_MOUNTS, TAPS, basinParts, basinsOf, bathRegion, readBath, refitColumns, rimHeight, vanityNotes, vanityPoints } from './vanity.js';
@@ -3928,15 +3928,156 @@ function partMesh(p, material, own) {
     return mesh;
 }
 
-/** Model z katalogu furniture.js albo null. material zastępuje wszystkie materiały (podgląd wstawiania). */
-function createCatalogModel(assetId, size, material = null, front = null, options = null, top = null) {
+// Kolory i materiały części mebla (furn.colors) oraz własny obraz (furn.photo); wartości opisuje readSurface w furniture.js
+const surfaceMaterials = new Map(), photoMaterials = new Map(); // wartość albo dataUrl -> materiał
+const TEXTURE_LOOK = { weave: [0.95, 0.24, 0.24], boucle: [0.98, 0.3, 0.3], velvet: [0.85, 0.5, 0.5], cord: [0.92, 0.24, 0.24], leather: [0.45, 0.4, 0.4], grain: [0.6, 1.6, 0.4], stone: [0.3, 1.2, 1.2] }; // chropowatość, wymiar powtórzenia w m
+
+/** Rysunek jednego powtórzenia materiału; brzegi pasują do siebie. Słoje drewna i nitki biegną wzdłuż u. */
+function textureCanvas(texture, color) {
+    const [, tileW, tileH] = TEXTURE_LOOK[texture], canvas = document.createElement('canvas'), W = canvas.width = tileW > 1 ? 1024 : 512, H = canvas.height = Math.round(W * tileH / tileW), ctx = canvas.getContext('2d');
+    let seed = 11;
+    const random = () => (seed = seed * 16807 % 2147483647) / 2147483647, tone = (k, alpha) => { ctx.globalAlpha = alpha; ctx.strokeStyle = ctx.fillStyle = k > 0 ? '#ffffff' : '#000000'; };
+    const everywhere = (x, y, r, draw) => { for (const dx of [-W, 0, W]) for (const dy of [-H, 0, H]) if (x + dx > -r && x + dx < W + r && y + dy > -r && y + dy < H + r) { ctx.save(); ctx.translate(x + dx, y + dy); draw(); ctx.restore(); } };
+    ctx.fillStyle = color;
+    ctx.fillRect(0, 0, W, H);
+    if (texture === 'weave') {
+        const n = 64, s = W / n;
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+            const isAcross = (i + j) % 2; // nitka pozioma na wierzchu albo pionowa
+            tone(isAcross ? 1 : -1, 0.05 + random() * 0.07);
+            ctx.fillRect(i * s, j * s, s, s);
+            tone(-1, 0.16);
+            if (isAcross) ctx.fillRect(i * s, (j + 1) * s - 1.5, s, 1.5); else ctx.fillRect((i + 1) * s - 1.5, j * s, 1.5, s);
+        }
+    } else if (texture === 'boucle') {
+        ctx.lineWidth = 3;
+        for (let i = 0; i < 3600; i++) {
+            const r = 4 + random() * 5, a = random() * 6.3;
+            tone(i % 2 ? 1 : -1, i % 2 ? 0.16 : 0.12);
+            everywhere(random() * W, random() * H, 12, () => { ctx.beginPath(); ctx.arc(0, 0, r, a, a + 3.6); ctx.stroke(); });
+        }
+    } else if (texture === 'velvet') {
+        for (let i = 0; i < 70; i++) {
+            const r = 40 + random() * 70, light = i % 2, g = ctx.createRadialGradient(0, 0, 0, 0, 0, r), c = light ? '255,255,255' : '0,0,0';
+            g.addColorStop(0, `rgba(${c},0.022)`);
+            g.addColorStop(1, `rgba(${c},0)`);
+            ctx.globalAlpha = 1;
+            everywhere(random() * W, random() * H, r, () => { ctx.fillStyle = g; ctx.fillRect(-r, -r, 2 * r, 2 * r); });
+        }
+        for (let i = 0; i < 9000; i++) { tone(i % 2 ? 1 : -1, 0.06); ctx.fillRect(random() * W, random() * H, 1, 3); }
+    } else if (texture === 'cord') {
+        const n = 40, s = W / n;
+        for (let i = 0; i < n; i++) {
+            const g = ctx.createLinearGradient(i * s, 0, (i + 1) * s, 0);
+            [[0, 'rgba(0,0,0,0.32)'], [0.3, 'rgba(255,255,255,0.06)'], [0.55, 'rgba(255,255,255,0.14)'], [1, 'rgba(0,0,0,0.32)']].forEach(([at, c]) => g.addColorStop(at, c));
+            ctx.fillStyle = g;
+            ctx.fillRect(i * s, 0, s, H);
+        }
+    } else if (texture === 'leather') {
+        ctx.lineWidth = 1.2;
+        for (let i = 0; i < 2600; i++) {
+            const r = 3 + random() * 5, x = random() * W, y = random() * H, turn = random() * 3.1;
+            for (const [k, alpha, shift] of [[-1, 0.13, 0], [1, 0.07, 1.2]]) { tone(k, alpha); everywhere(x, y + shift, 10, () => { ctx.beginPath(); ctx.ellipse(0, 0, r, r * 0.7, turn, 0, 6.3); ctx.stroke(); }); }
+        }
+    } else if (texture === 'grain') {
+        for (let i = 0; i < 260; i++) {
+            const y = random() * H, wave = 1 + Math.floor(random() * 2), sway = random() * 5, phase = random() * 6.3;
+            tone(i % 4 ? -1 : 1, 0.03 + random() * 0.09);
+            ctx.lineWidth = 0.6 + random() * random() * 7;
+            for (const dy of [-H, 0, H]) { ctx.beginPath(); for (let x = 0; x <= W; x += 16) ctx.lineTo(x, y + dy + Math.sin(x / W * 2 * Math.PI * wave + phase) * sway); ctx.stroke(); }
+        }
+        for (let i = 0; i < 700; i++) { const w = 8 + random() * 30; tone(-1, 0.12); everywhere(random() * W, random() * H, 40, () => ctx.fillRect(0, 0, w, 1)); }
+    } else {
+        for (let i = 0; i < 5000; i++) { tone(i % 2 ? 1 : -1, 0.05); ctx.fillRect(random() * W, random() * H, 2, 2); }
+        for (let i = 0; i < 8; i++) {
+            const path = [[0, 0]], turn = 0.4 + random() * 0.6;
+            for (let k = 0; k < 14; k++) path.push([path[k][0] + Math.cos(turn) * 50 + (random() - 0.5) * 60, path[k][1] + Math.sin(turn) * 50 + (random() - 0.5) * 60]);
+            const x = random() * W, y = random() * H;
+            for (const [width, alpha] of [[9, 0.05], [2.5, 0.14], [1, 0.25]]) { tone(i % 3 ? -1 : 1, alpha); ctx.lineWidth = width; everywhere(x, y, 1100, () => { ctx.beginPath(); path.forEach(([px, py]) => ctx.lineTo(px, py)); ctx.stroke(); }); }
+        }
+    }
+    return canvas;
+}
+
+/** Materiał części mebla dla wartości z furn.colors; null, gdy jej nie ma albo materiał zniknął z biblioteki. */
+function surfaceMaterial(mat, value) {
+    const surface = readSurface(value);
+    if (!surface) return null;
+    if (surface.custom) { const finish = MATERIALS[surface.custom]?.custom && readFinish({ id: surface.custom }); return finish ? finishMaterial(finish) : null; }
+    const { texture, color } = surface, key = texture ? value : `${mat}:${color}`;
+    if (!surfaceMaterials.has(key)) {
+        let material;
+        if (texture) {
+            const canvas = textureCanvas(texture, color), map = new THREE.CanvasTexture(canvas), [roughness, w, h] = TEXTURE_LOOK[texture];
+            map.wrapS = map.wrapT = THREE.RepeatWrapping;
+            map.repeat.set(1 / w, 1 / h);
+            map.colorSpace = THREE.SRGBColorSpace;
+            map.anisotropy = 8;
+            material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness, metalness: 0, map });
+            Object.assign(material.userData, { plainColor: new THREE.Color(color), picture: { key, url: () => canvas.toDataURL('image/jpeg', 0.88) } });
+        } else {
+            material = FURNITURE_MATERIALS[mat].clone();
+            material.color.set(color);
+        }
+        material.userData.shared = true;
+        surfaceMaterials.set(key, material);
+    }
+    return surfaceMaterials.get(key);
+}
+
+/** Bryła ze współrzędnymi tekstury w metrach; isGrain kładzie słoje wzdłuż najdłuższego boku. */
+function surfaceMesh(p, material, isGrain) {
+    if (p.shape === 'loft') return new THREE.Mesh(loftBuffer(p), material);
+    if (p.shape === 'prism') return new THREE.Mesh(prismGeometry(p), material);
+    if (p.shape !== 'tube' && !isGrain) return new THREE.Mesh(metricBox(p.w, p.h, p.d), material);
+    return new THREE.Mesh(cachedGeometry(`powierzchnia ${p.shape === 'tube'} ${isGrain} ${p.w} ${p.h} ${p.d}`, () => {
+        const isTube = p.shape === 'tube', geometry = (isTube ? new THREE.CylinderGeometry(0.5, 0.5, 1, 28) : new THREE.BoxGeometry(1, 1, 1)).scale(p.w, p.h, p.d), { position, normal, uv } = geometry.attributes;
+        const size = [p.w, p.h, p.d], long = size.indexOf(Math.max(...size)), round = Math.PI * (p.w + p.d) / 2;
+        for (let i = 0; i < position.count; i++) {
+            const at = [position.getX(i), position.getY(i), position.getZ(i)], n = [normal.getX(i), normal.getY(i), normal.getZ(i)].map(Math.abs);
+            if (isTube && n[1] < 0.5) { const side = uv.getX(i) * round; if (isGrain) uv.setXY(i, at[1], side); else uv.setXY(i, side, at[1]); continue; }
+            const [a, b] = [0, 1, 2].filter(k => k !== n.indexOf(Math.max(...n)));
+            if (b === long) uv.setXY(i, at[b], at[a]); else uv.setXY(i, at[a], at[b]);
+        }
+        return geometry;
+    }), material);
+}
+
+function photoMaterial(photo) {
+    if (!photoMaterials.has(photo.dataUrl)) {
+        const used = new Set(projectData.floors.flatMap(f => (f.furnitures || []).map(x => x.photo?.dataUrl)));
+        for (const [key, old] of photoMaterials) if (!used.has(key)) { old.map.dispose(); old.dispose(); photoMaterials.delete(key); }
+        const map = imageTexture(photo.dataUrl);
+        map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
+        const material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.8, metalness: 0, map });
+        Object.assign(material.userData, { shared: true, plainColor: new THREE.Color(0xb8b2a8), picture: { key: `obraz ${nextId('img')}`, url: () => photo.dataUrl } });
+        photoMaterials.set(photo.dataUrl, material);
+    }
+    return photoMaterials.get(photo.dataUrl);
+}
+
+/** Własny obraz na wierzchu bryły: w ramie od przodu, na dywanie od góry. */
+function photoMesh(p, { u0, v0, u1, v1 }, material, isFlat) {
+    const h = isFlat ? p.d : p.h, geometry = cachedGeometry(`obraz ${p.shape} ${isFlat} ${p.w} ${h} ${u0} ${v0} ${u1} ${v1}`, () => {
+        const made = p.shape === 'tube' ? new THREE.CircleGeometry(0.5, 48) : new THREE.PlaneGeometry(1, 1), { uv } = made.attributes;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + (u1 - u0) * uv.getX(i), v0 + (v1 - v0) * uv.getY(i));
+        made.scale(p.w, h, 1);
+        return isFlat ? made.rotateX(-Math.PI / 2) : made;
+    });
+    return new THREE.Mesh(geometry, material);
+}
+
+/** Model z katalogu furniture.js albo null. material zastępuje wszystkie materiały (podgląd wstawiania), look: { colors, photo } mebla. */
+function createCatalogModel(assetId, size, material = null, front = null, options = null, top = null, look = null) {
     const parts = furnitureParts(assetId, size, options) || gardenParts(assetId, size) || plantParts(assetId, size);
     if (!parts) return null;
-    const group = new THREE.Group();
+    const group = new THREE.Group(), colors = cleanColors(assetId, look?.colors) || {}, isFlat = isFlatPhoto(assetId);
+    const pictured = look?.photo?.dataUrl ? parts.filter(p => p.mat === PHOTO_PARTS[assetId]) : [], rects = pictured.length ? photoRects(pictured, look.photo.width / look.photo.height, isFlat) : [];
     for (const p of parts) {
         const own = !material && (p.mat === 'front' ? front : p.mat === 'wood' ? top : p.mat === 'boxing' ? options?.color : null);
-        const mesh = partMesh(p, material || FURNITURE_MATERIALS[p.mat], own);
-        mesh.position.set(p.x, p.y + p.h / 2, p.z);
+        const surface = colors[p.mat] && surfaceMaterial(p.mat, colors[p.mat]), at = pictured.indexOf(p);
+        const mesh = at >= 0 ? photoMesh(p, rects[at], photoMaterial(look.photo), isFlat) : surface ? surfaceMesh(p, surface, readSurface(colors[p.mat]).texture === 'grain') : partMesh(p, material || FURNITURE_MATERIALS[p.mat], own);
+        mesh.position.set(p.x, p.y + (at < 0 ? p.h / 2 : isFlat ? p.h : p.h / 2), p.z + (at >= 0 && !isFlat ? p.d / 2 : 0));
         mesh.castShadow = !material && p.mat !== 'glass';
         mesh.receiveShadow = !material;
         group.add(mesh);
@@ -4139,7 +4280,7 @@ function drawnSize(furn, floor) {
 function createFurniture3DInstance(furn, elevation = null) {
     const size = isGardenAsset(furn.assetId) ? gardenSize(furn) : furn.customSize || CATALOG_ITEMS[furn.assetId]?.size || { x: 0.6, y: 0.85, z: 0.6 };
     if (isOpenable(furn.assetId)) return placeCabinet(furn, elevation === null ? size : sizeUnderRoof(furn, size, elevation));
-    const model = createCatalogModel(furn.assetId, elevation === null || isGardenAsset(furn.assetId) ? size : { ...size, y: heightUnderRoof(furn, size, elevation) }, null, furn.front, KITCHEN_TOP.test(furn.assetId) || furn.under ? { holes: kitchenAround.holes.get(furn.id), under: furn.under, depth: kitchenAround.depths.get(furn.id) } : furn.assetId === 'wc_hung' ? furn.wc : furn.wardrobe, KITCHEN_TOP.test(furn.assetId) ? furn.top : null);
+    const model = createCatalogModel(furn.assetId, elevation === null || isGardenAsset(furn.assetId) ? size : { ...size, y: heightUnderRoof(furn, size, elevation) }, null, furn.front, KITCHEN_TOP.test(furn.assetId) || furn.under ? { holes: kitchenAround.holes.get(furn.id), under: furn.under, depth: kitchenAround.depths.get(furn.id) } : furn.assetId === 'wc_hung' ? furn.wc : furn.wardrobe, KITCHEN_TOP.test(furn.assetId) ? furn.top : null, furn);
     if (model) return model;
 
     const group = new THREE.Group();
@@ -18952,6 +19093,93 @@ function pickedObject(hit) {
     return selectableObjects.find(o => opening && !hiddenLayers.has(o) && o.userData.kind === 'OPENING' && o.userData.opening?.id === opening.id) || object;
 }
 
+// ---- Wygląd części mebla we „Właściwościach” ----
+let looksShown = '', pictureFor = null; // co pokazują pola; mebel czekający na obraz z hosta
+
+const defaultColor = mat => `#${FURNITURE_MATERIALS[mat].color.getHexString()}`;
+const furnitureById = id => { for (const floor of projectData.floors) { const furn = floor.furnitures?.find(f => f.id === id); if (furn) return furn; } return null; };
+
+/** Zmienia furn.colors jednej części; pusta wartość wraca do domyślnej. */
+function setPartLook(id, mat, name, value) {
+    executeWithUndo(`${name}: zmiana wyglądu`, () => {
+        const furn = furnitureById(id);
+        if (!furn) return;
+        const colors = cleanColors(furn.assetId, { ...furn.colors, [mat]: value });
+        if (colors) furn.colors = colors; else delete furn.colors;
+    });
+    updateActiveToolSummary();
+}
+
+/** Ten sam wygląd wszystkim takim samym meblom na piętrze (np. krzesłom przy stole). */
+function copyLookToSame(id) {
+    const furn = furnitureById(id), same = furn ? getActiveFloor().furnitures.filter(f => f.assetId === furn.assetId && f.id !== id) : [];
+    if (!same.length) return;
+    executeWithUndo('Wygląd takich samych mebli', () => {
+        for (const f of getActiveFloor().furnitures.filter(f => f.assetId === furn.assetId && f.id !== id)) for (const key of ['colors', 'photo']) {
+            if (furn[key]) f[key] = { ...furn[key] }; else delete f[key];
+        }
+    });
+    setTelemetry(`Zmieniono wygląd: ${CATALOG_ITEMS[furn.assetId].name.toLowerCase()} (${countOf(same.length, ['mebel', 'meble', 'mebli'])}).`);
+}
+
+function setFurniturePhoto(id, photo) {
+    executeWithUndo(photo ? 'Własny obraz' : 'Usuń własny obraz', () => {
+        const furn = furnitureById(id);
+        if (furn && photo) furn.photo = photo; else if (furn) delete furn.photo;
+    });
+    updateActiveToolSummary();
+}
+
+/** Obraz z hosta, zmniejszony do MAX_PHOTO, dla mebla, przy którym kliknięto „Wybierz obraz…”. */
+function onFurniturePicture(dataUrl) {
+    const id = pictureFor;
+    pictureFor = null;
+    if (!id || !dataUrl) return;
+    const img = new Image();
+    img.onload = () => {
+        const size = photoSize(img.naturalWidth, img.naturalHeight), canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+        Object.assign(canvas, size);
+        ctx.fillStyle = 'white'; // przezroczyste tło PNG byłoby w JPEG czarne
+        ctx.fillRect(0, 0, size.width, size.height);
+        ctx.drawImage(img, 0, 0, size.width, size.height);
+        setFurniturePhoto(id, { dataUrl: canvas.toDataURL('image/jpeg', 0.85), ...size });
+    };
+    img.onerror = () => setTelemetry('Nie udało się odczytać obrazu.', true);
+    img.src = dataUrl;
+}
+
+/** Pola części mebla: materiał i kolor, a przy obrazach i dywanach także własny obraz. */
+function syncFurnitureLooks(furn) {
+    const box = document.getElementById('furn-looks'), slots = furnitureSlots(furn.assetId), colors = cleanColors(furn.assetId, furn.colors) || {};
+    const own = Object.entries(MATERIALS).filter(([, m]) => m.custom), hasSame = getActiveFloor().furnitures?.some(f => f.assetId === furn.assetId && f.id !== furn.id);
+    const shown = JSON.stringify([furn.id, furn.assetId, colors, furn.photo?.dataUrl.length, hasSame, own.map(([id, m]) => [id, m.name])]);
+    if (shown === looksShown) return;
+    looksShown = shown;
+    const focused = box.contains(document.activeElement) ? document.activeElement.id : null;
+    const button = (text, title, run) => { const b = Object.assign(document.createElement('button'), { type: 'button', className: 'cad-btn', textContent: text, title }); b.addEventListener('click', run); return b; };
+    const pictured = furn.photo?.dataUrl ? PHOTO_PARTS[furn.assetId] : null;
+    box.replaceChildren(...slots.filter(s => s.mat !== pictured).map(({ mat, name }) => {
+        const row = document.createElement('div'), label = document.createElement('label'), select = document.createElement('select'), color = document.createElement('input'), surface = readSurface(colors[mat]);
+        row.className = 'opt-field';
+        Object.assign(label, { textContent: `${name}:`, htmlFor: `furn-look-${mat}` });
+        select.id = `furn-look-${mat}`;
+        select.append(new Option('Domyślne', ''), new Option('Gładkie', 'plain'), ...slotTextures(mat).map(t => new Option(TEXTURES[t], t)), ...own.map(([id, m]) => new Option(`${m.name} (własny)`, id)));
+        select.value = !surface ? '' : surface.custom || surface.texture || 'plain';
+        if (select.selectedIndex < 0) select.value = ''; // materiału nie ma już w bibliotece
+        Object.assign(color, { type: 'color', id: `furn-look-color-${mat}`, value: surface?.color || defaultColor(mat), title: `${name}: kolor`, hidden: !!surface?.custom });
+        color.setAttribute('aria-label', `${name}: kolor`);
+        const texture = () => TEXTURES[select.value] ? select.value : null;
+        select.addEventListener('change', () => setPartLook(furn.id, mat, name, !select.value ? null : MATERIALS[select.value]?.custom ? select.value : surfaceValue(texture(), color.value)));
+        color.addEventListener('change', () => setPartLook(furn.id, mat, name, surfaceValue(texture(), color.value)));
+        row.append(label, select, color);
+        return row;
+    }));
+    if (PHOTO_PARTS[furn.assetId]) box.append(button(pictured ? 'Zmień obraz…' : 'Wybierz obraz…', 'Własne zdjęcie albo wzór z pliku PNG lub JPG', () => { pictureFor = furn.id; postToHost({ type: 'OPEN_BLUEPRINT_IMAGE', purpose: 'PICTURE' }); }));
+    if (pictured) box.append(button('Usuń obraz', 'Wróć do koloru z katalogu', () => setFurniturePhoto(furn.id, null)));
+    if (slots.length && hasSame) box.append(button('Nadaj takim samym na piętrze', 'Te same kolory, materiały i obraz wszystkim takim samym meblom na tym piętrze', () => copyLookToSame(furn.id)));
+    if (focused) document.getElementById(focused)?.focus();
+}
+
 /** Pola zaznaczonego mebla; wywoływane też po przeróbce (np. WC stojące na stelaż), żeby nie została stara nazwa. */
 function syncFurnitureOptions(furn) {
     const cat = CATALOG_ITEMS[furn.assetId] || { name: furn.assetId, size: { x: 0.6, y: 0.85, z: 0.6 } };
@@ -18966,6 +19194,7 @@ function syncFurnitureOptions(furn) {
     if (zEl) zEl.value = size.z.toFixed(2);
     if (yEl) yEl.value = size.y.toFixed(2);
     if (rotEl) rotEl.value = String(Math.round(((furn.rotY || 0) * 180 / Math.PI) % 360));
+    syncFurnitureLooks(furn);
     const configure = document.getElementById('btn-furn-configure');
     configure.style.display = cat.configurable || furn.assetId === 'wardrobe' || furn.assetId === 'toilet' || isVanity(furn.assetId) || isCabinet(furn.assetId) ? '' : 'none';
     configure.textContent = furn.assetId === 'wc_hung' || furn.assetId === 'toilet' ? 'Urządź WC…' : isCabinet(furn.assetId) || isVanity(furn.assetId) ? 'Urządź szafkę…' : 'Urządź szafę…';
@@ -22490,6 +22719,8 @@ if (window.chrome && window.chrome.webview) {
             onOcrResult(msg);
         } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED' && msg.purpose === 'PHOTO') {
             onJournalPhoto(msg.dataUrl);
+        } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED' && msg.purpose === 'PICTURE') {
+            onFurniturePicture(msg.dataUrl);
         } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED' && msg.purpose === 'MAP') {
             loadSiteMap(msg.dataUrl, msg.fileName);
         } else if (msg.type === 'BLUEPRINT_IMAGE_LOADED') {
