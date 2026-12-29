@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../StandaloneApp/wwwroot/illuminance.js', import.meta.url), 'utf8');
-const { LUX_COLUMNS, LUX_NOTE, LUX_RULES, luxCells, luxIssues, roomLux, roomTarget, utilisation } =
+const { LUX_COLUMNS, LUX_NOTE, LUX_RULES, luxCells, luxIssues, roomLux, roomReflectance, roomTarget, utilisation } =
     await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -83,4 +83,13 @@ test('zerowe i błędne wymiary nie psują wyniku, a tabela ma komplet kolumn', 
     assert.ok(cells.every(r => r.length === LUX_COLUMNS.length && r.every(c => typeof c === 'string' && !/NaN|undefined/.test(c))));
     assert.deepEqual(cells.at(-1), ['Kuchnia', '20,0', '2', '2000', '40', '200 (blat 500)', 'za mało', '8100']);
     assert.match(LUX_NOTE, /nie zastępuje projektu/);
+});
+
+test('roomReflectance: jasne ściany odbijają więcej, liczy się ich powierzchnia', () => {
+    const white = roomReflectance([{ color: '#ffffff', area: 30 }]), dark = roomReflectance([{ color: '#202020', area: 30 }]);
+    assert.ok(Math.abs(white - 0.79) < 1e-9);
+    assert.ok(dark < 0.32);
+    const mostlyWhite = roomReflectance([{ color: '#ffffff', area: 27 }, { color: '#202020', area: 3 }]);
+    assert.ok(mostlyWhite < white && mostlyWhite > (white + dark) / 2);
+    for (const odd of [undefined, [], [{ color: 'x', area: 0 }], [{ area: 5 }]]) assert.ok(roomReflectance(odd) > 0.5 && roomReflectance(odd) < 0.6);
 });

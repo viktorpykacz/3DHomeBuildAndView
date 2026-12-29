@@ -19,7 +19,8 @@ export const LUX_RULES = {
     other: { name: 'inne', lux: 150 },
     maintenance: 0.8, // spadek strumienia z czasem i kurzem
     low: 0.7, high: 2.5, // udział wartości zwykłej, poniżej którego jest za ciemno i powyżej którego bardzo jasno
-    plane: 0.75 // wysokość płaszczyzny pracy nad podłogą
+    plane: 0.75, // wysokość płaszczyzny pracy nad podłogą
+    strip: 800 // lumeny z metra taśmy LED przy suficie
 };
 
 export const LUX_NOTE = 'To szacunek z typowych wartości, który nie zastępuje projektu oświetlenia.';
@@ -42,6 +43,20 @@ export function utilisation({ area, perimeter, height, direct = true, reflectanc
     const k = a && p ? 2 * a / (p * Math.max(0.5, positive(height) - LUX_RULES.plane)) : 0;
     const value = (0.25 + 0.45 * k / (k + 1)) * (direct === false ? 0.7 : 1) * (0.7 + 0.5 * shine);
     return Math.min(0.9, Math.max(0.1, value));
+}
+
+/** Jaką część światła odbija kolor #rrggbb (0–1). */
+function lightness(color) {
+    const hex = /^#([0-9a-f]{6})$/i.exec(color || '')?.[1];
+    if (!hex) return 0.5;
+    const [r, g, b] = [0, 2, 4].map(i => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** Średnie odbicie światła w pokoju ze ścianami [{ color, area }], przy jasnym suficie i podłodze średniej jasności. */
+export function roomReflectance(walls) {
+    const list = listOf(walls).filter(w => positive(w.area)), area = list.reduce((s, w) => s + w.area, 0);
+    return 0.3 * 0.8 + 0.2 * 0.25 + 0.5 * (area ? list.reduce((s, w) => s + lightness(w.color) * w.area, 0) / area : 0.6);
 }
 
 /**

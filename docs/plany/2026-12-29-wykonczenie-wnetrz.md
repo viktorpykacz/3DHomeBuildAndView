@@ -1,6 +1,6 @@
 # Wykończenie wnętrz na poziomie pracowni projektowej
 
-Stan: plan z 2026-12-29, zlecenia dla Gemini opisane. Fala 1 odebrana, wn1-c zrobione. Falę 2 (wn4-a, wn4-b, wn5-a) napisał Claude, bo limit Gemini był wyczerpany; wn4-c i wn5-c zrobione. Falę 3 (wn6-a, wn7-a, wn7-b, wn8-a) też napisał Claude; wn6-c, wn7-c, wn2-c i wn3-c zrobione, moduł wn8-a czeka na wn8-c. Dalsze kroki na sygnał.
+Stan: plan z 2026-12-29, zlecenia dla Gemini opisane. Fala 1 odebrana, wn1-c zrobione. Falę 2 (wn4-a, wn4-b, wn5-a) napisał Claude, bo limit Gemini był wyczerpany; wn4-c i wn5-c zrobione. Falę 3 (wn6-a, wn7-a, wn7-b, wn8-a) też napisał Claude; wn6-c, wn7-c, wn2-c, wn3-c i wn8-c zrobione. Plan zakończony.
 
 ## Po co
 Program dobrze liczy i rysuje bryłę, zabudowy i instalacje. Brakuje wyboru tego, co widać na końcu: osprzętu, lamp, tkanin i dodatków, oraz dokumentów, które pracownia oddaje wykonawcy.
@@ -65,7 +65,7 @@ Moduły są w `StandaloneApp/wwwroot/`, testy w `tests/`, opisy w `tools/zleceni
 | [x] | wn5-c | wn5-a | kolory części w panelu „Właściwości”, materiały na meblach, własny obraz w ramie |
 | [x] | wn6-c | wn6-a, wn4-b | wybór układu desek (`laying`), równoległoboki w reliefie i w `floorLines` / `layingMark` (dziś biorą prostokąt obejmujący; tekstura już je rysuje), relief marmuru, słoje na jodełce francuskiej, narzędzie pola podłogi, listwy, zestawy kolorów pokoju, ilości w zestawieniu |
 | [x] | wn7-c | wn7-a, wn7-b | arkusz karty pokoju, okno listy zakupów, CSV |
-| [ ] | wn8-c | wn8-a, wn2-c | luksy w „Statystykach” i w „Kontroli” |
+| [x] | wn8-c | wn8-a, wn2-c | luksy w „Statystykach” i w „Kontroli” |
 
 ## Przebieg
 

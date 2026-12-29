@@ -103,6 +103,7 @@ import { closeTab, pruneTabs, rememberTab, tabCamera } from './view-tabs.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
 import { FACADE_ELEV, FACADE_FINISHES, FACADE_FINISH_LOOK, FACADE_KELVINS, FACADE_LIGHTS, facadeLightParts, readFacadeLight, washesOf } from './facade-lights.js';
+import { LUX_COLUMNS, LUX_NOTE, LUX_RULES, luxCells, luxIssues, roomReflectance } from './illuminance.js';
 import { FIXTURES, KELVINS, LAMP_FINISHES, LED_LENGTH, applyScene, beamOf, beamPool, dropOf, fixtureParts, furnitureLamp, kelvinColor, lampPower, readLamp, spotGrid } from './luminaires.js';
 import { DEVICE_COLORS, DEVICE_MODULES, DEVICE_SERIES, GANG, deviceFrames, deviceRows, isDefaultStyle, pointParts, readDeviceStyle, snapGang } from './devices-style.js';
 import { mergeGeometries } from './lib/BufferGeometryUtils.js';
@@ -6558,6 +6559,7 @@ function renderStatsDialog() {
         el('h3', 'Materiały'), Object.assign(table(MATERIAL_COLUMNS, materialCells(getMaterialReport(), REPORT_NAMES)), { className: 'materials-table' }),
         el('p', 'Powierzchnie bez otworów, a dach razem z oknami. Ściany przy schodach należą do pokoju, z którego się na nie wchodzi. Glify okien i wierzchy ścian nie są liczone. Nawierzchnie zachodzące na siebie liczą się raz, bez miejsca pod domem.'),
         el('h3', 'Instalacje'), ...mepSections,
+        ...luxSection(el, table, stats),
         ...deviceSection(el, table),
         ...wiringSection(el, table),
         ...pvSection(el, table),
@@ -6729,6 +6731,11 @@ function getProjectChecks() {
                 ...checkOpenDishwasher(units, [...obstacles, ...cabinetRects]), ...checkKitchenPoints({ units, tops, points, sinks: kitchenPieces.filter(p => p.assetId === 'kitchen_sink').map(deviceAt), hobs: hobs.map(deviceAt) })]) located.push({ ...issue, place: places.get(issue.key) });
         }
     });
+    const lit = luxRooms(stats);
+    if (lit.flat().some(r => r.lamps.length)) lit.forEach((rooms, floorIdx) => rooms.forEach(r => { // dom bez żadnej lampy jest przed tym etapem, więc bez uwag
+        const { x, z } = labelPlace(r.room.outline) || { x: r.room.outline[0][0], z: r.room.outline[0][1] };
+        for (const { text } of luxIssues([r])) located.push({ kind: 'LUX', message: text, place: { floorIdx, x, z, outline: r.room.outline } });
+    }));
     for (const issue of getSupplyIssues()) {
         const floor = getPiping().floors[issue.floor], point = floor.points.find(p => p.id === issue.id) || floor.points.find(p => p.category === 'GAS_BOX');
         located.push({ kind: issue.system, message: issue.text, place: { floorIdx: issue.floor, x: point?.x || 0, z: point?.z || 0 } });
@@ -6737,7 +6744,7 @@ function getProjectChecks() {
     return located;
 }
 
-const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni', FRONT_MOVE: 'Otwieranie szafek kuchennych', FITTED_MOVE: 'Otwieranie szaf i szafek łazienkowych', FITTED: 'Układ szaf i szafek łazienkowych', HOOD: 'Okap nad płytą', DISHWASHER: 'Przejście przy zmywarce', KITCHEN_POINT: 'Gniazda i woda w kuchni', GAS: 'Instalacja gazowa', POWER: 'Zasilanie domu', WATER: 'Woda', SEWAGE: 'Kanalizacja', VENT: 'Wentylacja', AIRCON: 'Klimatyzacja', AUDIO: 'Kino i dźwięk', CLASH: 'Kolizje tras', SPACING: 'Odstępy w ziemi' };
+const CHECK_TITLES = { DAYLIGHT: 'Doświetlenie', LUX: 'Światło lamp', HEIGHT: 'Wysokość pomieszczeń', DOOR: 'Szerokość drzwi', SWING: 'Meble w polu otwierania drzwi', FRONT: 'Miejsce przed meblami', PASSAGE: 'Szerokość przejść', WINDOW: 'Meble przy oknach', SASH: 'Otwieranie okien', KITCHEN: 'Trójkąt roboczy kuchni', FRONT_MOVE: 'Otwieranie szafek kuchennych', FITTED_MOVE: 'Otwieranie szaf i szafek łazienkowych', FITTED: 'Układ szaf i szafek łazienkowych', HOOD: 'Okap nad płytą', DISHWASHER: 'Przejście przy zmywarce', KITCHEN_POINT: 'Gniazda i woda w kuchni', GAS: 'Instalacja gazowa', POWER: 'Zasilanie domu', WATER: 'Woda', SEWAGE: 'Kanalizacja', VENT: 'Wentylacja', AIRCON: 'Klimatyzacja', AUDIO: 'Kino i dźwięk', CLASH: 'Kolizje tras', SPACING: 'Odstępy w ziemi' };
 
 function renderChecksDialog() {
     const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -6757,7 +6764,7 @@ function renderChecksDialog() {
             parts.push(row);
         }
     }
-    parts.push(el('p', `Progi: okna co najmniej 1:${CHECK_RULES.daylight} powierzchni podłogi pokoi, wysokość ${String(CHECK_RULES.height).replace('.', ',')} m (bez kondygnacji pod skosami), drzwi do pokoi ${Math.round(CHECK_RULES.door * 100)} cm, do łazienki ${Math.round(CHECK_RULES.wetDoor * 100)} cm, wejściowe ${Math.round(CHECK_RULES.entrance * 100)} cm (szerokość otworu), przed frontami szaf, szafek i urządzeń łazienki ${Math.round(CHECK_RULES.front * 100)} cm, przejście do mebli ${Math.round(CHECK_RULES.passage * 100)} cm i między drzwiami ${Math.round(CHECK_RULES.doorPassage * 100)} cm (krzesła można odsunąć), okna otwierane do środka co najmniej do ${CHECK_RULES.sash}°, trójkąt roboczy kuchni (zlew, płyta, lodówka) o bokach ${String(CHECK_RULES.legMin).replace('.', ',')}–${String(CHECK_RULES.legMax).replace('.', ',')} m, okap co najmniej ${Math.round(KITCHEN_RULES.hood * 100)} cm nad płytą (gazową ${Math.round(KITCHEN_RULES.hoodGas * 100)} cm), przy otwartej zmywarce ${Math.round(KITCHEN_RULES.dishwasher * 100)} cm przejścia, gniazda ${Math.round(KITCHEN_RULES.socket * 100)} cm od zlewu i płyty. Kontrola pomocnicza, nie zastępuje sprawdzenia projektu.`));
+    parts.push(el('p', `Progi: okna co najmniej 1:${CHECK_RULES.daylight} powierzchni podłogi pokoi, wysokość ${String(CHECK_RULES.height).replace('.', ',')} m (bez kondygnacji pod skosami), drzwi do pokoi ${Math.round(CHECK_RULES.door * 100)} cm, do łazienki ${Math.round(CHECK_RULES.wetDoor * 100)} cm, wejściowe ${Math.round(CHECK_RULES.entrance * 100)} cm (szerokość otworu), przed frontami szaf, szafek i urządzeń łazienki ${Math.round(CHECK_RULES.front * 100)} cm, przejście do mebli ${Math.round(CHECK_RULES.passage * 100)} cm i między drzwiami ${Math.round(CHECK_RULES.doorPassage * 100)} cm (krzesła można odsunąć), okna otwierane do środka co najmniej do ${CHECK_RULES.sash}°, trójkąt roboczy kuchni (zlew, płyta, lodówka) o bokach ${String(CHECK_RULES.legMin).replace('.', ',')}–${String(CHECK_RULES.legMax).replace('.', ',')} m, okap co najmniej ${Math.round(KITCHEN_RULES.hood * 100)} cm nad płytą (gazową ${Math.round(KITCHEN_RULES.hoodGas * 100)} cm), przy otwartej zmywarce ${Math.round(KITCHEN_RULES.dishwasher * 100)} cm przejścia, gniazda ${Math.round(KITCHEN_RULES.socket * 100)} cm od zlewu i płyty, światło lamp co najmniej ${Math.round(LUX_RULES.low * 100)}% zwykłej wartości dla pokoju (szacunek przy pełnej jasności). Kontrola pomocnicza, nie zastępuje sprawdzenia projektu.`));
     box.replaceChildren(...parts);
     rebuildEntireScene();
 }
@@ -13769,6 +13776,57 @@ function deviceTables() {
         [['Ramka', 'Seria', 'Kolor', 'Sztuk'], ...frames.map(r => [r.gangs === 1 ? 'Ramka pojedyncza' : `Ramka ${r.gangs}-krotna`, ...look(r), String(r.count)])],
         [['Wkład', 'Seria', 'Kolor', 'Sztuk'], ...inserts.map(r => [r.name, ...look(r), String(r.count)])]
     ];
+}
+
+// ---- Szacunek natężenia światła (illuminance.js): liczony z lamp przy pełnej jasności, nic nie jest zapisane ----
+
+/** Pokoje kondygnacji z danymi dla illuminance.js: [[{ room, name, area, perimeter, height, reflectance, lamps }]]. Zapalenie i ściemnienie lamp nie ma znaczenia. */
+function luxRooms(stats = getBuildingStats()) {
+    const lit = projectData.floors.map(() => []), walls = materialEntries().filter(e => e.place === 'walls' && e.room);
+    const put = (floorIdx, x, z, lamp) => { // lampa nad pustką świeci w pokoju niżej
+        while (floorIdx > 0 && (projectData.floors[floorIdx].slabOpenings || []).some(v => x > v.x0 && x < v.x1 && z > v.z0 && z < v.z1)) floorIdx--;
+        lit[floorIdx].push({ x, z, ...lamp });
+    };
+    projectData.floors.forEach((floor, floorIdx) => {
+        for (const m of floorLamps(floorIdx)) {
+            const n = m.mount === 'WALL' ? m.normal : { x: 0, z: 0 }, { fixture, lumen } = readLamp(m);
+            put(floorIdx, m.worldPos.x + n.x * 0.1, m.worldPos.z + n.z * 0.1, { lumen, direct: m.mount !== 'WALL' || fixture === 'STEP' });
+        }
+        for (const f of floor.furnitures || []) {
+            const lamp = f.light && furnitureLamp(f.assetId);
+            if (lamp) put(floorIdx, ...furnitureCentre(f), { lumen: lamp.lumen, direct: false });
+        }
+    });
+    return projectData.floors.map((floor, floorIdx) => {
+        const { layout, leds } = floorCeilings(floorIdx);
+        return (stats.floors[floorIdx]?.rooms || []).map(room => {
+            const { outline } = room, strip = layout.length || leds.length ? ceilingSummary(layout, leds, outline).led : 0, key = JSON.stringify(outline);
+            return {
+                room, name: room.name, area: room.area, height: floor.defaultHeight - roomDrop(floor, room),
+                perimeter: outline.reduce((s, p, i) => { const q = outline[(i + 1) % outline.length]; return s + Math.hypot(q[0] - p[0], q[1] - p[1]); }, 0),
+                reflectance: roomReflectance(walls.filter(e => JSON.stringify(e.room.outline) === key).map(e => ({ color: e.finish?.color, area: e.amount }))),
+                lamps: [...lit[floorIdx].filter(l => polygonContains(outline, l.x, l.z)), ...(strip >= 0.05 ? [{ lumen: strip * LUX_RULES.strip, direct: false }] : [])]
+            };
+        });
+    });
+}
+
+const luxTexts = () => [`Lampy liczone przy pełnej jasności, taśmy LED w suficie po ${LUX_RULES.strip} lm z metra jako jedna lampa. W nawiasie zwykła wartość w miejscu pracy, której szacunek nie sprawdza.`, LUX_NOTE];
+
+function luxSection(el, table, stats) {
+    const floors = luxRooms(stats);
+    if (!floors.some(rooms => rooms.length)) return [];
+    return [el('h3', 'Natężenie światła'), ...floors.flatMap((rooms, floorIdx) => rooms.length ? [el('h4', projectData.floors[floorIdx].name), table(LUX_COLUMNS, luxCells(rooms).map(([name, ...rest], i) => {
+        const button = el('button', name, 'stats-room');
+        button.title = 'Pokaż na planie';
+        button.addEventListener('click', () => showRoomOnPlan(floorIdx, rooms[i].room));
+        return [button, ...rest];
+    }))] : []), ...luxTexts().map(t => el('p', t))];
+}
+
+function luxTables() {
+    const rows = luxRooms().flatMap((rooms, i) => luxCells(rooms).map(cells => [projectData.floors[i].name, ...cells]));
+    return rows.length ? [[['Kondygnacja', ...LUX_COLUMNS], ...rows, ...luxTexts().map(t => [t])]] : [];
 }
 
 function deviceSection(el, table) {
@@ -22439,7 +22497,7 @@ document.getElementById('btn-stats').addEventListener('click', () => {
 document.getElementById('btn-export-stats').addEventListener('click', () => {
     const name = projectData.name || 'Nowy projekt', truss = hasTruss() && trussReport();
     const tables = truss ? [[TRUSS_COLUMNS, ...truss.rows, [TRUSS_NOTE]], [LAYER_COLUMNS, ...truss.layers]] : [];
-    tables.push(...deviceTables());
+    tables.push(...luxTables(), ...deviceTables());
     const wiring = wiringTables();
     if (wiring.length) tables.push(...wiring, wiringNotes().map(n => [n]));
     const pv = pvTable();
