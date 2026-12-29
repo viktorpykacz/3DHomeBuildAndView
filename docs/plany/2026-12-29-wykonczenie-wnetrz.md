@@ -1,6 +1,6 @@
 # Wykończenie wnętrz na poziomie pracowni projektowej
 
-Stan: plan z 2026-12-29, zlecenia dla Gemini opisane. Fala 1 odebrana, wn1-c zrobione. Falę 2 (wn4-a, wn4-b, wn5-a) napisał Claude, bo limit Gemini był wyczerpany; dalsze kroki na sygnał.
+Stan: plan z 2026-12-29, zlecenia dla Gemini opisane. Fala 1 odebrana, wn1-c zrobione. Falę 2 (wn4-a, wn4-b, wn5-a) napisał Claude, bo limit Gemini był wyczerpany; wn4-c zrobione. Dalsze kroki na sygnał.
 
 ## Po co
 Program dobrze liczy i rysuje bryłę, zabudowy i instalacje. Brakuje wyboru tego, co widać na końcu: osprzętu, lamp, tkanin i dodatków, oraz dokumentów, które pracownia oddaje wykonawcy.
@@ -61,7 +61,7 @@ Moduły są w `StandaloneApp/wwwroot/`, testy w `tests/`, opisy w `tools/zleceni
 | [x] | wn1-c | wn1-a | nowe rodzaje w `mep.js` i `circuits.js` (USB, krzyżowy, ściemniacz, rolety, czujnik, termostat), rysowanie ramek, okno stylu dla punktu, pokoju i domu, przyciąganie do ramki, zestawienie |
 | [ ] | wn2-c | wn2-a | okno „Oprawa…”, kolory opraw, plamy światła pod oprawami kierunkowymi, świecące lampy z katalogu, narzędzie „Oczka w siatce”, ściemnianie w scenach; w wąskim pokoju (poniżej 1,2 m) zmniejszyć `margin` w `spotGrid`, inaczej korytarz dostaje jedno oczko; gałąź `agy/wn2-a` sprawdzona 2026-12-29, gotowa do scalenia |
 | [ ] | wn3-c | wn3-a, wn2-c | wstawianie na ścianie, terenie i w podbitce, smugi jako świecące powierzchnie, scena „Wieczór”, obwód zewnętrzny z czujnikiem zmierzchu, smugi na zrzucie HQ; krzywa jasności smug do dobrania na ekranie (wprost z `a` smuga kinkietu ma tylko ok. 0,8 m) |
-| [ ] | wn4-c | wn4-a, wn4-b | zebranie treści ścian z projektu, arkusze „Ściany: pokój” i „Rzut posadzek”, wejścia w przeglądarce projektu |
+| [x] | wn4-c | wn4-a, wn4-b | zebranie treści ścian z projektu, arkusze „Ściany: pokój” i „Rzut posadzek”, wejścia w przeglądarce projektu |
 | [ ] | wn5-c | wn5-a | kolory części w panelu „Właściwości”, materiały na meblach, własny obraz w ramie |
 | [ ] | wn6-c | wn6-a, wn4-b | rysowanie równoległoboków w teksturze i reliefie, narzędzie pola podłogi, listwy, zestawy kolorów pokoju, ilości w zestawieniu |
 | [ ] | wn7-c | wn7-a, wn7-b | arkusz karty pokoju, okno listy zakupów, CSV |

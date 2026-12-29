@@ -86,7 +86,7 @@ export function suggestSheets(drawings, { scale, format, isPortrait = false }) {
 export const isPictureSheet = drawing => (Array.isArray(drawing.pictures) && drawing.pictures.length > 0) || Array.isArray(drawing.tables) || typeof drawing.figure === 'function';
 
 /**
- * Arkusz SVG. drawing: { items, title, pad, legend: [{ lines, color, rows }] } albo { pictures: [{ href, aspect, caption }], title }, { tables } lub { figure: pole => svg }.
+ * Arkusz SVG. drawing: { items, title, pad, legend: [{ lines, color, fill?, rows }] } albo { pictures: [{ href, aspect, caption }], title }, { tables } lub { figure: pole => svg }.
  * Jednostką rysunku jest milimetr, więc 5 m w skali 1:100 ma dokładnie 50 jednostek.
  */
 export function buildSheet(drawing, { scale, format, isPortrait = false, project = '', date = '', north = null, id = 'arkusz', sheet = '' }) {
@@ -150,12 +150,12 @@ function titleStrip({ width, height, title, project, scale, format, date, north,
 function drawLegend(legend, area) {
     const x = area.x + area.w + 3, step = Math.min(8.5, (area.h - 14) / legend.length);
     const size = Math.min(2.4, (step - 0.6) / 2.4, ...legend.flatMap(l => l.rows).map(t => 38 / (t.length * 0.54)));
-    const entries = legend.map(({ lines, color, rows }, i) => {
+    const entries = legend.map(({ lines, color, fill = 'none', rows }, i) => {
         const y = area.y + 12 + (i + 0.5) * step, all = lines.flat(), us = all.map(p => p[0]), vs = all.map(p => p[1]);
         const w = Math.max(...us) - Math.min(...us), h = Math.max(...vs) - Math.min(...vs), k = Math.min(10, 8 / Math.max(w, 0.01), (step - 1.5) / Math.max(h, 0.01));
         const cx = (Math.max(...us) + Math.min(...us)) / 2, cy = (Math.max(...vs) + Math.min(...vs)) / 2;
         const d = lines.map(l => l.map(([u, v], j) => `${j ? 'L' : 'M'}${num(x + 5 + (u - cx) * k)} ${num(y + (cy - v) * k)}`).join('')).join('');
-        return `<path d="${d}" stroke="${color}" stroke-width="0.3" fill="none" stroke-linejoin="round"/>`
+        return `<path d="${d}" stroke="${color}" stroke-width="0.3" fill="${fill}" stroke-linejoin="round"/>`
             + rows.map((row, j) => `<text x="${num(x + 12)}" y="${num(y + size * (0.35 + (j - (rows.length - 1) / 2) * 1.2))}" font-size="${num(size)}" fill="${INK}">${escapeXml(row)}</text>`).join('');
     });
     return `<text x="${num(x)}" y="${num(area.y + 7)}" font-size="3.2" font-weight="600" fill="${INK}">Legenda</text>${entries.join('')}`;

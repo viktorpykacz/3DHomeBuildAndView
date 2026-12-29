@@ -96,6 +96,19 @@ test('punkty: wysokość i odległość od bliższego narożnika, wspólny opis 
     assert.equal(v.items.filter(i => i.fill === '#ffe8cc').length, 4, 'punkt poza ścianą pominięty');
 });
 
+test('opisy bliskich punktów rozsuwają się i mają kreskę do znaku', () => {
+    const near2 = [['E3', 1.5, 0.6], ['W1', 1.75, 0.55], ['W2', 1.98, 0.55], ['K1', 1.88, 0.42], ['E4', 1.5, 0.5]].map(([mark, u, y]) => ({ mark, u, y, w: 0.08, h: 0.08 }));
+    const v = view({ height: 2.6, points: near2 }), labels = v.items.filter(i => i.type === 'text');
+    const boxes = labels.map(({ x, y, rows, size, anchor, shift }) => {
+        const w = Math.max(...rows.map(t => t.length)) * size * 0.027, h = rows.length * size * 0.0625, u0 = x + shift[0] * 0.05 - (anchor === 'end' ? w : 0), y0 = y + shift[1] * 0.05 - h / 2;
+        return { u0, u1: u0 + w, y0, y1: y0 + h };
+    });
+    boxes.push(...near2.map(p => ({ u0: p.u - 0.04, u1: p.u + 0.04, y0: -p.y - 0.04, y1: -p.y + 0.04 })));
+    boxes.forEach((p, i) => boxes.slice(i + 1).forEach((q, j) => assert.ok(i >= labels.length || p.u1 <= q.u0 + 1e-6 || q.u1 <= p.u0 + 1e-6 || p.y1 <= q.y0 + 1e-6 || q.y1 <= p.y0 + 1e-6, `${i} i ${i + 1 + j}`)));
+    const moved = labels.filter(l => l.shift[1]), links = v.items.find(i => i.type === 'lines' && i.width === 0.1);
+    assert.ok(moved.length && links.lines.length === moved.length);
+});
+
 test('obniżony sufit zakrywa górę ściany i ma swój wymiar', () => {
     const v = view({ height: 2.7, drop: 0.2, pieces: [{ u0: 0, u1: 1, y0: 0, y1: 2.7, name: 'Szafa', depth: 0.6 }] });
     near(polygonArea(v.items.find(i => i.fill === '#fbfaf8').polygons[0]), 2.5);
@@ -133,6 +146,22 @@ test('arkusz: podział na strony, każda mieści się w buildSheet, a widoki si�
     const { area } = sheetSize('A4');
     assert.ok(roomSheet(views(6, 5), { width: area.w, height: area.h }).pages.length > 1);
     assert.equal(roomSheet(views(1, 30), { width: area.w, height: area.h }).fits, false, 'ściana dłuższa niż kartka');
+});
+
+test('arkusz: plan oznaczeń za widokami, listwa na części ściany i skala 1:100 dla długiej ściany', () => {
+    const sides = roomSides(L).map((s, i) => i === 2 ? { ...s, mark: '', isOpen: true } : s), copy = structuredClone(sides), sheet = roomSheet(views(2, 2), { key: { outline: L, sides } });
+    isClean(sheet);
+    assert.deepEqual(sides, copy);
+    assert.deepEqual(sheet.rows.flat(), ['A', 'B']);
+    const caption = sheet.items.findIndex(i => i.rows?.[0] === 'Oznaczenia ścian'), plan = sheet.items.slice(sheet.items.findLastIndex(i => i.fill === '#f4f5f7'), caption), box = itemBounds(plan);
+    near(Math.max(box.x1 - box.x0, box.y1 - box.y0) * 1000 / sheet.scale, 36, 0.01);
+    assert.deepEqual(plan.filter(i => i.type === 'text').map(i => i.rows[0]), ['A', 'B', 'D', 'E', 'F']);
+    assert.equal(plan.find(i => i.dash).lines.length, 1);
+    const strip = view({ height: 2.6, strips: [{ y0: 0, y1: 0.1, u0: 1, u1: 2 }] }).items.find(i => i.fill === '#f7f7f5');
+    near(polygonArea(strip.polygons[0]), 0.1);
+    const long = roomSheet(views(1, 16));
+    assert.equal(long.scale, 100);
+    assert.ok(long.fits);
 });
 
 test('puste i błędne dane', () => {

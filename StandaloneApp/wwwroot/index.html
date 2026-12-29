@@ -1045,6 +1045,8 @@
         .print-hint { color: var(--ui-muted); font-size: 12px; }
         #box-print-preview { flex: 1; min-width: 0; overflow: auto; background: var(--mark-preview); border-radius: 5px; padding: 12px; display: flex; cursor: zoom-in; }
         #box-print-preview svg { display: block; margin: auto; width: 100%; height: 100%; }
+        #box-print-preview.pages { flex-direction: column; gap: 12px; }
+        #box-print-preview.pages svg { height: auto; flex: none; margin: 0; }
         #box-print-preview.zoomed { cursor: zoom-out; align-items: flex-start; }
         #box-print-preview.zoomed svg { width: 260%; height: auto; flex: none; margin: 0; }
         #print-root { display: none; }

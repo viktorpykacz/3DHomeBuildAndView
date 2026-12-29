@@ -27,7 +27,7 @@ import { schematicSvg } from './diagram.js';
 import { APPLIANCES, production, consumption, balance, checkInverter, readEnergy, energyDemand, energyRows, energyChart } from './energy.js';
 import { readPv, layoutPanels, pvTotals, pieceAt, houseLayouts, panelAt, togglePanel, panelSolid } from './pv.js';
 import { CIRCUIT_COLUMNS, circuitCells } from './circuits.js';
-import { BOARDS, CONFIGURABLE, cameraCone, canRotatePoint, facingOf, pointSettings, pointSize, readCamera, readRack } from './mep.js';
+import { BOARDS, CONFIGURABLE, cameraCone, canRotatePoint, facingOf, pointName, pointSettings, pointSize, readCamera, readRack } from './mep.js';
 import { RACK_ITEMS, batteryLayout, equipmentParts } from './equipment.js';
 import { FENCE_TYPES, GATE_TYPES, fenceLayout, fenceParts, gateLeaves, fenceSymbol, fenceReport, changeGate, gateSpot, gateSupplyPoint } from './fence.js';
 import { SIDE, clampSide, viewRect, ndcOf, screenOf } from './view-rect.js';
@@ -46,6 +46,8 @@ import {
     defaultRisers, defaultWinders, recognizeStairs, spiralLayout, stairFromCorners, stairLayout, stairExit, stairRailPosts, stairTreads, treadHeightAt, treadBottom, underStairs, wallCutsUnderStairs
 } from './stairs.js';
 import { rotatePlan, rotateUnderlay } from './plan-rotate.js';
+import { roomSheet, roomSides, sideMark, wallView } from './room-walls.js';
+import { floorLines, layingMark } from './floor-zones.js';
 import { floorRooms, keepRenamed, labelPlace, polygonContains, recognizeRooms } from './rooms.js';
 import { clearSpan, dimensionDrawing, dimensionOffset, formatLength, insideWall, lockToAxis, measureBetween, measureText, snapToGeometry, wallCorners } from './measure.js';
 import { MATERIAL_COLUMNS, ROOM_COLUMNS, buildingStats, floorRows, houseRows, materialCells, roomCells, statsToCsv, tablesToCsv } from './stats.js';
@@ -76,7 +78,7 @@ import {
     sectionLevels, sectionSpan, spreadLabels, straightEnd, toSection
 } from './section.js';
 import {
-    FORMATS, SCALES, buildSheet, chainItems, chainPad, depthMap, fitsSheet, furnitureItems, isPictureSheet, innerChains, itemBounds, openingItems, outerChains, suggestSheets, visibleEdges, wallLayerPolygons, wallPolygons
+    FORMATS, SCALES, buildSheet, chainItems, chainPad, depthMap, fitsSheet, furnitureItems, isPictureSheet, innerChains, itemBounds, openingItems, outerChains, sheetSize, suggestSheets, visibleEdges, wallLayerPolygons, wallPolygons
 } from './drawing.js';
 import { cornerViews, elevationSides } from './elevation.js';
 import {
@@ -15509,13 +15511,15 @@ function printedFloor(floorIdx, isBackground) {
 }
 
 /** Nazwy i powierzchnie pokoi; poziomy tylko tam, gdzie podłogi się różnią, a na instalacjach (onlyLow) tylko niższe, bo resztę zajmują symbole. */
-const printedRooms = (floorIdx, color, onlyLow = false) => getRooms(floorIdx).flatMap(room => {
+const printedRooms = (floorIdx, color, onlyLow = false, extra = () => []) => getRooms(floorIdx).flatMap(room => {
+    const more = extra(room); // dodatkowe wiersze; null pomija pokój
+    if (!more) return [];
     const floor = projectData.floors[floorIdx], drop = roomDrop(floor, room), hasLevel = drop || (!onlyLow && loweredFloor(floor));
     const place = labelPlace(room.outline, 0.9), words = room.name.split(' ');
     if (!place) return [];
     const isLong = room.name.length > 9 && room.name.length * 0.0013 * printState.scale > place.width && words.length > 1, half = Math.ceil(words.length / 2);
     const name = isLong ? [words.slice(0, half).join(' '), words.slice(half).join(' ')] : [room.name];
-    return [{ type: 'text', x: place.x, y: place.z, rows: [...name, formatArea(room.area), ...(hasLevel ? [formatLevel(floor.elevationY + drop)] : [])], size: 2.4, bold: true, color, maxWidth: place.width * 0.94 }];
+    return [{ type: 'text', x: place.x, y: place.z, rows: [...name, formatArea(room.area), ...(hasLevel ? [formatLevel(floor.elevationY + drop)] : []), ...more], size: 2.4, bold: true, color, maxWidth: place.width * 0.94 }];
 });
 
 const hasCeilings = floorIdx => { const { layout, leds, beams } = floorCeilings(floorIdx); return layout.length + leds.length + beams.length > 0; };
@@ -17358,6 +17362,205 @@ function kitchenWallDrawing({ floor, wall, rotY, pieces, number }) {
     };
 }
 
+// ---- Widoki ścian pokoju i rzut posadzek (room-walls.js, floor-zones.js): treść z projektu, nic nie jest zapisywane ----
+/** Kolor materiału rozjaśniony, żeby na wydruku było widać linie i wymiary. */
+const paperColor = (color, k = 0.55) => `#${new THREE.Color(color || '#e9ecef').convertLinearToSRGB().lerp(new THREE.Color(1, 1, 1), k).toArray().map(v => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('')}`;
+const POINT_LETTERS = { POWER: 'E', DATA: 'T', WATER: 'W', SEWAGE: 'K', HEATING: 'H', VENT: 'N', GAS: 'G', AIRCON: 'C', AUDIO: 'A' }; // bez O, D i B, bo to stolarka
+const FLOOR_ITEMS = 0.05, AT_WALL = 0.15; // m: niższe rzeczy (dywany) i meble stojące dalej od ściany nie są na jej widoku
+
+/** Prostokąty { u0, u1, y0, y1, key } stykające się bokami i o tym samym key połączone w jeden. */
+function joinAlong(list) {
+    const out = [];
+    for (const r of [...list].sort((p, q) => p.u0 - q.u0)) {
+        const last = out.findLast(o => o.key === r.key && Math.abs(o.y0 - r.y0) < 0.002 && Math.abs(o.y1 - r.y1) < 0.002 && r.u0 - o.u1 < 0.005);
+        if (last) last.u1 = Math.max(last.u1, r.u1); else out.push({ ...r });
+    }
+    return out;
+}
+
+/** Kładzie odcinek góry ściany { u0, y0, u1, y1 } na wierzchu dotychczasowych: tam, gdzie ściana biegnie wyżej przez pustkę. */
+function raiseTop(list, seg) {
+    const at = (s, u) => s.y0 + (s.y1 - s.y0) * (u - s.u0) / ((s.u1 - s.u0) || 1), cut = (s, u0, u1) => ({ u0, y0: at(s, u0), u1, y1: at(s, u1) });
+    return [...list.flatMap(s => s.u1 <= seg.u0 || s.u0 >= seg.u1 ? [s] : [...(s.u0 < seg.u0 ? [cut(s, s.u0, seg.u0)] : []), ...(s.u1 > seg.u1 ? [cut(s, seg.u1, s.u1)] : [])]), seg].filter(s => s.u1 - s.u0 > 1e-4);
+}
+
+/** Treść widoku jednego boku pokoju dla wallView: { content, isOpen }; wysokości od podłogi pokoju, u od lewej. Pod pustką w stropie ściana sięga na wyższe piętra. */
+function roomSideContent(floorIdx, { room, key, drop, mouldings }, side) {
+    const floor = projectData.floors[floorIdx], { a, b, normal: [nx, nz], length } = side, dir = [(b[0] - a[0]) / length, (b[1] - a[1]) / length];
+    const along = (x, z) => (x - a[0]) * dir[0] + (z - a[1]) * dir[1], away = (x, z) => (x - a[0]) * nx + (z - a[1]) * nz, marks = projectJoinery().marks;
+    // Lica piętra wyżej mają klucz tego pokoju tylko nad pustką
+    const levels = projectData.floors.slice(floorIdx).map((storey, i) => ({
+        storey, idx: floorIdx + i, lift: storey.elevationY - floor.elevationY, faces: mouldingWalls(floorIdx + i).get(key) || []
+    })).filter(({ faces }, i, all) => i === 0 || all.slice(1, i + 1).every(l => l.faces.length)).map(level => ({
+        ...level, miters: solveWallMiters(level.storey.walls), ceiling: isUnderSlopes(level.idx) ? Infinity : level.storey.defaultHeight,
+        parts: onWalls(assignFaces([{ a, b, nx, nz, length }], level.faces), (x, z) => insideWall(level.storey.walls, x, z)).filter(p => p.face)
+            .map(p => ({ face: p.face, u0: Math.max(0, along(...p.a)), u1: Math.min(length, along(...p.b)) })).sort((p, q) => p.u0 - q.u0)
+    }));
+    const openings = [], bases = [], painted = [], seen = new Set(), flat = floor.defaultHeight - drop;
+    let at = 0, topLine = [];
+    const gap = to => { if (to - at > 0.05) { openings.push({ u0: at, u1: to, y0: 0, y1: flat, kind: 'OPEN' }); topLine.push({ u0: at, y0: flat, u1: to, y1: flat }); } };
+    for (const { face, u0, u1, level } of levels.flatMap(level => [...level.parts, ...(level === levels[0] ? [{ u0: length, u1: length }] : [])].map(p => ({ ...p, level })))) {
+        const { storey, ceiling, miters } = level, up = level.lift - drop; // wysokość podłogi piętra nad podłogą pokoju
+        if (level === levels[0]) { gap(u0); at = Math.max(at, u1); }
+        if (!face) continue; // koniec boku: reszta parteru jest otwarta, a ściana nad nią dojdzie z wyższym piętrem
+        const { wall } = face, d = wallDirection(wall), shape = computeWallShape(wall, miters.get(wall.id), storey), paint = wallPaint(level.idx, wall), from = along(wall.start.x, wall.start.z), sign = Math.sign(d.x * dir[0] + d.z * dir[1]) || 1;
+        const toU = w => from + w * sign, toW = u => (u - from) * sign, range = (w0, w1) => [toU(w0), toU(w1)].sort((p, q) => p - q);
+        const segments = shape.top.map(s => { const y = s[face.side === 1 ? 'front' : 'back']; return { w0: s.t0 * shape.length, w1: s.t1 * shape.length, y0: y[0], y1: y[1] }; });
+        const cuts = [u0, u1, ...segments.flatMap(s => range(s.w0, s.w1)).filter(u => u > u0 && u < u1)].sort((p, q) => p - q);
+        for (let i = 0; i + 1 < cuts.length; i++) {
+            const mid = toW((cuts[i] + cuts[i + 1]) / 2), s = segments.find(p => mid >= p.w0 && mid <= p.w1) || segments.reduce((p, q) => Math.abs(q.w0 - mid) < Math.abs(p.w0 - mid) ? q : p);
+            const height = u => { const t = Math.max(0, Math.min(1, (toW(u) - s.w0) / ((s.w1 - s.w0) || 1))); return Math.min(ceiling, s.y0 + (s.y1 - s.y0) * t) + up; };
+            topLine = raiseTop(topLine, { u0: cuts[i], y0: height(cuts[i]), u1: cuts[i + 1], y1: height(cuts[i + 1]) });
+        }
+        for (const op of wall.openings || []) {
+            const outline = shape.openings.get(op.id), centre = toU(op.dist);
+            if (!outline || seen.has(op.id) || centre < u0 - 0.01 || centre > u1 + 0.01) continue;
+            seen.add(op.id);
+            const [o0, o1] = range(Math.min(...outline.map(p => p.u)), Math.max(...outline.map(p => p.u))), ys = outline.map(p => p.y + up);
+            openings.push({ u0: o0, u1: o1, y0: Math.min(...ys), y1: Math.max(...ys), kind: op.type === 'WINDOW' ? 'WINDOW' : 'DOOR', mark: marks.get(op.id) });
+        }
+        const lay = (list, finish, r, field) => list.push({ ...r, finish, wall, field, up, elevation: paint.elevation, key: `${finishKey(finish)} ${field?.start ? field.id ?? JSON.stringify(field.start) : ''}` });
+        const mid = toW((u0 + u1) / 2), span = paint.spans[face.side].find(s => mid <= s.u1);
+        const under = level !== levels[0] && bases.find(r => (u0 + u1) / 2 >= r.u0 && (u0 + u1) / 2 <= r.u1);
+        if (span && !(under && finishKey(under.finish) === finishKey(span.finish))) lay(bases, span.finish, { u0, u1, y0: level === levels[0] ? 0 : up, y1: 99 });
+        for (const f of paint.fields[face.side]) {
+            const [f0, f1] = range(f.u0, f.u1), r = { u0: Math.max(u0, f0), u1: Math.min(u1, f1), y0: f.y0 + up, y1: f.y1 + up };
+            if (r.u1 - r.u0 > 0.01) lay(painted, f.finish, r, f);
+        }
+    }
+    const top = topLine.sort((p, q) => p.u0 - q.u0).flatMap(s => [[s.u0, s.y0], [s.u1, s.y1]]);
+    const height = Math.max(0.1, ...top.map(p => p[1])), fields = [...joinAlong(bases), ...joinAlong(painted)].map(({ finish, wall, field, up, elevation, ...r }) => {
+        // Wzór liczy ta sama funkcja, co na modelu; y wzoru gra rolę z
+        const uv = wallUv(wall, elevation, field), point = p => uv({ x: p[0], y: -up, z: p[1] }), [v0, h0] = point(a), sign = Math.sign(point(b)[0] - v0) || 1, y0 = Math.max(0, r.y0), y1 = Math.min(height, r.y1);
+        const outline = [[r.u0, y0], [r.u1, y0], [r.u1, y1], [r.u0, y1]].map(([u, y]) => [v0 + u * sign, h0 + y]);
+        return { u0: r.u0, u1: r.u1, y0, y1, fill: paperColor(finish.color), label: r.u1 - r.u0 < 0.3 ? '' : finishName(finish), lines: floorLines({ outline, finish, limit: 1500 }).lines.map(l => l.map(([v, h]) => [(v - v0) * sign, h - h0])) };
+    });
+
+    const strips = [], box = (r, y0, y1) => { const [p, q] = [along(...r.a), along(...r.b)].sort((s, t) => s - t); return { u0: p, u1: q, y0: y0 - drop, y1: y1 - drop }; };
+    for (const p of mouldings?.parts || []) {
+        if (p.r.nx * nx + p.r.nz * nz < 0.99 || Math.abs(away(...p.r.a)) > 0.02) continue;
+        if (p.part !== 'WAINSCOT') { const s = mouldingStrip(p, mouldings, floor.defaultHeight); strips.push({ ...box(p.r, s.y0, s.y1), key: p.part }); continue; }
+        const rects = mouldingItems(p, mouldings, floor.defaultHeight).map(i => box(i.r, i.y0, i.y1)), whole = box(p.r, drop, drop + p.height);
+        if (whole.u0 < length && whole.u1 > 0) fields.push({ ...whole, fill: paperColor(p.color, 0.4), label: whole.u1 - whole.u0 < 0.3 ? '' : `Boazeria ${formatCm(p.height)} cm`, lines: rects.map(r => [[r.u0, r.y0], [r.u1, r.y0], [r.u1, r.y1], [r.u0, r.y1], [r.u0, r.y0]]) });
+    }
+
+    const pieces = [], stand = (corners, y0, y1, name, more) => {
+        const us = corners.map(p => along(...p)), depths = corners.map(p => away(...p)), piece = { u0: Math.min(...us), u1: Math.max(...us), y0, y1, depth: Math.max(...depths), ...more };
+        if (Math.min(...depths) > AT_WALL || piece.depth < 0.01 || piece.u1 < 0.02 || piece.u0 > length - 0.02) return;
+        pieces.push({ ...piece, name: piece.y1 - piece.y0 < 0.12 || piece.u1 - piece.u0 < 0.2 ? '' : name });
+    };
+    for (const f of floor.furnitures || []) {
+        const item = CATALOG_ITEMS[f.assetId];
+        if (isGardenAsset(f.assetId) || item?.fitWindow || !polygonContains(room.outline, ...furnitureCentre(f))) continue; // zasłony zakryłyby okno z wymiarami
+        const size = drawnSize(f, floor), angle = f.rotY || 0, [sin, cos] = [Math.sin(angle), Math.cos(angle)], y0 = furnitureY(floor, f) - drop, isFront = sin * nx + cos * nz > 0.99, middle = along(f.pos.x, f.pos.z);
+        if (y0 + size.y < FLOOR_ITEMS) continue;
+        const fronts = !isFront ? [] : (isWardrobe(f.assetId) ? closedWardrobe(size, f.wardrobe) : furnitureParts(f.assetId, size, f.cabinet) || []).filter(p => p.mat === 'front');
+        stand([[-1, 0], [1, 0], [1, 1], [-1, 1]].map(([s, t]) => { const x = s * size.x / 2, z = t * size.z; return [f.pos.x + x * cos + z * sin, f.pos.z - x * sin + z * cos]; }), y0, y0 + size.y, item?.name || 'Mebel', {
+            lines: fronts.map(p => { const c = p.points || [[p.x - p.w / 2, p.y], [p.x + p.w / 2, p.y], [p.x + p.w / 2, p.y + p.h], [p.x - p.w / 2, p.y + p.h]]; return [...c, c[0]].map(([x, y]) => [middle + x, y0 + y]); })
+        });
+    }
+    for (const c of floor.columns || []) {
+        const w = (c.width || 0.3) / 2, t = (c.depth || c.width || 0.3) / 2;
+        if (polygonContains(room.outline, c.pos.x, c.pos.z)) stand(rectLine({ x0: c.pos.x - w, x1: c.pos.x + w, z0: c.pos.z - t, z1: c.pos.z + t }), 0, columnReach(floor, c).height, 'Słup');
+    }
+
+    // Sufit niższy na całej ścianie obniża widok; pas albo prostokąt nad jej częścią jest bryłą na wierzchu
+    const { layout } = floorCeilings(floorIdx), count = Math.max(1, Math.ceil(length / 0.05)), drops = Array.from({ length: count }, (_, i) => { const u = (i + 0.5) / count * length; return dropAt(layout, a[0] + dir[0] * u + nx * 0.05, a[1] + dir[1] * u + nz * 0.05); });
+    const lowest = Math.min(...drops), low = joinAlong(drops.map((v, i) => ({ u0: i / count * length, u1: (i + 1) / count * length, y0: flat - v, y1: flat - lowest, key: 'sufit' })).filter(r => r.y1 - r.y0 > 0.005));
+    pieces.push(...low.map(r => ({ ...r, name: `Sufit −${formatCm(flat - r.y0)}`, depth: 99 })));
+
+    const points = levels.flatMap(({ storey, lift }) => floorPoints(storey).filter(({ mep, wall }) => wall && isInRoom(room, mep) && mep.normal.x * nx + mep.normal.z * nz > 0.99 && Math.abs(away(mep.worldPos.x, mep.worldPos.z)) < 0.25)
+        .map(({ mep }) => ({ u: along(mep.worldPos.x, mep.worldPos.z), y: mep.worldPos.y + lift - drop, w: mep.size?.w, h: mep.size?.h, category: mep.category, name: pointName(mep) }))).filter(p => p.u >= 0 && p.u <= length).sort((p, q) => p.u - q.u || p.y - q.y);
+    return { isOpen: levels.every(l => !l.parts.length), content: { top, height: flat, drop: lowest, openings, fields, pieces, points, strips: joinAlong(strips) } };
+}
+
+/** Arkusz „Ściany: pokój”: strony z widokami wszystkich ścian, planem oznaczeń i legendą punktów. */
+function roomWallDrawings(floorIdx, room, name) {
+    const key = `${floorIdx}:${getRooms(floorIdx).indexOf(room)}`, mouldings = roomMouldings(floorIdx).find(m => m.key === key), counts = {}, groups = new Map();
+    const place = { room, key, drop: roomDrop(projectData.floors[floorIdx], room), mouldings }, sides = [], views = [];
+    for (const side of roomSides(room.outline)) {
+        const { content, isOpen } = roomSideContent(floorIdx, place, side);
+        if (isOpen) { sides.push({ ...side, mark: '', isOpen }); continue; } // granica z otwartą częścią domu: nie ma czego rysować
+        const mark = sideMark(views.length);
+        for (const p of content.points) {
+            const { layer } = typeOf(p.category), letter = POINT_LETTERS[layer] || 'P';
+            p.mark = `${letter}${counts[letter] = (counts[letter] || 0) + 1}`;
+            const group = groups.get(p.name) || groups.set(p.name, { category: p.category, marks: [] }).get(p.name);
+            group.marks.push(p.mark);
+        }
+        sides.push({ ...side, mark });
+        views.push(wallView({ ...side, mark }, content));
+    }
+    const legend = [...groups].map(([text, { category, marks }]) => ({ lines: symbolLines(category, 'WALL', defaultSize(category, 'WALL')), color: hexColor(colorOf(category)), rows: [text, marks.length > 8 ? `${marks.slice(0, 7).join(', ')} i ${marks.length - 7} dalsze` : marks.join(', ')] }));
+    const { area } = sheetSize(printState.format, printState.isPortrait, legend.length > 0), sheet = roomSheet(views, { room: name, width: area.w, height: area.h, key: { outline: room.outline, sides } });
+    return sheet.pages.map(({ items, pad }, i, all) => ({ title: all.length > 1 ? `${sheet.title} (${i + 1} z ${all.length})` : sheet.title, items, pad, scale: sheet.scale, legend }));
+}
+
+/** Pokoje, które mają choć jedną ścianę, z nazwą odróżniającą je w całym domu. */
+function wallSheetRooms() {
+    const all = projectData.floors.flatMap((floor, floorIdx) => floor.walls.length ? getRooms(floorIdx).filter(r => !r.unlisted).map(room => ({ floor, floorIdx, room, name: room.name || 'pokój' })) : []);
+    const count = (name, floor) => all.filter(r => r.name === name && (!floor || r.floor === floor)).length;
+    return all.map(r => ({ ...r, name: [r.name, count(r.name, r.floor) > 1 && (r.room.number || formatArea(r.room.area)), count(r.name) > count(r.name, r.floor) && r.floor.name].filter(Boolean).join(', ') }));
+}
+
+/** Najbliższe boki obrysu na lewo i u góry punktu: [[x, z], ...]. */
+function edgesBeside(outline, [x, z]) {
+    const xs = [], zs = [];
+    outline.forEach(([ax, az], i) => {
+        const [bx, bz] = outline[(i + 1) % outline.length];
+        if ((az > z) !== (bz > z)) xs.push(ax + (z - az) * (bx - ax) / (bz - az));
+        if ((ax > x) !== (bx > x)) zs.push(az + (x - ax) * (bz - az) / (bx - ax));
+    });
+    const left = Math.max(...xs.filter(v => v <= x)), up = Math.max(...zs.filter(v => v <= z));
+    return [[left, z], [x, up]].filter(p => p.every(Number.isFinite));
+}
+
+/** Róg płytki od punktu startu, który leży w pokoju: sam start albo ten sam róg o całe powtórzenia wzoru dalej. */
+function startInRoom(outline, finish, start) {
+    const tile = patternTile(finish);
+    if (!start || !tile) return null;
+    const steps = [0, 1, -1, 2, -2].flatMap(i => [0, 1, -1, 2, -2].map(j => [i, j])).sort((p, q) => Math.abs(p[0]) + Math.abs(p[1]) - Math.abs(q[0]) - Math.abs(q[1]));
+    return steps.map(([i, j]) => [start.x + i * tile.width, start.z + j * tile.height]).find(p => polygonContains(outline, ...p)) || null;
+}
+
+/** Arkusz „Rzut posadzek”: materiał, wzór, kierunek układania i punkt startu w każdym pokoju. */
+function flooringDrawing(floorIdx) {
+    const floor = projectData.floors[floorIdx], mm = printState.scale / 1000, ink = '#1b1f27', red = '#c92a2a', holes = slabHoles(floorIdx), kinds = new Map(), fills = [], marks = [];
+    const items = printedFloor(floorIdx, true).items.filter(i => i.layer !== 'MEBLE'), rooms = getRooms(floorIdx).filter(r => !r.unlisted);
+    for (const room of rooms) {
+        const finish = roomFinish(floorIdx, room, 'floors'), key = finishKey(finish), kind = kinds.get(key) || kinds.set(key, { mark: `P${kinds.size + 1}`, finish, area: 0 }).get(key);
+        kind.area += room.area;
+        const entry = roomEntry(floorIdx, room), start = (entry?.floors && entry.floorStart) || null, { outline } = room;
+        fills.push({ type: 'area', polygons: [outline], fill: paperColor(finish.color) }, { type: 'lines', lines: floorLines({ outline, holes, finish, start }).lines, width: 0.07, color: '#8d939c' });
+        const text = printedRooms(floorIdx, ink, false, r => r === room ? [kind.mark] : null)[0], mark = layingMark(outline, finish);
+        if (text) marks.push(text);
+        if (mark) {
+            const [x, z] = text ? [text.x, text.y] : mark.at, turn = mark.angle * Math.PI / 180, d = [Math.cos(turn), Math.sin(turn)], down = ((text?.rows.length || 0) * 1.5 + 3) * mm;
+            // Strzałka pod nazwą, a gdy tam nie ma miejsca, nad nią albo obok; w małym pokoju krótsza
+            const arrow = [6, 4, 2.5].flatMap(half => [[0, down], [0, -down], [11 * mm, 0], [-11 * mm, 0]].map(([dx, dz]) => ({ half: half * mm, at: [x + dx, z + dz + Math.sign(dz) * Math.abs(d[1]) * half * mm] })))
+                .find(({ half, at }) => [1, -1].every(s => polygonContains(outline, at[0] + s * d[0] * half * 1.15, at[1] + s * d[1] * half * 1.15)));
+            if (arrow) {
+                const p = (u, v) => [arrow.at[0] + d[0] * u - d[1] * v, arrow.at[1] + d[1] * u + d[0] * v], h = arrow.half, wing = 1.1 * mm;
+                marks.push({ type: 'lines', lines: [[p(-h, 0), p(h, 0)], [p(h - wing, wing), p(h, 0), p(h - wing, -wing)], [p(-h + wing, wing), p(-h, 0), p(-h + wing, -wing)]], width: 0.3, color: ink });
+            }
+        }
+        const corner = startInRoom(outline, finish, start);
+        if (corner) {
+            const r = 1.3 * mm, [x, z] = corner;
+            for (const edge of edgesBeside(outline, corner)) if (Math.hypot(x - edge[0], z - edge[1]) > 0.02) marks.push({ type: 'dimension', a: edge, b: corner, offsetMm: 0 });
+            marks.push({ type: 'lines', lines: [[[x - r * 1.6, z], [x + r * 1.6, z]], [[x, z - r * 1.6], [x, z + r * 1.6]], Array.from({ length: 17 }, (_, i) => [x + r * Math.cos(i * Math.PI / 8), z + r * Math.sin(i * Math.PI / 8)])], width: 0.3, color: red });
+        }
+    }
+    if (printState.inner) items.push(...innerDimensions(floorIdx).map(({ a, b }) => ({ type: 'dimension', a: [a.x, a.z], b: [b.x, b.z], offsetMm: 0 })));
+    const frame = [[0, 0], [1, 0], [1, 0.6], [0, 0.6], [0, 0]], legend = [...kinds.values()].map(({ mark, finish, area }) => {
+        const [name, ...details] = finishName(finish).split(', '); // długa nazwa w jednym wierszu zmniejszyłaby całą legendę
+        return { lines: [frame], color: '#5c636e', fill: paperColor(finish.color), rows: [`${mark}: ${name}`, [...details, formatArea(area)].join(', ')] };
+    });
+    if (marks.some(i => i.type === 'lines' && i.color === ink)) legend.push({ lines: [[[0, 0.3], [1, 0.3]], [[0.8, 0.1], [1, 0.3], [0.8, 0.5]], [[0.2, 0.1], [0, 0.3], [0.2, 0.5]]], color: ink, rows: ['Kierunek układania'] });
+    if (marks.some(i => i.color === red)) legend.push({ lines: [[[0, 0.5], [1, 0.5]], [[0.5, 0], [0.5, 1]]], color: red, rows: ['Punkt startu: róg płytki'] });
+    return { title: `Rzut posadzek: ${floor.name}`, items: [...fills, ...items, ...marks], pad: { left: 4, right: 4, top: 4, bottom: 4 }, legend, isPlan: true };
+}
+
 /** Rysunki, które można wydrukować: rzut każdego piętra, instalacje tam, gdzie są, przekroje, cztery elewacje i widoki 3D. */
 const KITCHEN_SHEETS = /^(kitchen|joiner):/;
 const INSTALLATION_SHEETS = /^(mep|el|pipes|development):|^(gas-iso|audio-scheme|cinema-section|ac-scheme|boiler-scheme|boiler-parts|vent-scheme|vent-table|pipe-table|board|wiring)$|^coordination:/;
@@ -17366,6 +17569,7 @@ const printChoices = () => [
     ...(hasSite() ? [{ id: 'site', name: 'Otoczenie domu', file: 'otoczenie', make: siteDrawing }] : []),
     ...projectData.floors.map((f, i) => ({ id: `plan:${f.id}`, name: `Rzut: ${f.name}`, file: f.name, make: () => planDrawing(i) })),
     ...projectData.floors.map((f, i) => ({ i, f })).filter(({ i }) => hasCeilings(i)).map(({ f, i }) => ({ id: `ceiling:${f.id}`, name: `Rzut sufitu: ${f.name}`, file: `${f.name} sufit`, make: () => ceilingDrawing(i) })),
+    ...projectData.floors.map((f, i) => ({ i, f })).filter(({ i }) => getRooms(i).some(r => !r.unlisted)).map(({ f, i }) => ({ id: `flooring:${f.id}`, name: `Rzut posadzek: ${f.name}`, file: `${f.name} posadzki`, make: () => flooringDrawing(i) })),
     ...projectData.floors.map((f, i) => ({ id: `mep:${f.id}`, name: `Instalacje: ${f.name}`, file: `${f.name} instalacje`, hasPoints: floorPoints(f).length + (f.floorHeating || []).length > 0, make: () => mepDrawing(i) })).filter(c => c.hasPoints),
     ...Object.entries(ELECTRIC_SHEETS).flatMap(([kind, sheet]) => projectData.floors.map((f, i) => ({ i, f }))
         .filter(({ i }) => hasElectricSheet(i, kind))
@@ -17410,6 +17614,7 @@ const printChoices = () => [
     ] : []),
     ...(projectData.floors.some((f, i) => getRooms(i).length) ? [{ id: 'finishes', name: 'Karta wykończeń', file: 'karta wykończeń', make: finishesDrawing }] : []),
     ...(interiorRows().length ? [{ id: 'interior', name: 'Sufity i boazeria', file: 'sufity i boazeria', make: interiorDrawing }] : []),
+    ...wallSheetRooms().map(({ floor, floorIdx, room, name }) => ({ id: `walls:${floor.id}:${ceilingId(room)}`, name: `Ściany: ${name}`, file: `ściany ${name}`, make: () => roomWallDrawings(floorIdx, room, name) })),
     ...kitchenWalls().map(g => ({ id: g.key, name: `Ściana kuchni ${g.number}: ${g.floor.name}`, file: `ściana kuchni ${g.number}`, make: () => kitchenWallDrawing(g) })),
     ...joinerChoices(), ...joinerChoices('FITTED')
 ];
@@ -17418,6 +17623,9 @@ const printSheet = (drawing, id, sheet = '') => buildSheet(drawing, {
     ...printState, scale: drawing.scale || printState.scale, id, sheet, project: projectData.name || 'Nowy projekt', date: new Date().toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric' }),
     north: drawing.isPlan ? projectData.north ?? null : null
 });
+
+/** Arkusze zaznaczonych pozycji po kolei; make zwraca jeden rysunek albo kilka stron. */
+const drawnSheets = choices => choices.flatMap(c => [c.make()].flat().map(drawing => ({ ...c, drawing })));
 
 const printElement = id => document.getElementById(id);
 
@@ -17449,10 +17657,10 @@ function renderPrintDialog() {
     document.querySelectorAll('[data-print-option]').forEach(box => { box.checked = printState[box.dataset.printOption]; });
     printElement('box-print-layers').style.display = choices.some(c => c.id.startsWith('mep:') && (sheets.has(c.id) || c.id === printState.shown)) ? '' : 'none';
 
-    const drawings = choices.filter(c => sheets.has(c.id) || c.id === printState.shown).map(c => ({ ...c, drawing: c.make() }));
-    const shown = drawings.find(c => c.id === printState.shown), printed = drawings.filter(c => sheets.has(c.id));
-    const shownIndex = printed.indexOf(shown);
-    printElement('box-print-preview').innerHTML = printSheet(shown.drawing, 'podglad', printed.length > 1 && shownIndex >= 0 ? `${shownIndex + 1}/${printed.length}` : '').svg;
+    const drawings = drawnSheets(choices.filter(c => sheets.has(c.id) || c.id === printState.shown));
+    const shown = drawings.filter(c => c.id === printState.shown), printed = drawings.filter(c => sheets.has(c.id)), preview = printElement('box-print-preview');
+    preview.innerHTML = shown.map((c, i) => printSheet(c.drawing, `podglad${i}`, printed.length > 1 && printed.includes(c) ? `${printed.indexOf(c) + 1}/${printed.length}` : '').svg).join('');
+    preview.classList.toggle('pages', shown.length > 1);
 
     // Arkusz z obrazami nie ma skali, więc zawsze się mieści
     const measured = printed.filter(c => !isPictureSheet(c.drawing)).map(c => ({ name: c.name, bounds: itemBounds(c.drawing.items), pad: c.drawing.pad, hasLegend: !!c.drawing.legend?.length, scale: c.drawing.scale }));
@@ -17492,7 +17700,7 @@ function openPrintDialog() {
 
 /** Arkusze trafiają do osobnego elementu, który jako jedyny jest widoczny w druku; resztę robi PrintToPdfAsync w programie. */
 function savePdf() {
-    const choices = printChoices().filter(c => printState.sheets.has(c.id)), sheets = choices.map((c, i) => printSheet(c.make(), `arkusz${i}`, choices.length > 1 ? `${i + 1}/${choices.length}` : ''));
+    const choices = printChoices().filter(c => printState.sheets.has(c.id)), sheets = drawnSheets(choices).map((c, i, all) => printSheet(c.drawing, `arkusz${i}`, all.length > 1 ? `${i + 1}/${all.length}` : ''));
     if (isPrinting || !sheets.length || sheets.some(s => !s.fits)) return;
     const [{ width, height }] = sheets, name = projectData.name || 'Dom';
     const root = document.createElement('div'), style = document.createElement('style');
