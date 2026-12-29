@@ -15,6 +15,7 @@ const MAX_THICK = 0.68;
 const MAX_PARTITION = 0.20;
 const MIN_OPENING = 0.5;
 const MAX_OPENING = 9.0;
+const MAX_DOORWAY = 2.2;       // tyle co najwyżej ma wejście, którego ościeżami są krótkie występy
 const WINDOW_HEAD = 2.40;      // typowa rzędna nadproża, z niej wynika parapet
 export const ROOM_LAYER = /(powierzch|pomieszcz|room|area|raum|fl[aä]che|strefa|zone)/i;
 
@@ -156,11 +157,12 @@ function mergeLayered(bodies) {
 const DIRS = [['H', 'V'], ['V', 'H']];
 
 function findBodies(segs) {
-    const raw = {}, long = {}, result = {};
+    const raw = {}, long = {}, result = { stubs: {} };
     for (const [dir] of DIRS) {
         raw[dir] = mergeLayered(mergeCollinear(pairLines(collectLines(orient(segs, dir)), MIN_THICK, MAX_THICK), []));
         long[dir] = raw[dir].filter(b => len(b) >= thick(b));
         result[dir] = long[dir].slice();
+        result.stubs[dir] = raw[dir].filter(b => len(b) < thick(b));
     }
 
     // Krótki zamknięty prostokąt pasuje do obu kierunków. Gdy leży na przedłużeniu ściany, należy do niej.
@@ -198,6 +200,33 @@ function addPartitions(bodies, roomSegs) {
     }
     for (const [dir, other] of DIRS) {
         for (const p of mergeCollinear(found[dir], found[other])) bodies[dir].push({ ...p, partition: true });
+    }
+}
+
+/**
+ * Występy ściany krótsze niż jej grubość to ościeża, gdy naprzeciw stoi drugi kawałek o tych samych licach,
+ * a między nimi są skrzydła drzwi z łukiem. Bez tego drzwi w narożniku nie mają ściany, w której mogą stać.
+ */
+function addJambStubs(bodies, stubs, doorSegs) {
+    const same = (p, q) => Math.abs(p.a - q.f1) < 0.02 && Math.abs(p.b - q.f2) < 0.02 &&
+        Math.abs(p.f1 - q.a) < 0.02 && Math.abs(p.f2 - q.b) < 0.02;
+    for (const [dir, other] of DIRS) {
+        const ds = orient(doorSegs, dir);
+        const isDoorway = (p, q) => {
+            const [a, b] = q.a >= p.b ? [p.b, q.a] : [q.b, p.a];
+            if (b - a < MIN_OPENING || b - a > MAX_DOORWAY) return false;
+            const leaves = findDoorLeaves({ a, b, f1: p.f1, f2: p.f2 }, ds)
+                .map(([c, d]) => [Math.max(a, c), Math.min(b, d)]).filter(([c, d]) => d > c);
+            return mergeIntervals(leaves, 0.1).reduce((n, [c, d]) => n + d - c, 0) > 0.6 * (b - a);
+        };
+        const free = stubs[dir].filter(s => !bodies[dir].some(p => sameFaces(p, s) && overlap(p.a, p.b, s.a, s.b) > 0));
+        const all = bodies[dir].concat(free);
+        const jambs = free.filter(s => all.some(q => q !== s && sameFaces(q, s) && isDoorway(s, q)));
+        for (const s of jambs) {
+            const twin = bodies[other].findIndex(p => same(p, s));
+            if (twin >= 0) bodies[other].splice(twin, 1);
+            bodies[dir].push(s);
+        }
     }
 }
 
@@ -279,8 +308,12 @@ function hasGateSymbol(wall, a, b, doorSegs) {
         const front = doorSegs
             .map(s => ({ a: Math.min(s.u1, s.u2), b: Math.max(s.u1, s.u2), d1: (s.v1 - face) * side, d2: (s.v2 - face) * side }))
             .filter(s => s.a >= a - 0.3 && s.b <= b + 0.3 && Math.min(s.d1, s.d2) > -0.1 && Math.max(s.d1, s.d2) < 4);
-        const width = mergeIntervals(front.map(s => [s.a, s.b]), 0.25).reduce((n, [p, q]) => n + q - p, 0);
-        return width > 0.8 * (b - a) &&
+        // Skrzydło to jedna linia (także kreskowana) przez prawie cały otwór; kawałki różnych drzwi
+        // na różnych głębokościach razem go nie tworzą
+        const covered = list => mergeIntervals(list.map(s => [s.a, s.b]), 0.25).reduce((n, [p, q]) => n + q - p, 0);
+        const flat = front.filter(s => Math.abs(s.d1 - s.d2) < 0.02);
+        const isWhole = flat.some(s => covered(flat.filter(o => Math.abs(o.d1 - s.d1) < 0.03)) > 0.8 * (b - a));
+        return isWhole &&
             front.some(s => Math.min(s.d1, s.d2) < 0.15) && front.some(s => Math.max(s.d1, s.d2) > 0.5);
     });
 }
@@ -715,6 +748,7 @@ export function recognizePlan({
     const bodies = findBodies(wallSegs);
     const roomLayer = otherLayers.find(l => ROOM_LAYER.test(l.name || l.Name || ''));
     if (roomLayer) addPartitions(bodies, read(roomLayer));
+    addJambStubs(bodies, bodies.stubs, doorSegs);
     const columns = takeColumns(bodies);
 
     const walls = {};
@@ -724,6 +758,7 @@ export function recognizePlan({
         walls[dir].forEach(w => { w.found = findOpenings(w, w.gaps, ctx); });
     }
     joinCorners(walls);
+    joinCorners(walls); // drugi raz: ściana wydłużona w pierwszym przebiegu przyjmuje teraz sąsiadów
 
     const ownTexts = layers.flatMap(l => (l.textItems || l.TextItems || []).map(t => ({
         text: t.text ?? t.Text, x: ((t.x ?? t.X) - cx) * scale, y: ((t.y ?? t.Y) - cy) * scale

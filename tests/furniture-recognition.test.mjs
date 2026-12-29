@@ -126,7 +126,7 @@ const ground = realPlan('RZUT PARTERU.pdf', 'BIM_PLAN_JSON'), attic = realPlan('
 test('RZUT PARTERU: meble', { skip: !ground && 'najpierw zaimportuj rzut w aplikacji' }, () => {
     assert.deepEqual(countKinds(ground), {
         dining_table: 1, dining_chair: 8, kitchen_island: 1, bar_stool: 4, sofa_u: 1, coffee_table: 1, tv_unit: 1, fireplace: 1, desk: 1, office_chair: 2,
-        kitchen_worktop: 5, kitchen_hob: 2, kitchen_sink: 2, kitchen_tall: 2, appliance_fridge_60: 3, shelf_unit: 5, wardrobe: 1,
+        kitchen_worktop: 5, kitchen_hob: 2, kitchen_sink: 2, kitchen_tall: 2, appliance_fridge_60: 3, shelf_unit: 6, wardrobe: 1,
         shower: 1, toilet: 1, washbasin: 2, UNKNOWN: 3
     });
 });

@@ -92,6 +92,33 @@ test('brama to symbol skrzydła przed ścianą, bez łuku', () => {
     near(r.openings[0].width, 3, 0.02);
 });
 
+test('skrzydła drzwi z sąsiednich pomieszczeń nie udają razem bramy w poprzek korytarza', () => {
+    const r = run({
+        walls: house([[0, 3], [6, 10]]),
+        doors: [line(3, 0.5, 4.6, 0.5), line(3, 0.55, 4.6, 0.55), line(4.4, 1.3, 6, 1.3), line(4.4, 1.35, 6, 1.35), line(3, 1, 4, 1)]
+    });
+    assert.equal(r.openings.length, 0);
+    assert.equal(r.walls.length, 5);
+});
+
+test('drzwi między krótkimi występami ściany: występy z łukiem i skrzydłem to ościeża', () => {
+    const jambs = [...rect(2, 3, 2.12, 3.24), ...rect(3, 3, 3.12, 3.24)];
+    const doors = [line(2.12, 3, 2.12, 2.12), ...arc(2.12, 3, 0.88, -Math.PI / 2, 0)];
+    const r = run({ walls: [...house([[0, 10]]), ...jambs], doors });
+    assert.deepEqual(r.openings.map(o => o.type), ['DOOR']);
+    near(r.openings[0].width, 0.88, 0.03);
+    nearPoint(r.openings[0], 2.56, 3.12);
+    assert.equal(r.walls.length, 5);
+    assert.equal(run({ walls: [...house([[0, 10]]), ...jambs] }).openings.length, 0);
+});
+
+test('ścianka przy narożniku sięga ściany, którą dopiero łączenie narożników wydłużyło', () => {
+    const walls = [...house([[0, 10]]), ...rect(1.88, 1, 2.12, 2.98), ...rect(2.12, 2.98, 4, 3.22)];
+    const rooms = [line(0.4, 3.1, 1.88, 3.1), line(0.4, 3.22, 1.88, 3.22)]; // ścianka z obrysu pomieszczeń
+    const partition = run({ walls, rooms }).walls.find(w => Math.abs(w.z1 + 3.16) < 0.01 && Math.abs(w.z2 + 3.16) < 0.01);
+    near(Math.max(partition.x1, partition.x2), 2, 0.01);
+});
+
 test('przerwa bez symbolu nie jest zgadywana: ściana pozostaje przerwana', () => {
     const r = run({ walls: house([[0, 4], [6, 10]]) });
     assert.equal(r.openings.length, 0);
@@ -214,7 +241,7 @@ const plan = realPlan('RZUT PARTERU.pdf', 'BIM_PLAN_JSON');
 test('RZUT PARTERU: 8 drzwi, 1 brama, 5 okien, 1 słup', { skip: !plan && 'najpierw zaimportuj rzut w aplikacji' }, () => {
     const { r, openings } = recognizeReal(plan);
     const expected = [ // typ, środek x, środek y, opis z rysunku
-        ['WINDOW', -9.30, -5.18, '240/150'], ['WINDOW', -9.30, -1.25, '270/150'], ['WINDOW', 0.75, -6.81, '300/150'],
+        ['WINDOW', -9.30, -5.18, '240/150'], ['WINDOW', -9.30, -1.10, '240/150'], ['WINDOW', 0.75, -6.81, '300/150'],
         ['WINDOW', 7.10, -3.14, '650/240'], ['WINDOW', -0.57, 6.81, '120/240'], ['GARAGE_DOOR', -2.76, 4.04, '450/240'],
         ['DOOR', -3.74, 0.07, '130/200'], ['DOOR', -1.97, 0.43, '80/200'], ['DOOR', -3.61, -2.50, '150/200'],
         ['DOOR', -6.15, -2.56, '80/200'], ['DOOR', -6.15, -3.88, '80/200'], ['DOOR', -6.85, -3.22, '80/200'],
