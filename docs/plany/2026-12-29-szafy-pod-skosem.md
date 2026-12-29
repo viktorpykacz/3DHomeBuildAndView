@@ -1,6 +1,6 @@
 # Szafy pod skosem
 
-Stan: projekt zatwierdzony 2026-12-29, kroki 1–3 zrobione. Krok 4 czeka.
+Stan: projekt zatwierdzony 2026-12-29, wszystkie cztery kroki zrobione.
 
 ## Po co
 Dziś `heightUnderRoof` obniża całą szafę do najniższego miejsca nad jej czterema rogami. Na kopii projektu domu dotyczy to 4 z 7 szaf na poddaszu:
@@ -61,8 +61,8 @@ Każda ściana ma własny kształt. W narożniku obie szafy mają tę samą wyso
 
 ## Kroki
 1. **Prawdziwa wysokość (zrobione).** Okno, sprawdzanie i dokumenty biorą wysokość obniżoną pod dachem. Poprawia błąd także dla szaf z równą górą.
-2. **Skos w bok (zrobione).** Korpus, wnętrze i drzwi, ustawienie w oknie, podgląd przy wstawianiu. Do kroku 4 lista formatek nie zna ściętych płyt i mówi o tym w uwagach.
+2. **Skos w bok (zrobione).** Korpus, wnętrze i drzwi, ustawienie w oknie, podgląd przy wstawianiu.
 3. **Skos do tyłu i garderoba L i U (zrobione).** „Góra szafy” i luz są wspólne dla wszystkich ścian garderoby. Wysokości w narożniku schodzą się same, bo obie ściany biorą zarys z tego samego dachu. Skos opadający do przodu zostaje przy równej górze.
-4. **Dokumenty i sprawdzanie.** Ścięte formatki, karty, okna dachowe.
+4. **Dokumenty i sprawdzanie (zrobione).** Ścięte formatki z drugim bokiem i kątem, prawdziwe głębokości półek, okucia tylko do tego, co stoi w szafie, osobne karty z rysunkami ściętych płyt, ostrzeżenie o zasłoniętym oknie dachowym. Zlecenia dla Gemini: `skos-a` (formatki i okucia), `skos-b` (okno dachowe), `skos-c` (rysunki płyt).
 
 Po każdym kroku program działa w całości, a szafy bez skosu wyglądają tak samo jak przedtem.

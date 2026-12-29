@@ -48,7 +48,7 @@ const cm = v => (Math.round(v * 1000) / 10).toLocaleString('pl-PL');
 // ---- Skos: size.slope = [[u0, y0, u1, y1], ...] ----
 
 /** Górna linia nad odcinkiem a–b, od lewej. */
-function lineOver({ slope, y }, a, b) {
+export function lineOver({ slope, y }, a, b) {
     if (!slope) return [[a, y], [b, y]];
     const points = [];
     for (const [u0, y0, u1, y1] of slope) {
@@ -57,9 +57,9 @@ function lineOver({ slope, y }, a, b) {
     }
     return points.length > 1 ? points : [[a, y], [b, y]];
 }
-const steepness = ([u0, y0, u1, y1]) => Math.hypot(1, (y1 - y0) / (u1 - u0));
+export const steepness = ([u0, y0, u1, y1]) => Math.hypot(1, (y1 - y0) / (u1 - u0));
 /** Grubość górnej płyty mierzona w pionie nad odcinkiem a–b. */
-const topThickness = ({ slope, fall }, a, b) => fall ? T * Math.max(...fall.map(steepness)) : T * Math.max(1, ...(slope || []).filter(s => Math.min(b, s[2]) - Math.max(a, s[0]) > 1e-6).map(steepness));
+export const topThickness = ({ slope, fall }, a, b) => fall ? T * Math.max(...fall.map(steepness)) : T * Math.max(1, ...(slope || []).filter(s => Math.min(b, s[2]) - Math.max(a, s[0]) > 1e-6).map(steepness));
 /** Płyta o dowolnym zarysie (x, y), z polami prostopadłościanu, który ją obejmuje. */
 function prism(mat, points, z0, z1) {
     const xs = points.map(p => p[0]), ys = points.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
@@ -296,20 +296,20 @@ function zoneParts(zone, { x0, x1, y0, y1: top1 }, z1, { over, back }) {
     // Pod skosem do tyłu wieszaki, haczyki i drążek opuszczany schodzą niżej, a półki i szuflady są płytsze
     const reach = { RAIL: z1 / 2 - Math.min(0.5, z1 * 0.8) / 2, LONG: z1 / 2 - Math.min(0.5, z1 * 0.8) / 2, HOOKS: 0, LIFT: z1 * 0.45 - 0.25 }[zone.kind];
     const y1 = reach === undefined ? top1 : Math.max(y0 + Math.min(0.15, top1 - y0), Math.min(top1, over(reach)));
-    const h = y1 - y0, w = x1 - x0, cx = (x0 + x1) / 2, rail = railLength(z1 - T), fixed = [], pulls = [], { kind, number: n } = zone, pull = (name, motion, front, inside, crate) => pulls.push({ id: `${zone.id}.${pulls.length}`, name, motion, front, inside, ...(crate && { crate }) });
+    const h = y1 - y0, w = x1 - x0, cx = (x0 + x1) / 2, rail = railLength(z1 - T), fixed = [], pulls = [], shelves = [], faces = [], { kind, number: n } = zone, pull = (name, motion, front, inside, crate) => pulls.push({ id: `${zone.id}.${pulls.length}`, name, motion, front, inside, ...(crate && { crate }) });
     const free = y => z1 - T - back(y), railAt = y => Math.min(rail, railLength(free(y))), isShallow = y => back(y) > 0 && free(y) < SHALLOW;
-    let shallow = false;
+    let shallow = false, hasRail = false, hasLift = false, hasHooks = false, hasCushion = false;
     const bar = y => span('inox', x0, x1, y, y + 0.025, z1 / 2 - 0.012, z1 / 2 + 0.012);
-    if (kind === 'RAIL' || kind === 'LONG') if (y0 + 0.15 < over(reach)) fixed.push(bar(Math.max(y0 + 0.02, y1 - 0.07)), ...garments(x0 + 0.03, x1 - 0.03, y1 - 0.08, Math.min(kind === 'LONG' ? 1.5 : 1, h - 0.14), z1));
+    if (kind === 'RAIL' || kind === 'LONG') if (y0 + 0.15 < over(reach)) { hasRail = true; fixed.push(bar(Math.max(y0 + 0.02, y1 - 0.07)), ...garments(x0 + 0.03, x1 - 0.03, y1 - 0.08, Math.min(kind === 'LONG' ? 1.5 : 1, h - 0.14), z1)); }
     if (kind === 'SHELVES') for (let k = 0; k <= n; k++) {
         const y = y0 + h * k / (n + 1), top = Math.min(0.2, h / (n + 1) - T - 0.04);
         const deep = z1 - back(y + T / 2 + Math.max(0, top)), from = Math.max(0.01, back(y + T / 2));
-        if (k && z1 - 0.01 - from > 0.05) fixed.push(span('white', x0, x1, y - T / 2, y + T / 2, from, z1 - 0.01));
+        if (k && z1 - 0.01 - from > 0.05) { fixed.push(span('white', x0, x1, y - T / 2, y + T / 2, from, z1 - 0.01)); shelves.push(from > 0.01 ? z1 - 0.01 - from : z1 - 0.02); }
         if (top > 0.05 && deep > 0.12) fixed.push(...[0.28, 0.72].filter((_, i) => (k + i) % 3).map(s => box((k + (s > 0.5)) % 2 ? 'linen' : 'fabric', x0 + w * s, y + (k ? T / 2 : 0), z1 - deep * 0.5, w * 0.3, top, deep * 0.6)));
     }
     if (kind === 'DRAWERS') for (let i = 0; i < n; i++) {
         const a = y0 + h * i / n, b = y0 + h * (i + 1) / n, height = Math.max(0.03, Math.min(0.25, b - a - 0.04)), long = railAt(a + 0.012 + height), front = span('front', x0 + 0.005, x1 - 0.005, a + GAP, b - GAP, z1 - T, z1);
-        if (isShallow(a + 0.012 + height)) { shallow = true; if (back(b) < z1 - T) fixed.push(front); continue; } // sam front, bez szuflady
+        if (isShallow(a + 0.012 + height)) { shallow = true; if (back(b) < z1 - T) { fixed.push(front); faces.push({ name: 'Front stały', w: front.w, h: front.h }); } continue; } // sam front, bez szuflady
         pull('szufladę', { kind: 'SLIDE', dist: long }, [front], drawerBox(x0 + 0.018, x1 - 0.018, a + 0.012, height, z1 - T, long), { w: w - 0.036, h: height, length: long, face: b - a - 2 * GAP });
     }
     if (kind === 'BASKETS') for (let i = 0; i < n; i++) {
@@ -326,18 +326,21 @@ function zoneParts(zone, { x0, x1, y0, y1: top1 }, z1, { over, back }) {
     }
     if (kind === 'HOOKS' && y0 + 0.15 < over(0)) { // panel w kolorze frontów, na nim haczyki i kilka okryć
         const hooks = Math.max(2, Math.min(10, Math.round(w / 0.16))), y = Math.max(y0 + h * 0.5, y1 - 0.16), at = i => x0 + w * (i + 0.5) / hooks, long = Math.min(0.95, y - y0 - 0.05), out = Math.min(0.1, z1 * 0.3);
+        hasHooks = true;
+        faces.push({ name: 'Panel z wieszakami', w, h });
         fixed.push(span('front', x0, x1, y0, y1, 0.008, 0.026), ...Array.from({ length: hooks }, (_, i) => span('metal', at(i) - 0.008, at(i) + 0.008, y, y + 0.03, 0.026, 0.026 + out * 0.7)));
         if (long > 0.2) for (let i = 0; i < hooks; i += 2) fixed.push(box(['fabric', 'metal', 'linen'][i / 2 % 3], at(i), y - long * (i % 4 ? 0.8 : 1), 0.03 + out / 2, Math.min(0.3, w / hooks * 0.95), long * (i % 4 ? 0.8 : 1), out * 0.8));
     }
     if (kind === 'SEAT' && z1 - back(y1) < 0.05) shallow = true;
     else if (kind === 'SEAT') { // poduszka na skrzyni; niska strefa to sama poduszka
         const soft = h > 0.14 ? y1 - 0.07 : y0, from = Math.max(0.01, back(y1));
-        if (soft > y0) fixed.push(span('front', x0, x1, y0, soft, from, z1));
+        hasCushion = true;
+        if (soft > y0) { fixed.push(span('front', x0, x1, y0, soft, from, z1)); faces.push({ name: 'Front siedziska', w, h: soft - y0 }); }
         fixed.push(span('fabric', x0 + 0.004, x1 - 0.004, soft, y1, from, z1));
     }
     if (kind === 'SHOES') for (let i = 0; i < n; i++) {
         const y = y0 + h * i / n, base = i ? y + T / 2 : y, pairs = Math.max(1, Math.floor(w / 0.26)), tall = Math.min(0.1, h / n - T - 0.02), deep = Math.min(0.28, z1 - 0.04 - back(base + Math.max(0, tall))), from = Math.max(0.01, back(y + T / 2));
-        if (i && z1 - 0.01 - from > 0.05) fixed.push(span('white', x0, x1, y - T / 2, y + T / 2, from, z1 - 0.01));
+        if (i && z1 - 0.01 - from > 0.05) { fixed.push(span('white', x0, x1, y - T / 2, y + T / 2, from, z1 - 0.01)); shelves.push(from > 0.01 ? z1 - 0.01 - from : z1 - 0.02); }
         if (tall > 0.03 && deep > 0.15) for (let k = 0; k < pairs; k++) if ((k + i) % 3 !== 2) for (const s of [-0.055, 0.055]) fixed.push(box(['dark', 'fabric', 'linen'][(k + 2 * i) % 3], x0 + w * (k + 0.5) / pairs + s, base, z1 - 0.02 - deep / 2, 0.085, tall, deep));
     }
     if (kind === 'FLAPS') for (let i = 0; i < n; i++) {
@@ -348,11 +351,12 @@ function zoneParts(zone, { x0, x1, y0, y1: top1 }, z1, { over, back }) {
     }
     if (kind === 'LIFT' && y0 + 0.15 < over(reach)) { // ramiona opadają do przodu razem z drążkiem
         const top = y1 - 0.08, arm = Math.min(0.75, h - 0.12), low = top - arm, z = z1 * 0.45;
+        hasLift = true;
         pull('drążek', { kind: 'LIFT', y: low, z, angle: 1.15 }, [], [...[x0 + 0.02, x1 - 0.035].map(x => span('inox', x, x + 0.015, low, top, z - 0.012, z + 0.012)), span('inox', x0 + 0.02, x1 - 0.02, top, top + 0.025, z - 0.012, z + 0.012),
             span('inox', cx - 0.01, cx + 0.01, top - Math.min(0.3, arm * 0.5), top, z - 0.008, z + 0.008)]);
         fixed.push(...[x0, x1 - 0.02].map(x => span('metal', x, x + 0.02, low - 0.02, low + 0.1, z - 0.04, z + 0.04)));
     }
-    return { fixed, pulls, shallow };
+    return { fixed, pulls, shallow, shelves, faces, rail: hasRail, lift: hasLift, hooks: hasHooks, cushion: hasCushion };
 }
 
 /** Jeden segment dawnej szafy: stałe części i fronty szuflad. */
@@ -405,21 +409,28 @@ export function wardrobeModel(size, config, hasDoors = true) {
     } else {
         const zones = wardrobeZones(size, config), board = (a, b) => fall ? cutSide(size, 'white', a, b, PLINTH + T, topThickness(size), 0.008, inner) : slope ? under(size, 'white', a, b, PLINTH + T, topThickness(size, a, b), 0.008, inner) : span('white', a, b, PLINTH + T, h - T, 0.008, inner);
         for (const first of zones.filter(z => z.index === 0)) {
-            const own = zones.filter(z => z.column === first.column), isFirst = !first.column, isLast = first.column === full.columns.length - 1, x0 = first.x0 + (isFirst ? T : T / 2), x1 = first.x1 - (isLast ? T : T / 2), z1 = isBare(first.column) ? inner : inner - 0.015, isTight = slope && columnTop(size, first.x0, first.x1).low < LOW;
+            const own = zones.filter(z => z.column === first.column), isFirst = !first.column, isLast = first.column === full.columns.length - 1, x0 = first.x0 + (isFirst ? T : T / 2), x1 = first.x1 - (isLast ? T : T / 2), z1 = isBare(first.column) ? inner : inner - 0.015, isTight = Boolean(slope && columnTop(size, first.x0, first.x1).low < LOW);
+            const dividerDepths = [], madeZones = [];
             columns.push({ x0: first.x0, x1: first.x1 });
-            cells.push({ x0, x1, z1, dividers: isTight ? 0 : own.filter((_, i) => i && own[i - 1].kind !== 'SEAT').length });
+            const cell = { x0, x1, z1, dividers: isTight ? 0 : own.filter((_, i) => i && own[i - 1].kind !== 'SEAT').length, isTight, dividerDepths, zones: madeZones };
+            cells.push(cell);
             if (isFirst) shell.push(board(x0 - T, x0));
             shell.push(board(x1, x1 + T));
             if (isTight) continue; // pusty trójkąt za stałym panelem
             own.forEach((zone, i) => {
                 const isOnSeat = own[i - 1]?.kind === 'SEAT', y0 = zone.y0 + (isOnSeat ? 0 : i ? T / 2 : T), y1 = zone.y1 - (own[i + 1] ? (zone.kind === 'SEAT' ? 0 : T / 2) : topThickness(size, x0, x1));
-                const from = Math.max(0.008, space.back(zone.y0 + T / 2));
-                if (i && !isOnSeat && z1 - from > 0.05) shell.push(span('white', x0, x1, zone.y0 - T / 2, zone.y0 + T / 2, from, z1));
+                const backAt = space.back(zone.y0 + T / 2), from = Math.max(0.008, backAt);
+                if (i && !isOnSeat && z1 - from > 0.05) {
+                    shell.push(span('white', x0, x1, zone.y0 - T / 2, zone.y0 + T / 2, from, z1));
+                    dividerDepths.push(z1 - Math.max(0.003, backAt));
+                }
                 const made = zoneParts(zone, { x0, x1, y0, y1 }, z1, space);
                 if (made.shallow) shallow.add(zone.column);
                 shell.push(...made.fixed);
                 pulls.push(...made.pulls.map(p => ({ ...p, zone: zone.id, column: zone.column, x0, x1 })));
+                madeZones.push({ id: zone.id, kind: zone.kind, shelves: made.shelves, faces: made.faces, rail: made.rail, lift: made.lift, hooks: made.hooks, cushion: made.cushion });
             });
+            if (slope || fall) cell.dividers = dividerDepths.length;
         }
     }
     // Drzwi
@@ -463,7 +474,7 @@ export function wardrobeModel(size, config, hasDoors = true) {
         }
     }
     const isSeeThrough = !isOld && columns.some((_, c) => isBare(c)), hull = isOld ? shell.filter(p => !pulls.some(q => q.inside.includes(p))) : [base, fall ? cutSide(size, 'white', -w / 2, w / 2, PLINTH, 0, 0, inner) : slope ? under(size, 'white', -w / 2, w / 2, PLINTH, 0, 0, inner) : box('white', 0, PLINTH, inner / 2, w, h - PLINTH, inner)];
-    return { body: [...hull, ...track, ...still], shell: [...shell, ...track, ...still], isSeeThrough, moving: moving.map(({ column, ...p }) => p), blocked: [...blocked], shallow: [...shallow], columns, ...(!isOld && { frame: { inner, cells, pulls } }) };
+    return { body: [...hull, ...track, ...still], shell: [...shell, ...track, ...still], isSeeThrough, moving: moving.map(({ column, ...p }) => p), blocked: [...blocked], shallow: [...shallow], columns, ...(!isOld && { frame: { inner, cells, pulls, still } }) };
 }
 
 /** Bryły zamkniętej szafy: podgląd wstawiania, miniatury, powierzchnia frontów, szkic na rzucie. */

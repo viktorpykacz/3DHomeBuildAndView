@@ -2,7 +2,7 @@
 // Czyste funkcje bez DOM i Three.js (tests/checks.test.mjs). Progi są tylko w CHECK_RULES.
 
 /** Progi: doświetlenie jako stosunek podłogi do szyb (1:8), wysokość pomieszczeń na pobyt ludzi, szerokości drzwi. */
-export const CHECK_RULES = { daylight: 8, height: 2.5, door: 0.8, wetDoor: 0.7, entrance: 0.9, front: 0.6, passage: 0.6, doorPassage: 0.8, sash: 80, window: 0.3, legMin: 1.2, legMax: 2.7, triangleMin: 4.0, triangleMax: 7.9 };
+export const CHECK_RULES = { daylight: 8, height: 2.5, door: 0.8, wetDoor: 0.7, entrance: 0.9, front: 0.6, passage: 0.6, doorPassage: 0.8, sash: 80, window: 0.3, roofWindow: 0.5, legMin: 1.2, legMax: 2.7, triangleMin: 4.0, triangleMax: 7.9 };
 
 const NOT_HABITABLE = /łaz|wc\b|toalet|korytarz|\bhol\b|komunik|schow|spiżar|garderob|kotłown|techn|gospod|pralni|garaż|wiatroł|przedpok|klatk|schod|pustk|antresol|strych/i;
 const WET = /łaz|wc\b|toalet|natrysk|prysznic/i;
@@ -112,6 +112,48 @@ export function checkWindows(windows, furniture) {
         const corners = rectCorners(f.rect).map(([x, z]) => [(x - win.a.x) * d.x + (z - win.a.z) * d.z, (z - win.a.z) * d.x - (x - win.a.x) * d.z]);
         const us = corners.map(c => c[0]), vs = corners.map(c => c[1]), isBefore = Math.min(length, Math.max(...us)) - Math.max(0, Math.min(...us)) > 0.02;
         if (isBefore && Math.min(...vs) < win.reach && Math.max(...vs) > -win.reach) out.push({ kind: 'WINDOW', key: f.key, window: win.key, message: `${f.name} zasłania okno (sięga ${Math.round(f.y1 * 100)} cm, parapet na ${Math.round(win.sill * 100)} cm)` });
+    }
+    return out;
+}
+
+/**
+ * Meble zasłaniające okna dachowe: windows [{ key, rect, under }], furniture [{ key, name, rect, y0, y1, topAt? }].
+ * Na siatce próbek w układzie okna (co najwyżej co 5 cm, co najmniej 8 × 8) liczy część pola okna, gdzie rzut mebla
+ * nachodzi na okno i do spodu dachu under(x, z) zostaje mniej niż CHECK_RULES.roofWindow; zgłasza od 5% pola okna.
+ */
+export function checkRoofWindows(windows, furniture) {
+    const out = [], steps = len => Math.max(8, Math.ceil((len - 1e-9) / 0.1) * 2);
+    for (const win of windows) {
+        const { cx, cz, w, d, angle = 0 } = win.rect;
+        if (!(w > 0 && d > 0)) continue;
+        let samples = null;
+        for (const f of furniture) {
+            if (!rectsOverlap(win.rect, f.rect, 0)) continue;
+            if (!samples) {
+                const nx = steps(w), nz = steps(d), s = Math.sin(angle), c = Math.cos(angle);
+                samples = [];
+                for (let i = 0; i < nx; i++) {
+                    const u = ((i + 0.5) / nx - 0.5) * w;
+                    for (let j = 0; j < nz; j++) {
+                        const v = ((j + 0.5) / nz - 0.5) * d, x = cx + c * u + s * v, z = cz - s * u + c * v;
+                        samples.push([x, z, win.under(x, z)]);
+                    }
+                }
+            }
+            let hits = 0;
+            for (const [x, z, roofY] of samples) {
+                if (roofY == null) continue;
+                const [fx, fz] = localPoint(f.rect, x, z);
+                if (Math.abs(fx) > f.rect.w / 2 || Math.abs(fz) > f.rect.d / 2) continue;
+                const top = f.topAt ? (f.topAt(x, z) ?? f.y1) : f.y1;
+                if (roofY - top < CHECK_RULES.roofWindow - 1e-9) hits++;
+            }
+            const ratio = hits / samples.length;
+            if (ratio >= 0.05 - 1e-9) {
+                const pct = Math.min(100, Math.max(5, Math.round(ratio * 20) * 5));
+                out.push({ kind: 'WINDOW', key: f.key, window: win.key, message: `${f.name} zasłania okno dachowe (${pct}% okna)` });
+            }
+        }
     }
     return out;
 }
