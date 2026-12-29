@@ -3,7 +3,7 @@ import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, fitToWindow, frontHandles, furnitureParts, hasHandles, isWardrobe } from './furniture.js';
-import { WARDROBE_DOORS, WARDROBE_GAP, WARDROBE_MIRRORS, WARDROBE_PRESETS, WARDROBE_ZONES, alignToSlope, closedWardrobe, flatWidth, fullWardrobe, isDesigned, leafCount, newCloset, newHallway, newWardrobe, packWardrobe, slidingRun, slopeColumn, wardrobeFronts, wardrobeHull, wardrobeModel, wardrobeNotes, wardrobeSides, wardrobeZones } from './wardrobe.js';
+import { WARDROBE_DOORS, WARDROBE_GAP, WARDROBE_MIRRORS, WARDROBE_PRESETS, WARDROBE_ZONES, alignToSlope, closedWardrobe, flatWidth, fullWardrobe, isDesigned, leafCount, newCloset, newHallway, newUnderSlope, newWardrobe, packWardrobe, slidingRun, slopeColumn, trimFall, wardrobeFronts, wardrobeHull, wardrobeModel, wardrobeNotes, wardrobeProfile, wardrobeSides, wardrobeZones } from './wardrobe.js';
 import { BASINS, BASIN_PLACES, BATH_MOUNTS, TAPS, basinParts, basinsOf, readBath, refitColumns, rimHeight, vanityNotes, vanityPoints } from './vanity.js';
 import { CABINET_PRESETS, FITTING_NAMES, FRONTS, KITCHEN_INSIDE, cabinetDevices, cabinetModel, cabinetZones, fitDoors, fittingsFor, frontTarget, frontsFor, handledFronts, hasInterior, isAppliance, isBath, isCabinet, isDoor, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, sidePanels, toggleFront, underLight } from './cabinet.js';
 import { WIDTHS, addItem, isTall, kitchenLook, mergeItem, moveItem, removeItem as removeCabinet, setKind, setWidth, splitItem, splitWorktop, widthLimits } from './kitchen-wall.js';
@@ -37,7 +37,7 @@ import { blockReason, clampLevel, doorLevel, isPassage, levelAt, loweredSpaces, 
 import {
     DORMER_WALL, autoRidge, clipOpeningToRoof, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, expandRoofs, facePoint, heightOn, insetShape,
     kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, polygonArea, roofWindowFromPlan, pointOnRoof, ridgeHeight, roofFaces, roofLines, roofWindowDist, roofWindowFits, roofWindowRect, roofWindowSill,
-    shapeTop, heightUnder, slopeOver, undersideAt, visibleRoofPieces, wallTopProfile, isPitched, cutChimneys, chimneyTop, eaveRuns, downpipes, soffits, gableEnds
+    shapeTop, fallOver, heightUnder, slopeOver, undersideAt, visibleRoofPieces, wallTopProfile, isPitched, cutChimneys, chimneyTop, eaveRuns, downpipes, soffits, gableEnds
 } from './roof.js';
 import { frameSolid, readFrame } from './gable-frame.js';
 import {
@@ -3893,7 +3893,11 @@ const HANDLE_MATERIALS = Object.fromEntries(Object.entries(HANDLE_COLORS).map(([
 /** Powierzchnia wielokąta [[x, y], ...]. */
 const polygonAreaOf = points => Math.abs(points.reduce((s, [x, y], i) => { const [a, b] = points[(i + 1) % points.length]; return s + x * b - a * y; }, 0)) / 2;
 /** Płyta o zarysie p.points, ze środkiem w środku prostopadłościanu, który ją obejmuje. */
-const prismGeometry = p => cachedGeometry(`prism:${JSON.stringify([p.points, p.d])}`, () => {
+const prismGeometry = p => cachedGeometry(`prism:${JSON.stringify([p.points, p.axis, p.axis ? p.w : p.d])}`, () => {
+    if (p.axis === 'x') { // zarys [z, y] w płaszczyźnie boku
+        const side = new THREE.Shape(p.points.map(([z, y]) => new THREE.Vector2(z - p.z, y - p.y - p.h / 2)));
+        return new THREE.ExtrudeGeometry(side, { depth: p.w, bevelEnabled: false }).translate(0, 0, -p.w / 2).rotateY(-Math.PI / 2);
+    }
     const outline = new THREE.Shape(p.points.map(([x, y]) => new THREE.Vector2(x - p.x, y - p.y - p.h / 2)));
     return new THREE.ExtrudeGeometry(outline, { depth: p.d, bevelEnabled: false }).translate(0, 0, -p.d / 2);
 });
@@ -4098,10 +4102,12 @@ function gardenSolids() {
 
 /** Wysokość mebla ograniczona połacią dachu nad nim. Zapisany wymiar się nie zmienia. */
 const heightUnderRoof = (furn, size, elevation) => heightUnder(currentRoofFaces, { ...furn.pos, rotY: furn.rotY || 0 }, size, elevation + furn.pos.y);
-/** Wymiary pod dachem. Szafa z górą po skosie dostaje jej zarys (slope), każdy inny mebel jest niższy na całej szerokości. */
+/** Wymiary pod dachem. Szafa z górą po skosie dostaje jej zarys (slope w bok, fall do tyłu), każdy inny mebel jest niższy na całej szerokości. */
 function sizeUnderRoof(furn, size, elevation) {
     const isSlope = isWardrobe(furn.assetId) && isDesigned(furn.wardrobe) && furn.wardrobe.top === 'SLOPE';
-    const slope = isSlope && slopeOver(currentRoofFaces, { ...furn.pos, rotY: furn.rotY || 0 }, size, elevation + furn.pos.y, furn.wardrobe.gap ?? WARDROBE_GAP);
+    const over = make => isSlope && make(currentRoofFaces, { ...furn.pos, rotY: furn.rotY || 0 }, size, elevation + furn.pos.y, furn.wardrobe.gap ?? WARDROBE_GAP);
+    const slope = over(slopeOver), back = isSlope && !slope && trimFall(size, over(fallOver), furn.wardrobe.doors || 'SLIDING');
+    if (back) return { ...size, ...back };
     return slope ? { ...size, y: Math.max(...slope.flatMap(s => [s[1], s[3]])), slope } : { ...size, y: heightUnderRoof(furn, size, elevation) };
 }
 /** Wymiary mebla takie jak na rysunku: pod skosem niższe od zapisanych. Dokumenty, sprawdzanie i okna biorą je stąd, nie z customSize. */
@@ -4109,7 +4115,7 @@ function drawnSize(furn, floor) {
     const size = furnitureSize(furn);
     if (isGardenAsset(furn.assetId)) return size;
     const under = sizeUnderRoof(furn, size, floor.elevationY + furnitureY(floor, furn) - furn.pos.y), { y } = under;
-    return under.slope ? under : y < size.y ? { ...size, y: Math.floor(y * 1000) / 1000 } : size;
+    return under.slope || under.fall ? under : y < size.y ? { ...size, y: Math.floor(y * 1000) / 1000 } : size;
 }
 
 function createFurniture3DInstance(furn, elevation = null) {
@@ -8568,15 +8574,18 @@ function previewWardrobe(clientX, clientY, isFree) {
     }
     const typed = typedSize ? `${typedSize}▏ (Enter) | ` : '', { a, b, error } = wardrobeRuns(pick);
     if (error) { showFloatingBadge(clientX, clientY, `${typed}${name}: ${error}`); return; }
-    const turn = Math.atan2(a.n.x, a.n.z), middle = { x: a.origin.x + a.a.x * a.length / 2, z: a.origin.z + a.a.z * a.length / 2 };
-    const size = !b && activeTool !== 'DRAW_VANITY' && slopedSize({ rotY: turn, pos: { ...middle, y: 0 }, customSize: { x: a.length, y: tall, z: depth } }, getActiveFloor());
-    if (size?.slope) { // zarys pod dachem
-        const points = wardrobeHull(size), mesh = new THREE.Mesh(prismGeometry({ points, x: 0, y: 0, h: 0, d: depth }), MAT.previewValid);
-        mesh.position.set(middle.x + a.n.x * depth / 2, elevation, middle.z + a.n.z * depth / 2);
+    /** Szafa na odcinku od–do ściany, z zarysem pod dachem. */
+    const ghost = (run, from, to, tallest) => {
+        const mid = (from + to) / 2, turn = Math.atan2(run.n.x, run.n.z), middle = { x: run.origin.x + run.a.x * mid, z: run.origin.z + run.a.z * mid };
+        const size = activeTool === 'DRAW_VANITY' ? { y: tallest } : slopedSize({ rotY: turn, pos: { ...middle, y: 0 }, customSize: { x: to - from, y: tallest, z: depth } }, getActiveFloor(), WARDROBE_TOOLS[activeTool].doors);
+        if (!isCut(size)) { block(MAT.previewValid, run.origin, run.a, run.n, from, to, size.y, depth); return; }
+        const mesh = new THREE.Mesh(prismGeometry(size.fall ? { axis: 'x', points: wardrobeProfile(size), x: 0, y: 0, z: depth / 2, h: 0, w: to - from } : { points: wardrobeHull(size), x: 0, y: 0, h: 0, d: depth }), MAT.previewValid);
+        mesh.position.set(middle.x + run.n.x * depth / 2, elevation, middle.z + run.n.z * depth / 2);
         mesh.rotation.y = turn;
         previewGroup.add(mesh);
-    } else block(MAT.previewValid, a.origin, a.a, a.n, 0, a.length, size ? size.y : tall, depth);
-    if (b) block(MAT.previewValid, b.origin, b.a, b.n, depth, b.length, 2.4, depth);
+    };
+    ghost(a, 0, a.length, tall);
+    if (b) ghost(b, depth, b.length, tall);
     showFloatingBadge(clientX, clientY, `${typed}${name}: ${metres(a.length)}${b ? ` + ${metres(b.length)}` : ''}${typed ? '' : place}`);
 }
 
@@ -8609,28 +8618,33 @@ function wardrobeShapes(layout, depth) {
 }
 
 /** Szafy nowego układu; `like` to poprzednie, z których zostaje wygląd, wysokość i głębokość. */
-function newArms(tool, layout, like = null) {
+function newArms(tool, layout, like = null, isLevel = false) {
     const floor = getActiveFloor(), { depth: usual, doors } = WARDROBE_TOOLS[tool], depth = like ? like.customSize.z : usual, [low, high] = WARDROBE_LIMITS.height;
     const look = like ? Object.fromEntries(LOOK_KEYS.filter(k => like[k]).map(k => [k, like[k]])) : wardrobeStyle, places = wardrobePlaces(layout, depth);
     const at = place => pointOnFace(place.face, (place.from + place.to) / 2).point;
     const ceiling = Math.min(...places.map(p => { const { x, z } = at(p); return kitchenCeiling(floor, p.face.wall, x + p.face.n.x * 0.3, z + p.face.n.z * 0.3); }));
     const y = like ? like.customSize.y : Math.max(low, Math.min(high, Math.floor((ceiling - 0.02) * 100 + 1e-6) / 100));
-    return places.map((p, i) => {
+    const made = places.map(p => {
         const { x, z } = at(p), customSize = { x: roundMm(Math.abs(p.to - p.from)), y, z: depth };
         const furn = { id: nextId('furn'), assetId: 'wardrobe_built', wallId: p.face.wall.id, rotY: p.face.frame.rotY, hazard: false, pos: { x: roundMm(x), y: 0, z: roundMm(z) }, customSize, ...look };
-        return { furn, isFresh: true, anchor: p.anchor, room: p.room, isFixed: !!p.isFixed, corner: p.corner || null, config: wardrobeUnderRoof(tool, furn, floor, { doors, corner: p.corner, from: i }, places.length === 1) };
+        return { p, furn };
+    }), isSlope = !isLevel && made.some(({ furn }) => isCut(slopedSize(furn, floor, doors))); // ściany jednej garderoby mają wspólne ustawienie góry
+    return made.map(({ p, furn }, i) => {
+        return { furn, isFresh: true, anchor: p.anchor, room: p.room, isFixed: !!p.isFixed, corner: p.corner || null, config: wardrobeUnderRoof(tool, furn, floor, { doors, corner: p.corner, from: i }, isSlope) };
     });
 }
 
-/** Wymiary szafy z górą po skosie, niezależnie od jej ustawienia; bez `slope`, gdy dach nie opada wzdłuż szafy. */
-const slopedSize = (furn, floor, gap = WARDROBE_GAP) => drawnSize({ ...furn, assetId: 'wardrobe_built', wardrobe: { columns: [{}], top: 'SLOPE', gap } }, floor);
+/** Wymiary szafy z górą po skosie, niezależnie od jej ustawienia; bez `slope` i `fall`, gdy dach jej nie ścina. */
+const slopedSize = (furn, floor, doors, gap = WARDROBE_GAP) => drawnSize({ ...furn, assetId: 'wardrobe_built', wardrobe: { columns: [{}], doors, top: 'SLOPE', gap } }, floor);
+const isCut = size => !!(size.slope || size.fall);
 
 /** Propozycja wnętrza w miejscu, gdzie szafa stoi: pod skosem (isSlope) zwykła dla części pełnej wysokości i osobne kolumny dalej. */
 function wardrobeUnderRoof(tool, furn, floor, options, isSlope, gap = WARDROBE_GAP) {
-    const size = isSlope && slopedSize(furn, floor, gap), flat = size?.slope ? flatWidth(size) : 0;
-    if (!size?.slope) return proposedWardrobe(tool, drawnSize({ ...furn, wardrobe: null }, floor), options);
-    const isShort = options.doors === 'SLIDING' && flat < 0.8, config = proposedWardrobe(tool, { ...size, x: flat || size.x }, isShort ? { ...options, doors: 'HINGED' } : options);
-    return { ...alignToSlope(size, config), doors: options.doors, top: 'SLOPE', gap };
+    const size = isSlope && slopedSize(furn, floor, options.doors, gap), top = { doors: options.doors, top: 'SLOPE', gap };
+    if (size?.fall) return { ...proposedWardrobe(tool, size, options), ...top };
+    if (!size?.slope) return { ...proposedWardrobe(tool, drawnSize({ ...furn, wardrobe: null }, floor), options), ...(isSlope && top) };
+    const isShort = options.doors === 'SLIDING' && flatWidth(size) < 0.8, chosen = isShort ? { ...options, doors: 'HINGED' } : options;
+    return { ...newUnderSlope(size, (x, corner) => proposedWardrobe(tool, { ...size, x }, { ...chosen, corner }), options.corner), ...top };
 }
 
 /** Wnętrze, od którego zaczyna okno. */
@@ -8688,8 +8702,13 @@ function openWardrobe({ tool, arms, arm = 0, layout = null }) {
 
 /** Wymiary ściany okna takie jak w domu: skos może obniżyć szafę, pole „Wysokość” trzyma wysokość zapisaną. */
 const armSize = (arm = wardrobeEditor) => drawnSize({ ...arm.furn, wardrobe: arm.isChanged ? arm.config : arm.original }, wardrobeEditor.floor);
-/** Czy „Góra szafy” ma wybór: jedna ściana i skos opadający wzdłuż niej. */
-const canSlope = () => wardrobeEditor.arms.length === 1 && !!slopedSize(wardrobeEditor.furn, wardrobeEditor.floor, wardrobeEditor.config?.gap).slope;
+/** Zapis wnętrza ściany; dawna albo jeszcze nieoglądana dostaje pełny. */
+const armConfig = arm => (arm.isChanged && arm.config) || fullWardrobe(arm.original, armSize(arm));
+/** Czy „Góra szafy” ma wybór: dach ścina choć jedną ścianę. */
+const canSlope = () => wardrobeEditor.arms.some(a => { const { doors, gap } = armConfig(a); return isCut(slopedSize(a.furn, wardrobeEditor.floor, doors, gap)); });
+const isSlopeOn = () => wardrobeEditor.arms.some(a => armConfig(a).top === 'SLOPE');
+/** Wysokości szafy ściętej z tyłu. */
+const fallNote = size => size.fall ? `Skos opada do tyłu: z przodu ${Math.floor(size.y * 100)} cm, przy ścianie ${Math.floor(size.fall[0][1] * 100)} cm.` : '';
 const slopeNote = (saved, drawn) => drawn.y < saved.y - 0.005 ? `Skos dachu obniża mebel z ${Math.round(saved.y * 100)} do ${Math.floor(drawn.y * 100)} cm.` : '';
 
 /** Układ podglądu: patrzymy na środkową ścianę, a przy dwóch na pierwszą. */
@@ -8783,8 +8802,8 @@ function renderWardrobe(isChanged = true) {
     const run = config.doors === 'SLIDING' && slidingRun(size, config.columns), hasHinged = config.doors === 'HINGED' || (config.doors === 'SLIDING' && !!size.slope && !(run && run.from === 0 && run.to === config.columns.length - 1));
     const isHinged = config.doors === 'HINGED' || (config.doors === 'SLIDING' && !(run && current.column >= run.from && current.column <= run.to)), hasSlope = canSlope();
     show('top', hasSlope);
-    byId('top').value = config.top || 'FLAT';
-    show('gap', hasSlope && config.top === 'SLOPE');
+    byId('top').value = isSlopeOn() ? 'SLOPE' : 'FLAT';
+    show('gap', hasSlope && isSlopeOn());
     byId('gap').value = cm(config.gap ?? WARDROBE_GAP);
     const runWidth = run ? run.x1 - run.x0 : size.x;
     fill('leaves', [2, 3, 4, 5, 6, 7, 8].map(n => [String(n), `${n} (po ${Math.round((runWidth / n + 0.03) * 100)} cm)`]), String(config.leaves));
@@ -8833,7 +8852,7 @@ function renderWardrobe(isChanged = true) {
     byId('bare').setAttribute('aria-pressed', ed.isBare);
     byId('bare').textContent = ed.isBare ? 'Pokaż drzwi' : 'Ukryj drzwi';
     byId('bare').disabled = config.doors === 'NONE';
-    byId('notes').textContent = ed.arms.flatMap((a, i) => [slopeNote(a.furn.customSize, armSize(a)), ...wardrobeNotes(armSize(a), a.isChanged ? a.config : a.original, a.corner)].filter(Boolean).map(note => isSet ? `Ściana ${i + 1}: ${note}` : note)).join(' ');
+    byId('notes').textContent = ed.arms.flatMap((a, i) => [fallNote(armSize(a)) || slopeNote(a.furn.customSize, armSize(a)), ...wardrobeNotes(armSize(a), a.isChanged ? a.config : a.original, a.corner)].filter(Boolean).map(note => isSet ? `Ściana ${i + 1}: ${note}` : note)).join(' ');
     renderWardrobeFront(zones);
     if (isChanged) ed.preview.show();
 }
@@ -8880,23 +8899,28 @@ function initWardrobeEditor() {
         const ed = wardrobeEditor;
         ed.layout.shape = input.value;
         ed.opened.clear();
-        const arms = newArms(ed.tool, ed.layout, ed.arms[0].furn);
+        const arms = newArms(ed.tool, ed.layout, ed.arms[0].furn, canSlope() && !isSlopeOn());
         ed.arms = arms.map(a => ({ ...a, isChanged: true, isOwn: false, zone: '0.0' }));
         ed.arm = 0;
     });
     on('doors', 'change', input => { mark(); wardrobeEditor.config.doors = input.value; propose(); });
     on('top', 'change', input => {
-        mark();
-        const ed = wardrobeEditor, { top, gap, leaves, ...config } = ed.config, size = input.value === 'SLOPE' && slopedSize(ed.furn, ed.floor);
-        ed.config = size ? { ...alignToSlope(size, config), top: 'SLOPE', gap: WARDROBE_GAP } : config;
-        ed.zone = '0.0';
+        const ed = wardrobeEditor, made = ed.arms.map(a => { // wspólne dla wszystkich ścian
+            const { top, gap, ...config } = armConfig(a);
+            if (input.value !== 'SLOPE') return config;
+            const size = slopedSize(a.furn, ed.floor, config.doors), { leaves, ...rest } = config;
+            return { ...(size.slope ? alignToSlope(size, rest) : config), top: 'SLOPE', gap: WARDROBE_GAP };
+        });
+        ed.opened.clear();
+        ed.arms.forEach((a, i) => Object.assign(a, { config: made[i], isChanged: true, zone: '0.0' }));
         propose();
     });
     on('gap', 'change', input => {
         const value = parseFloat(input.value.replace(',', '.'));
         if (!(value >= 0)) return;
-        mark();
-        wardrobeEditor.config.gap = Math.min(0.3, roundMm(value / 100));
+        const made = wardrobeEditor.arms.map(a => ({ ...armConfig(a), gap: Math.min(0.3, roundMm(value / 100)) }));
+        wardrobeEditor.opened.clear();
+        wardrobeEditor.arms.forEach((a, i) => Object.assign(a, { config: made[i], isChanged: true }));
         propose();
     });
     on('leaves', 'change', input => { mark(); wardrobeEditor.config.leaves = Number(input.value); propose(); });
@@ -14677,6 +14701,11 @@ function measureGeometry() {
                 for (const z of [0, size.z]) add(corner(u, y, z), corner(v, h, z));
                 add(corner(u, y, 0), corner(u, y, size.z));
             });
+            else if (under.fall) wardrobeProfile(under).forEach(([z, y], i, all) => {
+                const [z1, y1] = all[(i + 1) % all.length], corner = (a, b, c) => new THREE.Vector3(a, b, c).applyMatrix4(object.matrixWorld), half = size.x / 2;
+                for (const x of [-half, half]) add(corner(x, y, z), corner(x, y1, z1));
+                add(corner(-half, y, z), corner(half, y, z));
+            });
             else addBox(object, new THREE.Box3(new THREE.Vector3(-size.x / 2, 0, 0), new THREE.Vector3(size.x / 2, under.y, size.z)));
         } else if (kind === 'MEP' || kind === 'CEILING_LIGHT') {
             const { x, y, z } = object.userData.mep.worldPos;
@@ -16683,7 +16712,7 @@ function joinerData(kind = 'KITCHEN') {
     const cabinets = units.filter(u => numbers.has(u.id)).map(u => {
         if (!isKitchen) {
             const { f, size, corner } = u, isCloset = isWardrobe(f.assetId), config = isCloset ? f.wardrobe : f.cabinet, sides = f.sides ? 'LR' : '', handle = f.handle || 'NONE';
-            const remarks = [slopeNote(furnitureSize(f), size), size.slope && 'Góra po skosie: ta lista nie obejmuje jeszcze ściętych płyt. Nie zamawiaj z niej formatek.', ...fittedNotes(f.assetId, size, config, corner)].filter(Boolean);
+            const remarks = [slopeNote(furnitureSize(f), size), (size.slope || size.fall) && 'Góra po skosie: ta lista nie obejmuje jeszcze ściętych płyt. Nie zamawiaj z niej formatek.', ...fittedNotes(f.assetId, size, config, corner)].filter(Boolean);
             const boards = isCloset ? wardrobeBoards(size, config, { sides }) : cabinetBoards(f.assetId, size, config, { sides }), hardware = isCloset ? wardrobeHardware(size, config, { handle }) : cabinetHardware(f.assetId, size, config, { handle });
             const notes = [`Korpus: ${nameIn(BODY_COLORS, f.body, 'Biały')}, fronty: ${nameIn(fronts, f.front, 'bez wybranego koloru')}.`, sides && 'Oba boki w kolorze frontów.', ...remarks, boards.some(b => b.material === 'PLY') && 'Wymiary szuflad potwierdź z systemem prowadnic.', hardware.some(h => /^System drzwi/.test(h.name)) && 'Wymiary skrzydeł potwierdź z systemem drzwi przesuwnych.'].filter(Boolean);
             return { ...u, no: numbers.get(f.id), title: fittedTitle(f), sides, handle, notes, remarks, config, materials: materialsOf(f), boards, hardware };

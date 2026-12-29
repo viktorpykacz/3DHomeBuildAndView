@@ -324,6 +324,13 @@ export function slopeOver(faces, { x, z, rotY = 0 }, size, base, gap = 0.02) {
     return joined.length && Math.max(...heights) - Math.min(...heights) > 0.02 ? joined : null;
 }
 
+/** Zarys góry mebla wzdłuż głębokości: [[d0, y0, d1, y1], ...] od tylnej ściany; w każdym miejscu liczy się niższy z boków. null jak w slopeOver. */
+export function fallOver(faces, { x, z, rotY = 0 }, size, base, gap = 0.02) {
+    const sin = Math.sin(rotY), cos = Math.cos(rotY), half = size.x / 2, mid = size.z / 2; // ten sam mebel oglądany z boku: głębokość staje się szerokością
+    const side = slopeOver(faces, { x: x + half * cos + mid * sin, z: z - half * sin + mid * cos, rotY: rotY - Math.PI / 2 }, { x: size.z, y: size.y, z: size.x }, base, gap);
+    return side && side.map(([a, y0, b, y1]) => [a + mid, y0, b + mid, y1]);
+}
+
 /**
  * Wypukły kształt okna (u, y) przycięty od góry linią dachu podaną jako odcinki [{ u0, y0, u1, y1 }].
  * Zwraca wielokąt przeciwnie do ruchu wskazówek zegara albo null, gdy okno nie mieści się pod dachem.
