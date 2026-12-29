@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../StandaloneApp/wwwroot/materials.js', import.meta.url), 'utf8');
-const { DEFAULT_FINISHES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, carryFinishes, colorName, finishKey, finishName, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, tileSize, usedCustomMaterials } =
+const { DEFAULT_FINISHES, LAYING_NAMES, LAYOUT_NAMES, MATERIALS, PLACE_NAMES, ROOM_SCHEMES, carryFinishes, clipToRect, colorName, finishKey, finishName, materialReport, patternTile, readFinish, registerCustomMaterial, sideSpans, splitFace, tileSize, usedCustomMaterials } =
     await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const area = pts => Math.abs(pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
@@ -309,4 +310,114 @@ test('reimport zachowuje typ i kształt stolarki, których rzut nie podaje', () 
     carryFinishes(wall([old]), wall([plan]));
     assert.equal(plan.style, 'GLASS');
     assert.equal(plan.shape, 'ARCH');
+});
+
+// Rozmiary sprzed układów desek i nowych materiałów
+const FROZEN = { plaster: 0, paint: 0, boards: 4, planks: 4, tiles: 8, concrete: 4, brick: 2, slats: 4, seam: 3, panels: 3, rustic: 3, stripes: 4, motif: 4, carpet: 0, rooftile: 2, metal: 2, lacquer: 0, veneer: 0, paver: 4, herringbone: 2, pavingslab: 7, flagstone: 0, gravel: 0, deck: 4, lawn: 0, bark: 0 };
+const LAYINGS = ['HERRINGBONE', 'CHEVRON'];
+const pointsOf = c => c.points || [[c.x, c.y], [c.x + c.w, c.y], [c.x + c.w, c.y + c.h], [c.x, c.y + c.h]];
+const covers = (c, x, y) => {
+    let isIn = false;
+    const pts = pointsOf(c);
+    pts.forEach(([x0, y0], i) => { const [x1, y1] = pts[(i + 1) % pts.length]; if (y0 > y !== y1 > y && x < x0 + (y - y0) / (y1 - y0) * (x1 - x0)) isIn = !isIn; });
+    return isIn;
+};
+const shadeAt = (tile, x, y) => tile.cells.findLast(c => covers(c, x, y))?.shade;
+
+test('wykończenia bez nowych pól dają dokładnie to samo co przed układami desek', () => {
+    const hash = createHash('sha256');
+    for (const [id, count] of Object.entries(FROZEN)) {
+        for (const size of count ? MATERIALS[id].sizes.slice(0, count) : [undefined]) {
+            for (const turn of [false, true]) {
+                const f = readFinish({ id, size, turn });
+                hash.update(JSON.stringify([f, finishKey(f), finishName(f), patternTile(f)]));
+            }
+        }
+    }
+    assert.equal(hash.digest('hex'), '29f0be0bc1c2e4bddf00366ab0c09b5d8150813293521294f1b8c8be6e83fb54');
+});
+
+test('układ desek: domyślny się nie zapisuje, a jodełki zmieniają klucz i nazwę', () => {
+    const base = { id: 'planks', color: '#b98b56', size: '9x54' };
+    assert.deepEqual(MATERIALS.planks.laying, Object.keys(LAYING_NAMES));
+    for (const laying of ['DECK', 'INNY', null]) assert.deepEqual(readFinish({ ...base, laying }, 'floors'), base);
+    assert.deepEqual(readFinish({ ...base, laying: 'CHEVRON' }, 'floors'), { ...base, laying: 'CHEVRON' });
+    assert.equal(finishKey({ ...base, laying: 'DECK' }), finishKey(base));
+    assert.equal(new Set([undefined, ...LAYINGS].map(laying => finishKey({ ...base, laying }))).size, 3);
+    assert.ok(finishName({ ...base, laying: 'HERRINGBONE' }).endsWith(', jodełka klasyczna'));
+    assert.equal('laying' in readFinish({ id: 'tiles', laying: 'CHEVRON' }, 'floors'), false);
+    assert.equal(tileSize({ ...base, laying: 'CHEVRON' }), null); // deski nie są liczone jak płytki
+});
+
+test('jodełki z desek pokrywają kafel bez nakładania i powtarzają się bez szwu', () => {
+    for (const laying of LAYINGS) for (const size of MATERIALS.planks.sizes) for (const turn of [false, true]) {
+        const finish = Object.freeze({ id: 'planks', color: '#b98b56', size, laying, turn }), tile = patternTile(finish), label = `${laying} ${size} ${turn}`;
+        const [w, l] = size.split('x').map(v => parseFloat(v) / 100), gap = 0.002;
+        const long = laying === 'CHEVRON' ? l : Math.round(l / w) * w;
+        // Udział desek w polu: fugi 2 mm wokół każdej deski
+        const share = laying === 'CHEVRON' ? (1 - gap / (l * Math.SQRT1_2)) * (1 - gap / w) : (long - gap) * (w - gap) / (long * w);
+        const box = { u0: 0, u1: tile.width, y0: 0, y1: tile.height };
+        const covered = tile.cells.reduce((s, c) => { const part = clipToRect(pointsOf(c), box); return s + (part ? area(part) : 0); }, 0);
+        assert.ok(Math.abs(covered / (tile.width * tile.height * share) - 1) < 0.03, `${label}: ${covered / tile.width / tile.height} zamiast ${share}`);
+        assert.ok(Math.max(tile.width, tile.height) <= 6.1, label);
+        assert.ok(tile.cells.every(c => c.part === 'wood'));
+        for (let i = 0; i < 60; i++) {
+            const x = (i + 0.37) / 60 * tile.width, y = (i + 0.37) / 60 * tile.height, e = 1e-6;
+            assert.equal(shadeAt(tile, x, e), shadeAt(tile, x, tile.height - e), `${label}: szew poziomy`);
+            assert.equal(shadeAt(tile, e, y), shadeAt(tile, tile.width - e, y), `${label}: szew pionowy`);
+            const px = i * 0.6180339 % 1 * tile.width;
+            assert.ok(tile.cells.filter(c => covers(c, px, y)).length <= 1, `${label}: nakładanie`);
+        }
+    }
+});
+
+test('deski jodełki francuskiej mają równe pola i prostokąt obejmujący', () => {
+    for (const turn of [false, true]) {
+        const { cells } = patternTile({ id: 'planks', color: '#b98b56', size: '9x54', laying: 'CHEVRON', turn });
+        for (const c of cells) {
+            assert.equal(c.points.length, 4);
+            near(area(c.points), area(cells[0].points));
+            const xs = c.points.map(p => p[0]), ys = c.points.map(p => p[1]);
+            near(c.x, Math.min(...xs)); near(c.y, Math.min(...ys)); near(c.x + c.w, Math.max(...xs)); near(c.y + c.h, Math.max(...ys));
+        }
+    }
+});
+
+test('marmur ma 3–5 żyłek na płycie, a lastryko okruchy właściwej wielkości', () => {
+    for (const size of MATERIALS.marble.sizes) for (const color of ['#e9e7e2', '#1b1c1e']) {
+        const tile = patternTile({ id: 'marble', color, size }), slabs = tile.cells.filter(c => !c.part), veins = tile.cells.filter(c => c.part === 'vein');
+        assert.equal(slabs.length + veins.length, tile.cells.length);
+        const inside = (v, s) => v.points.every(([x, y]) => x >= s.x - 1e-9 && x <= s.x + s.w + 1e-9 && y >= s.y - 1e-9 && y <= s.y + s.h + 1e-9);
+        assert.ok(veins.every(v => slabs.some(s => inside(v, s))), 'żyłka nie przechodzi przez fugę');
+        for (const s of slabs) {
+            const starts = veins.filter(v => inside(v, s) && Math.abs(v.x - s.x) < 1e-9).length;
+            assert.ok(starts >= 3 && starts <= 5, `${size}: ${starts}`);
+        }
+        assert.ok(veins.every(v => color === '#1b1c1e' ? v.shade > 1 : v.shade < 1));
+    }
+    const { width, height, cells } = patternTile({ id: 'terrazzo', color: '#d8d4cb' });
+    assert.deepEqual([width, height], [1.2, 1.2]);
+    const whole = cells.filter(c => c.x >= 0 && c.y >= 0);
+    assert.ok(whole.length >= 500 && whole.length <= 900);
+    assert.ok(cells.every(c => c.part === 'grain' && Math.min(c.w, c.h) >= 0.004 && Math.max(c.w, c.h) <= 0.025 && c.shade >= 0.65 && c.shade <= 1.2));
+    assert.equal(patternTile({ id: 'microcement', color: '#b5b1aa' }), null);
+    for (const id of ['marble', 'terrazzo', 'microcement']) for (const place of ['floors', 'walls']) assert.ok(readFinish({ id }, place));
+});
+
+test('nowe wzory mają same skończone liczby', () => {
+    for (const finish of [...LAYINGS.map(laying => ({ id: 'planks', color: '#b98b56', size: '7x50', laying })), { id: 'marble', color: '#e9e7e2', size: '120x260' }, { id: 'terrazzo', color: '#d8d4cb' }]) {
+        for (const turn of [false, true]) for (const c of patternTile({ ...finish, turn }).cells) assert.ok([c.x, c.y, c.w, c.h, c.shade, ...(c.points || []).flat()].every(Number.isFinite));
+    }
+});
+
+test('zestawy kolorów pokoju: wykończenia pasują do ścian i podłogi', () => {
+    assert.equal(ROOM_SCHEMES.length, 8);
+    for (const key of ['id', 'name']) assert.equal(new Set(ROOM_SCHEMES.map(s => s[key])).size, 8);
+    for (const s of ROOM_SCHEMES) {
+        assert.deepEqual(Object.keys(s.finishes), ['walls', 'floors']);
+        for (const [place, finish] of Object.entries(s.finishes)) assert.deepEqual(readFinish(finish, place), finish);
+        assert.match(s.accent, /^#[0-9a-f]{6}$/);
+        assert.match(s.textile, /^#[0-9a-f]{6}$/);
+        assert.ok(['black', 'brass', 'steel', 'white'].includes(s.metal));
+    }
 });

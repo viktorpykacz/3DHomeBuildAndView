@@ -5007,6 +5007,12 @@ function patternCanvas(finish, pxPerMeter = 512, maxSize = 1024) {
             return;
         }
         ctx.fillStyle = c.part === 'edge' ? `rgba(0, 0, 0, ${1 - c.shade})` : c.part === 'light' ? `rgba(255, 255, 255, ${c.shade - 1})` : shaded(c.shade);
+        if (c.points) { // żyłki marmuru i deski ścięte pod kątem
+            ctx.beginPath();
+            c.points.forEach(([px, py]) => ctx.lineTo(px * sx, canvas.height - py * sy));
+            ctx.fill();
+            return;
+        }
         ctx.fillRect(x, y, w, h);
         if (c.part !== 'wood' || scale < 100) return;
         // Słoje: cienkie pasy wzdłuż deski, zawsze takie same dla tej samej deski

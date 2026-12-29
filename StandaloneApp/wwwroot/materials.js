@@ -1,15 +1,18 @@
 // Materiały wykończeniowe: katalog, wzory w prawdziwych wymiarach, podział lica ściany na pola i przenoszenie wykończeń przy imporcie.
 // Czyste funkcje bez DOM i Three.js (testy: tests/materials.test.mjs). Długości w metrach, rozmiary w katalogu w centymetrach.
-// Wykończenie to { id, color, size?, turn?, layout?, joint?, jointColor? }: materiał z katalogu, kolor '#rrggbb', rozmiar, obrót o 90° oraz układ i fuga płytek.
+// Wykończenie to { id, color, size?, turn?, layout?, joint?, jointColor?, laying? }: materiał z katalogu, kolor '#rrggbb', rozmiar, obrót o 90°, układ i fuga płytek oraz układ desek.
 
 /** where: miejsca, do których materiał pasuje (klucze DEFAULT_FINISHES). */
 export const MATERIALS = {
     plaster: { name: 'Tynk', group: 'Gładkie', where: ['facade', 'walls', 'trim', 'plinth'], color: '#f3f2ee', roughness: 0.82 },
     paint: { name: 'Farba', group: 'Gładkie', where: ['walls'], color: '#f3f2ee', roughness: 0.82 },
     boards: { name: 'Deska / lamele', group: 'Drewno', where: ['facade', 'walls', 'trim'], color: '#b9793f', roughness: 0.75, pattern: 'boards', sizes: ['6', '10', '14', '20'], size: '10' },
-    planks: { name: 'Panele / deska podłogowa', group: 'Drewno', where: ['floors', 'walls'], color: '#b98b56', roughness: 0.5, pattern: 'planks', sizes: ['14x120', '19x129', '20x200', '7x50'], size: '19x129' },
+    planks: { name: 'Panele / deska podłogowa', group: 'Drewno', where: ['floors', 'walls'], color: '#b98b56', roughness: 0.5, pattern: 'planks', sizes: ['14x120', '19x129', '20x200', '7x50', '9x54', '12x60'], size: '19x129', laying: ['DECK', 'HERRINGBONE', 'CHEVRON'] },
     tiles: { name: 'Płytki', group: 'Kamień i ceramika', where: ['floors', 'walls', 'facade', 'plinth'], color: '#cfccc6', roughness: 0.35, pattern: 'grid', sizes: ['60x60', '120x60', '120x120', '80x80', '60x30', '30x30', '20x20', '30x10'], size: '60x60', layouts: ['GRID', 'BRICK', 'THIRD', 'HERRINGBONE'] },
     concrete: { name: 'Beton', group: 'Kamień i ceramika', where: ['facade', 'walls', 'floors', 'trim', 'plinth', 'paving', 'kerb'], color: '#a3a6a8', roughness: 0.88, pattern: 'slabs', sizes: ['bez podziału', '120x60', '120x260', '300x150'], size: 'bez podziału' },
+    marble: { name: 'Marmur', group: 'Kamień i ceramika', where: ['floors', 'walls'], color: '#e9e7e2', roughness: 0.25, pattern: 'marble', sizes: ['60x60', '120x60', '120x260'], size: '120x60' },
+    terrazzo: { name: 'Lastryko', group: 'Kamień i ceramika', where: ['floors', 'walls'], color: '#d8d4cb', roughness: 0.35, pattern: 'terrazzo' },
+    microcement: { name: 'Mikrocement', group: 'Kamień i ceramika', where: ['floors', 'walls'], color: '#b5b1aa', roughness: 0.6 },
     brick: { name: 'Cegła', group: 'Kamień i ceramika', where: ['facade', 'walls', 'plinth'], color: '#a4553a', roughness: 0.9, pattern: 'brick', sizes: ['25x6.5', '24x7.1'], size: '25x6.5' },
     // Okładziny z bryłą (cladding.js): lico ściany ma kolor podkładu, a elementy kolor materiału. turn = poziomo.
     slats: { name: 'Lamele elewacyjne', group: 'Okładziny z bryłą', where: ['facade', 'walls'], color: '#9a6638', roughness: 0.7, relief: 'SLATS', backing: '#2a2622', sizes: ['4', '6', '8', '12'], size: '6' },
@@ -63,6 +66,18 @@ export const FACADE_SCHEMES = [
     { id: 'manor', name: 'Dworek', finishes: { facade: { id: 'plaster', color: '#e8e2d4' }, plinth: { id: 'plaster', color: '#a3998a' }, roof: { id: 'rooftile', color: '#a4553a', size: '30x34' }, trim: { id: 'plaster', color: '#f3f2ee' }, frames: { id: 'lacquer', color: '#f3f2ee' }, doors: { id: 'veneer', color: '#6d4a30' }, gates: { id: 'veneer', color: '#6d4a30' } } }
 ];
 
+/** Zestawy kolorów pokoju: ściany i podłoga, do tego kolor dodatków, tkanin i metalu (black, brass, steel, white). */
+export const ROOM_SCHEMES = [
+    { id: 'light-oak', name: 'Jasny dąb i biel', finishes: { walls: { id: 'paint', color: '#f3f2ee' }, floors: { id: 'planks', color: '#d0a876', size: '19x129' } }, accent: '#a3b09a', textile: '#d9d4c9', metal: 'black' },
+    { id: 'warm-beige', name: 'Ciepłe beże', finishes: { walls: { id: 'paint', color: '#e8e2d4' }, floors: { id: 'planks', color: '#b98b56', size: '20x200' } }, accent: '#a4553a', textile: '#c9b79c', metal: 'brass' },
+    { id: 'sage', name: 'Szałwia i drewno', finishes: { walls: { id: 'paint', color: '#a3b09a' }, floors: { id: 'planks', color: '#d0a876', size: '9x54', laying: 'HERRINGBONE' } }, accent: '#2f4a3c', textile: '#e8e2d4', metal: 'brass' },
+    { id: 'graphite', name: 'Grafit i beton', finishes: { walls: { id: 'paint', color: '#cfd2d4' }, floors: { id: 'microcement', color: '#8f9498' } }, accent: '#34383d', textile: '#5c6065', metal: 'black' },
+    { id: 'navy', name: 'Granat i orzech', finishes: { walls: { id: 'paint', color: '#27384f' }, floors: { id: 'planks', color: '#6d4a30', size: '12x60', laying: 'CHEVRON' } }, accent: '#c58b3f', textile: '#d3c2a3', metal: 'brass' },
+    { id: 'marble', name: 'Biały marmur', finishes: { walls: { id: 'paint', color: '#f3f2ee' }, floors: { id: 'marble', color: '#e9e7e2', size: '120x60' } }, accent: '#1b1c1e', textile: '#cfd2d4', metal: 'steel' },
+    { id: 'terrazzo', name: 'Lastryko i błękit', finishes: { walls: { id: 'paint', color: '#a9c1d1' }, floors: { id: 'terrazzo', color: '#d8d4cb' } }, accent: '#c9785d', textile: '#f3f2ee', metal: 'white' },
+    { id: 'terracotta', name: 'Terakota i len', finishes: { walls: { id: 'paint', color: '#d9b8a3' }, floors: { id: 'planks', color: '#b98b56', size: '14x120' } }, accent: '#a4553a', textile: '#e4dccb', metal: 'black' }
+];
+
 export const PLACE_NAMES = {
     facade: 'Elewacja', plinth: 'Cokół', walls: 'Ściany w środku', floors: 'Podłogi', roof: 'Dach', trim: 'Krawędzie i spód dachu', frames: 'Ramy okien i drzwi', doors: 'Skrzydła drzwi', gates: 'Bramy garażowe',
     fronts: 'Fronty mebli', paving: 'Nawierzchnie', kerb: 'Krawężniki', fence: 'Ogrodzenie', fencePosts: 'Słupki ogrodzenia', fenceGates: 'Bramy wjazdowe', fenceWickets: 'Furtki'
@@ -102,6 +117,9 @@ export function usedCustomMaterials(json, definitions) {
 }
 
 export const LAYOUT_NAMES = { GRID: 'Prosto', BRICK: 'Cegiełka 1/2', THIRD: 'Przesunięcie 1/3', HERRINGBONE: 'Jodełka' };
+/** Układy desek podłogowych (spec.laying); DECK jest domyślny i nie zapisuje się. */
+export const LAYING_NAMES = { DECK: 'Deska przesunięta', HERRINGBONE: 'Jodełka klasyczna', CHEVRON: 'Jodełka francuska' };
+const layingOf = (spec, finish) => spec?.laying?.includes(finish.laying) && finish.laying !== 'DECK' ? finish.laying : null;
 const DEFAULT_JOINT = 2, DEFAULT_JOINT_COLOR = '#d9d9d9';
 
 const clampJoint = value => {
@@ -126,6 +144,8 @@ export function readFinish(finish, place) {
         const jointColor = cleanJointColor(finish.jointColor);
         if (jointColor !== DEFAULT_JOINT_COLOR) out.jointColor = jointColor;
     }
+    const laying = layingOf(spec, finish);
+    if (laying) out.laying = laying;
     return out;
 }
 
@@ -137,7 +157,8 @@ export const finishKey = f => {
     const jointColor = spec?.layouts ? cleanJointColor(f.jointColor) : DEFAULT_JOINT_COLOR;
     return [
         f.id, f.color, f.size || '', f.turn ? 'T' : '',
-        layout, joint !== DEFAULT_JOINT ? joint : '', jointColor !== DEFAULT_JOINT_COLOR ? jointColor : ''
+        layout, joint !== DEFAULT_JOINT ? joint : '', jointColor !== DEFAULT_JOINT_COLOR ? jointColor : '',
+        ...(layingOf(spec, f) ? [f.laying] : [])
     ].join('|');
 };
 
@@ -159,6 +180,7 @@ export function finishName(f) {
         const joint = clampJoint(f.joint);
         if (joint !== DEFAULT_JOINT) parts.push(`fuga ${String(joint).replace('.', ',')} mm`);
     }
+    if (layingOf(spec, f)) parts.push(LAYING_NAMES[f.laying].toLowerCase());
     return parts.join(', ');
 }
 
@@ -168,7 +190,8 @@ const noise = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453
 
 /**
  * Powtarzalny kafel wzoru w metrach: { width, height, joint, jointColor?, cells: [{ x, y, w, h, shade, part }] } albo null dla gładkiego materiału.
- * y rośnie w górę. joint to jasność fugi względem koloru (0..1), jointColor to kolor fugi płytek, shade jasność elementu, part: 'wood', 'edge' (cień), 'light' lub 'grain' (owal).
+ * y rośnie w górę. joint to jasność fugi względem koloru (0..1), jointColor to kolor fugi płytek, shade jasność elementu, part: 'wood', 'edge' (cień), 'light', 'grain' (owal) lub 'vein' (żyłka).
+ * Komórka z points ([[x, y], ...]) jest wielokątem, a x, y, w, h to prostokąt, który go obejmuje.
  */
 export function patternTile(finish) {
     const spec = MATERIALS[finish.id], { pattern } = spec, size = finish.size;
@@ -186,15 +209,20 @@ export function patternTile(finish) {
             for (let c = 0; c < columns; c++) add((c + offset(r)) * w % width + gap / 2, r * h + gap / 2, w - gap, h - gap, 1 - spread * noise(r + 1, c + 1), part);
         }
     };
-    const herringbone = (long, short, gap, spread, repeats = null) => {
+    // Wielokąt mieszczący się w szerokości kafla; w pionie może wystawać, wtedy wraca z drugiej strony
+    const addPolygon = (points, shade, part) => {
+        const xs = points.map(p => p[0]), ys = points.map(p => p[1]), x = Math.min(...xs), y = Math.min(...ys), cw = Math.max(...xs) - x, ch = Math.max(...ys) - y;
+        for (let dy = 0; y + ch - dy > 1e-9; dy += height) cells.push({ x, y: y - dy, w: cw, h: ch, shade, part, points: points.map(([px, py]) => [px, py - dy]) });
+    };
+    const herringbone = (long, short, gap, spread, repeats = null, part = undefined) => {
         const ratio = Math.max(1, Math.round(long / short)), period = 2 * ratio;
         const steps = repeats ?? period * Math.max(1, Math.ceil(1.5 / (period * short)));
         width = height = short * steps;
         for (let i = 0; i < steps; i++) {
             for (let j = 0; j < steps; j++) {
                 const at = ((i - j) % period + period) % period, shade = 1 - spread * noise(i + 1, j + 1);
-                if (at === 0) add(i * short + gap / 2, j * short + gap / 2, long - gap, short - gap, shade);
-                else if (at === period - 1) add(i * short + gap / 2, j * short + gap / 2, short - gap, long - gap, shade);
+                if (at === 0) add(i * short + gap / 2, j * short + gap / 2, long - gap, short - gap, shade, part);
+                else if (at === period - 1) add(i * short + gap / 2, j * short + gap / 2, short - gap, long - gap, shade, part);
             }
         }
     };
@@ -243,6 +271,47 @@ export function patternTile(finish) {
             const isAcross = noise(i, 5) > 0.5, a = length * (0.6 + 0.7 * noise(i, 2)), b = thickness * (0.6 + 0.7 * noise(i, 3));
             add(noise(i, 11) * width, noise(i, 17) * height, isAcross ? a : b, isAcross ? b : a, 1.15 - spread * noise(i, 4), 'grain');
         }
+    } else if (pattern === 'marble') {
+        joint = 0.55;
+        rows(Math.max(2, Math.ceil(1 / h)), Math.max(2, Math.ceil(1 / w)), 0.002, () => 0, 0.05);
+        const [r, g, b] = rgb(finish.color || spec.color), isDark = (r * 0.3 + g * 0.59 + b * 0.11) / 255 < 0.35; // na ciemnym kamieniu żyłki są jasne
+        cells.slice().forEach((slab, n) => {
+            const count = 3 + Math.floor(noise(n + 1, 31) * 3), steps = Math.max(4, Math.round(slab.w / 0.12)), step = slab.w / steps, top = slab.y + slab.h;
+            for (let v = 0; v < count; v++) {
+                const seed = n * 7 + v + 1, slope = (noise(seed, 41) - 0.5) * 1.6, thick = 0.002 + 0.005 * noise(seed, 43) ** 2, k = noise(seed, 47), shade = isDark ? 2 + 1.5 * k : 0.62 + 0.24 * k;
+                let x = slab.x, y = slab.y + slab.h * (v + noise(seed, 53)) / count;
+                for (let i = 0; i < steps; i++) {
+                    let nx = x + step, ny = y + step * (slope + (noise(seed, 60 + i) - 0.5) * 1.5);
+                    const half = thick * (0.5 + 0.5 * noise(seed, 90 + i)) / 2, low = slab.y + half, high = top - half;
+                    y = Math.min(high, Math.max(low, y));
+                    const isOut = ny < low || ny > high, edge = ny < low ? low : high;
+                    if (isOut) { nx = x + (ny === y ? 0 : (edge - y) / (ny - y) * step); ny = edge; }
+                    if (nx - x > 1e-4) addPolygon([[x, y - half], [nx, ny - half], [nx, ny + half], [x, y + half]], shade, 'vein');
+                    if (isOut) break; // żyłka wyszła poza płytę
+                    [x, y] = [nx, ny];
+                }
+            }
+        });
+    } else if (pattern === 'terrazzo') {
+        width = height = 1.2;
+        joint = 1;
+        for (let i = 0; i < 700; i++) {
+            const a = 0.004 + 0.021 * noise(i, 2) ** 1.4, b = Math.max(0.004, a * (0.5 + 0.5 * noise(i, 3))), isAcross = noise(i, 5) > 0.5;
+            add(noise(i, 11) * width, noise(i, 17) * height, isAcross ? a : b, isAcross ? b : a, 0.65 + 0.55 * noise(i, 4), 'grain');
+        }
+    } else if (pattern === 'planks' && layingOf(spec, finish) === 'HERRINGBONE') {
+        joint = 0.5;
+        herringbone(Math.max(1, Math.round(h / w)) * w, w, 0.002, 0.2, null, 'wood');
+    } else if (pattern === 'planks' && layingOf(spec, finish) === 'CHEVRON') {
+        // Deska pochylona o 45° i ścięta pionowo: w kolumnie o szerokości column zajmuje w pionie pitch
+        const gap = 0.002, column = h * Math.SQRT1_2, pitch = w * Math.SQRT2, count = Math.ceil(Math.max(1.5, column + pitch) / pitch), high = pitch - gap * Math.SQRT2;
+        joint = 0.5;
+        width = 2 * column;
+        height = count * pitch;
+        for (let c = 0; c < 2; c++) for (let r = 0; r < count; r++) {
+            const x0 = c * column + gap / 2, x1 = (c + 1) * column - gap / 2, rise = column - gap, y = r * pitch + (gap + gap * Math.SQRT2) / 2, [a, b] = c ? [y + rise, y] : [y, y + rise];
+            addPolygon([[x0, a], [x1, b], [x1, b + high], [x0, a + high]], 1 - 0.2 * noise(r + 3, c + 5), 'wood');
+        }
     } else if (pattern === 'planks') {
         // Deski są zapisane wzdłuż x, dlatego wymiary są zamienione
         const [pw, pl] = [w, h], offsets = [0, 0.4, 0.75, 0.2, 0.6, 0.9];
@@ -289,7 +358,7 @@ export function patternTile(finish) {
     }
     const extra = jointColor ? { jointColor } : {};
     if (!finish.turn) return { width, height, joint, ...extra, cells };
-    return { width: height, height: width, joint, ...extra, cells: cells.map(c => ({ ...c, x: c.y, y: c.x, w: c.h, h: c.w })) };
+    return { width: height, height: width, joint, ...extra, cells: cells.map(c => ({ ...c, x: c.y, y: c.x, w: c.h, h: c.w, ...(c.points && { points: c.points.map(([x, y]) => [y, x]) }) })) };
 }
 
 /** Czy słoje biegną poziomo. */
