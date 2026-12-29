@@ -18581,6 +18581,26 @@ function pickedObject(hit) {
     return selectableObjects.find(o => opening && !hiddenLayers.has(o) && o.userData.kind === 'OPENING' && o.userData.opening?.id === opening.id) || object;
 }
 
+/** Pola zaznaczonego mebla; wywoływane też po przeróbce (np. WC stojące na stelaż), żeby nie została stara nazwa. */
+function syncFurnitureOptions(furn) {
+    const cat = CATALOG_ITEMS[furn.assetId] || { name: furn.assetId, size: { x: 0.6, y: 0.85, z: 0.6 } };
+    const size = furn.customSize || cat.size;
+    const nameEl = document.getElementById('opt-furn-name');
+    const wEl = document.getElementById('inp-furn-dim-x');
+    const zEl = document.getElementById('inp-furn-dim-z');
+    const yEl = document.getElementById('inp-furn-dim-y');
+    const rotEl = document.getElementById('inp-furn-rot');
+    if (nameEl) nameEl.textContent = cat.name;
+    if (wEl) wEl.value = size.x.toFixed(2);
+    if (zEl) zEl.value = size.z.toFixed(2);
+    if (yEl) yEl.value = size.y.toFixed(2);
+    if (rotEl) rotEl.value = String(Math.round(((furn.rotY || 0) * 180 / Math.PI) % 360));
+    const configure = document.getElementById('btn-furn-configure');
+    configure.style.display = cat.configurable || furn.assetId === 'wardrobe' || furn.assetId === 'toilet' || isVanity(furn.assetId) || isCabinet(furn.assetId) ? '' : 'none';
+    configure.textContent = furn.assetId === 'wc_hung' || furn.assetId === 'toilet' ? 'Urządź WC…' : isCabinet(furn.assetId) || isVanity(furn.assetId) ? 'Urządź szafkę…' : 'Urządź szafę…';
+    return { cat, size };
+}
+
 function handleSelectionByObject(curr, additive = false) {
     const { kind, wall, opening, furn, mep } = curr.userData;
     if (additive) {
@@ -18626,21 +18646,7 @@ function handleSelectionByObject(curr, additive = false) {
         }
     } else if (kind === 'FURNITURE') {
         selectedItem = { type: 'FURNITURE', id: furn.id };
-        const cat = CATALOG_ITEMS[furn.assetId] || { name: furn.assetId, size: { x: 0.6, y: 0.85, z: 0.6 } };
-        const size = furn.customSize || cat.size;
-        const nameEl = document.getElementById('opt-furn-name');
-        const wEl = document.getElementById('inp-furn-dim-x');
-        const zEl = document.getElementById('inp-furn-dim-z');
-        const yEl = document.getElementById('inp-furn-dim-y');
-        const rotEl = document.getElementById('inp-furn-rot');
-        if (nameEl) nameEl.textContent = cat.name;
-        if (wEl) wEl.value = size.x.toFixed(2);
-        if (zEl) zEl.value = size.z.toFixed(2);
-        if (yEl) yEl.value = size.y.toFixed(2);
-        if (rotEl) rotEl.value = String(Math.round(((furn.rotY || 0) * 180 / Math.PI) % 360));
-        const configure = document.getElementById('btn-furn-configure');
-        configure.style.display = cat.configurable || furn.assetId === 'wardrobe' || furn.assetId === 'toilet' || isVanity(furn.assetId) || isCabinet(furn.assetId) ? '' : 'none';
-        configure.textContent = furn.assetId === 'wc_hung' || furn.assetId === 'toilet' ? 'Urządź WC…' : isCabinet(furn.assetId) || isVanity(furn.assetId) ? 'Urządź szafkę…' : 'Urządź szafę…';
+        const { cat, size } = syncFurnitureOptions(furn);
         setTelemetry(`Zaznaczono mebel: ${cat.name} [${furn.id}] | Wymiary: ${(size.x * 100).toFixed(0)}×${(size.z * 100).toFixed(0)}×${(size.y * 100).toFixed(0)} cm (Wymiary możesz edytować w pasku opcji lub Delete)`);
     } else if (kind === 'MEP' || kind === 'CEILING_LIGHT') {
         selectedItem = { type: kind, id: mep.id };
@@ -20036,6 +20042,8 @@ function updateActiveToolSummary() {
     const isOpeningActive = (activeTool === 'PLACE_WINDOW' || activeTool === 'PLACE_DOOR' || sel?.type === 'OPENING') && !isGarageDoorActive;
     const isColumnActive = activeTool === 'PLACE_COLUMN' || sel?.type === 'COLUMN';
     const isFurnitureActive = sel?.type === 'FURNITURE';
+    const shownFurn = isFurnitureActive && (getActiveFloor().furnitures || []).find(f => f.id === sel.id);
+    if (shownFurn) syncFurnitureOptions(shownFurn);
     const isMepActive = ['PLACE_MEP', 'LINK_MEP', 'DRAW_HEATING', 'PIPE_VIA'].includes(activeTool) || isMepItem(sel) || sel?.type === 'HEATING_FIELD';
     const isCalibrateActive = activeTool === 'CALIBRATE';
     const isRoofActive = activeTool === 'DRAW_ROOF' || sel?.type === 'ROOF';
