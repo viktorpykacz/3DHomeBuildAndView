@@ -265,6 +265,14 @@ export function undersideAt(faces, x, z) {
     return { top, y: top - best.vt, roof: best.roof };
 }
 
+/** Wysokość mebla { x, z, rotY } (środek tylnej krawędzi) ograniczona połacią nad jego rogami, z luzem 2 cm. base: poziom jego spodu. */
+export function heightUnder(faces, { x, z, rotY = 0 }, size, base) {
+    const sin = Math.sin(rotY), cos = Math.cos(rotY);
+    const limits = [-1, 1].flatMap(s => [0, size.z].map(d => undersideAt(faces, x + s * size.x / 2 * cos + d * sin, z - s * size.x / 2 * sin + d * cos)))
+        .filter(hit => hit && hit.y > base + 0.2).map(hit => hit.y - base - 0.02);
+    return Math.min(size.y, ...limits);
+}
+
 /** Miejsca (0..1) na odcinku p→q, w których spód dachu się załamuje albo zaczyna i kończy. */
 export function roofBreaks(faces, p, q) {
     const ts = [0, 1];

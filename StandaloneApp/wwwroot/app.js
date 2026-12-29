@@ -37,7 +37,7 @@ import { blockReason, clampLevel, doorLevel, isPassage, levelAt, loweredSpaces, 
 import {
     DORMER_WALL, autoRidge, clipOpeningToRoof, cutRoofWindows, dormerCheeks, dormerFits, dormerRoof, expandRoofs, facePoint, heightOn, insetShape,
     kneeWindow, kneeWindowFits, locateOnRoof, lowerRoofLine, polygonArea, roofWindowFromPlan, pointOnRoof, ridgeHeight, roofFaces, roofLines, roofWindowDist, roofWindowFits, roofWindowRect, roofWindowSill,
-    shapeTop, undersideAt, visibleRoofPieces, wallTopProfile, isPitched, cutChimneys, chimneyTop, eaveRuns, downpipes, soffits, gableEnds
+    shapeTop, heightUnder, undersideAt, visibleRoofPieces, wallTopProfile, isPitched, cutChimneys, chimneyTop, eaveRuns, downpipes, soffits, gableEnds
 } from './roof.js';
 import { frameSolid, readFrame } from './gable-frame.js';
 import {
@@ -4088,11 +4088,13 @@ function gardenSolids() {
 }
 
 /** Wysokość mebla ograniczona połacią dachu nad nim. Zapisany wymiar się nie zmienia. */
-function heightUnderRoof(furn, size, elevation) {
-    const sin = Math.sin(furn.rotY || 0), cos = Math.cos(furn.rotY || 0), base = elevation + furn.pos.y;
-    const limits = [-1, 1].flatMap(s => [0, size.z].map(z => undersideAt(currentRoofFaces, furn.pos.x + s * size.x / 2 * cos + z * sin, furn.pos.z - s * size.x / 2 * sin + z * cos)))
-        .filter(hit => hit && hit.y > base + 0.2).map(hit => hit.y - base - 0.02);
-    return Math.min(size.y, ...limits);
+const heightUnderRoof = (furn, size, elevation) => heightUnder(currentRoofFaces, { ...furn.pos, rotY: furn.rotY || 0 }, size, elevation + furn.pos.y);
+/** Wymiary mebla takie jak na rysunku: pod skosem niższe od zapisanych. Dokumenty, sprawdzanie i okna biorą je stąd, nie z customSize. */
+function drawnSize(furn, floor) {
+    const size = furnitureSize(furn);
+    if (isGardenAsset(furn.assetId)) return size;
+    const y = heightUnderRoof(furn, size, floor.elevationY + furnitureY(floor, furn) - furn.pos.y);
+    return y < size.y ? { ...size, y: Math.floor(y * 1000) / 1000 } : size;
 }
 
 function createFurniture3DInstance(furn, elevation = null) {
@@ -6308,7 +6310,7 @@ function getProjectChecks() {
 
         // Wszystkie meble (także wiszące) z wysokością, do okien, frontów i kuchni
         const pieces = (floor.furnitures || []).filter(f => !isGardenAsset(f.assetId)).flatMap(f => {
-            const cat = CATALOG_ITEMS[f.assetId], size = f.customSize || cat?.size;
+            const cat = CATALOG_ITEMS[f.assetId], size = (f.customSize || cat?.size) && drawnSize(f, floor);
             if (!size) return [];
             const a = f.rotY || 0, cx = f.pos.x + Math.sin(a) * size.z / 2, cz = f.pos.z + Math.cos(a) * size.z / 2, y0 = f.pos.y || 0, drop = furnitureY(floor, f) - f.pos.y;
             places.set(`furn:${f.id}`, { floorIdx, x: cx, z: cz });
@@ -6403,7 +6405,7 @@ function getProjectChecks() {
         const numbers = kitchenPieces.length ? cabinetNumbers() : new Map();
         if (kitchenPieces.length) {
             const units = kitchenPieces.filter(p => isCabinet(p.assetId) || p.assetId === 'kitchen_hood').map(p => {
-                const f = byKey.get(p.key), no = numbers.get(f.id), size = furnitureSize(f);
+                const f = byKey.get(p.key), no = numbers.get(f.id), size = drawnSize(f, floor);
                 return { key: p.key, name: no ? `${CABINET_NAMES[f.assetId] || 'Szafka'} nr ${no}` : p.name, assetId: f.assetId, size, config: f.cabinet, handle: f.handle, x: f.pos.x, z: f.pos.z, y: p.y0, angle: f.rotY || 0,
                     hosts: p.y0 < 0.5 && kitchenPieces.some(q => KITCHEN_FIXTURE.test(q.assetId) && rectsOverlap(q.rect, p.rect, 0.05)) };
             });
@@ -8594,7 +8596,7 @@ function newArms(tool, layout, like = null) {
     return places.map((p, i) => {
         const { x, z } = at(p), customSize = { x: roundMm(Math.abs(p.to - p.from)), y, z: depth };
         const furn = { id: nextId('furn'), assetId: 'wardrobe_built', wallId: p.face.wall.id, rotY: p.face.frame.rotY, hazard: false, pos: { x: roundMm(x), y: 0, z: roundMm(z) }, customSize, ...look };
-        return { furn, isFresh: true, anchor: p.anchor, room: p.room, isFixed: !!p.isFixed, corner: p.corner || null, config: proposedWardrobe(tool, customSize, { doors, corner: p.corner, from: i }) };
+        return { furn, isFresh: true, anchor: p.anchor, room: p.room, isFixed: !!p.isFixed, corner: p.corner || null, config: proposedWardrobe(tool, drawnSize(furn, floor), { doors, corner: p.corner, from: i }) };
     });
 }
 
@@ -8636,7 +8638,7 @@ function configureWardrobe() {
     openWardrobe({ tool: 'DRAW_WARDROBE', arm: set.indexOf(furn), arms: set.map((f, i) => {
         const isFresh = !isWardrobe(f.assetId), customSize = { ...furnitureSize(f) }, isAtCorner = i > 0 && wardrobeCorner(set[i - 1], f), near = isAtCorner && faceFrame(f.rotY || 0, 0), before = set[i - 1];
         const anchor = i ? (near.u(before.pos) > near.u(f.pos) ? 1 : -1) : sides[0] || -1; // przy narożniku nic się nie rusza
-        return { furn: { ...(isFresh ? wardrobeStyle : {}), ...structuredClone(f), assetId: 'wardrobe_built', customSize }, original: f.wardrobe, isFresh, config: isFresh ? newWardrobe(customSize.x, customSize.y) : null,
+        return { furn: { ...(isFresh ? wardrobeStyle : {}), ...structuredClone(f), assetId: 'wardrobe_built', customSize }, original: f.wardrobe, isFresh, config: isFresh ? newWardrobe(customSize.x, drawnSize(f, getActiveFloor()).y) : null,
             anchor, room: Infinity, isFixed: i > 0 && !!sides[i], corner: sides[i] ? { side: sides[i], depth: furnitureSize(set[i + 1]).z } : null };
     }) });
 }
@@ -8651,16 +8653,20 @@ function openWardrobe({ tool, arms, arm = 0, layout = null }) {
     renderWardrobe();
 }
 
+/** Wymiary ściany okna takie jak w domu: skos może obniżyć szafę, pole „Wysokość” trzyma wysokość zapisaną. */
+const armSize = (arm = wardrobeEditor) => drawnSize(arm.furn, wardrobeEditor.floor);
+const slopeNote = (saved, drawn) => drawn.y < saved.y - 0.005 ? `Skos dachu obniża mebel z ${Math.round(saved.y * 100)} do ${Math.floor(drawn.y * 100)} cm.` : '';
+
 /** Układ podglądu: patrzymy na środkową ścianę, a przy dwóch na pierwszą. */
 function wardrobeScene() {
     const { arms } = wardrobeEditor, { furn } = arms[arms.length === 3 ? 1 : 0], own = faceFrame(furn.rotY || 0, 0), frame = faceFrame(furn.rotY || 0, own.v(furn.pos)), spans = arms.map(a => footprintIn(frame, a.furn));
     const u0 = Math.min(...spans.map(s => s[0])), u1 = Math.max(...spans.map(s => s[1])), v0 = Math.min(...spans.map(s => s[2])), v1 = Math.max(...spans.map(s => s[3]));
-    return { frame, u: (u0 + u1) / 2, v: v0, size: { x: u1 - u0, y: furn.customSize.y, z: arms.length > 1 ? (v1 - v0) / 2 : v1 - v0 } };
+    return { frame, u: (u0 + u1) / 2, v: v0, size: { x: u1 - u0, y: Math.max(...arms.map(a => armSize(a).y)), z: arms.length > 1 ? (v1 - v0) / 2 : v1 - v0 } };
 }
 function buildWardrobePreview() {
     const { arms, opened, isBare } = wardrobeEditor, { frame, u, v } = wardrobeScene(), group = new THREE.Group();
     const made = arms.map((a, i) => {
-        const one = createCabinet(drawnWardrobe(a), a.furn.customSize, opened, `podgląd${i}`, !isBare);
+        const one = createCabinet(drawnWardrobe(a), armSize(a), opened, `podgląd${i}`, !isBare);
         one.group.position.set(frame.u(a.furn.pos) - u, 0, frame.v(a.furn.pos) - v);
         one.group.rotation.y = (a.furn.rotY || 0) - frame.rotY;
         group.add(one.group);
@@ -8700,7 +8706,7 @@ function applyWardrobe() {
 
 /** Widok szafy z przodu: kolumny i strefy z wymiarami; kliknięcie wybiera strefę. */
 function renderWardrobeFront(zones) {
-    const { furn: { customSize: size }, zone } = wardrobeEditor, ns = 'http://www.w3.org/2000/svg', svg = document.getElementById('wardrobe-front'), k = 1000, extent = Math.max(size.x, size.y), font = extent * k * 0.04, low = extent * 0.1;
+    const { zone } = wardrobeEditor, size = armSize(), ns = 'http://www.w3.org/2000/svg', svg = document.getElementById('wardrobe-front'), k = 1000, extent = Math.max(size.x, size.y), font = extent * k * 0.04, low = extent * 0.1;
     const make = (tag, attrs, parent = svg) => { const node = document.createElementNS(ns, tag); for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value); return parent.appendChild(node); };
     const cm = v => (Math.round(v * 1000) / 10).toLocaleString('pl-PL');
     svg.replaceChildren();
@@ -8724,7 +8730,7 @@ function renderWardrobeFront(zones) {
 }
 
 function renderWardrobe(isChanged = true) {
-    const ed = wardrobeEditor, { furn } = ed, size = furn.customSize, byId = id => document.getElementById(`wardrobe-${id}`), cm = v => Math.round(v * 1000) / 10, text = v => cm(v).toLocaleString('pl-PL');
+    const ed = wardrobeEditor, { furn } = ed, size = armSize(), byId = id => document.getElementById(`wardrobe-${id}`), cm = v => Math.round(v * 1000) / 10, text = v => cm(v).toLocaleString('pl-PL');
     ed.config = fullWardrobe(ed.isChanged ? ed.config : ed.original, size);
     const { config } = ed, zones = wardrobeZones(size, config), current = zones.find(z => z.id === ed.zone) || zones[0], column = config.columns[current.column], zone = column.zones[current.index], kind = WARDROBE_ZONES[zone.kind];
     ed.zone = current.id;
@@ -8737,7 +8743,7 @@ function renderWardrobe(isChanged = true) {
     byId('width').disabled = !!ed.isFixed;
     byId('dialog-title').textContent = `${ed.isNew ? WARDROBE_TOOLS[ed.tool].title : isSet ? 'Garderoba' : 'Szafa'}${isSet ? `, ściana ${ed.arm + 1}:` : ''} ${text(size.x)} × ${text(size.y)} × ${text(size.z)} cm`;
     // Układ
-    for (const [id, key, axis] of [['width', 'width', 'x'], ['height', 'height', 'y'], ['depth', 'depth', 'z']]) byId(id).value = cm(size[axis]);
+    for (const [id, key, axis] of [['width', 'width', 'x'], ['height', 'height', 'y'], ['depth', 'depth', 'z']]) byId(id).value = cm(furn.customSize[axis]);
     fill('doors', Object.entries(WARDROBE_DOORS), config.doors);
     fill('leaves', [2, 3, 4, 5, 6, 7, 8].map(n => [String(n), `${n} (po ${Math.round((size.x / n + 0.03) * 100)} cm)`]), String(config.leaves));
     show('leaves', config.doors === 'SLIDING');
@@ -8785,7 +8791,7 @@ function renderWardrobe(isChanged = true) {
     byId('bare').setAttribute('aria-pressed', ed.isBare);
     byId('bare').textContent = ed.isBare ? 'Pokaż drzwi' : 'Ukryj drzwi';
     byId('bare').disabled = config.doors === 'NONE';
-    byId('notes').textContent = ed.arms.flatMap((a, i) => wardrobeNotes(a.furn.customSize, a.isChanged ? a.config : a.original, a.corner).map(note => isSet ? `Ściana ${i + 1}: ${note}` : note)).join(' ');
+    byId('notes').textContent = ed.arms.flatMap((a, i) => [slopeNote(a.furn.customSize, armSize(a)), ...wardrobeNotes(armSize(a), a.isChanged ? a.config : a.original, a.corner)].filter(Boolean).map(note => isSet ? `Ściana ${i + 1}: ${note}` : note)).join(' ');
     renderWardrobeFront(zones);
     if (isChanged) ed.preview.show();
 }
@@ -8799,7 +8805,7 @@ function initWardrobeEditor() {
     const inside = (id, type, edit) => on(id, type, input => { mark(); wardrobeEditor.isOwn = true; edit(place(), input); });
     /** Ściana nowej szafy bez ręcznych zmian dostaje najlepszy podział. */
     const propose = () => wardrobeEditor.arms.forEach((a, from) => {
-        if (a.isFresh && !a.isOwn) a.config = { ...proposedWardrobe(wardrobeEditor.tool, a.furn.customSize, { ...a.config, corner: a.corner, from }), mirror: a.config.mirror };
+        if (a.isFresh && !a.isOwn) a.config = { ...proposedWardrobe(wardrobeEditor.tool, armSize(a), { ...a.config, corner: a.corner, from }), mirror: a.config.mirror };
     });
     /** Zmienia szerokość ściany tak, że bok `still` (−1 lewy, 1 prawy) zostaje na miejscu. */
     const widen = (arm, value, still) => {
@@ -16562,7 +16568,7 @@ function kitchenUnits() {
     const owner = new Map(kitchenWalls().flatMap(g => g.pieces.map(f => [f.id, g])));
     return projectData.floors.flatMap((floor, floorIdx) => (floor.furnitures || []).filter(f => /^kitchen_/.test(f.assetId)).map(f => {
         const frame = faceFrame(f.rotY || 0, 0), wall = owner.get(f.id);
-        return { id: f.id, f, floor, floorIdx, group: wall ? wall.number - 1 : 1000 + floorIdx, place: wall ? `ściana ${wall.number}` : 'bez ściany', y: f.pos.y || 0, u: frame.u(f.pos), v: frame.v(f.pos), size: furnitureSize(f) };
+        return { id: f.id, f, floor, floorIdx, group: wall ? wall.number - 1 : 1000 + floorIdx, place: wall ? `ściana ${wall.number}` : 'bez ściany', y: f.pos.y || 0, u: frame.u(f.pos), v: frame.v(f.pos), size: drawnSize(f, floor) };
     }));
 }
 const cabinetNumbers = () => numberUnits(kitchenUnits().filter(u => isCabinet(u.f.assetId)));
@@ -16573,7 +16579,7 @@ function fittedUnits() {
     return projectData.floors.flatMap((floor, floorIdx) => {
         const own = (floor.furnitures || []).filter(f => isFitted(f.assetId)), rooms = own.length ? getRooms(floorIdx) : [], done = new Set();
         const roomOf = f => { const [x, z] = furnitureCentre(f); return rooms.findIndex(r => polygonContains(r.outline, x, z)); }, place = new Map(own.map(f => [f, roomOf(f)]));
-        const unit = (f, corner = null) => { const frame = faceFrame(f.rotY || 0, 0); done.add(f); return { id: f.id, f, floor, floorIdx, group, place: rooms[place.get(f)]?.name || 'bez pomieszczenia', y: f.pos.y || 0, u: frame.u(f.pos), v: frame.v(f.pos), size: furnitureSize(f), corner }; };
+        const unit = (f, corner = null) => { const frame = faceFrame(f.rotY || 0, 0); done.add(f); return { id: f.id, f, floor, floorIdx, group, place: rooms[place.get(f)]?.name || 'bez pomieszczenia', y: f.pos.y || 0, u: frame.u(f.pos), v: frame.v(f.pos), size: drawnSize(f, floor), corner }; };
         return [...own].sort((a, b) => place.get(a) - place.get(b)).flatMap(f => {
             if (done.has(f)) return [];
             const set = isBath(f.assetId) ? [f, vanityBeside(f, own, f.assetId === 'bath_tall' ? 'bath_vanity' : 'bath_tall')].filter(o => o && !done.has(o)) : wardrobeSet(f, own);
@@ -16610,9 +16616,10 @@ function joinerData(kind = 'KITCHEN') {
     const cabinets = units.filter(u => numbers.has(u.id)).map(u => {
         if (!isKitchen) {
             const { f, size, corner } = u, isCloset = isWardrobe(f.assetId), config = isCloset ? f.wardrobe : f.cabinet, sides = f.sides ? 'LR' : '', handle = f.handle || 'NONE';
+            const remarks = [slopeNote(furnitureSize(f), size), ...fittedNotes(f.assetId, size, config, corner)].filter(Boolean);
             const boards = isCloset ? wardrobeBoards(size, config, { sides }) : cabinetBoards(f.assetId, size, config, { sides }), hardware = isCloset ? wardrobeHardware(size, config, { handle }) : cabinetHardware(f.assetId, size, config, { handle });
-            const notes = [`Korpus: ${nameIn(BODY_COLORS, f.body, 'Biały')}, fronty: ${nameIn(fronts, f.front, 'bez wybranego koloru')}.`, sides && 'Oba boki w kolorze frontów.', ...fittedNotes(f.assetId, size, config, corner), boards.some(b => b.material === 'PLY') && 'Wymiary szuflad potwierdź z systemem prowadnic.', hardware.some(h => /^System drzwi/.test(h.name)) && 'Wymiary skrzydeł potwierdź z systemem drzwi przesuwnych.'].filter(Boolean);
-            return { ...u, no: numbers.get(f.id), title: fittedTitle(f), sides, handle, notes, remarks: fittedNotes(f.assetId, size, config, corner), config, materials: materialsOf(f), boards, hardware };
+            const notes = [`Korpus: ${nameIn(BODY_COLORS, f.body, 'Biały')}, fronty: ${nameIn(fronts, f.front, 'bez wybranego koloru')}.`, sides && 'Oba boki w kolorze frontów.', ...remarks, boards.some(b => b.material === 'PLY') && 'Wymiary szuflad potwierdź z systemem prowadnic.', hardware.some(h => /^System drzwi/.test(h.name)) && 'Wymiary skrzydeł potwierdź z systemem drzwi przesuwnych.'].filter(Boolean);
+            return { ...u, no: numbers.get(f.id), title: fittedTitle(f), sides, handle, notes, remarks, config, materials: materialsOf(f), boards, hardware };
         }
         const { f, size } = u, sides = f.sides ? looks[u.floorIdx].get(f.id) || '' : '', devices = cabinetDevices(f.assetId, size, f.cabinet), handle = f.handle || 'NONE';
         const title = CABINET_NAMES[f.assetId] + (devices.length ? ` (${devices.map(d => DEVICE_NAMES[d.kind]).join(', ')})` : '');
@@ -16785,7 +16792,7 @@ function kitchenWallDrawing({ floor, wall, rotY, pieces, number }) {
     const n = { x: Math.sin(rotY), z: Math.cos(rotY) }, a = { x: n.z, z: -n.x };
     const u = p => p.x * a.x + p.z * a.z, r3 = v => Math.round(v * 1000) / 1000;
     const boxes = pieces.map(f => {
-        const size = f.customSize || CATALOG_ITEMS[f.assetId]?.size || { x: 0.6, y: 0.86, z: 0.6 }, c = u(f.pos);
+        const size = drawnSize(f, floor), c = u(f.pos);
         return { f, u0: r3(c - size.x / 2), u1: r3(c + size.x / 2), y0: f.pos.y || 0, y1: (f.pos.y || 0) + size.y };
     });
     const u0 = Math.min(...boxes.map(b => b.u0)), u1 = Math.max(...boxes.map(b => b.u1));
