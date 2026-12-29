@@ -1,6 +1,6 @@
 # Wykończenie wnętrz na poziomie pracowni projektowej
 
-Stan: plan z 2026-12-29, zlecenia dla Gemini opisane. Fala 1 odebrana, wn1-c zrobione; dalsze kroki na sygnał.
+Stan: plan z 2026-12-29, zlecenia dla Gemini opisane. Fala 1 odebrana, wn1-c zrobione. Falę 2 (wn4-a, wn4-b, wn5-a) napisał Claude, bo limit Gemini był wyczerpany; dalsze kroki na sygnał.
 
 ## Po co
 Program dobrze liczy i rysuje bryłę, zabudowy i instalacje. Brakuje wyboru tego, co widać na końcu: osprzętu, lamp, tkanin i dodatków, oraz dokumentów, które pracownia oddaje wykonawcy.
@@ -44,7 +44,7 @@ Gemini pisze czyste moduły z testami, każde zlecenie na własnej gałęzi. Cla
 | [x] | wn1-a | 1 | serie, kolory, ramki wielokrotne, zestawienie osprzętu | `devices-style.js`, `devices-style.test.mjs` |
 | [?] | wn2-a | 1 | 7 nowych opraw, kolor, zwis, kąt, siatka oczek | `luminaires.js`, `luminaires.test.mjs` |
 | [x] | wn3-a | 1 | oprawy elewacyjne i smugi na ścianie | `facade-lights.js`, `facade-lights.test.mjs` |
-| [ ] | wn4-a | 2 | widoki ścian pokoju z wymiarami | `room-walls.js`, `room-walls.test.mjs` |
+| [x] | wn4-a | 2 | widoki ścian pokoju z wymiarami | `room-walls.js`, `room-walls.test.mjs` |
 | [x] | wn4-b | 2 | pola podłogi, listwy między materiałami, wzór na rzut posadzek | `floor-zones.js`, `floor-zones.test.mjs` |
 | [x] | wn5-a | 2 | 16 nowych mebli, części z własnym kolorem | `furniture.js`, `furniture.test.mjs` |
 | [ ] | wn6-a | 3 | jodełki z desek, marmur, lastryko, mikrocement, zestawy kolorów | `materials.js`, `materials.test.mjs` |
