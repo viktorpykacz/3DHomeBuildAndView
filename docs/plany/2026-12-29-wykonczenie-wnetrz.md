@@ -46,7 +46,7 @@ Gemini pisze czyste moduły z testami, każde zlecenie na własnej gałęzi. Cla
 | [x] | wn3-a | 1 | oprawy elewacyjne i smugi na ścianie | `facade-lights.js`, `facade-lights.test.mjs` |
 | [ ] | wn4-a | 2 | widoki ścian pokoju z wymiarami | `room-walls.js`, `room-walls.test.mjs` |
 | [ ] | wn4-b | 2 | pola podłogi, listwy między materiałami, wzór na rzut posadzek | `floor-zones.js`, `floor-zones.test.mjs` |
-| [ ] | wn5-a | 2 | 16 nowych mebli, części z własnym kolorem | `furniture.js`, `furniture.test.mjs` |
+| [x] | wn5-a | 2 | 16 nowych mebli, części z własnym kolorem | `furniture.js`, `furniture.test.mjs` |
 | [ ] | wn6-a | 3 | jodełki z desek, marmur, lastryko, mikrocement, zestawy kolorów | `materials.js`, `materials.test.mjs` |
 | [ ] | wn7-a | 3 | karta pokoju | `room-card.js`, `room-card.test.mjs` |
 | [ ] | wn7-b | 3 | lista zakupów | `shopping.js`, `shopping.test.mjs` |

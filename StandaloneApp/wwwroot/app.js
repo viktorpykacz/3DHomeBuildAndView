@@ -6360,7 +6360,7 @@ function getProjectChecks() {
             });
             return [{ key: `furn:${f.id}`, assetId: f.assetId, group, cat, name: cat?.name || 'Mebel', rect: { cx, cz, w: size.x, d: size.z, angle: a }, y0, y1: base + size.y, drop, ...(topAt && { topAt }) }];
         });
-        const SOFT = /^(rug|rug_round|curtains|roller_blind|venetian_blind|picture|mirror|tv_wall|linear_drain|shower_tray|plant_pot|floor_lamp)$/;
+        const SOFT = /^(rug|rug_round|curtains|roller_blind|venetian_blind|picture|mirror|tv_wall|linear_drain|shower_tray|plant_pot|floor_lamp|table_lamp|vase|mirror_round|picture_set|wall_shelf)$/;
         const wallRects = floor.walls.filter(w => dist2D(w.start, w.end) > 0.05).map(w => {
             const dx = w.end.x - w.start.x, dz = w.end.z - w.start.z;
             return { key: `wall:${w.id}`, rect: { cx: (w.start.x + w.end.x) / 2, cz: (w.start.z + w.end.z) / 2, w: Math.hypot(dx, dz) + w.thickness, d: w.thickness, angle: Math.atan2(-dz, dx) } };
@@ -6388,7 +6388,7 @@ function getProjectChecks() {
                 return room ? [{ key: `door:${o.id}`, name: other?.name ? `do: ${other.name}` : 'na zewnątrz', x, z, nx: d.nx * s, nz: d.nz * s, width: o.width }] : [];
             }));
         });
-        const MOVABLE = /^(dining_chair|bar_stool|office_chair)$/, OPEN_ACCESS = /^(bed_single|bed_double|sofa_u|sofa_l|furniture_sofa_220|dining_table|furniture_table_160|desk)$/;
+        const MOVABLE = /^(dining_chair|bar_stool|office_chair|pouf|dining_bench)$/, OPEN_ACCESS = /^(bed_single|bed_double|bed_upholstered|sofa_u|sofa_l|sofa_straight|armchair|furniture_sofa_220|dining_table|dining_table_round|furniture_table_160|desk)$/;
         const inTheWay = standing.filter(p => !MOVABLE.test(p.assetId));
         const targets = [...fronts.map(p => ({ key: p.key, name: p.name, rect: p.rect, front: true })), ...inTheWay.filter(p => OPEN_ACCESS.test(p.assetId)).map(p => ({ key: p.key, name: p.name, rect: p.rect }))];
         for (const { x, z, ...issue } of checkPassages({ walls: solids, furniture: inTheWay.map(p => p.rect), doors: doorSides, targets })) {
@@ -6446,7 +6446,7 @@ function getProjectChecks() {
         if (fitted.length) { // szafy i szafki łazienkowe: ruch drzwi i szuflad oraz uwagi do układu
             const numbers = fittedNumbers(), own = new Set(fitted.map(u => `furn:${u.id}`)), nameOf = u => `${fittedTitle(u.f)} nr ${numbers.get(u.id)}`, isInTop = id => KITCHEN_FIXTURE.test(id) || KITCHEN_TOP.test(id);
             const units = fitted.map(u => ({ key: `furn:${u.id}`, name: nameOf(u), assetId: u.f.assetId, size: u.size, config: isWardrobe(u.f.assetId) ? u.f.wardrobe : u.f.cabinet, handle: u.f.handle, x: u.f.pos.x, z: u.f.pos.z, y: pieces.find(p => p.key === `furn:${u.id}`)?.y0 || 0, angle: u.f.rotY || 0 }));
-            const obstacles = [...wallRects.map(w => ({ ...w, name: 'ściana', y0: 0, y1: 3 })), ...pieces.filter(p => !own.has(p.key) && !SOFT.test(p.assetId) && !p.cat?.fitWindow && !MOVABLE.test(p.assetId) && !/^(dining_table|furniture_table_160)$/.test(p.assetId) && !isInTop(p.assetId)).map(p => ({ key: p.key, name: p.name, rect: p.rect, y0: p.y0, y1: p.y1 }))];
+            const obstacles = [...wallRects.map(w => ({ ...w, name: 'ściana', y0: 0, y1: 3 })), ...pieces.filter(p => !own.has(p.key) && !SOFT.test(p.assetId) && !p.cat?.fitWindow && !MOVABLE.test(p.assetId) && !/^(dining_table|dining_table_round|furniture_table_160)$/.test(p.assetId) && !isInTop(p.assetId)).map(p => ({ key: p.key, name: p.name, rect: p.rect, y0: p.y0, y1: p.y1 }))];
             const notes = fitted.flatMap(u => (isWardrobe(u.f.assetId) ? (isDesigned(u.f.wardrobe) ? wardrobeNotes(u.size, u.f.wardrobe, u.corner) : []) : u.f.assetId === 'bath_vanity' ? vanityNotes(u.size, u.f.cabinet?.bath, cabinetZones(u.f.assetId, u.size, u.f.cabinet)) : []).map(text => ({ kind: 'FITTED', key: `furn:${u.id}`, message: `${nameOf(u)}: ${text}` })));
             for (const issue of [...checkFrontMoves(units, obstacles).map(i => ({ ...i, kind: 'FITTED_MOVE' })), ...notes]) located.push({ ...issue, place: places.get(issue.key) });
         }
@@ -6459,7 +6459,7 @@ function getProjectChecks() {
             });
             const own = new Set(units.map(u => u.key)), obstacles = [
                 ...wallRects.map(w => ({ ...w, name: 'ściana', y0: 0, y1: 3 })),
-                ...pieces.filter(p => !own.has(p.key) && !SOFT.test(p.assetId) && !p.cat?.fitWindow && !MOVABLE.test(p.assetId) && !/^(dining_table|furniture_table_160)$/.test(p.assetId) && !KITCHEN_FIXTURE.test(p.assetId) && !KITCHEN_TOP.test(p.assetId)).map(p => ({ key: p.key, name: p.name, rect: p.rect, y0: p.y0, y1: p.y1 }))
+                ...pieces.filter(p => !own.has(p.key) && !SOFT.test(p.assetId) && !p.cat?.fitWindow && !MOVABLE.test(p.assetId) && !/^(dining_table|dining_table_round|furniture_table_160)$/.test(p.assetId) && !KITCHEN_FIXTURE.test(p.assetId) && !KITCHEN_TOP.test(p.assetId)).map(p => ({ key: p.key, name: p.name, rect: p.rect, y0: p.y0, y1: p.y1 }))
             ];
             const cabinetRects = pieces.filter(p => own.has(p.key)).map(p => ({ key: p.key, name: p.name, rect: p.rect, y0: p.y0, y1: p.y1 }));
             const deviceAt = p => ({ key: p.key, name: p.assetId === 'kitchen_sink' ? 'zlewu' : 'płyty', x: byKey.get(p.key).pos.x, z: byKey.get(p.key).pos.z, angle: p.rect.angle, w: p.rect.w, y: p.y0 });

@@ -136,3 +136,54 @@ test('sprzęty z wodą mają komplet przyłączy', () => {
     assert.deepEqual(categories('toilet'), ['SEWAGE_110', 'WATER_COLD']);
     assert.ok(SUPPLIES.shower.floorDrain && SUPPLIES.kitchen_dishwasher.reach > 0.5);
 });
+
+// ---- Nowe meble i części z własnym kolorem ----
+const ADDED = ['sofa_straight', 'armchair', 'pouf', 'dining_table_round', 'dining_bench', 'side_table', 'console_table', 'bed_upholstered', 'nightstand', 'dressing_table',
+    'wall_shelf', 'shoe_cabinet', 'table_lamp', 'vase', 'mirror_round', 'picture_set'];
+
+test('dodanie mebli nie zmieniło brył dotychczasowych modeli', async () => {
+    const { createHash } = await import('node:crypto'), hash = createHash('sha256'), ids = Object.keys(FURNITURE).filter(id => !ADDED.includes(id));
+    assert.equal(ids.length, 57);
+    for (const id of ids) for (const k of [1, 0.8, 1.3]) {
+        const s = FURNITURE[id].size;
+        hash.update(`${id} ${k} ${JSON.stringify(furnitureParts(id, { x: s.x * k, y: s.y * k, z: s.z * k }))}\n`);
+    }
+    assert.equal(hash.digest('hex'), 'ac6f7a9c8281ba77570e643f80b47c32906a93cb49835405165ca8546634f38c');
+});
+
+test('nowe meble: opis katalogowy i szczegóły modeli', () => {
+    for (const id of ADDED) assert.ok(FURNITURE[id], id);
+    const isFree = ['pouf', 'dining_table_round', 'dining_bench', 'side_table', 'table_lamp', 'vase'];
+    for (const id of ADDED) assert.equal(FURNITURE[id].snapWall, !isFree.includes(id), id);
+    assert.deepEqual(['wall_shelf', 'mirror_round', 'picture_set'].map(id => FURNITURE[id].mountY), [1.4, 1, 1.2]);
+    const parts = id => furnitureParts(id, FURNITURE[id].size);
+    const shade = parts('table_lamp').find(p => p.mat === 'linen');
+    near(shade.h, 0.2, 1e-9, 'klosz'); near(shade.y + shade.h, 0.5, 1e-9, 'klosz u góry');
+    assert.ok(parts('mirror_round').length <= 24 && parts('mirror_round').every(p => p.shape === 'box'));
+    assert.equal(parts('picture_set').filter(p => p.mat === 'dark').length, 3);
+    assert.ok(parts('sofa_straight').length > parts('armchair').length, 'sofa ma więcej poduszek niż fotel');
+});
+
+test('części mebla: tylko te, które są w bryłach, z dopasowanymi nazwami', async () => {
+    const { furnitureSlots } = await import('../StandaloneApp/wwwroot/furniture.js');
+    for (const id of Object.keys(FURNITURE)) {
+        const slots = furnitureSlots(id), mats = new Set(furnitureParts(id, FURNITURE[id].size).map(p => p.mat));
+        for (const s of slots) assert.ok(mats.has(s.mat) && s.name, `${id} ${s.mat}`);
+        assert.equal(new Set(slots.map(s => s.name)).size, slots.length, `${id}: powtórzona nazwa`);
+    }
+    for (const id of ADDED) assert.ok(furnitureSlots(id).length, id);
+    for (const id of ['kitchen_base', 'kitchen_hob', 'kitchen_upstand', 'bath_vanity', 'bath_tall', 'wardrobe_built', 'wc_hung', 'washer', 'tv_wall', 'nie_ma', 'toString']) assert.deepEqual(furnitureSlots(id), [], id);
+    assert.deepEqual(furnitureSlots('curtains'), [{ mat: 'linen', name: 'Zasłona' }, { mat: 'metal', name: 'Karnisz' }]);
+    assert.deepEqual(furnitureSlots('picture'), [{ mat: 'fabric', name: 'Obraz' }, { mat: 'dark', name: 'Rama' }]);
+    assert.deepEqual(furnitureSlots('sofa_straight').map(s => s.mat), ['fabric', 'metal']);
+});
+
+test('kolory części: obce części i błędne wartości odpadają', async () => {
+    const { cleanColors } = await import('../StandaloneApp/wwwroot/furniture.js');
+    const colors = { fabric: '#AABBCC', metal: 'u_len-1', wood: '#ffffff', front: 7 }, copy = structuredClone(colors);
+    assert.deepEqual(cleanColors('sofa_straight', colors), { fabric: '#aabbcc', metal: 'u_len-1' });
+    assert.deepEqual(colors, copy);
+    for (const bad of [{ fabric: '#fff' }, { fabric: 'Czerwony' }, { fabric: '' }, { fabric: null }, {}, null, undefined, 'x']) assert.equal(cleanColors('sofa_straight', bad), null);
+    assert.equal(cleanColors('kitchen_base', { front: '#ffffff' }), null);
+    assert.equal(cleanColors('nie_ma', { front: '#ffffff' }), null);
+});

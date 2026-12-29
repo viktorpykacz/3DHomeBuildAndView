@@ -49,9 +49,19 @@ export const FURNITURE = {
     coffee_table: item('LIVING', 'Stolik kawowy', 1.20, 0.40, 0.60, free),
     tv_unit: item('LIVING', 'Szafka RTV z telewizorem', 2.00, 1.30, 0.45),
     fireplace: item('LIVING', 'Kominek', 1.50, 2.60, 0.55),
+    sofa_straight: item('LIVING', 'Sofa', 2.20, 0.82, 0.95),
+    armchair: item('LIVING', 'Fotel', 0.80, 0.85, 0.82),
+    pouf: item('LIVING', 'Pufa', 0.55, 0.42, 0.55, free),
+    dining_table_round: item('LIVING', 'Stół okrągły', 1.20, 0.76, 1.20, free),
+    dining_bench: item('LIVING', 'Ławka do stołu', 1.40, 0.46, 0.38, free),
+    side_table: item('LIVING', 'Stolik pomocniczy', 0.45, 0.55, 0.45, free),
+    console_table: item('LIVING', 'Konsola', 1.10, 0.80, 0.35),
 
     bed_single: item('BEDROOM', 'Łóżko pojedyncze', 0.90, 0.90, 2.00),
     bed_double: item('BEDROOM', 'Łóżko podwójne', 1.60, 1.00, 2.00),
+    bed_upholstered: item('BEDROOM', 'Łóżko tapicerowane', 1.80, 1.15, 2.15),
+    nightstand: item('BEDROOM', 'Szafka nocna', 0.45, 0.50, 0.40),
+    dressing_table: item('BEDROOM', 'Toaletka z lustrem', 1.00, 1.40, 0.42),
     desk: item('BEDROOM', 'Biurko', 1.20, 0.75, 0.60),
     office_chair: item('BEDROOM', 'Fotel obrotowy', 0.55, 1.00, 0.55, free),
 
@@ -59,6 +69,8 @@ export const FURNITURE = {
     wardrobe_built: item('STORAGE', 'Szafa wnękowa (konfigurowana)', 2.00, 2.60, 0.65, { configurable: true }),
     shelf_unit: item('STORAGE', 'Regał', 0.90, 2.00, 0.35),
     dresser: item('STORAGE', 'Komoda', 1.20, 0.85, 0.45),
+    wall_shelf: item('STORAGE', 'Półka ścienna', 0.90, 0.04, 0.22, { mountY: 1.4 }),
+    shoe_cabinet: item('STORAGE', 'Szafka na buty', 0.80, 1.10, 0.25),
     block: item('STORAGE', 'Prosta bryła', 0.60, 0.85, 0.60),
 
     wc_hung: item('BATH', 'WC na stelażu', 0.90, 1.20, 0.74, { configurable: true }),
@@ -87,7 +99,11 @@ export const FURNITURE = {
     tv_wall: item('DECOR', 'Telewizor na ścianie', 1.45, 0.84, 0.05, { mountY: 1.00 }),
     picture: item('DECOR', 'Obraz', 0.90, 0.60, 0.03, { mountY: 1.30 }),
     mirror: item('DECOR', 'Lustro', 0.60, 1.20, 0.03, { mountY: 0.80 }),
-    floor_lamp: item('DECOR', 'Lampa podłogowa', 0.40, 1.60, 0.40, free)
+    floor_lamp: item('DECOR', 'Lampa podłogowa', 0.40, 1.60, 0.40, free),
+    table_lamp: item('DECOR', 'Lampa stołowa', 0.30, 0.50, 0.30, free),
+    vase: item('DECOR', 'Wazon z gałązkami', 0.25, 0.70, 0.25, free),
+    mirror_round: item('DECOR', 'Lustro okrągłe', 0.80, 0.80, 0.03, { mountY: 1.0 }),
+    picture_set: item('DECOR', 'Zestaw obrazów', 1.50, 0.70, 0.03, { mountY: 1.2 })
 };
 
 /**
@@ -235,6 +251,65 @@ const MODELS = {
     mirror: (w, h, d) => [box('metal', 0, 0, d / 2, w, h, d), box('inox', 0, 0.015, d + 0.001, w - 0.03, h - 0.03, 0.002)],
     floor_lamp: (w, h, d) => [tube('metal', 0, 0, d / 2, w * 0.35, 0.03), tube('metal', 0, 0.03, d / 2, 0.012, h - 0.33), tube('linen', 0, h - 0.32, d / 2, w / 2, 0.32, d / 2)],
 
+    sofa_straight: (w, h, d) => seating(w, h, d, Math.max(1, Math.round(w / 0.9))),
+    armchair: (w, h, d) => seating(w, h, d, 1),
+    pouf: (w, h, d) => [
+        tube('dark', 0, 0, d / 2, w * 0.42, 0.03, d * 0.42), tube('fabric', 0, 0.03, d / 2, w / 2, h - 0.07, d / 2), tube('fabric', 0, h - 0.04, d / 2, w * 0.46, 0.04, d * 0.46)
+    ],
+    dining_table_round: (w, h, d) => [
+        tube('metal', 0, 0, d / 2, w * 0.28, 0.03, d * 0.28), tube('metal', 0, 0.03, d / 2, 0.05, h - 0.07), tube('wood', 0, h - 0.04, d / 2, w / 2, 0.04, d / 2)
+    ],
+    dining_bench: (w, h, d) => [box('fabric', 0, h - 0.05, d / 2, w, 0.05, d), box('wood', 0, h - 0.08, d / 2, w - 0.02, 0.03, d - 0.02), ...legs('metal', w, d, h - 0.08, 0.06, 0.04)],
+    side_table: (w, h, d) => [
+        tube('metal', 0, 0, d / 2, w * 0.36, 0.015, d * 0.36), tube('metal', 0, 0.015, d / 2, 0.015, h - 0.04), tube('wood', 0, h - 0.025, d / 2, w / 2, 0.025, d / 2)
+    ],
+    console_table: (w, h, d) => [
+        box('wood', 0, h - 0.03, d / 2, w, 0.03, d), ...legs('metal', w, d, h - 0.03, 0.03, 0.03), box('wood', 0, h * 0.2, d / 2, w - 0.09, 0.02, d - 0.09)
+    ],
+    bed_upholstered: (w, h, d) => {
+        const base = Math.min(0.32, h * 0.32), mattress = Math.min(0.22, h * 0.2), top = base + mattress, long = d - 0.12;
+        return [
+            ...steps(-w / 2, w / 2, 0.45).map(({ at, size }) => box('fabric', at, 0.04, 0.06, size - 0.006, h - 0.04, 0.12)), // zagłówek z pionowych paneli
+            box('dark', 0, 0, d / 2, w - 0.16, 0.05, d - 0.16), box('fabric', 0, 0.05, 0.12 + long / 2, w, base - 0.05, long),
+            box('linen', 0, base, 0.12 + long / 2, w - 0.08, mattress, long - 0.06), box('white', 0, top, 0.12 + long * 0.66, w - 0.04, 0.05, long * 0.66),
+            ...steps(-w / 2, w / 2, w / 2).map(({ at, size }) => box('linen', at, top, 0.38, size * 0.78, 0.12, 0.42))
+        ];
+    },
+    nightstand: (w, h, d) => [box('dark', 0, 0, (d - 0.06) / 2, w - 0.06, 0.05, d - 0.06), ...cabinet(w, h - 0.07, d, { y: 0.05, module: w, rows: 2 }), box('wood', 0, h - 0.02, d / 2, w, 0.02, d)],
+    dressing_table: (w, h, d) => {
+        const top = Math.min(0.76, h * 0.56), mirror = Math.min(w * 0.7, 0.8), rise = h - top;
+        return [
+            box('wood', 0, top - 0.03, d / 2, w, 0.03, d), box('white', 0, top - 0.15, (d - 0.02) / 2, w - 0.04, 0.12, d - 0.02), ...legs('metal', w, d, top - 0.15, 0.04, 0.03),
+            ...steps(-w / 2 + 0.02, w / 2 - 0.02, 0.5).map(({ at, size }) => box('front', at, top - 0.147, d - 0.01, size - 0.006, 0.114, 0.02)),
+            box('metal', 0, top, 0.015, mirror, rise, 0.03), box('mirror', 0, top + 0.015, 0.031, mirror - 0.03, rise - 0.03, 0.002)
+        ];
+    },
+    wall_shelf: (w, h, d) => [box('wood', 0, h * 0.25, d / 2, w, h * 0.75, d), box('metal', 0, 0, d * 0.3, w * 0.9, h * 0.25, d * 0.5)],
+    shoe_cabinet: (w, h, d) => [...cabinet(w, h - 0.02, d, { plinth: 0.06, module: w, rows: Math.max(1, Math.round((h - 0.08) / 0.38)) }), box('wood', 0, h - 0.02, d / 2, w, 0.02, d)],
+    table_lamp: (w, h, d) => {
+        const shade = Math.min(0.2, h * 0.5);
+        return [
+            tube('ceramic', 0, 0, d / 2, w * 0.24, (h - shade) * 0.7, d * 0.24), tube('metal', 0, (h - shade) * 0.7, d / 2, 0.01, (h - shade) * 0.3 + 0.02),
+            tube('linen', 0, h - shade, d / 2, w / 2, shade, d / 2)
+        ];
+    },
+    vase: (w, h, d) => {
+        const pot = Math.min(0.32, h * 0.42), spread = [[-0.28, 0.3, 0.8], [0.26, 0.36, 0.9], [-0.06, 0.7, 1], [0.12, 0.62, 0.72]];
+        return [
+            tube('ceramic', 0, 0, d / 2, w * 0.32, pot * 0.8, d * 0.32), tube('ceramic', 0, pot * 0.8, d / 2, w * 0.2, pot * 0.2, d * 0.2),
+            ...spread.map(([x, z, k]) => tube('bark', x * w * 0.6, pot * 0.8, d * (0.5 + (z - 0.5) * 0.6), 0.004, (h - pot) * k)),
+            tube('leaf', 0, pot + (h - pot) * 0.35, d / 2, w / 2, (h - pot) * 0.3, d / 2), tube('leaf', w * 0.06, h - (h - pot) * 0.35, d * 0.48, w * 0.3, (h - pot) * 0.35, d * 0.3)
+        ];
+    },
+    // Koło w płaszczyźnie ściany z poziomych pasów: walce stoją pionowo
+    mirror_round: (w, h, d) => [...disc('metal', w, h, 0, d * 0.7), ...disc('mirror', w - 0.03, h - 0.03, d * 0.7, d * 0.3, 0.015)],
+    picture_set: (w, h, d) => {
+        const gap = Math.min(0.06, w * 0.05), frame = (w - 2 * gap) / 3, edge = Math.min(0.03, frame * 0.1, h * 0.1);
+        return [-1, 0, 1].flatMap(i => [
+            box('dark', i * (frame + gap), 0, d / 2, frame, h, d), box('fabric', i * (frame + gap), edge, d + 0.001, frame - 2 * edge, h - 2 * edge, 0.002)
+        ]);
+    },
+
     bed_single: (w, h, d) => bed(w, h, d, 1),
     bed_double: (w, h, d) => bed(w, h, d, 2),
     desk: (w, h, d) => [
@@ -358,6 +433,26 @@ function bed(w, h, d, pillows) {
     ];
 }
 
+/** Sofa albo fotel: korpus na nóżkach, boki, oparcie i `seats` osobnych poduszek. */
+function seating(w, h, d, seats) {
+    const arm = Math.min(0.18, w * 0.16), low = Math.min(0.3, h * 0.38), seat = Math.min(0.44, h * 0.54), back = Math.min(0.2, d * 0.24), side = Math.min(0.6, h * 0.74), foot = 0.08;
+    return [
+        ...legs('metal', w, d, foot, 0.08, 0.04), box('fabric', 0, foot, d / 2, w, low - foot, d), box('fabric', 0, low, back / 2, w, h - low, back),
+        ...[-1, 1].map(s => box('fabric', s * (w - arm) / 2, low, (d + back) / 2, arm, side - low, d - back)),
+        ...steps(-w / 2 + arm, w / 2 - arm, (w - 2 * arm) / seats).flatMap(({ at, size }) => [
+            box('fabric', at, low, (d + back) / 2, size - 0.012, seat - low, d - back - 0.01), box('fabric', at, seat, back + 0.07, size - 0.03, (h - seat) * 0.85, 0.14)
+        ])
+    ];
+}
+
+/** Koło (elipsa) o grubości `depth` od z, złożone z 12 poziomych pasów. */
+function disc(mat, w, h, z, depth, y = 0, count = 12) {
+    return Array.from({ length: count }, (_, i) => {
+        const t = ((i + 0.5) / count) * 2 - 1;
+        return box(mat, 0, y + h * i / count, z + depth / 2, w * Math.sqrt(1 - t * t), h / count, depth);
+    });
+}
+
 /** Narożnik: siedzisko pod tylną krawędzią i ramiona wysunięte do przodu po stronach sides. */
 function sofa(w, h, d, sides) {
     const seat = Math.min(0.9, d * 0.5, w * 0.32), back = 0.2, low = Math.min(0.42, h * 0.55);
@@ -374,6 +469,45 @@ function sofa(w, h, d, sides) {
 export function furnitureParts(assetId, { x: w, y: h, z: d }, options = null) {
     if (isCabinet(assetId)) return closedParts(assetId, { x: w, y: h, z: d }, options);
     return MODELS[assetId] ? MODELS[assetId](w, h, d, options).filter(p => Math.min(p.w, p.h, p.d) > 0.0005) : null;
+}
+
+// ---- Części mebla z własnym kolorem ----
+const SLOT_NAMES = { fabric: 'Obicie i tkanina', linen: 'Tkanina jasna', wood: 'Drewno i blat', white: 'Korpus', front: 'Fronty', metal: 'Nogi i metal', dark: 'Elementy ciemne', ceramic: 'Ceramika' };
+const OWN_SLOT_NAMES = {
+    curtains: { linen: 'Zasłona', metal: 'Karnisz' },
+    roller_blind: { linen: 'Roleta', white: 'Kaseta', metal: 'Listwa dolna' },
+    venetian_blind: { white: 'Kaseta' },
+    rug: { fabric: 'Brzeg dywanu', linen: 'Środek dywanu' },
+    rug_round: { fabric: 'Brzeg dywanu', linen: 'Środek dywanu' },
+    picture: { dark: 'Rama', fabric: 'Obraz' },
+    picture_set: { dark: 'Ramy', fabric: 'Obrazy' },
+    mirror: { metal: 'Rama' },
+    mirror_round: { metal: 'Rama' },
+    floor_lamp: { linen: 'Klosz', metal: 'Stojak' },
+    table_lamp: { linen: 'Klosz', ceramic: 'Podstawa', metal: 'Trzon' },
+    plant_pot: { ceramic: 'Donica' },
+    vase: { ceramic: 'Wazon' },
+    bed_upholstered: { fabric: 'Obicie', linen: 'Pościel', white: 'Kołdra', dark: 'Podstawa' }
+};
+/** Meble z własnym oknem wyglądu i sprzęty, w których nie ma czego kolorować. */
+const hasOwnLook = assetId => isCabinet(assetId) || isWardrobe(assetId) || assetId === 'wc_hung' || assetId.startsWith('kitchen_') || ['washer', 'tv_wall'].includes(assetId);
+
+/** Części mebla, którym można zmienić kolor albo materiał: [{ mat, name }] w stałej kolejności, wzięte z brył modelu. */
+export function furnitureSlots(assetId, size = FURNITURE[assetId]?.size) {
+    if (!Object.hasOwn(FURNITURE, assetId) || !size || hasOwnLook(assetId)) return [];
+    const used = new Set(furnitureParts(assetId, size).map(p => p.mat));
+    return Object.keys(SLOT_NAMES).filter(mat => used.has(mat)).map(mat => ({ mat, name: OWN_SLOT_NAMES[assetId]?.[mat] || SLOT_NAMES[mat] }));
+}
+
+/** Kolory części { [mat]: '#rrggbb' | id materiału } bez obcych części i błędnych wartości; null, gdy nic nie zostaje. */
+export function cleanColors(assetId, colors) {
+    if (!colors || typeof colors !== 'object') return null;
+    const kept = furnitureSlots(assetId).flatMap(({ mat }) => {
+        const value = Object.hasOwn(colors, mat) ? colors[mat] : null;
+        if (typeof value !== 'string') return [];
+        return /^#[0-9a-f]{6}$/i.test(value) ? [[mat, value.toLowerCase()]] : /^[a-z0-9_-]+$/.test(value) ? [[mat, value]] : [];
+    });
+    return kept.length ? Object.fromEntries(kept) : null;
 }
 
 // ---- Uchwyty frontów kuchni, zapisane w meblu jako handle i handleColor ----
