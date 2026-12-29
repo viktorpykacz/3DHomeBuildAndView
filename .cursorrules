@@ -4,9 +4,9 @@ You are an expert AI assistant specialized in CAD/BIM systems, Three.js 3D web e
 
 ## Project Context
 - **3DHomeBuildAndView** is a Windows Desktop CAD/BIM modeler built with .NET 9 WPF + Microsoft Edge WebView2 hosting a Three.js web application.
-- All 3D rendering, mesh construction, wall topology, and tool handlers live in `StandaloneApp/wwwroot/app.js`.
+- 3D rendering, mesh construction and tool handlers live in `StandaloneApp/wwwroot/app.js`; geometry and calculations are pure modules next to it. **Read `CLAUDE.md` before changing code**: it is the only up-to-date description. Working rules are in `AGENTS.md`.
 - The native vector PDF CAD parser lives in `StandaloneApp/PdfCadParser.cs`.
-- UI uses an Autodesk Revit / AutoCAD ribbon and contextual options bar in `StandaloneApp/wwwroot/index.html`.
+- UI uses a CAD-style ribbon, a left column (properties, project browser) and view tabs in `StandaloneApp/wwwroot/index.html`.
 
 ## Coding Guidelines
 1. **Frontend (JavaScript & Three.js):**
@@ -14,10 +14,10 @@ You are an expert AI assistant specialized in CAD/BIM systems, Three.js 3D web e
    - Use Three.js r160 standard geometries and materials (PBR `MeshStandardMaterial` / `MeshPhysicalMaterial`).
    - Openings (Windows, Doors, Sectional Garage Doors) are procedural boolean cutouts along the parent wall.
    - In Auto-BIM, maintain horizontal ($Z_1 = Z_2$) and vertical ($X_1 = X_2$) wall alignments.
-   - Validate JS syntax with `node -c StandaloneApp/wwwroot/app.js` after modifications.
+   - Validate JS syntax with `Get-Content -Raw StandaloneApp/wwwroot/app.js | node --input-type=module --check` after modifications (plain `node -c` misses errors in modules).
 
 2. **Backend (C# .NET 9):**
-   - Target .NET 9.0 Windows desktop (`net9.0-windows`).
+   - Target .NET 9.0 Windows desktop (`net9.0-windows10.0.19041.0`).
    - Use asynchronous JSON messaging between WPF and WebView2 (`CoreWebView2.PostWebMessageAsJson`).
    - Never hardcode specific CAD layer names in `PdfCadParser.cs`—use generic keyword patterns with geometric scoring as fallback.
    - Plan recognition lives only in `wwwroot/bim-recognition.js`. Never invent elements without evidence on the drawing; run `node --test "tests/*.test.mjs"` after changes.

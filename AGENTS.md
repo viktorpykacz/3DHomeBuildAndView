@@ -46,6 +46,6 @@ Stop-Process -Name "3DHomeBuildAndView" -Force -ErrorAction SilentlyContinue
 - **Układ współrzędnych:** metry, Y w górę, X szerokość, Z głębokość.
 - **Nie hardkoduj nazw warstw CAD** z konkretnych rysunków; klasyfikacja ma działać dla dowolnego rzutu.
 - **Vanilla ES6+**, bez frameworków i paczek npm; biblioteki leżą w `StandaloneApp/wwwroot/lib/`. Nie zastępuj działającego kodu zewnętrzną biblioteką bez prośby użytkownika.
-- **Zachowaj skróty klawiszowe** (`Shift`, `M`, `R`, `Delete`, `Esc`, `Tab`, `V`, `Ctrl+N`, `Ctrl+S`, `Ctrl+O`, `Ctrl+Z`, `Ctrl+Y`).
+- **Zachowaj skróty klawiszowe** (`Shift`, `M`, `R`, `Delete`, `Esc`, `Tab`, `V`, `Ctrl+N`, `Ctrl+S`, `Ctrl+Shift+S`, `Ctrl+O`, `Ctrl+Z`, `Ctrl+Y`, `Ctrl+C`/`X`/`V`/`D`, `Ctrl+A`, `H`, `Shift+H`, `Alt+H`).
 - **Nigdy nie commituj** `bin/` ani `obj/`.
 - **Język:** interfejs, komunikaty w logach, dokumentacja i odpowiedzi dla użytkownika po polsku, zwięźle.
