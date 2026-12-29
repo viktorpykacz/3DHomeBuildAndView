@@ -4,8 +4,8 @@ import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
 import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, fitToWindow, frontHandles, furnitureParts, hasHandles, isWardrobe } from './furniture.js';
 import { WARDROBE_DOORS, WARDROBE_GAP, WARDROBE_MIRRORS, WARDROBE_PRESETS, WARDROBE_ZONES, alignToSlope, closedWardrobe, flatWidth, fullWardrobe, isDesigned, leafCount, lineOver, newCloset, newHallway, newUnderSlope, newWardrobe, packWardrobe, slidingRun, slopeColumn, trimFall, wardrobeFronts, wardrobeHull, wardrobeModel, wardrobeNotes, wardrobeProfile, wardrobeSides, wardrobeZones } from './wardrobe.js';
-import { WC, loftGeometry, packWc, readWc, wcSupply } from './wc.js';
-import { BASINS, BASIN_PLACES, BATH_MOUNTS, TAPS, basinParts, basinsOf, readBath, refitColumns, rimHeight, vanityNotes, vanityPoints } from './vanity.js';
+import { WC, cabinetOverWc, loftGeometry, packWc, readWc, wcSupply } from './wc.js';
+import { BASINS, BASIN_PLACES, BATH_MOUNTS, TAPS, basinParts, basinsOf, bathRegion, readBath, refitColumns, rimHeight, vanityNotes, vanityPoints } from './vanity.js';
 import { CABINET_PRESETS, FITTING_NAMES, FRONTS, KITCHEN_INSIDE, cabinetDevices, cabinetModel, cabinetZones, fitDoors, fittingsFor, frontTarget, frontsFor, handledFronts, hasInterior, isAppliance, isBath, isCabinet, isDoor, kitchenCabinet, mirrorCabinet, openReach, packCabinet, presetsFor, readCabinet, sidePanels, toggleFront, underLight } from './cabinet.js';
 import { WIDTHS, addItem, isTall, kitchenLook, mergeItem, moveItem, removeItem as removeCabinet, setKind, setWidth, splitItem, splitWorktop, widthLimits } from './kitchen-wall.js';
 import { fitKitchen, islandSpot, planIsland, snapPoint, wallReach } from './kitchen.js';
@@ -16,6 +16,7 @@ import { groundParts, lightHeight } from './mep.js';
 import { DEVICE_KINDS, planElectrical, readWiring, spreadRoutes } from './electrical.js';
 import { PIPE_KINDS } from './pipes.js';
 import { PIPE_SYSTEMS, SEWAGE_RULES, pipeRows, planPiping, wallSleeves } from './piping.js';
+import { BOILER_NOTE, boilerFields, boilerSchemeSvg, boilerSettings, electricPower, isPump, planBoiler, readHeatSource } from './boiler.js';
 import { axonometrySvg, planSupply, readMeterBox, supplyChecks } from './supply.js';
 import { VENT_RULES, ductSize, ventChecks, ventFittings, ventSchemeSvg } from './ventilation.js';
 import { findClashes, findPassages, passageRows } from './clashes.js';
@@ -6346,14 +6347,15 @@ function getProjectChecks() {
         const pieces = (floor.furnitures || []).filter(f => !isGardenAsset(f.assetId)).flatMap(f => {
             const cat = CATALOG_ITEMS[f.assetId], size = (f.customSize || cat?.size) && drawnSize(f, floor);
             if (!size) return [];
-            const a = f.rotY || 0, cx = f.pos.x + Math.sin(a) * size.z / 2, cz = f.pos.z + Math.cos(a) * size.z / 2, y0 = f.pos.y || 0, drop = furnitureY(floor, f) - f.pos.y;
+            const a = f.rotY || 0, cx = f.pos.x + Math.sin(a) * size.z / 2, cz = f.pos.z + Math.cos(a) * size.z / 2, drop = furnitureY(floor, f) - f.pos.y;
+            const base = f.pos.y || 0, y0 = base + (isBath(f.assetId) ? bathRegion(size, readBath(f.cabinet?.bath, size, f.assetId === 'bath_vanity')).y : 0); // wisząca zaczyna się od spodu korpusu
             places.set(`furn:${f.id}`, { floorIdx, x: cx, z: cz });
             const group = cat?.group || (/^(cabinet|appliance)_/.test(f.assetId) ? 'KITCHEN' : null);
             const cut = size.slope || size.fall, topAt = cut && ((x, z) => { // góra po skosie nad miejscem na rzucie, od podłogi kondygnacji
                 const dx = x - f.pos.x, dz = z - f.pos.z, at = size.slope ? dx * Math.cos(a) - dz * Math.sin(a) : dx * Math.sin(a) + dz * Math.cos(a);
                 return y0 + drop + lineOver({ slope: cut, y: size.y }, at - 0.001, at + 0.001)[0][1];
             });
-            return [{ key: `furn:${f.id}`, assetId: f.assetId, group, cat, name: cat?.name || 'Mebel', rect: { cx, cz, w: size.x, d: size.z, angle: a }, y0, y1: y0 + size.y, drop, ...(topAt && { topAt }) }];
+            return [{ key: `furn:${f.id}`, assetId: f.assetId, group, cat, name: cat?.name || 'Mebel', rect: { cx, cz, w: size.x, d: size.z, angle: a }, y0, y1: base + size.y, drop, ...(topAt && { topAt }) }];
         });
         const SOFT = /^(rug|rug_round|curtains|roller_blind|venetian_blind|picture|mirror|tv_wall|linear_drain|shower_tray|plant_pot|floor_lamp)$/;
         const wallRects = floor.walls.filter(w => dist2D(w.start, w.end) > 0.05).map(w => {
@@ -7316,6 +7318,10 @@ const projectBatteryKwh = () => projectData.floors.flatMap(f => floorPoints(f)).
 
 function getEnergy() {
     const settings = readEnergy(projectData.energy), layouts = getPvLayouts().filter(l => l.count), loss = getHeatLoss();
+    const { gas, heat } = getBoiler(), pump = heat && isPump(readHeatSource(heat).heatKind);
+    // Bez własnych wpisów w oknie decyduje to, co stoi w kotłowni
+    if (pump && heat.scop !== undefined && projectData.energy?.scop === undefined) settings.scop = readHeatSource(heat).scop;
+    if (projectData.energy?.heatPump === undefined && !pump && (gas || heat)) settings.heatPump = false;
     const kwp = pvTotals(layouts).kwp, batteryKwh = settings.batteryKwh ?? projectBatteryKwh();
     const input = { arrays: layouts.map(l => ({ kwp: l.kwp, tilt: l.tilt, azimuth: l.azimuth })), place: sunPlace(), north: sunNorth() };
     const produced = production({ ...input, isShaded: layouts.length ? panelShading(layouts) : undefined });
@@ -9102,7 +9108,7 @@ const addWallPoints = (floor, points) => { for (const { wall, point } of points)
 /** Dopisek o przyłączach dodanych razem z WC; włącza ich warstwy na planie. */
 function wcPointsNote({ points, noWall }) {
     if (points.length) { showMepLayer('WATER'); showMepLayer('SEWAGE'); }
-    return `${points.length ? ` Dodano ${countOf(points.length, ['punkt', 'punkty', 'punktów'])}: zimna woda i odpływ.` : ''}${noWall ? ' Za WC nie ma ściany, więc brakuje wody albo odpływu.' : ''}`;
+    return `${points.length ? ` Dodano ${countOf(points.length, ['punkt', 'punkty', 'punktów'])}: zimna woda i odpływ.` : ''}${noWall ? ' W miejscu przyłącza nie ma ściany albo jest tam okno czy drzwi, więc brakuje wody albo odpływu.' : ''}`;
 }
 
 /** Zaznaczone WC (także zwykłe, które okno zamienia na wiszące) albo null. */
@@ -9110,6 +9116,11 @@ function selectedWc() {
     const list = selectionList(), [item] = list;
     if (list.length !== 1 || item.type !== 'FURNITURE') return null;
     return (getActiveFloor().furnitures || []).find(f => f.id === item.id && (f.assetId === 'wc_hung' || f.assetId === 'toilet')) || null;
+}
+
+/** Czy nad tym WC wisi już szafka łazienkowa. */
+function cabinetOver(floor, wc) {
+    return (floor.furnitures || []).some(f => f.assetId === 'bath_tall' && Math.hypot(f.pos.x - wc.pos.x, f.pos.z - wc.pos.z) < 0.4);
 }
 
 async function configureWc() {
@@ -9126,7 +9137,8 @@ async function configureWc() {
         field('rim', 'Wierzch miski [cm]', config.rim, cm(WC.limits.rim[0]), cm(WC.limits.rim[1])),
         { id: 'plate', label: 'Przycisk', value: config.plate, options: Object.entries(WC.plates).map(([id, [name]]) => [id, name]) },
         { id: 'color', label: 'Kolor zabudowy', value: config.color || white, type: 'color' },
-        ...(missing ? [{ id: 'points', label: 'Dodać wodę i odpływ', value: '1', options: [['1', 'Tak'], ['0', 'Nie']] }] : [])
+        ...(missing ? [{ id: 'points', label: 'Dodać wodę i odpływ', value: '1', options: [['1', 'Tak'], ['0', 'Nie']] }] : []),
+        ...(cabinetOver(floor, furn) ? [] : [{ id: 'cabinet', label: 'Dodać szafkę nad stelażem', value: '0', options: [['0', 'Nie'], ['1', 'Tak']] }])
     ]);
     if (!values) return;
     const given = (v, usual, min, max) => Number.isFinite(v) ? Math.max(min, Math.min(max, v / 100)) : usual;
@@ -9138,6 +9150,10 @@ async function configureWc() {
         Object.assign(piece, { assetId: 'wc_hung', customSize: made });
         if (packed) piece.wc = packed; else delete piece.wc;
         if (values.points === '1') { added = missingWcPoints(target, piece); addWallPoints(target, added.points); }
+        if (values.cabinet === '1') {
+            const { size: box, body } = cabinetOverWc(made, piece.wc, target.defaultHeight);
+            target.furnitures.push({ id: nextId('furn'), assetId: 'bath_tall', wallId: piece.wallId || null, rotY: piece.rotY || 0, hazard: false, pos: { ...piece.pos, y: 0 }, customSize: box, cabinet: { bath: { mount: 'HUNG', body } } });
+        }
     });
     setSelection([{ type: 'FURNITURE', id: furn.id }]);
     rebuildEntireScene();
@@ -9404,6 +9420,7 @@ function applyCabinetEditor() {
             for (const key of [...openFronts.keys()]) if (key.startsWith(`${f.id}:`)) openFronts.delete(key);
             const own = f.id === furn.id ? packed : packCabinet(config, f.assetId, furnitureSize(f));
             if (own) f.cabinet = structuredClone(own); else delete f.cabinet;
+            if (f.id === furn.id && f.assetId === 'bath_tall') f.customSize = { ...size };
         }
     });
     setTelemetry(`Urządzono: ${countOf(ids.length, ['szafkę', 'szafki', 'szafek'])}. „Otwieraj fronty” na karcie „Wnętrza & Meble” pozwala zajrzeć do środka, w spacerze służy do tego klawisz E.`);
@@ -9502,6 +9519,12 @@ function renderCabinetEditor(isChanged = true) {
     ed.zone = current.id;
     const fill = (id, options, value) => { byId(id).replaceChildren(...options.map(([v, name]) => new Option(name, v))); byId(id).value = value; };
     const show = (id, isShown) => { byId(id).closest('.form-row').hidden = !isShown; };
+    const isPlaced = furn.assetId === 'bath_tall' && !ed.onApply;
+    byId('cabinet-place').hidden = !isPlaced;
+    if (isPlaced) {
+        const set = (id, v) => { byId(`cabinet-place-${id}`).value = Math.round(v * 100); };
+        set('width', size.x); set('bottom', bathRegion(size, ed.config.bath).y); set('top', size.y); set('depth', size.z);
+    }
     fill('cabinet-preset', [['', 'Wybierz…'], ...presetsFor(furn.assetId).map(p => [p.id, p.name])], '');
     fill('cabinet-columns', Array.from({ length: Math.max(4, ed.config.columns.length) }, (_, i) => [String(i + 1), String(i + 1)]), String(ed.config.columns.length));
     show('cabinet-preset', !appliance);
@@ -9574,6 +9597,15 @@ function initCabinetEditor() {
         zones.splice(index, 1);
         cabinetEditor.zone = `${column}.${Math.max(0, index - 1)}`;
         cabinetEditor.opened.clear();
+        renderCabinetEditor();
+    });
+    for (const id of ['width', 'bottom', 'top', 'depth']) byId(`cabinet-place-${id}`).addEventListener('change', e => {
+        const ed = cabinetEditor, v = parseFloat(e.target.value.replace(',', '.')) / 100;
+        if (!Number.isFinite(v)) { renderCabinetEditor(false); return; }
+        const clamp = (x, low, high) => Math.max(low, Math.min(high, x)), old = bathRegion(ed.size, ed.config.bath).y;
+        const top = id === 'top' ? clamp(v, 0.4, 2.8) : ed.size.y, bottom = id === 'bottom' ? clamp(v, 0, 2.4) : old;
+        ed.size = { x: id === 'width' ? clamp(v, 0.2, 0.8) : ed.size.x, y: Math.max(top, bottom + 0.3), z: id === 'depth' ? clamp(v, 0.15, 0.7) : ed.size.z };
+        ed.config.bath = bottom > 0.05 ? { ...ed.config.bath, mount: 'HUNG', body: roundMm(ed.size.y - bottom) } : { ...ed.config.bath, mount: 'PLINTH' };
         renderCabinetEditor();
     });
     byId('cabinet-open').addEventListener('click', () => cabinetEditor.preview.setAll(true));
@@ -12804,6 +12836,8 @@ async function editLamp() {
 const mepPresets = {}; // ustawienia następnego wstawianego urządzenia, według rodzaju
 
 function deviceFields(mep) {
+    const boiler = boilerFields(mep);
+    if (boiler) return boiler;
     if (BOARDS.includes(mep.category)) return [{ id: 'name', type: 'text', label: 'Nazwa na rysunku i w zestawieniu', value: mep.name || '' }];
     if (mep.category === 'BATTERY') {
         return [{ id: 'modules', label: 'Liczba modułów', value: String(batteryLayout(mep.modules).modules), options: [1, 2, 3, 4, 5, 6, 7, 8].map(n => [String(n), `${n} (${String(batteryLayout(n).kwh).replace('.', ',')} kWh)`]) }];
@@ -12847,6 +12881,7 @@ function deviceFields(mep) {
 }
 
 function deviceSettings(category, values) {
+    if (category === 'GAS_BOILER' || category === 'HEAT_SOURCE' || category === 'BUFFER') return boilerSettings(category, values);
     if (BOARDS.includes(category)) return { name: String(values.name || '').trim() || undefined };
     if (category === 'BATTERY') return { modules: Number(values.modules) };
     if (category === 'RACK') {
@@ -13567,6 +13602,12 @@ function buildMepRibbon() {
             item.addEventListener('click', () => { closeAllDropdownMenus(); openVentDialog(); });
             menu.append(item);
         }
+        if (layer === 'HEATING' || layer === 'GAS') {
+            const item = Object.assign(document.createElement('button'), { className: 'mep-menu-item', innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-x-fan"/></svg><span>Kotłownia…</span><small>parametry i schemat</small>' });
+            item.setAttribute('role', 'menuitem');
+            item.addEventListener('click', () => { closeAllDropdownMenus(); openBoilerDialog(); });
+            menu.append(item);
+        }
         if (layer === 'AUDIO') {
             const item = Object.assign(document.createElement('button'), { className: 'mep-menu-item', innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-x-speaker"/></svg><span>Kino domowe…</span><small>układ i kąty</small>' });
             item.setAttribute('role', 'menuitem');
@@ -13641,6 +13682,7 @@ function getElectrical() {
             const { x, y, z } = mep.worldPos, n = wall ? mep.normal : { x: 0, z: 0 }, out = i === ground ? outside.get(mep.id) : null;
             return {
                 id: mep.id, category: mep.category, x, y, z, wallId: wall?.id, circuit: mep.circuit,
+                ...(electricPower(mep) !== null && { power: electricPower(mep) }),
                 room: roomAt(x + n.x * 0.1, z + n.z * 0.1),
                 exit: out && { x: out.to[0], z: out.to[1], length: out.distance }
             };
@@ -13764,7 +13806,7 @@ function getPiping() {
     const floors = projectData.floors.map(floor => ({
         elevation: floor.elevationY, height: floor.defaultHeight, walls: floor.walls, lowered: loweredFloor(floor)?.spaces,
         points: [
-            ...floorPoints(floor).map(({ mep, wall }) => ({ id: mep.id, category: mep.category, mount: mep.mount, x: mep.worldPos.x, y: mep.worldPos.y, z: mep.worldPos.z, wallId: wall?.id, power: mep.power, section: mep.section, circulation: mep.circulation, capacity: mep.capacity, cooling: mep.cooling, maxLength: mep.maxLength, maxRise: mep.maxRise, layout: mep.layout, diagonal: mep.diagonal, screen: mep.screen, channel: mep.channel, cable: mep.cable, angle: mep.angle })),
+            ...floorPoints(floor).map(({ mep, wall }) => ({ ...pointSettings(mep), id: mep.id, category: mep.category, mount: mep.mount, x: mep.worldPos.x, y: mep.worldPos.y, z: mep.worldPos.z, wallId: wall?.id, power: mep.power, section: mep.section, circulation: mep.circulation, capacity: mep.capacity, cooling: mep.cooling, maxLength: mep.maxLength, maxRise: mep.maxRise, layout: mep.layout, diagonal: mep.diagonal, screen: mep.screen, channel: mep.channel, cable: mep.cable, angle: mep.angle })),
             // Płyta gazowa jest meblem; przyłącze ma pod blatem, w głębi szafki
             ...(floor.furnitures || []).filter(f => f.assetId === 'kitchen_gas_hob').map(f => ({ id: f.id, category: 'GAS_HOB', mount: 'FURNITURE', x: f.pos.x + Math.sin(f.rotY || 0) * 0.1, y: 0.7 + floorDrop(floor, ...furnitureCentre(f)), z: f.pos.z + Math.cos(f.rotY || 0) * 0.1 }))
         ]
@@ -13826,11 +13868,20 @@ function pipeMaterialName(kind) {
 const runDiameter = run => run.diameter || PIPE_KINDS[run.kind].diameter;
 const CABLE_RUNS = ['POWER_BURIED', 'AC_CABLE', 'SPEAKER_15', 'SPEAKER_25', 'SPEAKER_40', 'SUB_CABLE', 'HDMI', 'AUDIO_LAN']; // kable nie mają średnicy rury w opisach
 
-/** Kontrole gazu, zasilania, wody i kanalizacji z pomieszczeniami ze statystyk. */
+/** Kotłownia domu z boiler.js; straty ciepła liczy się tylko, gdy jest źródło ciepła. */
+function getBoiler() {
+    const { floors } = getPiping(), hasSource = floors.some(f => f.points.some(p => p.category === 'GAS_BOILER' || p.category === 'HEAT_SOURCE'));
+    return planBoiler({
+        floors, lossW: hasSource ? getHeatLoss().total : 0, persons: readEnergy(projectData.energy).persons,
+        floorHeating: projectData.floors.some(f => f.floorHeating?.length), options: projectData.boiler
+    });
+}
+
+/** Kontrole gazu, zasilania, wody, kanalizacji i kotłowni. */
 function getSupplyIssues() {
     const { supply, floors, ground, edges } = getPiping(), stats = getBuildingStats();
     const rooms = stats.floors.flatMap((f, floor) => (f?.rooms || []).filter(r => r.outline).map(r => ({ floor, name: r.name, outline: r.outline, area: r.area, height: floors[floor].height - roomDrop(projectData.floors[floor], r) })));
-    return [...supplyChecks({ floors, ground, edges, plan: supply, rooms, groundAt: terrainAt }), ...plumbingChecks({ floors, ground, plan: getPiping(), groundAt: terrainAt }), ...ventChecks({ floors, plan: getPiping().vent, groundAt: terrainAt }), ...acChecks({ floors, plan: getPiping().aircon, edges }), ...audioChecks({ floors, plan: getPiping().audio })];
+    return [...supplyChecks({ floors, ground, edges, plan: supply, rooms, groundAt: terrainAt }), ...plumbingChecks({ floors, ground, plan: getPiping(), groundAt: terrainAt }), ...ventChecks({ floors, plan: getPiping().vent, groundAt: terrainAt }), ...acChecks({ floors, plan: getPiping().aircon, edges }), ...audioChecks({ floors, plan: getPiping().audio }), ...getBoiler().issues];
 }
 
 const pipeVia = id => projectData.pipes?.via?.[id] || [];
@@ -15548,6 +15599,15 @@ const ventRoomRows = () => getPiping().vent.balance.rooms.filter(r => r.kind).ma
     String(getPiping().vent.terminals.filter(t => t.roomRef === r && t.stream === r.kind).length)]);
 const VENT_ROOM_COLUMNS = ['Kondygnacja', 'Pomieszczenie', 'Rodzaj', 'Pow. (m²)', 'm³/h', 'Anemostaty'];
 
+function boilerTableDrawing() {
+    const plan = getBoiler(), table = (title, head, rows) => ({ title, rows, columns: head.map((name, i) => ({ name, width: Math.max(8, name.length, ...rows.map(r => r[i].length)) })) });
+    return {
+        title: 'Kotłownia: armatura i elementy', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 },
+        tables: [table(`Urządzenia (straty ciepła ${(plan.lossW / 1000).toFixed(1).replace('.', ',')} kW)`, ['Urządzenie', 'Parametry'], plan.devices.map(d => [d.name, d.value])),
+            table('Armatura i elementy (pomoc przy planowaniu, nie projekt)', ['Grupa', 'Element', 'Sztuk', 'Uwagi'], plan.parts.map(p => [p.group, p.name, String(p.count), p.note]))]
+    };
+}
+
 function ventTableDrawing() {
     const { vent } = getPiping(), table = (title, head, rows) => ({ title, rows, columns: head.map((name, i) => ({ name, width: Math.max(8, name.length, ...rows.map(r => r[i].length)) })) });
     const ducts = vent.terminals.map(t => {
@@ -15582,6 +15642,62 @@ function renderVentDialog() {
     add.disabled = !vent.proposals.length;
     add.textContent = vent.proposals.length ? `Dodaj brakujące anemostaty (${vent.proposals.length})` : 'Anemostaty są w każdym pokoju';
 }
+
+// ---- Kotłownia: urządzenia, przypomnienia, armatura i schemat (boiler.js; w projekcie tylko projectData.boiler) ----
+function renderBoilerDialog() {
+    const box = document.getElementById('box-boiler'), plan = getBoiler(), options = projectData.boiler || {};
+    const make = (tag, textContent, className) => Object.assign(document.createElement(tag), { textContent, ...(className && { className }) });
+    const table = (head, rows) => {
+        const t = make('table', '');
+        for (const [i, row] of [head, ...rows].entries()) {
+            const line = t.insertRow();
+            for (const value of row) line.append(make(i ? 'td' : 'th', value));
+        }
+        return t;
+    };
+    const row = make('div', '', 'cabinet-buttons');
+    for (const [category, label] of [['GAS_BOILER', 'Wstaw kocioł gazowy'], ['HEAT_SOURCE', 'Wstaw pompę ciepła'], ['DHW_TANK', 'Wstaw zasobnik'], ['BUFFER', 'Wstaw bufor']]) {
+        const button = make('button', label, 'cad-btn');
+        button.addEventListener('click', () => { document.getElementById('cad-boiler-dialog').classList.remove('show'); chooseMepType(category); });
+        row.append(button);
+    }
+    if (plan.isEmpty) {
+        box.replaceChildren(make('p', 'Wstaw kocioł gazowy albo pompę ciepła. Parametry z karty urządzenia wpisuje się przyciskiem „Ustawienia…” w panelu „Właściwości”.'), row);
+        return;
+    }
+    const num = v => v.toFixed(1).replace('.', ',');
+    const change = (key, value) => { executeWithUndo('Kotłownia', () => { projectData.boiler = { ...projectData.boiler, [key]: value }; }); renderBoilerDialog(); };
+    const separator = make('div', '', 'form-row'), select = make('select', '', 'dark-input');
+    select.id = 'boiler-separator';
+    select.append(...[['AUTO', 'dobierz z obiegów'], ['YES', 'tak'], ['NO', 'nie']].map(([v, name]) => new Option(name, v)));
+    select.value = options.separator || 'AUTO';
+    select.addEventListener('change', () => change('separator', select.value));
+    separator.append(Object.assign(make('label', 'Sprzęgło hydrauliczne'), { htmlFor: select.id }), select);
+    const softener = make('div', '', 'form-row'), check = make('input', '');
+    Object.assign(check, { type: 'checkbox', id: 'boiler-softener', checked: !!options.softener });
+    check.addEventListener('change', () => change('softener', check.checked));
+    softener.append(Object.assign(make('label', 'Zmiękczacz wody'), { htmlFor: check.id }), check);
+    const scheme = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    scheme.setAttribute('viewBox', '0 0 260 140');
+    scheme.setAttribute('class', 'boiler-scheme');
+    scheme.innerHTML = boilerSchemeSvg({ x: 0, y: -5, w: 260, h: 150 }, plan);
+    box.replaceChildren(
+        make('p', `Straty ciepła domu przy temperaturze obliczeniowej: ${num(plan.lossW / 1000)} kW.`),
+        table(['Urządzenie', 'Parametry'], plan.devices.map(d => [d.name, d.value])), row,
+        make('div', 'Przypomnienia', 'cad-modal-section'),
+        ...(plan.issues.length ? plan.issues.map(i => make('p', i.text)) : [make('p', 'Brak uwag.')]),
+        make('div', 'Schemat', 'cad-modal-section'), scheme, separator, softener,
+        make('div', 'Armatura i elementy', 'cad-modal-section'),
+        table(['Grupa', 'Element', 'Sztuk', 'Uwagi'], plan.parts.map(p => [p.group, p.name, String(p.count), p.note])),
+        make('p', BOILER_NOTE)
+    );
+}
+
+function openBoilerDialog() {
+    renderBoilerDialog();
+    document.getElementById('cad-boiler-dialog').classList.add('show');
+}
+['btn-close-boiler-dialog', 'btn-done-boiler-dialog'].forEach(id => document.getElementById(id).addEventListener('click', () => document.getElementById('cad-boiler-dialog').classList.remove('show')));
 
 function openVentDialog() {
     renderVentDialog();
@@ -17043,7 +17159,7 @@ function kitchenWallDrawing({ floor, wall, rotY, pieces, number }) {
 
 /** Rysunki, które można wydrukować: rzut każdego piętra, instalacje tam, gdzie są, przekroje, cztery elewacje i widoki 3D. */
 const KITCHEN_SHEETS = /^(kitchen|joiner):/;
-const INSTALLATION_SHEETS = /^(mep|el|pipes|development):|^(gas-iso|audio-scheme|cinema-section|ac-scheme|vent-scheme|vent-table|pipe-table|board|wiring)$|^coordination:/;
+const INSTALLATION_SHEETS = /^(mep|el|pipes|development):|^(gas-iso|audio-scheme|cinema-section|ac-scheme|boiler-scheme|boiler-parts|vent-scheme|vent-table|pipe-table|board|wiring)$|^coordination:/;
 
 const printChoices = () => [
     ...(hasSite() ? [{ id: 'site', name: 'Otoczenie domu', file: 'otoczenie', make: siteDrawing }] : []),
@@ -17067,6 +17183,10 @@ const printChoices = () => [
         make: () => ({ title: 'Klimatyzacja: schemat połączeń', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, figure: area => acSchemeSvg(area, getPiping().aircon) }) }] : []),
     ...(getPiping().runs.some(r => r.system === 'VENT') ? [{ id: 'vent-scheme', name: 'Rekuperacja: schemat', file: 'rekuperacja schemat', make: ventSchemeDrawing },
         { id: 'vent-table', name: 'Rekuperacja: strumienie i kanały', file: 'rekuperacja strumienie', make: ventTableDrawing }] : []),
+    ...(getBoiler().isEmpty ? [] : [
+        { id: 'boiler-scheme', name: 'Kotłownia: schemat', file: 'kotłownia schemat',
+            make: () => ({ title: 'Kotłownia: schemat', items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, figure: area => boilerSchemeSvg(area, getBoiler()) }) },
+        { id: 'boiler-parts', name: 'Kotłownia: armatura i elementy', file: 'kotłownia armatura', make: boilerTableDrawing }]),
     ...(getPiping().runs.length ? [{ id: 'pipe-table', name: 'Rury i kanały: zestawienie', file: 'rury zestawienie', make: pipeTableDrawing }] : []),
     ...(getCoordination().passages.length || getCoordination().clashes.length ? Array.from({ length: coordinationPages() }, (_, page) => {
         const part = coordinationPages() > 1 ? ` ${page + 1}` : '';

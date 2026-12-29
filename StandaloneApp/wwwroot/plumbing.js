@@ -61,6 +61,7 @@ export function planWater({ floors = [], ground = 0, edges = [], via = {}, groun
     const inside = floors.map(f => f.points.filter(p => p.mount !== 'GROUND'));
     const manifolds = floors.map((f, floor) => { const m = inside[floor].find(p => p.category === 'WATER_MANIFOLD'); return m ? { ...m, floor } : null; });
     const home = manifolds.find(Boolean), tank = first(floors, 'DHW_TANK'), meter = first(floors, 'WATER_METER');
+    const boiler = tank ? null : first(floors, 'GAS_BOILER'), combi = Number(boiler?.functions) === 2 ? boiler : null; // grzeje wodę w przepływie
     const connection = floors[ground]?.points.find(p => p.category === 'WATER_CONNECTION');
     const risers = new Set();
 
@@ -109,9 +110,9 @@ export function planWater({ floors = [], ground = 0, edges = [], via = {}, groun
     if (origin) {
         const main = origin === meter || origin === home ? R.feed : R.main;
         for (const m of manifolds) if (m && m.id !== origin.id) feed('WATER_COLD', origin, [m], m.floor, { diameter: main });
-        if (tank) feed('WATER_COLD', origin, [tank], tank.floor, { diameter: R.feed });
+        if (tank || combi) feed('WATER_COLD', origin, [tank || combi], (tank || combi).floor, { diameter: R.feed });
     }
-    const hotSource = tank || home;
+    const hotSource = tank || combi || home;
     for (const m of manifolds) {
         if (m && hotSource && m.id !== hotSource.id && (tank || inside[m.floor].some(p => p.category === 'WATER_HOT'))) feed('WATER_HOT', hotSource, [m], m.floor, { diameter: R.feed });
     }
@@ -121,7 +122,7 @@ export function planWater({ floors = [], ground = 0, edges = [], via = {}, groun
         for (const branch of BRANCHES) {
             const targets = inside[floor].filter(p => branch.targets.includes(p.category));
             if (!targets.length) continue;
-            const source = manifolds[floor] || home || (branch.kind === 'WATER_HOT' ? tank : null);
+            const source = manifolds[floor] || home || (branch.kind === 'WATER_HOT' ? tank || combi : null);
             if (!source) { if (!missing.includes('WATER')) missing.push('WATER'); continue; }
             feed(branch.kind, source, targets, floor);
         }
@@ -198,7 +199,8 @@ export function plumbingChecks({ floors = [], ground = 0, plan = { runs: [] }, g
     const points = waterPoints(floors), has = category => points.find(p => p.category === category);
     const hot = points.filter(p => p.category === 'WATER_HOT'), tank = has('DHW_TANK');
 
-    if (hot.length && !tank) add('WATER', hot[0].floor, hot[0].id, 'Brak zasobnika c.w.u.: ciepła woda nie ma skąd płynąć.');
+    const combi = points.some(p => p.category === 'GAS_BOILER' && Number(p.functions) === 2);
+    if (hot.length && !tank && !combi) add('WATER', hot[0].floor, hot[0].id, 'Brak zasobnika c.w.u.: ciepła woda nie ma skąd płynąć.');
     if (has('WATER_CONNECTION') && !has('WATER_METER')) add('WATER', ground, has('WATER_CONNECTION').id, 'Przyłącze wody bez wodomierza: dodaj wodomierz za wejściem do domu.');
     if (tank && !readTank(tank).circulation) {
         const litres = run => (run.length || 0) * W.perMetre[run.diameter || PIPE_KINDS[run.kind].diameter];

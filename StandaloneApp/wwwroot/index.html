@@ -1365,6 +1365,13 @@
         .room-row.uncertain small { color: var(--ui-danger); }
         .room-area { text-align: right; font-variant-numeric: tabular-nums; }
         #box-stats { max-height: 68vh; padding-right: 12px; overflow-y: auto; font-size: 12px; color: var(--ui-text); }
+        .boiler-box { width: min(860px, 94vw); max-width: none; }
+        #box-boiler { max-height: 68vh; overflow-y: auto; padding-right: 12px; font-size: 12px; color: var(--ui-text); }
+        #box-boiler table { width: 100%; border-collapse: collapse; }
+        #box-boiler th, #box-boiler td { padding: 4px 6px; text-align: left; border-bottom: 1px solid var(--ui-line); }
+        #box-boiler th { font-weight: 400; color: var(--ui-muted); }
+        #box-boiler p { margin: 8px 0; color: var(--ui-muted); }
+        #box-boiler .boiler-scheme { display: block; width: 100%; background: white; border-radius: 3px; }
         #box-vent { max-height: 68vh; overflow-y: auto; font-size: 12px; color: var(--ui-text); }
         #box-cinema { max-height: 68vh; overflow-y: auto; font-size: 12px; color: var(--ui-text); }
         #box-vent table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -3148,6 +3155,13 @@
                         <span class="opt-hint">Kliknij front, który chcesz zmienić. Wymiary w cm.</span>
                     </div>
                     <div class="cabinet-column">
+                        <div id="cabinet-place" hidden>
+                            <div class="cad-modal-section">Miejsce słupka</div>
+                            <div class="form-row"><label for="cabinet-place-width">Szerokość [cm]</label><input id="cabinet-place-width" class="dark-input" type="number" min="20" max="80" step="1" /></div>
+                            <div class="form-row"><label for="cabinet-place-bottom">Spód nad podłogą [cm]</label><input id="cabinet-place-bottom" class="dark-input" type="number" min="0" max="240" step="1" title="0 = stoi na nóżkach" /></div>
+                            <div class="form-row"><label for="cabinet-place-top">Góra nad podłogą [cm]</label><input id="cabinet-place-top" class="dark-input" type="number" min="40" max="280" step="1" /></div>
+                            <div class="form-row"><label for="cabinet-place-depth">Głębokość [cm]</label><input id="cabinet-place-depth" class="dark-input" type="number" min="15" max="70" step="1" /></div>
+                        </div>
                         <div class="form-row"><label for="cabinet-preset">Gotowy zestaw</label><select id="cabinet-preset" class="dark-input"></select></div>
                         <div class="form-row"><label for="cabinet-columns">Kolumny obok siebie</label><select id="cabinet-columns" class="dark-input"></select></div>
                         <div class="form-row"><label for="cabinet-width">Szerokość kolumny [cm]</label><input id="cabinet-width" class="dark-input" type="number" min="8" max="300" step="0.5" /></div>
@@ -3385,6 +3399,19 @@
             <div class="cad-modal-footer">
                 <button id="btn-vent-terminals" class="cad-btn">Dodaj brakujące anemostaty</button>
                 <button id="btn-done-vent-dialog" class="cad-btn primary">Gotowe</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="cad-boiler-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="boiler-dialog-title">
+        <div class="cad-modal-box boiler-box">
+            <div class="cad-modal-header">
+                <div id="boiler-dialog-title" class="cad-modal-title">Kotłownia</div>
+                <button id="btn-close-boiler-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="cad-modal-body"><div id="box-boiler"></div></div>
+            <div class="cad-modal-footer">
+                <button id="btn-done-boiler-dialog" class="cad-btn primary">Gotowe</button>
             </div>
         </div>
     </div>

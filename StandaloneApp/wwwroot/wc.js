@@ -86,6 +86,17 @@ export function wcParts({ x: w, y: h, z: d }, config) {
     ];
 }
 
+/**
+ * Wąska wisząca szafka nad stelażem: wymiar słupka łazienkowego (y to jego góra) i wysokość korpusu.
+ * Spód zostaje nad zabudową (albo nad przyciskiem, gdy stelaż jest w ścianie), góra mieści się pod sufitem.
+ */
+export function cabinetOverWc({ x: w, y: h }, config, ceiling = 2.7) {
+    const { frame } = readWc(config);
+    const bottom = Math.max(h, 1.2) + 0.15, top = Math.max(bottom + 0.3, Math.min(2.4, ceiling - 0.05));
+    const mm = v => Math.round(v * 1000) / 1000;
+    return { size: { x: mm(Math.min(0.6, w)), y: mm(top), z: mm(clamp(frame || 0.2, [0.15, 0.35])) }, body: mm(top - bottom) };
+}
+
 /** Przyłącza w ścianie za WC: x od środka mebla, y nad posadzką. */
 export const wcSupply = () => [
     { category: 'WATER_COLD', ...WC.water },

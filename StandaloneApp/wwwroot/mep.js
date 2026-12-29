@@ -51,6 +51,7 @@ export const MEP_TYPES = {
     SEWAGE_110: { name: 'Odpływ 110 mm', layer: 'SEWAGE', mounts: ['FLOOR', 'WALL'], elev: 0.2, size: { w: 0.11, h: 0.11, d: 0.05 }, round: true },
     FLOOR_DRAIN: { name: 'Odpływ w podłodze', layer: 'SEWAGE', mounts: ['FLOOR'], size: { w: 0.15, h: 0.15, d: 0.006 } },
     STACK: { name: 'Pion kanalizacyjny', layer: 'SEWAGE', mounts: ['FLOOR'], size: { w: 0.11, h: 0.11, d: 2.75 }, round: true, fullHeight: true },
+    BUFFER: { name: 'Bufor ciepła', layer: 'HEATING', mounts: ['FLOOR'], size: { w: 0.5, h: 0.5, d: 1.1 }, resizable: true, round: true },
     RADIATOR: { name: 'Grzejnik', layer: 'HEATING', mounts: ['WALL'], elev: 0.12, fromBottom: true, size: { w: 1, h: 0.6, d: 0.1 }, resizable: true },
     FLOOR_HEATING: { name: 'Ogrzewanie podłogowe', layer: 'HEATING', mounts: ['FLOOR'], isField: true },
     MANIFOLD: { name: 'Rozdzielacz ogrzewania', layer: 'HEATING', mounts: ['WALL'], elev: 0.3, fromBottom: true, size: { w: 0.8, h: 0.6, d: 0.11 }, resizable: true },
@@ -100,11 +101,11 @@ export const defaultSize = (category, mount) => {
 // ---- Ustawienia urządzeń ----
 
 /** Pola punktu inne niż położenie. Zostają przy nim po przesunięciu. */
-export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation', 'capacity', 'cooling', 'maxLength', 'maxRise', 'layout', 'diagonal', 'screen', 'channel', 'cable'];
+export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation', 'capacity', 'cooling', 'maxLength', 'maxRise', 'layout', 'diagonal', 'screen', 'channel', 'cable', 'kw', 'minKw', 'functions', 'dhwFlow', 'efficiency', 'heatKind', 'coldKw', 'cop', 'scop', 'heaterKw', 'volume'];
 export const pointSettings = mep => Object.fromEntries(POINT_SETTINGS.filter(k => mep?.[k] !== undefined).map(k => [k, mep[k]]));
 export const BOARDS = ['SWITCHBOARD', 'SUBBOARD'];
 /** Rodzaje z oknem ustawień w pasku opcji. */
-export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA', 'METER_BOX', 'DHW_TANK', 'RECUPERATOR', 'AC_WALL', 'AC_CASSETTE', 'AC_OUTDOOR', 'AV_SEAT', 'AV_SCREEN', 'SPEAKER', 'SPEAKER_CEILING'];
+export const CONFIGURABLE = [...BOARDS, 'BATTERY', 'RACK', 'CAMERA', 'METER_BOX', 'DHW_TANK', 'GAS_BOILER', 'HEAT_SOURCE', 'BUFFER', 'RECUPERATOR', 'AC_WALL', 'AC_CASSETTE', 'AC_OUTDOOR', 'AV_SEAT', 'AV_SCREEN', 'SPEAKER', 'SPEAKER_CEILING'];
 
 const RACK_U = 0.04445, RACK_FRAME = 0.133;
 
@@ -280,6 +281,7 @@ const SYMBOLS = {
     GAS_BOX: () => [box(-0.2, -0.12, 0.2, 0.12), [[-0.05, -0.06], [0, 0.08], [0.05, -0.06], [-0.05, -0.06]]],
     WATER_METER: () => [box(-0.18, 0, 0.18, 0.16), arc(0, 0.08, 0.05), [[0, 0.08], [0.03, 0.11]]],
     DHW_TANK: ({ w }) => [arc(0, w / 2, w / 2), arc(0, w / 2, w / 4)],
+    BUFFER: ({ w }) => [arc(0, w / 2, w / 2), [[-w / 3, w / 2], [w / 3, w / 2]]],
     WATER_CONNECTION: () => [arc(0, 0, 0.2), [[-0.09, -0.08], [-0.05, 0.08], [0, -0.02], [0.05, 0.08], [0.09, -0.08]]],
     SEWER_WELL: () => [arc(0, 0, 0.2), arc(0, 0, 0.13), ...cross(0, 0, 0.13)],
     SEWAGE_50: () => [arc(0, 0, 0.07), ...arrow(0, 0.04, 0, -0.08)],

@@ -85,7 +85,7 @@ export function planElectrical({ floors = [], via = 'WALL' } = {}) {
     const panel = find('SWITCHBOARD'), rack = find('RACK');
 
     const plan = planCircuits({
-        points: floors.flatMap((f, floor) => f.points.map(p => ({ id: p.id, category: p.category, floor, room: p.room, circuit: p.circuit }))),
+        points: floors.flatMap((f, floor) => f.points.map(p => ({ id: p.id, category: p.category, floor, room: p.room, circuit: p.circuit, power: p.power }))),
         links: floors.flatMap(f => f.links || []),
         devices: floors.flatMap((f, floor) => f.devices.map(d => ({ id: d.id, kind: d.kind, floor, room: d.room })))
     });

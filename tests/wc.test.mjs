@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WC, loftGeometry, packWc, readWc, wcParts, wcSupply } from '../StandaloneApp/wwwroot/wc.js';
+import { WC, cabinetOverWc, loftGeometry, packWc, readWc, wcParts, wcSupply } from '../StandaloneApp/wwwroot/wc.js';
 
 const SIZE = { x: 0.9, y: 1.2, z: 0.74 };
 const near = (a, b, message) => assert.ok(Math.abs(a - b) < 1e-6, `${message || ''} ${a} != ${b}`);
@@ -66,4 +66,12 @@ test('przyłącza: zimna woda w zabudowie i odpływ 110 pod nią', () => {
     assert.equal(water.category, 'WATER_COLD'); assert.equal(drain.category, 'SEWAGE_110');
     assert.ok(water.y > drain.y);
     near(drain.x, 0);
+});
+
+test('szafka nad stelażem wisi nad zabudową, ma jej głębokość i mieści się pod sufitem', () => {
+    const { size, body } = cabinetOverWc(SIZE, undefined, 2.7);
+    assert.deepEqual(size, { x: 0.6, y: 2.4, z: WC.frame });
+    near(size.y - body, SIZE.y + 0.15, 'spód');
+    assert.equal(cabinetOverWc({ x: 0.5, y: 1.2 }, { frame: 0 }, 2.2).size.z, 0.2);
+    near(cabinetOverWc({ x: 0.5, y: 1.2 }, { frame: 0 }, 2.2).size.y, 2.15);
 });
