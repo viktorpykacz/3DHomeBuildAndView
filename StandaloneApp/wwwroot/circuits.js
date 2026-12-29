@@ -30,7 +30,7 @@ const KITCHEN_RE = /kuchni|aneks/i;
 const WET_RE = /[łl]az|\bwc\b|toalet|natrysk|prysznic|ubikacj/i;
 
 const HOME_LIGHTS = new Set(['CEILING_LIGHT', 'WALL_LIGHT']);
-const OUTDOOR_LIGHTS = new Set(['GARDEN_LIGHT', 'DRIVE_LIGHT']);
+const OUTDOOR_LIGHTS = new Set(['GARDEN_LIGHT', 'DRIVE_LIGHT', 'FACADE_LIGHT']);
 const SWITCHES = new Set(['SWITCH_SINGLE', 'SWITCH_DOUBLE', 'SWITCH_STAIR', 'SWITCH_CROSS', 'DIMMER', 'MOTION_SENSOR', 'BLIND_SWITCH', 'THERMOSTAT']); // sterowniki i czujniki zasila obwód oświetlenia
 const HOME_SOCKETS = new Set(['SOCKET_230', 'SOCKET_230_DOUBLE', 'SOCKET_USB', 'SOCKET_FLOOR']);
 const OUTDOOR_SOCKETS = new Set(['SOCKET_OUTDOOR', 'SOCKET_POST']);
@@ -255,6 +255,7 @@ export function planCircuits({ points = [], links = [], devices = [], options = 
     const unassigned = [];
     const lights = [];
     const switches = [];
+    const sensors = []; // czujniki zmierzchu: załączają oświetlenie zewnętrzne
     const sockets = [];
     const dedicated = [];
     const manualItems = [];
@@ -291,6 +292,13 @@ export function planCircuits({ points = [], links = [], devices = [], options = 
         if (HOME_LIGHTS.has(cat) || OUTDOOR_LIGHTS.has(cat)) {
             const item = registerItem({ ...p, role: 'LIGHT', outdoor: OUTDOOR_LIGHTS.has(cat) });
             lights.push(item);
+            if (item.manualCircuit) manualItems.push(item);
+            continue;
+        }
+
+        if (cat === 'DUSK_SENSOR') {
+            const item = registerItem({ ...p, role: 'SWITCH', outdoor: true });
+            sensors.push(item);
             if (item.manualCircuit) manualItems.push(item);
             continue;
         }
@@ -340,7 +348,7 @@ export function planCircuits({ points = [], links = [], devices = [], options = 
     }
 
     // Kolejność w itemOrder po wspólnym posortowaniu wszystkich punktów i urządzeń
-    const allRegistered = [...lights, ...switches, ...sockets, ...dedicated, ...manualItems].sort(cmpItems);
+    const allRegistered = [...lights, ...switches, ...sensors, ...sockets, ...dedicated, ...manualItems].sort(cmpItems);
     itemOrder.clear();
     allRegistered.forEach((it, idx) => {
         if (!itemOrder.has(it.id)) itemOrder.set(it.id, idx);
@@ -584,6 +592,22 @@ export function planCircuits({ points = [], links = [], devices = [], options = 
         }
         target.items.push(sw);
     }
+
+    // Czujnik zmierzchu należy do oświetlenia zewnętrznego swojej kondygnacji, a bez niego do pierwszego takiego obwodu
+    for (const sensor of sensors.filter(s => !s.manualCircuit)) {
+        const outside = [...circuitsById.values()].filter(c => c.kind === 'LIGHT' && c.zone === 'OUTDOOR');
+        let target = outside.find(c => c.floor === sensor.floor) || outside[0];
+        if (!target) {
+            const id = nextId('LIGHT', true);
+            target = {
+                id, kind: 'LIGHT', zone: 'OUTDOOR', name: groupLabel('LIGHT', 'OUTDOOR', [sensor]), floor: sensor.floor, phases: 1, phase: 'L1',
+                cable: rules.lightCable, section: rules.lightSection, breaker: rules.lightBreaker, rcd: rules.rcd, items: []
+            };
+            circuitsById.set(id, target);
+        }
+        target.items.push(sensor);
+    }
+    if (sensors.length) for (const c of circuitsById.values()) if (c.kind === 'LIGHT' && c.zone === 'OUTDOOR') c.name += ' (czujnik zmierzchu)';
 
     // 6. Finalizacja listy punktów, mocy, kolejności i faz
     const circuits = [...circuitsById.values()].map(c => {

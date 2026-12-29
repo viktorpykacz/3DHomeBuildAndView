@@ -102,6 +102,7 @@ import { SIDES_OF_CUBE, cubeCells, cubeView, ringTurn, sideLabels, turnTo } from
 import { closeTab, pruneTabs, rememberTab, tabCamera } from './view-tabs.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
+import { FACADE_ELEV, FACADE_FINISHES, FACADE_FINISH_LOOK, FACADE_KELVINS, FACADE_LIGHTS, facadeLightParts, readFacadeLight, washesOf } from './facade-lights.js';
 import { FIXTURES, KELVINS, LAMP_FINISHES, LED_LENGTH, applyScene, beamOf, beamPool, dropOf, fixtureParts, furnitureLamp, kelvinColor, lampPower, readLamp, spotGrid } from './luminaires.js';
 import { DEVICE_COLORS, DEVICE_MODULES, DEVICE_SERIES, GANG, deviceFrames, deviceRows, isDefaultStyle, pointParts, readDeviceStyle, snapGang } from './devices-style.js';
 import { mergeGeometries } from './lib/BufferGeometryUtils.js';
@@ -779,6 +780,9 @@ let animatedDoors = [];
 let switchLightMap = new Map(); // switchId -> [{ key, ref }]
 const lampRefs = new Map();     // id lampy -> { light, bulbMat, power, floorIdx, id, on }, odświeżane przy przebudowie sceny
 const lampsOff = new Set();     // lampy zgaszone w spacerze
+const facadeWashGroups = [];    // smugi światła na elewacji, tylko w widoku 3D i w spacerze
+let hasDuskSensor = false;      // czujnik zmierzchu w projekcie: lampy na zewnątrz świecą dopiero po zachodzie
+const roomLamps = () => [...lampRefs.values()].filter(r => !r.isFacade);
 const lampDims = new Map();     // id lampy -> jasność w procentach z włączonej sceny; bez wpisu własne ściemnienie lampy
 let isSceneSet = false;         // światła ustawione oknem „Sceny światła” zostają przy wejściu do spaceru
 let switchTilts = [];           // ustawiają klawisze włączników po zmianie świateł
@@ -3179,6 +3183,7 @@ function updateViewDependentVisibility() {
     show(plotMarks, isPlan && isPavingShown() && showPlotDistances);
     show(gridHelper, !isSectionView() && !hasGrass);
     mepSolids.forEach(g => show(g, !isPlan));
+    facadeWashGroups.forEach(g => show(g, isSpatial));
     mepPlanItems.forEach(({ group, layer }) => show(group, isPlan && mepLayersOn.has(layer)));
     mepWires.forEach(l => show(l, !isSectionView() && (!isPlan || mepLayersOn.has('POWER'))));
     planOnlyLines.forEach(l => { l.visible = isPlan; });
@@ -3231,6 +3236,9 @@ function rebuildEntireScene() {
     walkSolids = null;
     switchLightMap.clear();
     lampRefs.clear();
+    soffitCache = null;
+    facadeWashGroups.length = 0;
+    hasDuskSensor = projectData.floors.some(f => f.walls.some(w => w.mep?.some(m => m.category === 'DUSK_SENSOR')));
     switchTilts = [];
     mepSolids = [];
     mepPlanItems = [];
@@ -3405,6 +3413,7 @@ function rebuildEntireScene() {
         // 7. Instalacje: punkty, podłogówka i połączenia włączników z lampami
         addMepFixtures(floor, fIdx, floorGroup);
         addLightPools(floor, fIdx, floorGroup);
+        addFacadeWashes(floor, fIdx, floorGroup);
     });
 
     buildRoofs();
@@ -13181,6 +13190,7 @@ function createMepFixture(mep, floorIdx, isSelected = false, device = null) {
     if (mount === 'WALL' && type.fromBottom) solid.position.y = h / 2;
     group.add(solid);
     mepSolids.push(solid);
+    if (category === 'FACADE_LIGHT') return facadeFixture(mep, floorIdx, group, solid, isSelected);
     if (mount === 'GROUND') return groundFixture(mep, floorIdx, group, solid, isSelected);
     if (equipmentParts(category, mep.size, { mount })) return equipmentFixture(mep, group, solid, isSelected);
 
@@ -13293,7 +13303,7 @@ function groundFixture(mep, floorIdx, group, solid, isSelected) {
         const light = new THREE.PointLight(0xffe8b5, 0, 8, 1);
         light.position.y = lightHeight(category, size) ?? size.d;
         group.add(light);
-        const ref = { light, bulbMat, power: 2, floorIdx, id: mep.id, on: true };
+        const ref = { light, bulbMat, power: 2, floorIdx, id: mep.id, on: true, isOutdoor: true };
         setLamp(ref, !lampsOff.has(mep.id));
         lampRefs.set(mep.id, ref);
     }
@@ -13303,13 +13313,208 @@ function groundFixture(mep, floorIdx, group, solid, isSelected) {
 const lampFinishes = new Map();
 /** Materiał obudowy oprawy; bez wyboru biały jak dotąd. */
 function lampFinish(id) {
-    if (!LAMP_FINISHES[id]) return MAT.mepWhite;
+    return LAMP_FINISHES[id] ? casing(`lamp ${id}`, LAMP_FINISHES[id]) : MAT.mepWhite;
+}
+
+function casing(id, { color, roughness, metalness }) {
     if (!lampFinishes.has(id)) {
-        const { color, roughness, metalness } = LAMP_FINISHES[id], material = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+        const material = new THREE.MeshStandardMaterial({ color, roughness, metalness });
         material.userData.shared = true;
         lampFinishes.set(id, material);
     }
     return lampFinishes.get(id);
+}
+
+// ---- Oświetlenie elewacji (facade-lights.js): oprawy na ścianach, w gruncie i w podbitce oraz smugi światła na ścianach ----
+const LINE_FADE = 0.6; // m, na tylu gaśnie światło na końcach linii LED
+const FACADE_REACH = { WALL: 0.3, GROUND: 5, SOFFIT: 1.6 }; // m, jak daleko od oprawy szuka się ściany, którą oświetla
+let soffitCache = null; // podbitki okapów, do następnej przebudowy
+const houseSoffits = () => soffitCache ||= soffits(visibleRoofPieces(expandRoofs(roofsWithKnees())));
+
+const facadeFace = (floor, mep) => nearestFace(floor.walls, mep.worldPos, FACADE_REACH[mep.mount]);
+
+const numberLabels = new Map();
+/** Numer domu na tabliczce: przezroczysty obraz z napisem. */
+function numberLabel(text, color) {
+    const key = `${text}|${color}`;
+    if (!numberLabels.has(key)) {
+        const canvas = Object.assign(document.createElement('canvas'), { width: 128, height: 64 }), ctx = canvas.getContext('2d');
+        Object.assign(ctx, { font: 'bold 56px sans-serif', textAlign: 'center', textBaseline: 'middle', fillStyle: color });
+        ctx.fillText(text, 64, 35, 124);
+        const map = new THREE.CanvasTexture(canvas), material = new THREE.MeshBasicMaterial({ map, transparent: true });
+        map.colorSpace = THREE.SRGBColorSpace;
+        material.userData.shared = true;
+        numberLabels.set(key, material);
+    }
+    return numberLabels.get(key);
+}
+
+/** Oprawa z bryłami z facade-lights.js. Prawdziwe światło ma tylko słupek i reflektor na drzewo, reszta rysuje smugę na ścianie. */
+function facadeFixture(mep, floorIdx, group, solid, isSelected) {
+    const lamp = readFacadeLight(mep), { mount, size } = mep, tint = kelvinColor(lamp.kelvin);
+    const facing = mount === 'WALL' ? mep.normal : facadeFace(projectData.floors[floorIdx], mep)?.normal;
+    group.rotation.set(0, facing ? Math.atan2(facing.x, facing.z) : 0, 0);
+    const bulbMat = MAT.mepEmissiveOn.clone();
+    bulbMat.userData = {}; // własny materiał lampy, zwalniany razem z nią
+    const materials = { body: casing(`facade ${lamp.finish}`, FACADE_FINISH_LOOK[lamp.finish]), metal: FURNITURE_MATERIALS.inox, glow: bulbMat }, parts = facadeLightParts(lamp);
+    for (const p of parts) {
+        if (lamp.text && p.mat === 'metal') continue; // zamiast paska numer
+        const mesh = new THREE.Mesh(p.shape === 'tube' ? UNIT_TUBE : UNIT_BOX, materials[p.mat]);
+        mesh.scale.set(p.w, p.h, p.d);
+        mesh.position.set(p.x, p.y + p.h / 2, p.z);
+        mesh.castShadow = p.mat !== 'glow';
+        solid.add(mesh);
+    }
+    if (lamp.text) {
+        const plate = parts.find(p => p.mat === 'body'), label = new THREE.Mesh(new THREE.PlaneGeometry(plate.w, plate.h), numberLabel(lamp.text, ['white', 'steel'].includes(lamp.finish) ? '#111417' : '#f4f4f0'));
+        label.position.set(plate.x, plate.y + plate.h / 2, plate.z + plate.d / 2 + 0.001);
+        solid.add(label);
+    }
+    const low = Math.min(...parts.map(p => p.y)), high = Math.max(...parts.map(p => p.y + p.h));
+    if (isSelected) {
+        const deep = mount === 'WALL' ? size.d : size.h, edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size.w + 0.02, high - low + 0.02, deep + 0.02)), new THREE.LineBasicMaterial({ color: 0x4dabf7 }));
+        edges.position.set(0, (low + high) / 2, mount === 'WALL' ? deep / 2 : 0);
+        solid.add(edges);
+    }
+    let light = null;
+    if (lamp.fixture === 'BOLLARD' || lamp.fixture === 'TREE_SPOT') {
+        light = new THREE.PointLight(tint, 0, 8, 1);
+        light.position.y = lamp.fixture === 'BOLLARD' ? 0.56 : 1.2; // reflektor świeci w koronę, więc źródło jest nad nim
+        group.add(light);
+    }
+    const ref = { light, bulbMat, power: 2 * lamp.lumen / FACADE_LIGHTS[lamp.fixture].lumen, dim: mep.dim, tint, floorIdx, id: mep.id, on: true, isOutdoor: true, isFacade: true, facade: { mep, lamp, parts } };
+    setLamp(ref, !lampsOff.has(mep.id));
+    lampRefs.set(mep.id, ref);
+    return group;
+}
+
+/** Smugi na wszystkich odcinkach oświetlonej ściany: [{ entry, y0, cells }] z jasnością względem najjaśniejszego miejsca. */
+function facadeWashes({ mep, lamp, parts }, floor, floorIdx) {
+    const at = facadeFace(floor, mep);
+    if (!at) return [];
+    const { wall, normal } = at, side = faceSide(wall, normal), d = wallDirection(wall), p = mep.worldPos;
+    const plane = wallPlane({ wall, side, floorIdx }), own = plane.find(e => e.face.full.wall === wall);
+    if (!own) return [];
+    const s = own.shift + own.sign * ((p.x - wall.start.x) * d.x + (p.z - wall.start.z) * d.z);
+    const away = Math.max(0.01, (p.x - at.x) * normal.x + (p.z - at.z) * normal.z), glow = parts.find(q => q.mat === 'glow');
+    const height = floor.elevationY + p.y + glow.y, isLine = !!FACADE_LIGHTS[lamp.fixture].linear, isSconce = FACADE_LIGHTS[lamp.fixture].mount === 'WALL', ground = currentPlinth(), out = [];
+    for (const entry of plane) {
+        const { full } = entry.face, tops = full.shape.top, length = full.shape.length, face = side => side === 1 ? 'front' : 'back', band = Math.max(0, ...full.bands.filter(c => !c.face.rank).map(c => c.y1));
+        const isLow = full.floorIdx === ground.index;
+        const top = tops.flatMap(t => [[t.t0 * length, Math.max(t[face(full.side)][0], t.roofed ? 0 : band)], [t.t1 * length, Math.max(t[face(full.side)][1], t.roofed ? 0 : band)]]);
+        const holes = [...full.shape.openings.values()].filter(Boolean).map(o => ({ u0: Math.min(...o.map(q => q.u)), u1: Math.max(...o.map(q => q.u)), y0: Math.min(...o.map(q => q.y)), y1: Math.max(...o.map(q => q.y)) }));
+        for (const [r0, r1] of entry.face.ranges) {
+            const area = { u0: Math.max(entry.face.from, r0), u1: Math.min(entry.face.to, r1), y0: isLow ? -ground.height : 0, y1: faceTop(full), top };
+            const place = { u: (s - entry.shift) * entry.sign, y: height - full.base, d: mep.mount === 'WALL' ? glow.z : away };
+            washesOf(isLine ? { ...lamp, length: lamp.length + LINE_FADE } : lamp, place, area, holes).forEach((wash, i) => { if (wash.cells.length) out.push({ entry, i, cells: wash.cells, peak: isLine ? 1 : wash.peak, u: place.u }); });
+        }
+    }
+    const best = new Map();
+    for (const w of out) best.set(w.i, Math.max(best.get(w.i) || 0, w.peak));
+    const soft = v => { const t = Math.max(0, Math.min(1, v)); return t * t * (3 - 2 * t); };
+    return out.map(({ entry, i, cells, peak, u }) => ({
+        entry, cells,
+        // Oko widzi słabe światło jaśniej, niż wynika z natężenia; najsłabszy skraj schodzi do zera, żeby nie było widać kratek
+        bright: isLine ? (a, at) => a ** 1.5 * soft(0.5 + (lamp.length / 2 - Math.abs(at - u)) / LINE_FADE)
+            : a => { const v = Math.max(0, a * peak / best.get(i) - (isSconce ? 0.0012 : 0.004)); return v ** (isSconce ? 0.36 : 0.45) * soft(v / (isSconce ? 0.015 : 0.05)); }
+    }));
+}
+
+/** Smugi opraw jednego piętra: ściana jeszcze raz, w swoim materiale, dodana do obrazu z jasnością smugi. Bez prawdziwych świateł i bez cieni. */
+function addFacadeWashes(floor, floorIdx, floorGroup) {
+    if (isPlainScene || isReadingHouse) return;
+    for (const ref of lampRefs.values()) {
+        if (ref.floorIdx !== floorIdx || !ref.facade) continue;
+        const packs = new Map(), group = new THREE.Group();
+        for (const { entry, cells, bright } of facadeWashes(ref.facade, floor, floorIdx)) {
+            const { full } = entry.face, { wall, side, base } = full, d = wallDirection(wall), n = { x: d.nx * side, z: d.nz * side };
+            const spans = full.paint.spans[side], fields = full.paint.fields[side], plinth = houseFinish('plinth');
+            for (const { u0, u1, y0, y1, a } of cells) {
+                const u = (u0 + u1) / 2, y = (y0 + y1) / 2, field = y < 0 ? null : fields.findLast(f => u >= f.u0 && u <= f.u1 && y >= f.y0 && y <= f.y1);
+                const finish = y < 0 ? plinth : (field || spans.find(sp => u <= sp.u1) || spans.at(-1)).finish, key = finishKey(finish);
+                if (!packs.has(key)) packs.set(key, { finish, pos: [], uv: [], light: [], index: [] });
+                const pack = packs.get(key), first = pack.pos.length / 3, off = wall.thickness / 2 + (y >= 0 && MATERIALS[finish.id].relief ? 0.045 : 0.008), uv = wallUv(wall, base, field);
+                [[u0, y0], [u1, y0], [u1, y1], [u0, y1]].forEach(([cu, cy], i) => {
+                    const q = { x: wall.start.x + d.x * cu + n.x * off, y: cy, z: wall.start.z + d.z * cu + n.z * off }, light = bright(a[i], cu);
+                    pack.pos.push(q.x, cy + base - floor.elevationY, q.z);
+                    pack.uv.push(...uv(q));
+                    pack.light.push(light, light, light);
+                });
+                pack.index.push(first, first + 1, first + 2, first, first + 2, first + 3);
+            }
+        }
+        if (!packs.size) continue;
+        ref.washes = [];
+        for (const { finish, pos, uv, light, index } of packs.values()) {
+            const look = finishMaterial(finish), geometry = new THREE.BufferGeometry();
+            geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+            geometry.setAttribute('color', new THREE.Float32BufferAttribute(light, 3));
+            geometry.setIndex(index);
+            const material = new THREE.MeshBasicMaterial({ map: look.map, vertexColors: true, transparent: true, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+            const mesh = new THREE.Mesh(geometry, material);
+            mesh.renderOrder = 2;
+            group.add(mesh);
+            ref.washes.push({ material, color: look.color });
+        }
+        group.userData.part = { type: 'MEP', id: ref.id };
+        floorGroup.add(group);
+        facadeWashGroups.push(group);
+        ref.washPower = Math.min(0.9, 0.6 * Math.sqrt(ref.facade.lamp.lumen / FACADE_LIGHTS[ref.facade.lamp.fixture].lumen));
+        setPool(ref);
+    }
+}
+
+/** Rodzaj i ustawienia oprawy elewacyjnej: zaznaczonej albo tej, która zostanie wstawiona. */
+async function editFacadeLight() {
+    const isEditing = isMepItem(selectedItem) && activeTool === 'SELECT' && currentPoint(selectedItem.id)?.mep.category === 'FACADE_LIGHT';
+    const floor = getActiveFloor(), mep = isEditing ? currentPoint(selectedItem.id).mep : { ...mepPresets.FACADE_LIGHT }, lamp = readFacadeLight(mep), places = { WALL: 'ściana', GROUND: 'teren', SOFFIT: 'podbitka' };
+    const values = await askValues(isEditing ? 'Oprawa na elewacji' : 'Oświetlenie elewacji: nowa oprawa', [
+        { id: 'fixture', label: 'Rodzaj oprawy', value: lamp.fixture, options: Object.entries(FACADE_LIGHTS).filter(([, f]) => !isEditing || f.mount === mep.mount).map(([id, f]) => [id, isEditing ? f.name : `${f.name} (${places[f.mount]})`]) },
+        { id: 'kelvin', label: 'Barwa światła', value: String(lamp.kelvin), options: FACADE_KELVINS.map(k => [String(k), KELVINS[k] || `${k} K`]) },
+        { id: 'lumen', label: 'Jasność [lm] (0 = typowa dla oprawy)', value: mep.lumen ? lamp.lumen : 0, step: 50, min: 0, max: 5000 },
+        { id: 'dim', label: 'Ściemnienie [%] (100 = pełna jasność)', value: mep.dim ?? 100, step: 5, min: 1, max: 100 },
+        { id: 'beam', label: 'Kąt świecenia [°] (0 = typowy)', value: mep.beam ?? 0, step: 5, min: 0, max: 60, when: v => ['WALL_DOWN', 'WALL_UP_DOWN', 'SOFFIT_SPOT', 'GROUND_WASH'].includes(v.fixture) },
+        { id: 'length', label: 'Długość [m]', value: lamp.length ?? 1.2, step: 0.1, min: 0.2, max: 12, when: v => !!FACADE_LIGHTS[v.fixture].linear },
+        { id: 'text', type: 'text', label: 'Numer domu (do 5 znaków)', value: lamp.text ?? '1', when: v => v.fixture === 'HOUSE_NUMBER' },
+        { id: 'finish', label: 'Kolor oprawy', value: lamp.finish, options: FACADE_FINISHES.map(id => [id, FACADE_FINISH_LOOK[id].name]) },
+        ...(isEditing ? [{ id: 'scope', label: 'Dotyczy', value: 'one', options: [['one', 'tej oprawy'], ['same', 'wszystkich takich samych na kondygnacji']] }] : [])
+    ]);
+    if (!values) return;
+    const spec = FACADE_LIGHTS[values.fixture], settings = readFacadeLight({ ...values, mount: spec.mount, lumen: values.lumen > 0 ? values.lumen : undefined, beam: values.beam > 0 ? values.beam : undefined });
+    const next = {
+        fixture: settings.fixture, kelvin: settings.kelvin, finish: settings.finish, ...(values.lumen > 0 && { lumen: settings.lumen }), ...(values.beam > 0 && { beam: settings.beam }),
+        ...(values.dim >= 1 && values.dim < 100 && { dim: values.dim }), ...(settings.length && { length: settings.length }), ...(settings.text && { text: settings.text })
+    };
+    if (!isEditing) {
+        selectedItem = null;
+        mepPresets.FACADE_LIGHT = next;
+        setMepType('FACADE_LIGHT', { mount: spec.mount, elev: FACADE_ELEV[settings.fixture] ?? 0 });
+        toGroundStorey();
+        showMepLayer('POWER');
+        selectTool('PLACE_MEP');
+        rebuildEntireScene();
+        return;
+    }
+    executeWithUndo('Oprawa na elewacji', () => {
+        const same = m => m.category === 'FACADE_LIGHT' && readFacadeLight(m).fixture === lamp.fixture;
+        for (const t of values.scope === 'same' ? pointLists(floor).flat().filter(same) : [storedPoint(floor, mep.id)]) {
+            for (const key of ['fixture', 'kelvin', 'finish', 'lumen', 'beam', 'dim', 'length', 'text']) delete t[key];
+            Object.assign(t, next);
+            lampDims.delete(t.id);
+        }
+    });
+    setTelemetry(`Oprawa: ${spec.name}, ${settings.kelvin} K, ${settings.lumen} lm. Światło widać po zmroku w 3D i w spacerze.`);
+}
+
+/** Wieczór: pół godziny po zachodzie, świeci wszystko na zewnątrz, a lampy w domu są przyciemnione. */
+function eveningScene() {
+    const times = sunTimes(sunDate(), sunPlace()), lamps = allLamps(), isOutside = l => !!typeOf(l.mep.category).outdoor;
+    applyTimeOfDay(times ? Math.min(23.9, times.set + 0.5) : 21);
+    isSceneSet = true;
+    setLampsById(lamps.map(l => ({ id: l.mep.id, on: true, ...(!isOutside(l) && { dim: 60 }) })));
+    const outside = lamps.filter(isOutside).length;
+    setTelemetry(`Wieczór: ${formatHour(projectData.timeOfDayHours)}, lampy na zewnątrz: ${outside}, w domu: ${lamps.length - outside}.${outside ? '' : ' Oprawy na elewację dodasz w menu „Prąd”.'}${is2DOrthoMode && !isWalkthroughFPP ? ' Światło widać w 3D i w spacerze.' : ''}`);
 }
 
 /** Lampa podłogowa albo stołowa z włączonym polem „Świeci”: światło w kloszu i rozjaśniony klosz. */
@@ -13355,6 +13560,8 @@ function poolTexture() {
 
 /** Jasność plamy: w słońcu prawie jej nie widać. */
 function setPool(ref) {
+    const dim = (lampDims.get(ref.id) ?? ref.dim ?? 100) / 100;
+    for (const { material, color } of ref.washes || []) material.color.set(ref.tint).multiply(color).multiplyScalar(ref.isLit ? ref.washPower * dim * (1 - daylight) ** 2 : 0);
     if (!ref.pool) return;
     ref.pool.color.set(ref.tint).lerp(new THREE.Color(0xffffff), 0.5).multiplyScalar(ref.on ? ref.poolPower * (lampDims.get(ref.id) ?? ref.dim ?? 100) / 100 * (1 - 0.65 * daylight) : 0);
 }
@@ -13410,7 +13617,8 @@ const circlePoints = (x, z, r, n = 28) => Array.from({ length: n }, (_, i) => [x
 function setLamp(ref, on) {
     const dim = (lampDims.get(ref.id) ?? ref.dim ?? 100) / 100;
     ref.on = on;
-    ref.light.intensity = on ? ref.power * dim : 0;
+    ref.isLit = on = on && !(ref.isOutdoor && hasDuskSensor && daylight > 0.2); // czujnik zmierzchu czeka na zachód
+    if (ref.light) ref.light.intensity = on ? ref.power * dim : 0;
     if (ref.shade) for (const material of ref.shade) { // klosz mebla zostaje w swoim kolorze i tylko się rozjaśnia
         material.emissive.setHex(on ? ref.tint : 0x000000);
         material.emissiveIntensity = on ? 0.15 + 0.55 * dim : 0;
@@ -13420,7 +13628,7 @@ function setLamp(ref, on) {
         ref.bulbMat.emissiveIntensity = on ? 1 + 3 * dim : 0;
     }
     setPool(ref);
-    if (on) lampsOff.delete(ref.id); else lampsOff.add(ref.id);
+    if (ref.on) lampsOff.delete(ref.id); else lampsOff.add(ref.id);
 }
 
 /** Oprawa, barwa i jasność zaznaczonej lampy, albo wszystkich takich lamp na kondygnacji. */
@@ -13692,7 +13900,7 @@ function setLampsById(changes) {
         const ref = lampRefs.get(id);
         if (ref) setLamp(ref, on); else if (on) lampsOff.delete(id); else lampsOff.add(id);
     }
-    isRoomLightingOn = lampRefs.size ? [...lampRefs.values()].some(l => l.on) : isRoomLightingOn;
+    isRoomLightingOn = roomLamps().length ? roomLamps().some(l => l.on) : isRoomLightingOn;
     switchTilts.forEach(update => update());
     wakeRenderer();
 }
@@ -13703,7 +13911,7 @@ async function lightScenes() {
     const isSaving = v => v.action === 'save';
     const values = await askValues('Sceny światła', [
         { id: 'action', label: 'Co zrobić', value: scenes.length ? `apply:${scenes[0].id}` : 'save', options: [
-            ...scenes.map(sc => [`apply:${sc.id}`, `Włącz scenę „${sc.name}”`]), ['all-on', 'Zapal wszystkie lampy'], ['all-off', 'Zgaś wszystkie lampy'],
+            ...scenes.map(sc => [`apply:${sc.id}`, `Włącz scenę „${sc.name}”`]), ['evening', 'Wieczór: po zachodzie, oświetlona elewacja'], ['all-on', 'Zapal wszystkie lampy'], ['all-off', 'Zgaś wszystkie lampy'],
             ['save', 'Zapisz obecne światła jako nową scenę'], ...scenes.map(sc => [`delete:${sc.id}`, `Usuń scenę „${sc.name}”`])
         ] },
         { id: 'name', type: 'text', label: 'Nazwa nowej sceny', value: `Scena ${scenes.length + 1}`, when: isSaving },
@@ -13712,6 +13920,7 @@ async function lightScenes() {
     ]);
     if (!values) return;
     const lamps = allLamps(), ids = lamps.map(l => l.mep.id), [action, id] = values.action.split(':');
+    if (action === 'evening') { eveningScene(); return; }
     if (action === 'apply' || action.startsWith('all-')) isSceneSet = action !== 'all-on';
     if (action === 'all-on' || action === 'all-off') { setLampsById(ids.map(x => ({ id: x, on: action === 'all-on' }))); setTelemetry(`Lampy: ${action === 'all-on' ? 'wszystkie zapalone' : 'wszystkie zgaszone'} (${ids.length}).`); return; }
     if (action === 'apply') {
@@ -13744,15 +13953,16 @@ scene.add(...spareLamps);
  * Od pierwszej lampy świateł jest zawsze tyle samo, bo zmiana ich liczby wymusza kompilację materiałów, która trwa kilka sekund.
  */
 function limitLamps() {
-    spareLamps.forEach((light, i) => { light.visible = lampRefs.size > 0 && i >= lampRefs.size; });
-    if (lampRefs.size <= MAX_LAMPS) return;
+    const lamps = [...lampRefs.values()].filter(ref => ref.light); // oprawy elewacyjne ze smugą nie mają prawdziwego światła
+    spareLamps.forEach((light, i) => { light.visible = lamps.length > 0 && i >= lamps.length; });
+    if (lamps.length <= MAX_LAMPS) return;
     const from = isWalkthroughFPP ? activeCamera.position : camOrbit.target;
     // Lampa na innym piętrze liczy się jako dalsza, niż wynika z odległości
     const rank = ref => {
         ref.light.getWorldPosition(lampPos);
-        return Math.hypot(lampPos.x - from.x, 4 * (lampPos.y - from.y), lampPos.z - from.z) + (ref.on ? 0 : 1000);
+        return Math.hypot(lampPos.x - from.x, 4 * (lampPos.y - from.y), lampPos.z - from.z) + (ref.isLit ? 0 : 1000);
     };
-    [...lampRefs.values()].map(ref => [rank(ref), ref]).sort((a, b) => a[0] - b[0]).forEach(([, { light }], i) => { light.visible = i < MAX_LAMPS; });
+    lamps.map(ref => [rank(ref), ref]).sort((a, b) => a[0] - b[0]).forEach(([, { light }], i) => { light.visible = i < MAX_LAMPS; });
 }
 
 /** Klawisze włącznika. Włącznik bez połączeń obsługuje wszystkie lampy piętra, a schodowy działa z każdego miejsca. */
@@ -13766,7 +13976,7 @@ function addSwitchKeys(solid, mep, floorIdx, count, parts, frame) {
         hitBox.position.set((key - (count - 1) / 2) * reach / count, 0, 0.05);
         const linked = () => {
             const links = switchLightMap.get(mep.id) || [];
-            return links.length ? links.filter(l => l.key === key).map(l => l.ref) : [...lampRefs.values()].filter(r => r.floorIdx === floorIdx);
+            return links.length ? links.filter(l => l.key === key).map(l => l.ref) : roomLamps().filter(r => r.floorIdx === floorIdx);
         };
         const isLit = () => lampRefs.size ? linked().some(l => l.on) : isRoomLightingOn;
         const tilt = () => { if (rocker) rocker.rotation.x = isLit() ? 0.12 : -0.12; };
@@ -13777,7 +13987,7 @@ function addSwitchKeys(solid, mep, floorIdx, count, parts, frame) {
             interact: () => {
                 const on = !isLit(), lamps = linked();
                 lamps.forEach(l => setLamp(l, on));
-                isRoomLightingOn = lampRefs.size ? [...lampRefs.values()].some(l => l.on) : on;
+                isRoomLightingOn = roomLamps().length ? roomLamps().some(l => l.on) : on;
                 switchTilts.forEach(update => update());
                 playSwitchClickSound();
                 setTelemetry(lamps.length || !lampRefs.size ? `Włącznik${which}: ${on ? 'światło zapalone' : 'światło zgaszone'}. Lampy: ${lamps.length}.` : `Ten klawisz${which} nie ma połączonej lampy. Połączysz go narzędziem „Łącz obwód”.`);
@@ -13979,6 +14189,25 @@ function computeMepSnap(clientX, clientY, isFree = false) {
         snap.label = away === null ? MOUNTS.GROUND : `teren, ${meters(away)} od domu`;
         return snap;
     }
+    if (mount === 'SOFFIT') {
+        const spots = houseSoffits().map(s => ({ s, at: getFloorIntersectionXZ(clientX, clientY, s.y) })).filter(({ at }) => at);
+        const under = spots.find(({ s, at }) => polygonContains(s.polygon.map(q => [q.x, q.z]), at.x, at.z)), hit = under?.at || pt;
+        if (!hit) return null;
+        const y = under ? under.s.y - 0.005 : floor.elevationY + floor.defaultHeight, elev = y - floor.elevationY;
+        let { x, z } = hit;
+        const face = under && nearestFace(floor.walls, hit, FACADE_REACH.SOFFIT);
+        if (face && !isFree) { // środek okapu, a wzdłuż ściany co 5 cm
+            const n = face.normal, across = under.s.polygon.map(q => (q.x - face.x) * n.x + (q.z - face.z) * n.z), away = (Math.min(...across.filter(v => v > 0.02)) || 0.3) / 2, along = Math.round((x * n.z - z * n.x) / 0.05) * 0.05;
+            const base = (face.x + n.x * away) * n.x + (face.z + n.z * away) * n.z;
+            x = n.x * base + n.z * along;
+            z = n.z * base - n.x * along;
+        }
+        Object.assign(point, { elev, worldPos: { x, y: elev, z }, normal: { x: 0, y: -1, z: 0 } });
+        if (!under) snap.problem = 'tu nie ma podbitki, wskaż okap dachu';
+        else if (elev < 1 || elev > floor.defaultHeight + 2) snap.problem = 'ten okap należy do innej kondygnacji';
+        snap.label = `podbitka, ${meters(y - groundLevel(projectData))} nad terenem`;
+        return snap;
+    }
     if (mount !== 'WALL') {
         if (!pt) return null;
         let x = Math.round(pt.x / 0.05) * 0.05, z = Math.round(pt.z / 0.05) * 0.05;
@@ -14024,6 +14253,7 @@ function computeMepSnap(clientX, clientY, isFree = false) {
     if (pointOpening(floor, wall, face, elev, size, type.fromBottom)) snap.problem = 'w tym miejscu jest okno albo drzwi';
     else if (slope && floor.elevationY + top > slope.y) snap.problem = 'ponad skosem dachu';
     const room = roomAt(projectData.activeFloorIndex, x + normal.x * 0.1, z + normal.z * 0.1);
+    if (['FACADE_LIGHT', 'DUSK_SENSOR'].includes(activeMepCategory) && room) snap.problem = 'to jest strona pokoju, wskaż ścianę od zewnątrz';
     if (category230(activeMepCategory) && elev <= 0.85 && (floor.furnitures || []).some(f => f.hazard && dist2D({ x, z }, f.pos) < 0.42)) snap.warning = 'blisko zlewu albo zmywarki';
     const corner = cornerDistance({ x, z, normal, wall }, room?.outline);
     snap.label = `${Math.round(corner.distance * 100)} cm od narożnika, wysokość ${Math.round(elev * 100)} cm${gang ? `, wspólna ramka ${gang.gangs}-krotna` : ''}`;
@@ -14236,13 +14466,13 @@ function syncMepOptions() {
     const type = typeOf(activeMepCategory), isField = !!type.isField || selectedItem?.type === 'HEATING_FIELD', isLinking = activeTool === 'LINK_MEP';
     const isEditing = isMepItem(selectedItem) && activeTool === 'SELECT', show = (id, isOn) => { document.getElementById(id).style.display = isOn ? '' : 'none'; };
     const isRouting = activeTool === 'PIPE_VIA', isPoint = !isField && !isLinking && !isRouting;
-    show('fld-mep-mount', isPoint && !isEditing && type.mounts.length > 1);
+    show('fld-mep-mount', isPoint && !isEditing && activeMepCategory !== 'FACADE_LIGHT' && type.mounts.length > 1);
     show('fld-mep-elevation', isPoint && mountSelect.value === 'WALL');
     show('fld-mep-width', isPoint && !!type.resizable && activeMepCategory !== 'RACK');
     show('fld-mep-height', isPoint && !!type.resizable && activeMepCategory !== 'RACK');
     show('btn-mep-config', isPoint && CONFIGURABLE.includes(activeMepCategory) && (isEditing || activeTool === 'PLACE_MEP'));
     show('btn-mep-style', isPoint && isEditing && isFramed(activeMepCategory));
-    show('btn-mep-lamp', isEditing && !!type.isLamp && mountSelect.value !== 'GROUND');
+    show('btn-mep-lamp', activeMepCategory === 'FACADE_LIGHT' ? isPoint && (isEditing || activeTool === 'PLACE_MEP') : isEditing && !!type.isLamp && mountSelect.value !== 'GROUND');
     syncCircuitFields(isEditing && isPoint);
     syncPipeFields(isEditing && isPoint);
     document.getElementById('lbl-mep-height').textContent = mountSelect.value === 'WALL' ? 'Wysokość elementu:' : 'Głębokość:';
@@ -14353,11 +14583,11 @@ function buildMepRibbon() {
         const entries = Object.entries(MEP_TYPES).filter(([, t]) => t.layer === layer).flatMap(([category, t]) => [{ category, name: t.name, elev: null }, ...(MEP_PRESETS[category] || []).map(p => ({ category, ...p }))]);
         for (const { category, name: label, elev } of entries) {
             const item = document.createElement('button'), type = typeOf(category);
-            const height = type.mounts[0] === 'WALL' ? `${Math.round((elev ?? type.elev) * 100)} cm` : MOUNTS[type.mounts[0]];
+            const height = category === 'FACADE_LIGHT' ? '10 opraw' : type.mounts[0] === 'WALL' ? `${Math.round((elev ?? type.elev) * 100)} cm` : MOUNTS[type.mounts[0]];
             item.className = 'mep-menu-item';
             item.setAttribute('role', 'menuitem');
             item.innerHTML = `${symbolSvg(category)}<span>${label}</span><small>${height}</small>`;
-            item.addEventListener('click', () => { closeAllDropdownMenus(); chooseMepType(category, elev); });
+            item.addEventListener('click', () => { closeAllDropdownMenus(); if (category === 'FACADE_LIGHT') { selectTool('SELECT'); selectedItem = null; editFacadeLight(); } else chooseMepType(category, elev); });
             menu.append(item);
         }
         if (layer === 'POWER') {
@@ -14365,6 +14595,10 @@ function buildMepRibbon() {
             grid.setAttribute('role', 'menuitem');
             grid.addEventListener('click', () => { closeAllDropdownMenus(); placeSpotGrid(); });
             menu.append(grid);
+            const evening = Object.assign(document.createElement('button'), { className: 'mep-menu-item', innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-lamp-ceiling"/></svg><span>Wieczór</span><small>światła po zachodzie</small>' });
+            evening.setAttribute('role', 'menuitem');
+            evening.addEventListener('click', () => { closeAllDropdownMenus(); eveningScene(); });
+            menu.append(evening);
             const item = Object.assign(document.createElement('button'), { className: 'mep-menu-item', innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-zap"/></svg><span>Wygląd osprzętu…</span><small>seria i kolory</small>' });
             item.setAttribute('role', 'menuitem');
             item.addEventListener('click', () => { closeAllDropdownMenus(); editDeviceStyle(); });
@@ -15379,7 +15613,7 @@ function lightSection() {
     interiorLight.intensity = 0.9;
     interiorSideLight.intensity = 1.1;
     interiorSideLight.position.set(-look.x * 6 - right.x * 3, 5, -look.z * 6 - right.z * 3);
-    lampRefs.forEach(ref => { ref.light.intensity = 0; });
+    lampRefs.forEach(ref => { if (ref.light) ref.light.intensity = 0; });
 }
 
 /** Kamera na linii cięcia, na wprost miejsca, na które patrzy użytkownik. */
@@ -16737,7 +16971,7 @@ function measureRooms() {
     if (printSections.has('rooms')) return printSections.get('rooms');
     const pictures = withWholeHouse(() => {
         const out = new Map(), used = activeCamera, lights = [hemiLight, sunLight, interiorLight, interiorSideLight].map(l => [l, l.intensity]);
-        const day = Math.max(0.7, daylight), lamps = isRoomLightingOn && lampRefs.size ? 1 : 0; // karta ma pokazać kolory także po zmroku
+        const day = Math.max(0.7, daylight), lamps = isRoomLightingOn && roomLamps().length ? 1 : 0; // karta ma pokazać kolory także po zmroku
         hemiLight.intensity = 0.05 + 0.22 * day + 0.15 * lamps;
         sunLight.intensity = daylight > 0 ? 0.3 + 1.5 * daylight : 0.12;
         interiorLight.intensity = 0.08 + 0.5 * day + 0.25 * lamps;
@@ -16846,6 +17080,13 @@ function projectPurchases() {
         const { fixture, kelvin, lumen, length, finish } = readLamp(m);
         return { key: [fixture, kelvin, lumen, length, finish].filter(Boolean).join('|'), room: roomName(lampRoom(i, m)), count: 1, name: `${lampName(fixture, finish)}${length ? ` ${String(length).replace('.', ',')} m` : ''}, ${kelvin} K, ${lumen} lm` };
     }));
+    for (const { mep } of projectData.floors.flatMap(floorPoints).filter(p => p.mep.category === 'FACADE_LIGHT')) {
+        const { fixture, kelvin, lumen, length, finish } = readFacadeLight(mep);
+        lamps.push({
+            key: ['facade', fixture, kelvin, lumen, length, finish].filter(Boolean).join('|'), room: 'Na zewnątrz', count: 1,
+            name: `${FACADE_LIGHTS[fixture].name}, ${FACADE_FINISH_LOOK[finish].name.toLowerCase()}${length ? `, ${String(length).replace('.', ',')} m` : ''}, ${kelvin} K, ${lumen} lm`
+        });
+    }
     const furniture = projectData.floors.flatMap((floor, i) => (floor.furnitures || []).filter(f => !isGardenAsset(f.assetId)).flatMap(f => {
         const at = furnitureCentre(f), spec = CATALOG_ITEMS[f.assetId], size = cmSize(furnitureSize(f)), room = roomName(listedRooms(i).find(r => inRoom(r, ...at))), out = [];
         const put = (key, name, kind, count = 1) => out.push({ key, name, kind, room, count });
@@ -17263,7 +17504,7 @@ function initSavedViews() {
     document.getElementById('btn-panorama').addEventListener('click', panoramaShot);
     document.getElementById('btn-flythrough').addEventListener('click', flyThrough);
     document.getElementById('btn-light-scenes').addEventListener('click', lightScenes);
-    document.getElementById('btn-mep-lamp').addEventListener('click', editLamp);
+    document.getElementById('btn-mep-lamp').addEventListener('click', () => { if (activeMepCategory === 'FACADE_LIGHT') editFacadeLight(); else editLamp(); });
     document.getElementById('btn-mep-config').addEventListener('click', editDevice);
     document.getElementById('btn-mep-style').addEventListener('click', editDeviceStyle);
     document.getElementById('btn-export-dxf').addEventListener('click', exportDxf);
@@ -21047,7 +21288,7 @@ function applyTimeOfDay(hours) {
         hemiLight.intensity = 0.08;
         scene.background.setHex(0x090b10);
     }
-    lampRefs.forEach(setPool);
+    lampRefs.forEach(ref => { if (ref.isOutdoor) setLamp(ref, ref.on); else setPool(ref); });
     bakeEnvironment();
     if (isSectionView()) lightSection();
     else if (!isWalkthroughFPP) {
@@ -21162,7 +21403,7 @@ function isIndoors({ x, y, z }) {
 
 /** Światło w spacerze zależy od pory dnia, lamp i tego, czy osoba jest w środku. Zmienia się płynnie. */
 function updateWalkthroughLight(dt) {
-    const lamps = isRoomLightingOn && lampRefs.size > 0 ? 1 : 0;
+    const lamps = isRoomLightingOn && roomLamps().length > 0 ? 1 : 0;
     // Zgaszenie włącznikiem przyciemnia wnętrze także w dzień
     const day = daylight * (isRoomLightingOn ? 1 : 0.45);
     const indoors = isIndoors(fppState.pos) ? 1 : 0;

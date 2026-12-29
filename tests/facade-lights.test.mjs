@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     FACADE_LIGHTS,
+    FACADE_FINISHES,
+    FACADE_FINISH_LOOK,
     facadeLightParts,
+    facadeLightSize,
     lineWash,
     readFacadeLight,
     wallWash,
@@ -402,4 +405,20 @@ test('wspólne sprawdzenia: brak mutacji argumentów, brak NaN/undefined i odpor
     assert.deepEqual(lineWash(null), { cells: [], peak: 0 });
     assert.deepEqual(washesOf(), []);
     assert.deepEqual(washesOf(null, null, null, null), []);
+});
+
+test('facadeLightSize: dodatnie wymiary wszystkich opraw, a każdy kolor obudowy ma wygląd', () => {
+    for (const [fixture, { mount }] of Object.entries(FACADE_LIGHTS)) {
+        const size = facadeLightSize({ fixture }, mount);
+        assertCleanValue(size, fixture);
+        assert.ok(size.w > 0 && size.h > 0 && size.d > 0, fixture);
+    }
+    for (const id of FACADE_FINISHES) assert.ok(FACADE_FINISH_LOOK[id]?.name, id);
+});
+
+test('washesOf: smuga kinkietu sięga dalej niż metr, a bliższy odcinek ściany ma większy szczyt', () => {
+    const place = { u: 1, y: 2, d: 0.08 }, [near1] = washesOf({ fixture: 'WALL_DOWN' }, place, { u0: 0, u1: 2, y0: 0, y1: 3 });
+    assert.ok(Math.min(...near1.cells.map(c => c.y0)) < 1);
+    const [far] = washesOf({ fixture: 'WALL_DOWN' }, place, { u0: 0, u1: 2, y0: 0, y1: 1.5 });
+    assert.ok(far.peak < near1.peak);
 });

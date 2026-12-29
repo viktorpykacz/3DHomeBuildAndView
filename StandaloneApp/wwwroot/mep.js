@@ -1,4 +1,5 @@
 // Punkty instalacji: rodzaje, warstwy, symbole na plan, położenie na ścianie i zestawienie. Bez DOM i Three.js.
+import { FACADE_LIGHTS, facadeLightSize, readFacadeLight } from './facade-lights.js';
 import { polygonArea, polygonContains } from './rooms.js';
 import { EQUIPMENT_SYMBOLS, EQUIPMENT_TYPES, RACK_ITEMS, batteryLayout, rackLayout, viewCone } from './equipment.js';
 
@@ -14,7 +15,7 @@ export const MEP_LAYERS = {
     AUDIO: { name: 'Kino i dźwięk', color: 0xa61e4d, icon: 'x-speaker' }
 };
 
-export const MOUNTS = { WALL: 'ściana', CEILING: 'sufit', FLOOR: 'podłoga', GROUND: 'teren' };
+export const MOUNTS = { WALL: 'ściana', CEILING: 'sufit', FLOOR: 'podłoga', GROUND: 'teren', SOFFIT: 'podbitka okapu' };
 
 const small = { w: 0.082, h: 0.082, d: 0.02 }, pipe = { w: 0.06, h: 0.06, d: 0.04 };
 /**
@@ -81,6 +82,8 @@ export const MEP_TYPES = {
     AUDIO_PANEL: { name: 'Panel nagłośnienia', layer: 'AUDIO', mounts: ['WALL'], elev: 1.1, size: { w: 0.12, h: 0.09, d: 0.02 } },
     GAS_BOILER: { name: 'Kocioł gazowy (zamknięta komora)', layer: 'GAS', mounts: ['WALL', 'FLOOR'], elev: 1.1, fromBottom: true, size: { w: 0.45, h: 0.75, d: 0.35 }, resizable: true },
     GAS_DETECTOR: { name: 'Czujnik gazu', layer: 'GAS', mounts: ['WALL', 'CEILING'], elev: 2.3, size: { w: 0.1, h: 0.1, d: 0.04 } },
+    FACADE_LIGHT: { name: 'Oświetlenie elewacji', layer: 'POWER', mounts: ['WALL', 'GROUND', 'SOFFIT'], elev: 2.1, size: { w: 0.09, h: 0.16, d: 0.11 }, isLamp: true, outdoor: true },
+    DUSK_SENSOR: { name: 'Czujnik zmierzchu', layer: 'POWER', mounts: ['WALL'], elev: 2.4, size: { w: 0.06, h: 0.08, d: 0.05 }, outdoor: true },
     GARDEN_LIGHT: { name: 'Lampa ogrodowa', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.15, h: 0.15, d: 0.6 }, isLamp: true, outdoor: true },
     DRIVE_LIGHT: { name: 'Oprawa najazdowa', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.12, h: 0.12, d: 0.02 }, isLamp: true, outdoor: true },
     SOCKET_POST: { name: 'Słupek z gniazdem', layer: 'POWER', mounts: ['GROUND'], size: { w: 0.12, h: 0.12, d: 0.5 }, outdoor: true },
@@ -107,7 +110,7 @@ export const defaultSize = (category, mount) => {
 // ---- Ustawienia urządzeń ----
 
 /** Pola punktu inne niż położenie. Zostają przy nim po przesunięciu. */
-export const POINT_SETTINGS = ['name', 'style', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'finish', 'drop', 'beam', 'heads', 'dim', 'circuit', 'power', 'section', 'circulation', 'capacity', 'cooling', 'maxLength', 'maxRise', 'layout', 'diagonal', 'screen', 'channel', 'cable', 'kw', 'minKw', 'functions', 'dhwFlow', 'efficiency', 'heatKind', 'coldKw', 'cop', 'scop', 'heaterKw', 'volume'];
+export const POINT_SETTINGS = ['name', 'style', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'finish', 'drop', 'beam', 'heads', 'dim', 'text', 'circuit', 'power', 'section', 'circulation', 'capacity', 'cooling', 'maxLength', 'maxRise', 'layout', 'diagonal', 'screen', 'channel', 'cable', 'kw', 'minKw', 'functions', 'dhwFlow', 'efficiency', 'heatKind', 'coldKw', 'cop', 'scop', 'heaterKw', 'volume'];
 export const pointSettings = mep => Object.fromEntries(POINT_SETTINGS.filter(k => mep?.[k] !== undefined).map(k => [k, mep[k]]));
 export const BOARDS = ['SWITCHBOARD', 'SUBBOARD'];
 /** Rodzaje z oknem ustawień w pasku opcji. */
@@ -130,6 +133,7 @@ export function readCamera(mep = {}) {
 
 /** Wymiary punktu: u magazynu energii wynikają z liczby modułów, u szafy rack z wysokości w U. */
 export function pointSize(mep) {
+    if (mep.category === 'FACADE_LIGHT') return facadeLightSize(mep, mep.mount);
     if (mep.category === 'BATTERY') return batteryLayout(mep.modules).size;
     if (mep.category === 'AV_SCREEN') {
         const inch = (Number(mep.diagonal) || 75) * 0.0254 / Math.hypot(16, 9); // ekran 16:9 z przekątnej w calach
@@ -180,7 +184,7 @@ export function pointDetail(mep) {
 }
 
 /** Nazwa punktu: rodzaj i własna nazwa rozdzielnicy. */
-export const pointName = mep => mep.name ? `${typeOf(mep.category).name} „${mep.name}”` : typeOf(mep.category).name;
+export const pointName = mep => mep.category === 'FACADE_LIGHT' ? `${typeOf(mep.category).name}: ${FACADE_LIGHTS[readFacadeLight(mep).fixture].name.replace(/^(?!LED)./, c => c.toLowerCase())}` : mep.name ? `${typeOf(mep.category).name} „${mep.name}”` : typeOf(mep.category).name;
 
 // ---- Położenie na ścianie ----
 
@@ -322,6 +326,8 @@ const SYMBOLS = {
     AC_CASSETTE: () => [box(-0.3, -0.3, 0.3, 0.3), box(-0.18, -0.18, 0.18, 0.18), [[-0.3, -0.3], [-0.18, -0.18]], [[0.3, 0.3], [0.18, 0.18]], [[-0.3, 0.3], [-0.18, 0.18]], [[0.3, -0.3], [0.18, -0.18]]],
     AC_OUTDOOR: () => [box(-0.2, -0.1, 0.2, 0.1), arc(-0.05, 0, 0.08), ...cross(-0.05, 0, 0.055)],
     RECUPERATOR: ({ w, h }) => [box(-w / 2, -h / 2, w / 2, h / 2), [[-w / 2, -h / 2], [w / 2, h / 2]], [[-w / 2, h / 2], [w / 2, -h / 2]]],
+    FACADE_LIGHT: () => [arc(0, 0, 0.07), [[-0.06, 0.09], [-0.12, 0.19]], [[0, 0.1], [0, 0.2]], [[0.06, 0.09], [0.12, 0.19]]],
+    DUSK_SENSOR: () => [box(-0.09, -0.09, 0.09, 0.09), arc(0, 0, 0.055), [[-0.055, 0], [0.055, 0]]],
     GARDEN_LIGHT: () => [arc(0, 0, 0.11), ...cross(0, 0, 0.11), [[0, -0.11], [0, -0.18]]],
     DRIVE_LIGHT: () => [box(-0.13, -0.13, 0.13, 0.13), arc(0, 0, 0.09), ...cross(0, 0, 0.09)],
     SOCKET_POST: () => [box(-0.13, -0.13, 0.13, 0.13), arc(0, 0.05, 0.08, 180, 360), [[0, -0.13], [0, -0.03]]],
@@ -331,7 +337,7 @@ const SYMBOLS = {
     GATE_SUPPLY: () => [box(-0.16, -0.12, 0.16, 0.12), [[-0.05, 0.08], [-0.11, 0.01], [-0.04, 0.01], [-0.1, -0.08]], ...[-0.035, 0.035].map(y => [[0.02, y], [0.12, y]])],
     EV_CHARGER: () => [box(-0.13, -0.14, 0.13, 0.14), [[-0.03, 0.05], [-0.03, 0.1]], [[0.03, 0.05], [0.03, 0.1]], [[-0.06, 0.05], [0.06, 0.05]], [[0, 0.05], [0, -0.03], [0.06, -0.09], [-0.05, -0.09]]]
 };
-const CENTRED = ['METER_BOX', 'GAS_BOX', 'WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST', 'VENT_BOX_SUPPLY', 'VENT_BOX_EXHAUST', 'AC_CASSETTE', 'AC_OUTDOOR', 'AV_SEAT', 'AV_PROJECTOR', 'SPEAKER_CEILING', 'GARDEN_TAP', 'EV_CHARGER'];
+const CENTRED = ['FACADE_LIGHT', 'DUSK_SENSOR', 'METER_BOX', 'GAS_BOX', 'WIFI', 'WATER_COLD', 'WATER_HOT', 'SEWAGE_50', 'SEWAGE_110', 'VENT_SUPPLY', 'VENT_EXHAUST', 'VENT_BOX_SUPPLY', 'VENT_BOX_EXHAUST', 'AC_CASSETTE', 'AC_OUTDOOR', 'AV_SEAT', 'AV_PROJECTOR', 'SPEAKER_CEILING', 'GARDEN_TAP', 'EV_CHARGER'];
 
 /**
  * Symbol jako łamane [[u, v], ...] w metrach: u wzdłuż ściany, v od niej w głąb pokoju.
@@ -562,11 +568,11 @@ export function mepReport(floors) {
     };
     floors.forEach((floor, i) => {
         for (const p of floor.points) {
-            const onGround = p.mount === 'GROUND';
+            const onGround = p.mount === 'GROUND', isOutside = onGround || p.mount === 'SOFFIT';
             const n = p.mount === 'WALL' && p.normal ? p.normal : { x: 0, z: 0 };
-            const room = onGround ? null : roomAt(i, p.x + n.x * 0.1, p.z + n.z * 0.1);
+            const room = isOutside ? null : roomAt(i, p.x + n.x * 0.1, p.z + n.z * 0.1);
             const { resizable, fromBottom, outdoor: isOutdoorType, elev: defElev } = typeOf(p.category);
-            const outdoor = onGround || (p.mount === 'WALL' && Boolean(isOutdoorType) && !room);
+            const outdoor = isOutside || (p.mount === 'WALL' && Boolean(isOutdoorType) && !room);
             let place = MOUNTS[p.mount];
             if (onGround) {
                 const dist = houseDistance(p, floor.rooms);

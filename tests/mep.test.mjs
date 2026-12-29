@@ -246,3 +246,20 @@ test('każdy rodzaj osprzętu z ramką ma typ, wymiary pola i własny symbol', (
     });
     assert.equal(new Set(symbols).size, symbols.length);
 });
+
+test('oprawa na elewacji: nazwa i wymiary z rodzaju, podbitka i ściana zewnętrzna w grupie „Na zewnątrz”', () => {
+    assert.equal(MOUNTS.SOFFIT, 'podbitka okapu');
+    assert.ok(pointSize({ category: 'FACADE_LIGHT', mount: 'WALL', fixture: 'PLINTH_LINE', length: 3 }).w > 2.9);
+    assert.ok(pointSize({ category: 'FACADE_LIGHT', mount: 'GROUND', fixture: 'BOLLARD' }).d > 0.4);
+    assert.equal(pointSettings({ category: 'FACADE_LIGHT', text: '12A' }).text, '12A');
+    const floors = [{
+        name: 'Parter', rooms: [{ name: 'Salon', outline: box(0, 0, 5, 4) }], voids: [], fields: [], points: [
+            { category: 'FACADE_LIGHT', mount: 'WALL', fixture: 'WALL_UP_DOWN', x: 5.2, z: 2, elev: 1.8, normal: { x: 1, z: 0 } },
+            { category: 'FACADE_LIGHT', mount: 'SOFFIT', x: 5.5, z: 1, elev: 2.6, normal: { x: 0, y: -1, z: 0 } }
+        ]
+    }];
+    const [group] = mepReport(floors).rooms;
+    assert.equal(group.outdoor, true);
+    assert.deepEqual(group.items.map(i => i.name), ['Oświetlenie elewacji: kinkiet góra-dół', 'Oświetlenie elewacji: oczko w podbitce']);
+    assert.deepEqual([group.items[1].place, group.items[1].height], ['podbitka okapu', '260 cm']);
+});

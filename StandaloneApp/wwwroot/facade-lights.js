@@ -16,9 +16,21 @@ export const FACADE_LIGHTS = {
 
 export const FACADE_KELVINS = [2700, 3000, 4000];
 export const FACADE_FINISHES = ['black', 'anthracite', 'white', 'steel', 'corten'];
+/** Wygląd obudów z FACADE_FINISHES. */
+export const FACADE_FINISH_LOOK = {
+    black: { name: 'Czarny', color: '#1f2124', roughness: 0.55, metalness: 0.3 },
+    anthracite: { name: 'Antracyt', color: '#3b4045', roughness: 0.55, metalness: 0.3 },
+    white: { name: 'Biały', color: '#f2f2ef', roughness: 0.5, metalness: 0.05 },
+    steel: { name: 'Stal', color: '#b9bec4', roughness: 0.35, metalness: 0.8 },
+    corten: { name: 'Corten', color: '#8a4b2a', roughness: 0.9, metalness: 0.15 }
+};
+/** Wysokość środka oprawy ściennej nad podłogą, gdy użytkownik jej nie poda. */
+export const FACADE_ELEV = { WALL_DOWN: 2.1, WALL_UP_DOWN: 1.8, PLINTH_LINE: 0.05, STEP_LINE: 0.1, HOUSE_NUMBER: 1.7 };
 
 const MAX_CELLS = 1500;
 const MIN_ALPHA = 0.02;
+const FAINT = 0.003;        // smugi opraw sięgają dalej, bo na ekranie słaby skraj jeszcze widać
+const SCONCE_FAINT = 0.001; // kinkiet świeci tuż przy ścianie, więc jasność spada szybciej
 const MIN_DIST = 0.15;
 const DEFAULT_CELL = 0.1;
 // Kinkiet świeci tuż przy ścianie: smuga jest wąska, więc siatka musi być gęstsza.
@@ -146,6 +158,14 @@ export function facadeLightParts(light) {
         default:
             return [];
     }
+}
+
+/** Wymiary oprawy { w, h, d } jak u innych punktów: d to odległość od ściany albo wysokość na terenie i w podbitce. */
+export function facadeLightSize(light, mount) {
+    const parts = facadeLightParts(light), span = (at, half) => [Math.min(...parts.map(p => at(p) - (half ? half(p) : 0))), Math.max(...parts.map(p => at(p) + (half ? half(p) : 0)))];
+    const [x0, x1] = span(p => p.x, p => p.w / 2), [z0, z1] = span(p => p.z, p => p.d / 2), y0 = Math.min(...parts.map(p => p.y)), y1 = Math.max(...parts.map(p => p.y + p.h));
+    const round = v => Math.round(v * 1000) / 1000;
+    return mount === 'WALL' ? { w: round(x1 - x0), h: round(2 * Math.max(-y0, y1)), d: round(z1) } : { w: round(x1 - x0), h: round(z1 - z0), d: round(y1 - y0) };
 }
 
 // ---- Siatka smugi na ścianie ----
@@ -312,7 +332,7 @@ function buildWashGrid(bounds, rawHoles, top, cell, evalE, normalizeToPeak, minA
  */
 export function wallWash(opts = {}) {
     if (!opts || typeof opts !== 'object') return { cells: [], peak: 0 };
-    const { source, aim, beam, wall, holes = [], cell = DEFAULT_CELL } = opts;
+    const { source, aim, beam, wall, holes = [], cell = DEFAULT_CELL, minAlpha = MIN_ALPHA } = opts;
     if (!validWall(wall) || !source || !aim) return { cells: [], peak: 0 };
     const su = toFinite(source.u), sy = toFinite(source.y), sd = toFinite(source.d);
     const au = toFinite(aim.u), ay = toFinite(aim.y), ad = toFinite(aim.d);
@@ -338,7 +358,7 @@ export function wallWash(opts = {}) {
     };
 
     const bounds = { u0: wall.u0, u1: wall.u1, y0: wall.y0, y1: wall.y1 };
-    return buildWashGrid(bounds, holes, wall.top, cell, evalE, true, MIN_ALPHA);
+    return buildWashGrid(bounds, holes, wall.top, cell, evalE, true, minAlpha);
 }
 
 /**
@@ -390,22 +410,22 @@ export function washesOf(light, place, wall, holes = []) {
     switch (cfg.fixture) {
         case 'WALL_DOWN': {
             const d = rawD > 0 ? rawD : 0.065;
-            return [wallWash({ source: { u, y, d }, aim: { u: 0, y: -5, d: -1 }, beam: cfg.beam, wall, holes, cell: SCONCE_CELL })];
+            return [wallWash({ source: { u, y, d }, aim: { u: 0, y: -5, d: -1 }, beam: cfg.beam, minAlpha: SCONCE_FAINT, wall, holes, cell: SCONCE_CELL })];
         }
         case 'WALL_UP_DOWN': {
             const d = rawD > 0 ? rawD : 0.065;
             return [
-                wallWash({ source: { u, y, d }, aim: { u: 0, y: -5, d: -1 }, beam: cfg.beam, wall, holes, cell: SCONCE_CELL }),
-                wallWash({ source: { u, y, d }, aim: { u: 0, y: 5, d: -1 }, beam: cfg.beam, wall, holes, cell: SCONCE_CELL })
+                wallWash({ source: { u, y, d }, aim: { u: 0, y: -5, d: -1 }, beam: cfg.beam, minAlpha: SCONCE_FAINT, wall, holes, cell: SCONCE_CELL }),
+                wallWash({ source: { u, y, d }, aim: { u: 0, y: 5, d: -1 }, beam: cfg.beam, minAlpha: SCONCE_FAINT, wall, holes, cell: SCONCE_CELL })
             ];
         }
         case 'SOFFIT_SPOT': {
             const d = rawD > 0 ? rawD : 0.25;
-            return [wallWash({ source: { u, y, d }, aim: { u: 0, y: -4, d: -1 }, beam: cfg.beam, wall, holes })];
+            return [wallWash({ source: { u, y, d }, aim: { u: 0, y: -4, d: -1 }, beam: cfg.beam, minAlpha: FAINT, wall, holes })];
         }
         case 'GROUND_WASH': {
             const d = rawD > 0 ? rawD : 0.4;
-            return [wallWash({ source: { u, y, d }, aim: { u: 0, y: 3, d: -1 }, beam: cfg.beam, wall, holes })];
+            return [wallWash({ source: { u, y, d }, aim: { u: 0, y: 3, d: -1 }, beam: cfg.beam, minAlpha: FAINT, wall, holes })];
         }
         case 'EAVE_LINE':
             return [lineWash({ u0: u - half, u1: u + half, y, dir: 'DOWN', reach: 1.2, wall, holes })];

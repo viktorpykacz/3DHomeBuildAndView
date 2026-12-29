@@ -70,3 +70,16 @@ test('nowe łączniki, czujnik i sterowniki idą z oświetleniem, a gniazdo z US
     assert.deepEqual([...byKind(plan, 'LIGHT')[0].points].sort(), ['l', ...kinds].sort());
     assert.deepEqual(byKind(plan, 'SOCKET')[0].points, ['u']);
 });
+
+test('obwody: oprawy na elewacji są na zewnątrz, a czujnik zmierzchu należy do ich obwodu', () => {
+    const home = points('CEILING_LIGHT', 2, 'Salon'), facade = points('FACADE_LIGHT', 3, ''), sensor = points('DUSK_SENSOR', 1, '');
+    const plain = planCircuits({ points: [...home, ...facade] }), withSensor = planCircuits({ points: [...home, ...facade, ...sensor] });
+    const outside = plan => byKind(plan, 'LIGHT').find(c => c.points.includes('FACADE_LIGHT_1'));
+    assert.deepEqual(outside(plain).points, facade.map(p => p.id));
+    assert.doesNotMatch(outside(plain).name, /czujnik/);
+    assert.ok(outside(withSensor).points.includes('DUSK_SENSOR_1'));
+    assert.match(outside(withSensor).name, /czujnik zmierzchu/);
+    assert.equal(outside(withSensor).power, outside(plain).power); // czujnik nie dodaje mocy
+    assert.equal(withSensor.circuits.length, plain.circuits.length);
+    assert.equal(planCircuits({ points: sensor }).circuits.length, 1); // sam czujnik też ma zasilanie
+});
