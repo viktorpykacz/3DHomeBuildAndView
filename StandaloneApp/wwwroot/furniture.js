@@ -136,6 +136,29 @@ export const showerSupply = () => [
     { category: 'WATER_COLD', x: 0.075, y: MIXER_Y }
 ];
 
+const tap = (y, drain, category = 'SEWAGE_50') => [
+    { category: 'WATER_HOT', x: -0.075, y }, { category: 'WATER_COLD', x: 0.075, y }, { category, x: 0, y: drain }
+];
+const cold = (x, y, drain, category = 'SEWAGE_50') => [{ category: 'WATER_COLD', x, y }, { category, x: 0, y: drain }];
+
+/**
+ * Przyłącza sprzętów wstawianych z katalogu: points w ścianie za meblem (x od środka, y od podłogi),
+ * floorDrain = odpływ w podłodze pod nim, reach = z jak daleka wystarczy już istniejący punkt (zmywarka korzysta z zlewu).
+ */
+export const SUPPLIES = {
+    shower: { points: showerSupply(), floorDrain: true },
+    shower_sliding: { points: showerSupply(), floorDrain: true },
+    washbasin: { points: tap(0.55, 0.42) },
+    vanity: { points: tap(0.55, 0.42) },
+    kitchen_sink: { points: tap(0.55, 0.42) },
+    cabinet_sink_80: { points: tap(0.55, 0.42) },
+    bathtub: { points: tap(0.75, 0.1) },
+    toilet: { points: cold(-0.15, 0.8, 0.18, 'SEWAGE_110') },
+    washer: { points: cold(0.2, 1.0, 0.7) },
+    kitchen_dishwasher: { points: cold(0.075, 0.55, 0.42), reach: 1 },
+    appliance_dishwasher_60: { points: cold(0.075, 0.55, 0.42), reach: 1 }
+};
+
 const MODELS = {
     kitchen_countertop: (w, h, d, options) => topParts({ x: w, y: h, z: d }, options?.holes),
     kitchen_hood: (w, h, d) => {

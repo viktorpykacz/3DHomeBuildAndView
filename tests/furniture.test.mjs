@@ -1,7 +1,7 @@
 // Uruchomienie z katalogu głównego: node --test "tests/*.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FURNITURE, FURNITURE_GROUPS, furnitureParts, SHOWERS, showerSupply } from '../StandaloneApp/wwwroot/furniture.js';
+import { FURNITURE, FURNITURE_GROUPS, furnitureParts, SHOWERS, showerSupply, SUPPLIES } from '../StandaloneApp/wwwroot/furniture.js';
 
 const bounds = parts => ({
     x: [Math.min(...parts.map(p => p.x - p.w / 2)), Math.max(...parts.map(p => p.x + p.w / 2))],
@@ -127,4 +127,12 @@ test('prysznic i kabina przesuwna mają baterię przy tylnej ścianie, a woda ci
     const [hot, cold] = showerSupply();
     assert.equal(hot.category, 'WATER_HOT');
     assert.ok(hot.x < cold.x);
+});
+
+test('sprzęty z wodą mają komplet przyłączy', () => {
+    const categories = id => SUPPLIES[id].points.map(p => p.category).sort();
+    for (const id of ['washbasin', 'vanity', 'kitchen_sink', 'bathtub']) assert.deepEqual(categories(id), ['SEWAGE_50', 'WATER_COLD', 'WATER_HOT'], id);
+    for (const id of ['washer', 'kitchen_dishwasher']) assert.deepEqual(categories(id), ['SEWAGE_50', 'WATER_COLD'], id);
+    assert.deepEqual(categories('toilet'), ['SEWAGE_110', 'WATER_COLD']);
+    assert.ok(SUPPLIES.shower.floorDrain && SUPPLIES.kitchen_dishwasher.reach > 0.5);
 });
