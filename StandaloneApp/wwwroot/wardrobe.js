@@ -4,6 +4,8 @@
 // Zapis w meblu: wardrobe = { doors, mirror?, leaves?, columns: [{ width?, hinge?, open?, zones: [{ kind, height?, count? }] }] },
 // kolumny od lewej, strefy od dołu, brak wymiaru = równy podział reszty. Szafa sprzed kreatora ma { inside: [...], doors }
 // albo nic i rysuje się jak dawniej, dopóki kreator nie zapisze jej po nowemu.
+// top: 'SLOPE' i gap (luz) to góra po skosie; sam zarys liczy się z dachu i przychodzi w size.slope (slopeOver w roof.js),
+// a size.y jest wtedy najwyższym miejscem. Bez size.slope szafa jest prosta.
 import { basket, drawerBox, railLength, splitSizes } from './cabinet.js';
 
 export const WARDROBE_INSIDE = { RAIL: 'Drążek z półką', DOUBLE: 'Dwa drążki', SHELVES: 'Półki', DRAWERS: 'Szuflady i półki', LONG: 'Drążek na długie ubrania' };
@@ -16,6 +18,8 @@ export const WARDROBE_ZONES = {
     HOOKS: { name: 'Panel z wieszakami' }, SEAT: { name: 'Siedzisko', height: 0.09 }, SHOES: { name: 'Półki na buty', count: 'Liczba poziomów', step: 0.19, less: 0 }, FLAPS: { name: 'Szafka uchylna na buty', count: 'Liczba klap', step: 0.4, less: 0 }, OPEN: { name: 'Pusta wnęka' }
 };
 const T = 0.018, PLINTH = 0.08, GAP = 0.003, TRACK = 0.09, DOOR = 0.02, MAX = { columns: 16, zones: 8, count: 10, leaves: 8 };
+export const WARDROBE_GAP = 0.02; // zwykły luz od skosu
+const LOW = 0.4, RUN = 0.8; // najniższy bok kolumny z drzwiami, najkrótszy tor drzwi przesuwnych
 const TOP = { kind: 'OPEN', height: 0.35 };
 const preset = (name, zones) => ({ name, make: () => zones.map(z => ({ ...z })) });
 /** Gotowe wnętrza jednej kolumny. */
@@ -39,6 +43,83 @@ const tube = (mat, x, y, z, rx, h, rz = rx) => ({ shape: 'tube', mat, x, y, z, w
 const span = (mat, x0, x1, y0, y1, z0, z1) => box(mat, (x0 + x1) / 2, y0, (z0 + z1) / 2, x1 - x0, y1 - y0, z1 - z0);
 const cm = v => (Math.round(v * 1000) / 10).toLocaleString('pl-PL');
 
+// ---- Skos: size.slope = [[u0, y0, u1, y1], ...] ----
+
+/** Górna linia nad odcinkiem a–b, od lewej. */
+function lineOver({ slope, y }, a, b) {
+    if (!slope) return [[a, y], [b, y]];
+    const points = [];
+    for (const [u0, y0, u1, y1] of slope) {
+        const from = Math.max(a, u0), to = Math.min(b, u1), at = u => y0 + (y1 - y0) * (u - u0) / (u1 - u0);
+        if (to - from > 1e-6) for (const p of [[from, at(from)], [to, at(to)]]) if (!points.length || Math.hypot(p[0] - points.at(-1)[0], p[1] - points.at(-1)[1]) > 1e-4) points.push(p);
+    }
+    return points.length > 1 ? points : [[a, y], [b, y]];
+}
+const steepness = ([u0, y0, u1, y1]) => Math.hypot(1, (y1 - y0) / (u1 - u0));
+/** Grubość górnej płyty mierzona w pionie nad odcinkiem a–b. */
+const topThickness = ({ slope }, a, b) => T * Math.max(1, ...(slope || []).filter(s => Math.min(b, s[2]) - Math.max(a, s[0]) > 1e-6).map(steepness));
+/** Płyta o dowolnym zarysie (x, y), z polami prostopadłościanu, który ją obejmuje. */
+function prism(mat, points, z0, z1) {
+    const xs = points.map(p => p[0]), ys = points.map(p => p[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    return { ...span(mat, x0, x1, y0, y1, z0, z1), shape: 'prism', points };
+}
+/** Płyta od y0 do skosu pomniejszonego o drop; przy równej górze zwykły prostopadłościan. */
+function under(size, mat, x0, x1, y0, drop, z0, z1) {
+    const top = lineOver(size, x0, x1).map(([u, y]) => [u, Math.max(y0 + 0.002, y - drop)]);
+    if (top.every(p => Math.abs(p[1] - top[0][1]) < 1e-6)) return span(mat, x0, x1, y0, top[0][1], z0, z1);
+    return prism(mat, [[x0, y0], [x1, y0], ...top.reverse()], z0, z1);
+}
+/** Zarys szafy z przodu [x, y], od podłogi. */
+export const wardrobeHull = size => [[-size.x / 2, 0], [size.x / 2, 0], ...lineOver(size, -size.x / 2, size.x / 2).reverse()];
+/** Kolumna x0–x1 pod skosem: niższy i najwyższy punkt, zawias (−1 lewy, 1 prawy) po wyższej stronie. */
+function columnTop(size, x0, x1) {
+    const line = lineOver(size, x0, x1), ys = line.map(p => p[1]), low = Math.min(...ys), high = Math.max(...ys), left = line[0][1], right = line.at(-1)[1];
+    return { low, high, isSloped: high - low > 0.003, isFull: low > size.y - 0.003, hinge: left >= right ? -1 : 1, hingeTop: Math.max(left, right) };
+}
+const columnSpans = (size, columns) => { let x = -size.x / 2; return splitSizes(size.x, columns.map(c => c.width)).map(w => ({ x0: x, x1: x += w })); };
+/** Kolumna `c` zapisu pod skosem, do okna. */
+export const slopeColumn = (size, config, c) => { const { x0, x1 } = columnSpans(size, fullWardrobe(config, size).columns)[c]; return columnTop(size, x0, x1); };
+/** Odcinek z torem drzwi przesuwnych: najdłuższy ciąg kolumn pełnej wysokości albo null. */
+export function slidingRun(size, columns) {
+    const spans = columnSpans(size, columns);
+    if (!size.slope) return { from: 0, to: spans.length - 1, x0: -size.x / 2, x1: size.x / 2 };
+    let best = null, run = null;
+    spans.forEach(({ x0, x1 }, i) => {
+        run = !columnTop(size, x0, x1).isFull ? null : run ? { ...run, to: i, x1 } : { from: i, to: i, x0, x1 };
+        if (run && (!best || run.x1 - run.x0 > best.x1 - best.x0)) best = run;
+    });
+    return best && best.x1 - best.x0 >= RUN ? best : null;
+}
+/** Najszerszy odcinek pełnej wysokości: jego szerokość dostaje zwykła propozycja wnętrza; 0, gdy takiego nie ma. */
+export const flatWidth = size => size.slope ? Math.max(0, ...size.slope.filter(s => Math.min(s[1], s[3]) > size.y - 0.003).map(s => s[2] - s[0])) : size.x;
+
+/** Zapis z przegrodami w załamaniach skosu: kolumny z `config` zajmują najszerszą część pełnej wysokości, reszta dostaje własne, do 60 cm. */
+export function alignToSlope(size, config) {
+    if (!size.slope) return config;
+    const flat = flatWidth(size), whole = size.slope.map(s => ({ x0: s[0], x1: s[2], isMain: false, isFlat: Math.abs(s[1] - s[3]) < 0.003 && s[1] > size.y - 0.003 }));
+    const main = whole.find(s => s.isFlat && s.x1 - s.x0 > flat - 1e-6), parts = [];
+    if (main) main.isMain = true;
+    for (const s of whole) { // zbyt wąski kawałek zostaje przy sąsiednim
+        const last = parts.at(-1);
+        if (last && (s.x1 - s.x0 < 0.2 || last.x1 - last.x0 < 0.2)) { last.x1 = s.x1; last.isMain ||= s.isMain; } else parts.push({ ...s });
+    }
+    const spans = columnSpans(size, config.columns);
+    if (parts.slice(1).every(p => spans.some(c => Math.abs(c.x0 - p.x0) < 0.005)) && (main || config.columns.length > 1)) return config;
+    const kinds = ['SHELVES', 'RAIL', 'DRAWERS'];
+    let made = 0;
+    const columns = parts.flatMap(p => {
+        const width = p.x1 - p.x0;
+        if (p.isMain) { const kept = config.columns.map(c => ({ ...c })), sum = kept.reduce((s, c) => s + (c.width || 0), 0); if (sum > width - 0.2 || !kept.some(c => !c.width)) kept.forEach(c => { c.width = null; }); return kept; }
+        const n = Math.max(1, Math.ceil(width / 0.6 - 0.01));
+        return Array.from({ length: n }, (_, i) => {
+            const { low } = columnTop(size, p.x0 + width * i / n, p.x0 + width * (i + 1) / n), kind = low < 1.2 ? 'SHELVES' : kinds[made++ % 3];
+            return { width: Math.round((Math.round((p.x0 + width * (i + 1) / n) * 1000) - Math.round((p.x0 + width * i / n) * 1000))) / 1000, zones: WARDROBE_PRESETS[kind].make().filter(z => z.kind !== 'OPEN') };
+        });
+    }).slice(0, MAX.columns);
+    if (!main) columns.at(-1).width = null;
+    return { ...config, columns };
+}
+
 /** Liczba segmentów dawnej szafy: około 0,5–1 m każdy. */
 export const wardrobeSectionCount = width => Math.max(1, Math.round(width / 0.8));
 /** Skrzydła przesuwne, każde około metra. */
@@ -61,14 +142,16 @@ const isNew = config => Array.isArray(config?.columns) && config.columns.length 
 const length = v => Number.isFinite(v) && v > 0 ? Math.max(0.08, Math.round(v * 1000) / 1000) : null;
 
 /** Pełny zapis do kreatora i rysowania; dawna szafa zamieniona na kolumny ze strefami. */
-export function fullWardrobe(config, { x: w }) {
+export function fullWardrobe(config, size) {
+    const w = size.x;
     if (!isNew(config)) {
         const { inside, doors } = readWardrobe(config, w);
-        return fullWardrobe({ doors: doors === 'MIRROR' ? 'SLIDING' : doors, mirror: doors === 'MIRROR' ? 'HALF' : 'NONE', columns: inside.map(kind => ({ zones: WARDROBE_PRESETS[kind].make() })) }, { x: w });
+        return fullWardrobe({ doors: doors === 'MIRROR' ? 'SLIDING' : doors, mirror: doors === 'MIRROR' ? 'HALF' : 'NONE', columns: inside.map(kind => ({ zones: WARDROBE_PRESETS[kind].make() })) }, size);
     }
-    return {
-        doors: WARDROBE_DOORS[config.doors] ? config.doors : 'SLIDING', mirror: WARDROBE_MIRRORS[config.mirror] ? config.mirror : 'NONE',
-        leaves: Math.max(2, Math.min(MAX.leaves, Math.round(Number(config.leaves) || leafCount(w)))),
+    const isSlope = config.top === 'SLOPE', gap = Number(config.gap);
+    const full = {
+        doors: WARDROBE_DOORS[config.doors] ? config.doors : 'SLIDING', mirror: WARDROBE_MIRRORS[config.mirror] ? config.mirror : 'NONE', leaves: 0,
+        ...(isSlope && { top: 'SLOPE', gap: config.gap != null && gap >= 0 ? Math.min(0.3, gap) : WARDROBE_GAP }),
         columns: config.columns.slice(0, MAX.columns).map(c => {
             const zones = (Array.isArray(c?.zones) && c.zones.length ? c.zones : [{ kind: 'OPEN' }]).slice(0, MAX.zones);
             return { width: length(c?.width), hinge: c?.hinge === 'RIGHT' ? 'RIGHT' : 'LEFT', open: !!c?.open, zones: zones.map(z => {
@@ -77,12 +160,15 @@ export function fullWardrobe(config, { x: w }) {
             }) };
         })
     };
+    const run = slidingRun(size, full.columns);
+    full.leaves = Math.max(2, Math.min(MAX.leaves, Math.round(Number(config.leaves) || leafCount(run ? run.x1 - run.x0 : w))));
+    return full;
 }
 
 /** Zapis bez wartości domyślnych. */
 export function packWardrobe(config, size) {
-    const { doors, mirror, leaves, columns } = fullWardrobe(config, size);
-    return { doors, ...(mirror !== 'NONE' && { mirror }), ...(doors === 'SLIDING' && leaves !== leafCount(size.x) && { leaves }), columns: columns.map(({ width, hinge, open, zones }) => ({
+    const { doors, mirror, leaves, columns, top, gap } = fullWardrobe(config, size), run = slidingRun(size, columns);
+    return { doors, ...(top && { top }), ...(top && gap !== WARDROBE_GAP && { gap }), ...(mirror !== 'NONE' && { mirror }), ...(doors === 'SLIDING' && leaves !== leafCount(run ? run.x1 - run.x0 : size.x) && { leaves }), columns: columns.map(({ width, hinge, open, zones }) => ({
         ...(width && { width }), ...(hinge === 'RIGHT' && { hinge }), ...(open && { open }), zones: zones.map(({ kind, height, count }) => ({ kind, ...(height && { height }), ...(count && { count }) }))
     })) };
 }
@@ -121,7 +207,7 @@ export function wardrobeZones(size, config) {
     const { columns } = fullWardrobe(config, size), widths = splitSizes(size.x, columns.map(c => c.width));
     let x = -size.x / 2;
     return columns.flatMap(({ zones }, column) => {
-        const x0 = x, x1 = x += widths[column], heights = splitSizes(size.y - PLINTH, zones.map(z => z.height));
+        const x0 = x, x1 = x += widths[column], top = size.slope ? Math.max(PLINTH + 0.1, columnTop(size, x0, x1).low) : size.y, heights = splitSizes(top - PLINTH, zones.map(z => z.height));
         let y = PLINTH;
         return zones.map((zone, index) => ({ ...zone, id: `${column}.${index}`, column, index, x0, x1, y0: y, y1: y += heights[index], number: countOf(zone, heights[index]) }));
     });
@@ -132,10 +218,10 @@ const countOf = ({ kind, count }, height) => {
 };
 
 /** Skrzydła przesuwne: x0–x1 zamknięte, o0–o1 otwarte; parzyste i nieparzyste jadą po osobnych szynach. */
-function slidingLeaves(w, n) {
+function slidingLeaves(w, n, from = -w / 2) {
     const leaf = w / n + 0.03, step = (w - leaf) / Math.max(1, n - 1);
     return Array.from({ length: n }, (_, i) => {
-        const place = i % 2 ? i - 1 : i + 1 < n ? i + 1 : i - 1, at = k => -w / 2 + k * step;
+        const place = i % 2 ? i - 1 : i + 1 < n ? i + 1 : i - 1, at = k => from + k * step;
         return { id: `L${i}`, i, place, leaf, x0: at(i), x1: at(i) + leaf, o0: at(place), o1: at(place) + leaf, dist: (place - i) * step };
     });
 }
@@ -230,11 +316,14 @@ function oldSection(kind, x0, x1, y0, y1, d) {
  * blocked: numery kolumn, w których szuflady nie wyjdą, bo stoją na styku skrzydeł. hasDoors: false pokazuje samo wnętrze.
  */
 export function wardrobeModel(size, config, hasDoors = true) {
-    const { x: w, y: h, z: d } = size, isOld = !isNew(config), old = isOld && readWardrobe(config, w), full = fullWardrobe(config, size), doors = full.doors, isSliding = doors === 'SLIDING';
+    const { x: w, y: h, z: d } = size, isOld = !isNew(config), old = isOld && readWardrobe(config, w), full = fullWardrobe(config, size), doors = full.doors, { slope } = size, run = doors === 'SLIDING' && slidingRun(size, full.columns), isSliding = !!run, isHingedAll = doors === 'HINGED' || (doors === 'SLIDING' && !run);
     const inner = doors === 'NONE' ? d : isSliding || isOld ? d - TRACK : d - DOOR - 0.002, isOpenFront = doors === 'NONE' || !hasDoors;
-    const isBare = c => isOpenFront || (doors === 'HINGED' && !isOld && full.columns[c].open); // kolumna, przed którą nie ma drzwi
-    const base = box('dark', 0, 0, inner / 2, w - 0.02, PLINTH, inner - 0.04), shell = [base, box('white', 0, h - T, inner / 2, w, T, inner), box('white', 0, PLINTH, inner / 2, w, T, inner), box('white', 0, PLINTH, 0.004, w, h - PLINTH, 0.008)];
-    const track = isSliding && hasDoors ? [box('metal', 0, h - 0.06, inner + 0.045, w, 0.06, 0.09)] : [], moving = [], columns = [], cells = [], pulls = [], blocked = new Set();
+    const inRun = c => isSliding && c >= run.from && c <= run.to, isHinged = c => doors !== 'NONE' && !isOld && !inRun(c);
+    const isBare = c => isOpenFront || (isHinged(c) && full.columns[c].open); // kolumna, przed którą nie ma drzwi
+    const base = box('dark', 0, 0, inner / 2, w - 0.02, PLINTH, inner - 0.04), shell = [base,
+        ...(slope ? slope.map(s => { const t = T * steepness(s); return prism('white', [[s[0], s[1] - t], [s[2], s[3] - t], [s[2], s[3]], [s[0], s[1]]], 0, inner); }) : [box('white', 0, h - T, inner / 2, w, T, inner)]),
+        box('white', 0, PLINTH, inner / 2, w, T, inner), slope ? under(size, 'white', -w / 2, w / 2, PLINTH, 0, 0, 0.008) : box('white', 0, PLINTH, 0.004, w, h - PLINTH, 0.008)];
+    const track = isSliding && hasDoors ? [box('metal', (run.x0 + run.x1) / 2, h - 0.06, inner + 0.045, run.x1 - run.x0, 0.06, 0.09)] : [], moving = [], columns = [], cells = [], pulls = [], blocked = new Set();
     // Korpus i wnętrze
     if (isOld) {
         const n = old.inside.length, step = (w - T) / n;
@@ -246,15 +335,16 @@ export function wardrobeModel(size, config, hasDoors = true) {
             pulls.push(...made.pulls.map(p => ({ ...p, id: `${i}.0.${p.i}`, zone: `${i}.0`, column: i, x0, x1 })));
         });
     } else {
-        const zones = wardrobeZones(size, config);
+        const zones = wardrobeZones(size, config), board = (a, b) => slope ? under(size, 'white', a, b, PLINTH + T, topThickness(size, a, b), 0.008, inner) : span('white', a, b, PLINTH + T, h - T, 0.008, inner);
         for (const first of zones.filter(z => z.index === 0)) {
-            const own = zones.filter(z => z.column === first.column), isFirst = !first.column, isLast = first.column === full.columns.length - 1, x0 = first.x0 + (isFirst ? T : T / 2), x1 = first.x1 - (isLast ? T : T / 2), z1 = isBare(first.column) ? inner : inner - 0.015;
+            const own = zones.filter(z => z.column === first.column), isFirst = !first.column, isLast = first.column === full.columns.length - 1, x0 = first.x0 + (isFirst ? T : T / 2), x1 = first.x1 - (isLast ? T : T / 2), z1 = isBare(first.column) ? inner : inner - 0.015, isTight = slope && columnTop(size, first.x0, first.x1).low < LOW;
             columns.push({ x0: first.x0, x1: first.x1 });
-            cells.push({ x0, x1, z1, dividers: own.filter((_, i) => i && own[i - 1].kind !== 'SEAT').length });
-            if (isFirst) shell.push(span('white', x0 - T, x0, PLINTH + T, h - T, 0.008, inner));
-            shell.push(span('white', x1, x1 + T, PLINTH + T, h - T, 0.008, inner));
+            cells.push({ x0, x1, z1, dividers: isTight ? 0 : own.filter((_, i) => i && own[i - 1].kind !== 'SEAT').length });
+            if (isFirst) shell.push(board(x0 - T, x0));
+            shell.push(board(x1, x1 + T));
+            if (isTight) continue; // pusty trójkąt za stałym panelem
             own.forEach((zone, i) => {
-                const isOnSeat = own[i - 1]?.kind === 'SEAT', y0 = zone.y0 + (isOnSeat ? 0 : i ? T / 2 : T), y1 = zone.y1 - (own[i + 1] ? (zone.kind === 'SEAT' ? 0 : T / 2) : T);
+                const isOnSeat = own[i - 1]?.kind === 'SEAT', y0 = zone.y0 + (isOnSeat ? 0 : i ? T / 2 : T), y1 = zone.y1 - (own[i + 1] ? (zone.kind === 'SEAT' ? 0 : T / 2) : topThickness(size, x0, x1));
                 if (i && !isOnSeat) shell.push(span('white', x0, x1, zone.y0 - T / 2, zone.y0 + T / 2, 0.008, z1));
                 const made = zoneParts(zone, { x0, x1, y0, y1 }, z1);
                 shell.push(...made.fixed);
@@ -263,16 +353,24 @@ export function wardrobeModel(size, config, hasDoors = true) {
         }
     }
     // Drzwi
-    const leaves = isSliding && hasDoors ? slidingLeaves(w, isOld ? Math.max(2, Math.round(w / 1.0)) : full.leaves) : [], isMirror = i => full.mirror === 'ALL' || (full.mirror === 'HALF' && i % 2 === 1), mat = i => isMirror(i) ? (isOld ? 'inox' : 'mirror') : 'front';
+    const leaves = isSliding && hasDoors ? slidingLeaves(run.x1 - run.x0, isOld ? Math.max(2, Math.round(w / 1.0)) : full.leaves, run.x0) : [], isMirror = i => full.mirror === 'ALL' || (full.mirror === 'HALF' && i % 2 === 1), mat = i => isMirror(i) ? (isOld ? 'inox' : 'mirror') : 'front';
     const inAll = l => l.i % 2 === 1; // te skrzydła odsuwa „Otwórz wszystko”
     for (const l of leaves) moving.push({
         id: l.id, name: 'skrzydło', motion: { kind: 'SHIFT', dist: l.dist }, front: [box(mat(l.i), (l.x0 + l.x1) / 2, 0.01, inner + (l.i % 2 ? 0.025 : 0.06), l.leaf, h - 0.07, 0.02)], inside: [], behind: [], zone: l.id,
         clash: leaves.filter(o => leavesClash(l, o)).map(o => o.id), sweep: [], ...(!inAll(l) && { isAside: true })
     });
-    if (doors === 'HINGED' && hasDoors) columns.forEach(({ x0, x1 }, c) => {
-        if (isBare(c)) return;
-        const leaf = (id, a, b, side) => { moving.push({ id, name: 'drzwi', motion: { kind: 'HINGE', x: side > 0 ? a : b, z: isOld ? inner + 0.02 : d, angle: -side * 1.66 }, behind: [], inside: [], zone: id, column: c,
-            front: [isOld ? box('front', (a + b) / 2, PLINTH + GAP, inner + 0.01, b - a - 2 * GAP, h - PLINTH - 2 * GAP, 0.02) : span(mat(c), a + GAP, b - GAP, PLINTH + GAP, h - GAP, d - DOOR, d)] }); };
+    const still = [], leafZ = isSliding ? inner + DOOR + 0.002 : d; // still: stałe panele; obok toru drzwi uchylne stoją głębiej
+    if (doors !== 'NONE' && hasDoors) columns.forEach(({ x0, x1 }, c) => {
+        if (isBare(c) || inRun(c)) return;
+        const top = slope && columnTop(size, x0, x1);
+        if (top?.isSloped || top?.low < LOW) {
+            const front = under(size, mat(c), x0 + GAP, x1 - GAP, PLINTH + GAP, GAP, leafZ - DOOR, leafZ);
+            if (top.low < LOW) still.push(front);
+            else moving.push({ id: `D${c}`, name: 'drzwi', motion: { kind: 'HINGE', x: top.hinge < 0 ? x0 : x1, z: leafZ, angle: top.hinge * (isSliding ? 1.54 : 1.66) }, behind: [], inside: [], zone: `D${c}`, column: c, front: [front] });
+            return;
+        }
+        const leaf = (id, a, b, side) => { moving.push({ id, name: 'drzwi', motion: { kind: 'HINGE', x: side > 0 ? a : b, z: isOld ? inner + 0.02 : leafZ, angle: -side * 1.66 }, behind: [], inside: [], zone: id, column: c,
+            front: [isOld ? box('front', (a + b) / 2, PLINTH + GAP, inner + 0.01, b - a - 2 * GAP, h - PLINTH - 2 * GAP, 0.02) : span(mat(c), a + GAP, b - GAP, PLINTH + GAP, h - GAP, leafZ - DOOR, leafZ)] }); };
         if (isOld) { const step = (w - T) / columns.length, a = -w / 2 + c * step + T / 2; leaf(`D${c}`, a, a + step, 1); }
         else if (x1 - x0 > 0.605) { leaf(`D${c}.L`, x0, (x0 + x1) / 2, 1); leaf(`D${c}.R`, (x0 + x1) / 2, x1, -1); }
         else leaf(`D${c}`, x0, x1, full.columns[c].hinge === 'RIGHT' ? -1 : 1);
@@ -285,7 +383,7 @@ export function wardrobeModel(size, config, hasDoors = true) {
             shell.push(...p.front, ...p.inside);
             continue;
         }
-        const isHidden = !isOld && !isBare(column), behind = doors === 'HINGED' && hasDoors ? moving.filter(m => m.column === column).map(m => m.id) : need.map(l => l.id);
+        const isHidden = !isOld && !isBare(column), behind = (isOld ? doors === 'HINGED' : isHinged(column)) && hasDoors ? moving.filter(m => m.column === column).map(m => m.id) : need.map(l => l.id);
         const part = { ...p, front: isHidden ? [] : p.front, inside: isHidden ? [...p.front, ...p.inside] : p.inside, behind, ...(leaves.length && { clash: over.map(l => l.id) }), ...((need.some(l => !inAll(l)) || over.some(inAll)) && { isAside: true }) };
         moving.push(part);
         for (const l of leaves) if (overlaps(Math.min(l.x0, l.o0), Math.max(l.x1, l.o1), x0, x1)) {
@@ -294,8 +392,8 @@ export function wardrobeModel(size, config, hasDoors = true) {
             if (over.includes(l)) leaf.clash.push(part.id);
         }
     }
-    const isSeeThrough = !isOld && columns.some((_, c) => isBare(c)), hull = isOld ? shell.filter(p => !pulls.some(q => q.inside.includes(p))) : [base, box('white', 0, PLINTH, inner / 2, w, h - PLINTH, inner)];
-    return { body: [...hull, ...track], shell: [...shell, ...track], isSeeThrough, moving: moving.map(({ column, ...p }) => p), blocked: [...blocked], columns, ...(!isOld && { frame: { inner, cells, pulls } }) };
+    const isSeeThrough = !isOld && columns.some((_, c) => isBare(c)), hull = isOld ? shell.filter(p => !pulls.some(q => q.inside.includes(p))) : [base, slope ? under(size, 'white', -w / 2, w / 2, PLINTH, 0, 0, inner) : box('white', 0, PLINTH, inner / 2, w, h - PLINTH, inner)];
+    return { body: [...hull, ...track, ...still], shell: [...shell, ...track, ...still], isSeeThrough, moving: moving.map(({ column, ...p }) => p), blocked: [...blocked], columns, ...(!isOld && { frame: { inner, cells, pulls } }) };
 }
 
 /** Bryły zamkniętej szafy: podgląd wstawiania, miniatury, powierzchnia frontów, szkic na rzucie. */
@@ -311,13 +409,14 @@ export const isDesigned = isNew;
 export function wardrobeFronts(size, config) {
     if (!isNew(config)) return [];
     return wardrobeModel(size, config).moving.filter(p => p.front.length === 1 && p.motion.kind !== 'SHIFT').map(p => {
-        const isDoorLeaf = p.motion.kind === 'HINGE', part = p.front[0];
-        return { id: p.id, part, across: !isDoorLeaf, isLow: false, side: isDoorLeaf && p.motion.angle > 0 ? -1 : 1, ...(isDoorLeaf && { at: Math.min(1.05, part.y + part.h / 2) }) };
+        const isDoorLeaf = p.motion.kind === 'HINGE', part = p.front[0], side = isDoorLeaf && p.motion.angle > 0 ? -1 : 1;
+        const free = part.points ? Math.max(...part.points.filter(([x]) => Math.abs(x - part.x - side * part.w / 2) < 1e-6).map(([, y]) => y)) - part.y : part.h; // brzeg z uchwytem
+        return { id: p.id, part, across: !isDoorLeaf, isLow: false, side, ...(isDoorLeaf && { at: Math.min(1.05, part.y + free / 2) }), ...(part.points && { free }) };
     });
 }
 
 /** Boki w kolorze frontów, 3 mm na zewnątrz korpusu. */
-export const wardrobeSides = ({ x: w, y: h, z: d }) => [-1, 1].map(s => box('side', s * (w / 2 + 0.0015), 0, d / 2, 0.003, h, d - 0.002));
+export const wardrobeSides = ({ x: w, y: h, z: d, slope }) => [-1, 1].map(s => box('side', s * (w / 2 + 0.0015), 0, d / 2, 0.003, slope ? (s < 0 ? slope[0][1] : slope.at(-1)[3]) : h, d - 0.002));
 
 /** Uwagi do układu, zwykłym językiem. corner { side, depth }: szafa stojąca w narożniku przed końcem tej. */
 export function wardrobeNotes(size, config, corner = null) {
@@ -329,6 +428,19 @@ export function wardrobeNotes(size, config, corner = null) {
         if (hit.length) notes.push(`Kolumna ${hit.map(i => i + 1).join(', ')}: to, co się wysuwa, uderzy w narożniku w sąsiednią ścianę garderoby. Wybierz drążek albo półki.`);
         if (way < 0.345) notes.push(`Kolumna w narożniku jest za wąska: sąsiednia ściana garderoby zostawia do niej ${cm(Math.max(0, way))} cm dojścia, wygodne ma co najmniej 35 cm.`);
         if (full.doors !== 'NONE') notes.push('Drzwi zderzą się w narożniku z sąsiednią ścianą garderoby.');
+    }
+    if (size.slope) {
+        const tops = m.columns.map(c => columnTop(size, c.x0, c.x1)), list = test => m.columns.flatMap((c, i) => test(tops[i], c, i) ? [i + 1] : []).join(', '), hasDoor = i => full.doors !== 'NONE' && !full.columns[i].open;
+        if (full.doors === 'SLIDING' && !slidingRun(size, full.columns)) notes.push('Drzwi przesuwne potrzebują poziomego toru, a część pełnej wysokości jest za krótka. Szafa dostaje drzwi uchylne.');
+        const tight = list((t, c, i) => t.low < LOW && hasDoor(i)), broad = list((t, c, i) => t.isSloped && t.low >= LOW && hasDoor(i) && c.x1 - c.x0 > 0.625), stuck = list((t, c, i) => t.high > t.hingeTop + 0.01 && t.low >= LOW && hasDoor(i));
+        if (tight) notes.push(`Kolumna ${tight}: pod skosem jest za nisko na drzwi, więc dostaje stały panel.`);
+        if (broad) notes.push(`Kolumna ${broad}: skośne skrzydło jest szersze niż 60 cm. Podziel ją na węższe.`);
+        if (stuck) notes.push(`Kolumna ${stuck}: najwyższe miejsce wypada w środku drzwi, więc otwierane zaczepią o skos. Postaw tam przegrodę.`);
+        for (const [i, c] of m.columns.entries()) { // jedna uwaga na kolumnę
+            const line = lineOver(size, c.x0, c.x1), bends = line.slice(1, -1).map(p => p[0]).filter(u => Math.min(u - c.x0, c.x1 - u) > 0.03);
+            if (line.some((p, k) => k && p[0] - line[k - 1][0] < 0.001 && Math.abs(p[1] - line[k - 1][1]) > 0.02)) notes.push(`Kolumna ${i + 1}: sufit ma tu uskok, bo zaczyna się sąsiednia połać. Górny brzeg szafy go powtarza.`);
+            else if (bends.length) notes.push(`Skos załamuje się w środku kolumny ${i + 1}. Front będzie prostszy, gdy przegroda stanie w załamaniu: kolumna od strony skosu na ${cm(line[0][1] >= line.at(-1)[1] ? c.x1 - bends[0] : bends[0] - c.x0)} cm.`);
+        }
     }
     const wide = m.columns.map((c, i) => [i + 1, c.x1 - c.x0]).filter(([, w]) => w > 1.005);
     if (wide.length) notes.push(`${wide.length > 1 ? 'Kolumny' : 'Kolumna'} ${wide.map(([i, w]) => `${i} (${cm(w)} cm)`).join(', ')}: półki i drążek szersze niż 100 cm mogą się uginać.`);

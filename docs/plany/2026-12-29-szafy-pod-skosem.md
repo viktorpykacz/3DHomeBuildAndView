@@ -1,6 +1,6 @@
 # Szafy pod skosem
 
-Stan: projekt zatwierdzony 2026-12-29, krok 1 zrobiony. Kroki 2–4 czekają.
+Stan: projekt zatwierdzony 2026-12-29, kroki 1 i 2 zrobione. Kroki 3 i 4 czekają.
 
 ## Po co
 Dziś `heightUnderRoof` obniża całą szafę do najniższego miejsca nad jej czterema rogami. Na kopii projektu domu dotyczy to 4 z 7 szaf na poddaszu:
@@ -61,7 +61,7 @@ Każda ściana ma własny kształt. W narożniku obie szafy mają tę samą wyso
 
 ## Kroki
 1. **Prawdziwa wysokość (zrobione).** Okno, sprawdzanie i dokumenty biorą wysokość obniżoną pod dachem. Poprawia błąd także dla szaf z równą górą.
-2. **Skos w bok.** Korpus, wnętrze i drzwi, ustawienie w oknie, podgląd przy wstawianiu.
+2. **Skos w bok (zrobione).** Korpus, wnętrze i drzwi, ustawienie w oknie, podgląd przy wstawianiu. Do kroku 4 lista formatek nie zna ściętych płyt i mówi o tym w uwagach.
 3. **Skos do tyłu**, potem garderoba L i U.
 4. **Dokumenty i sprawdzanie.** Ścięte formatki, karty, okna dachowe.
 

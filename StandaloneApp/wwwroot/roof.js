@@ -295,6 +295,36 @@ export function roofBreaks(faces, p, q) {
 }
 
 /**
+ * Zarys góry mebla { x, z, rotY } pod skosem opadającym w bok: [[u0, y0, u1, y1], ...] wzdłuż szerokości (u od środka), wysokości od spodu mebla.
+ * W każdym miejscu liczy się niższy z brzegów, tylnego i przedniego. null, gdy cała góra jest na jednej wysokości.
+ */
+export function slopeOver(faces, { x, z, rotY = 0 }, size, base, gap = 0.02) {
+    const sin = Math.sin(rotY), cos = Math.cos(rotY), half = size.x / 2, at = (u, d) => ({ x: x + u * cos + d * sin, z: z - u * sin + d * cos }), edges = [0, size.z];
+    const ts = [...new Set(edges.flatMap(d => roofBreaks(faces, at(-half, d), at(half, d))))].sort((a, b) => a - b), segments = [];
+    const line = (d, t0, t1) => { // wysokości na końcach odcinka bez załamań; mierzone w środku, bo na końcach dach może się urywać
+        const y = t => { const p = at(-half + t * size.x, d), hit = undersideAt(faces, p.x, p.z); return hit && hit.y > base + 0.2 ? hit.y - base - gap : Infinity; };
+        const a = y(t0 + (t1 - t0) * 0.25), b = y(t0 + (t1 - t0) * 0.75), grow = (b - a) / 2;
+        return Number.isFinite(a) && Number.isFinite(b) ? [a - grow, b + grow] : [Math.min(a, b), Math.min(a, b)];
+    };
+    for (let i = 1; i < ts.length; i++) {
+        const [t0, t1] = [ts[i - 1], ts[i]];
+        if (t1 - t0 < 1e-4) continue;
+        const lines = [...edges.map(d => line(d, t0, t1)).filter(l => Number.isFinite(l[0])), [size.y, size.y]], cuts = [0, 1];
+        lines.forEach((p, k) => lines.slice(0, k).forEach(q => { const da = p[0] - q[0], db = p[1] - q[1]; if (da * db < 0) cuts.push(da / (da - db)); }));
+        cuts.sort((a, b) => a - b);
+        const low = s => Math.min(...lines.map(([a, b]) => a + (b - a) * s)), u = s => -half + (t0 + (t1 - t0) * s) * size.x;
+        for (let k = 1; k < cuts.length; k++) if (cuts[k] - cuts[k - 1] > 1e-4) segments.push([u(cuts[k - 1]), low(cuts[k - 1]), u(cuts[k]), low(cuts[k])]);
+    }
+    const joined = [];
+    for (const s of segments) {
+        const last = joined.at(-1), rate = ([a, b, c, d]) => (d - b) / (c - a);
+        if (last && Math.abs(last[3] - s[1]) < 1e-4 && Math.abs(rate(last) - rate(s)) < 1e-3) [last[2], last[3]] = [s[2], s[3]]; else joined.push([...s]);
+    }
+    const heights = joined.flatMap(s => [s[1], s[3]]);
+    return joined.length && Math.max(...heights) - Math.min(...heights) > 0.02 ? joined : null;
+}
+
+/**
  * Wypukły kształt okna (u, y) przycięty od góry linią dachu podaną jako odcinki [{ u0, y0, u1, y1 }].
  * Zwraca wielokąt przeciwnie do ruchu wskazówek zegara albo null, gdy okno nie mieści się pod dachem.
  */

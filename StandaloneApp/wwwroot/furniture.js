@@ -344,8 +344,9 @@ export const hasHandles = isCabinet;
 /** Uchwyty [[bryły uchwytu], ...], po jednym na front: na szufladach poziomo u góry, na drzwiach przy krawędzi bez zawiasów. */
 export function frontHandles(assetId, size, type, config = null) {
     if (!(isCabinet(assetId) || isWardrobe(assetId)) || !HANDLES[type] || type === 'NONE') return [];
-    return (isWardrobe(assetId) ? wardrobeFronts(size, config) : handledFronts(assetId, size, config)).map(({ part: p, across, isLow, side, at }) => {
+    return (isWardrobe(assetId) ? wardrobeFronts(size, config) : handledFronts(assetId, size, config)).map(({ part: p, across, isLow, side, at, free }) => {
         const face = p.z + p.d / 2, part = (x, y, z, w, h, d) => box('handle', x, y, face + z, w, h, d);
+        if (type === 'EDGE' && free) return [part(p.x + side * (p.w / 2 - 0.01), p.y, 0.009, 0.02, free, 0.018)]; // skośna góra: listwa na pionowym brzegu
         if (type === 'EDGE') return [part(p.x, isLow ? p.y : p.y + p.h - 0.02, 0.009, p.w, 0.02, 0.018)];
         const x = across ? p.x : p.x + side * Math.max(0, p.w / 2 - 0.04);
         if (type === 'KNOB') return [part(x, at ? at - 0.014 : isLow ? p.y + 0.04 : p.y + p.h - 0.07, 0.013, 0.028, 0.028, 0.026)];
