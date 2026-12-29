@@ -35,7 +35,7 @@ test('propozycje z projektu sumują równe klucze, a paczki mają powierzchnię 
     const items = proposeItems(PROJECT), by = Object.fromEntries(items.map(i => [i.source, i]));
     assert.equal(items.length, 7);
     const tiles = by['material|tiles|a|Łazienka'];
-    assert.deepEqual([tiles.qty, tiles.unit, tiles.note], [10, 'paczki', 'Z projektu: 12,11 m²']);
+    assert.deepEqual([tiles.qty, tiles.unit, tiles.note], [10, 'opak.', 'Z projektu: 12,11 m²']);
     assert.equal(by['material|tiles|a|Kuchnia'].qty, 4);
     assert.deepEqual([by['material|paint|b|Salon'].qty, by['material|paint|b|Salon'].unit], [40.13, 'm²']);
     assert.deepEqual([by['frame|f2|'].kind, by['frame|f2|'].qty, 'room' in by['frame|f2|']], ['DEVICE', 3, false]);
@@ -97,6 +97,6 @@ test('filtry i kolejność: stan, pokój, rodzaj i nazwa po polsku', () => {
 test('tabela ma tyle komórek, ile kolumn, i same teksty', () => {
     const rows = shopCells(proposeItems(PROJECT));
     assert.ok(rows.every(r => r.length === SHOP_COLUMNS.length && r.every(c => typeof c === 'string' && !/undefined|NaN/.test(c))));
-    assert.deepEqual(rows[0].slice(0, 6), ['do kupienia', 'Łazienka', SHOP_KINDS.MATERIAL, 'Płytki 60×60 cm', '10', 'paczki']);
+    assert.deepEqual(rows[0].slice(0, 6), ['do kupienia', 'Łazienka', SHOP_KINDS.MATERIAL, 'Płytki 60×60 cm', '10', 'opak.']);
     assert.ok(!SHOP_COLUMNS.some(c => /cen|koszt/i.test(c)));
 });

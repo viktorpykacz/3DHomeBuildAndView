@@ -1476,8 +1476,19 @@
         #cad-plot-dialog .plot-note { color: var(--ui-muted); font-size: 12px; }
         .dark-input { background: var(--ui-field); border: 1px solid var(--ui-field-line); color: var(--ui-strong); padding: 4px 7px; border-radius: 3px; font-size: 12px; }
         .stats-room:hover, .stats-room:focus-visible { text-decoration: underline; }
-        #lbl-stats-status { flex: 1; min-width: 0; font-size: 11px; color: var(--ui-muted); overflow-wrap: anywhere; }
-        #lbl-stats-status.error { color: var(--ui-danger); }
+        #lbl-stats-status, #lbl-shop-status { flex: 1; min-width: 0; font-size: 11px; color: var(--ui-muted); overflow-wrap: anywhere; }
+        :is(#lbl-stats-status, #lbl-shop-status).error { color: var(--ui-danger); }
+        #inp-shop-text { flex: 1; min-width: 80px; }
+        #box-shopping { font-size: 12px; color: var(--ui-text); }
+        #box-shopping p { margin: 6px; color: var(--ui-muted); }
+        #box-shopping table { width: 100%; border-collapse: collapse; }
+        #box-shopping th { padding: 5px 6px; font-weight: 400; color: var(--ui-muted); text-align: left; }
+        #box-shopping td { padding: 5px 6px; border-top: 1px solid var(--ui-line); vertical-align: top; }
+        #box-shopping .shop-qty, #box-shopping .shop-actions { white-space: nowrap; }
+        #box-shopping .shop-actions { text-align: right; }
+        #box-shopping .shop-actions .cad-btn { margin-left: 4px; }
+        #box-shopping .shop-note { margin-top: 2px; font-size: 11px; color: var(--ui-muted); overflow-wrap: anywhere; }
+        #box-shopping .shop-warn { margin-top: 2px; font-size: 11px; color: var(--ui-danger); }
         .floor-add { display: flex; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid var(--ui-line); padding-top: 12px; font-size: 12px; color: var(--ui-text); }
         .floor-add label { display: flex; align-items: center; gap: 7px; cursor: pointer; }
         .bim-field { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--ui-text); }
@@ -1609,6 +1620,7 @@
         <symbol id="i-flip-vertical-2" viewBox="0 0 24 24"><path d="m17 3-5 5-5-5h10" /> <path d="m17 21-5-5-5 5h10" /> <path d="M4 12H2" /> <path d="M10 12H8" /> <path d="M16 12h-2" /> <path d="M22 12h-2" /></symbol>
         <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
         <symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4" /></symbol>
+        <symbol id="i-shopping-cart" viewBox="0 0 24 24"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></symbol>
         <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /> <path d="m15 5 4 4" /></symbol>
         <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" /> <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" /> <path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" /> <path d="m2 2 20 20" /></symbol>
         <symbol id="i-clipboard" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" /> <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /></symbol>
@@ -1972,6 +1984,7 @@
                         <button id="btn-stats" class="ribbon-tool-btn lg" title="Powierzchnie, ściany, okna i drzwi: cały dom, piętra i pomieszczenia"><svg class="ico" aria-hidden="true"><use href="#i-chart-column"/></svg><span class="ribbon-label">Statystyki</span></button>
                         <button id="btn-energy" class="ribbon-tool-btn lg" title="Bilans energii: produkcja z paneli i zużycie domu po miesiącach, magazyn i falownik"><svg class="ico" aria-hidden="true"><use href="#i-x-pv"/></svg><span class="ribbon-label">Energia</span></button>
                         <button id="btn-checks" class="ribbon-tool-btn lg" title="Kontrola projektu: doświetlenie pokoi, wysokość, szerokość drzwi, meble w polu otwierania drzwi"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg><span class="ribbon-label">Kontrola</span></button>
+                        <button id="btn-shopping" class="ribbon-tool-btn lg" title="Lista zakupów: materiały, lampy, osprzęt, meble i AGD z projektu oraz własne pozycje ze sklepem, linkiem i stanem"><svg class="ico" aria-hidden="true"><use href="#i-shopping-cart"/></svg><span class="ribbon-label">Zakupy</span></button>
                         <button id="btn-journal" class="ribbon-tool-btn lg" title="Dziennik budowy: wpisy z datą i zdjęciami przypięte do pomieszczeń"><svg class="ico" aria-hidden="true"><use href="#i-x-camera"/></svg><span class="ribbon-label">Dziennik</span></button>
                         <div class="ribbon-info-box">
                             <div class="ribbon-info-title">Statystyki piętra</div>
@@ -3343,6 +3356,31 @@
     </div>
 
     <!-- Statystyki -->
+    <div id="cad-shopping-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="shopping-dialog-title">
+        <div class="cad-modal-box" style="width: min(1040px, 94vw); max-width: none;">
+            <div class="cad-modal-header">
+                <div id="shopping-dialog-title" class="cad-modal-title">Lista zakupów</div>
+                <button id="btn-close-shopping-dialog" class="cad-modal-close" title="Zamknij" aria-label="Zamknij"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </div>
+            <div class="cad-modal-body">
+                <div class="journal-toolbar">
+                    <button id="btn-shop-take" class="cad-btn" title="Dopisuje rzeczy wynikające z projektu i poprawia ilości tych, które czekają na zakup">Pobierz z projektu</button>
+                    <button id="btn-shop-add" class="cad-btn">Nowa pozycja</button>
+                    <select id="sel-shop-status" class="ribbon-select" aria-label="Stan"></select>
+                    <select id="sel-shop-room" class="ribbon-select" aria-label="Pomieszczenie"></select>
+                    <select id="sel-shop-kind" class="ribbon-select" aria-label="Rodzaj"></select>
+                    <input id="inp-shop-text" type="search" class="dark-input" placeholder="Szukaj" aria-label="Szukaj na liście">
+                </div>
+                <div id="box-shopping"></div>
+            </div>
+            <div class="cad-modal-footer">
+                <span id="lbl-shop-status" role="status"></span>
+                <button id="btn-shop-csv" class="cad-btn">Zapisz CSV</button>
+                <button id="btn-shop-print" class="cad-btn">Drukuj</button>
+                <button id="btn-done-shopping-dialog" class="cad-btn primary">Gotowe</button>
+            </div>
+        </div>
+    </div>
     <div id="cad-journal-dialog" class="cad-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="journal-dialog-title">
         <div class="cad-modal-box" style="width: min(900px, 94vw); max-width: none;">
             <div class="cad-modal-header">

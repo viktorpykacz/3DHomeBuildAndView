@@ -131,6 +131,55 @@ const DRAW = {
     ]
 };
 
+const VIEW = { inset: 0.35, spread: 0.63, rays: 13, turns: 48 }; // m od narożnika i połowa kąta widzenia w radianach
+
+/** Odległość od punktu do najbliższego boku wielokątów na kierunku (dx, dz). */
+function rayLength(x, z, dx, dz, polygons) {
+    let best = Infinity;
+    for (const points of polygons) points.forEach(([ax, az], i) => {
+        const [bx, bz] = points[(i + 1) % points.length], ex = bx - ax, ez = bz - az, det = ex * dz - ez * dx;
+        if (Math.abs(det) < 1e-9) return;
+        const t = (ex * (az - z) - ez * (ax - x)) / det, s = (dx * (az - z) - dz * (ax - x)) / det;
+        if (t > 1e-6 && s >= -1e-9 && s <= 1 + 1e-9) best = Math.min(best, t);
+    });
+    return best;
+}
+
+const contains = (points, x, z) => points.reduce((inside, [ax, az], i) => {
+    const [bx, bz] = points[(i + 1) % points.length];
+    return (az > z) !== (bz > z) && x < ax + (bx - ax) * (z - az) / (bz - az) ? !inside : inside;
+}, false);
+
+/**
+ * Skąd i w którą stronę widać najwięcej pokoju: { x, z, dx, dz } przy jednym z narożników obrysu [[x, z], ...] albo null.
+ * blocked to rzuty wysokich mebli: zasłaniają widok i nie można w nich stanąć.
+ */
+export function roomViewpoint(outline, blocked = []) {
+    if (!Array.isArray(outline) || outline.length < 3) return null;
+    const polygons = [outline, ...blocked], places = [];
+    outline.forEach(([x, z], i) => {
+        const [px, pz] = outline[(i || outline.length) - 1], [nx, nz] = outline[(i + 1) % outline.length], a = Math.hypot(px - x, pz - z), b = Math.hypot(nx - x, nz - z);
+        if (!a || !b) return;
+        const ux = (px - x) / a, uz = (pz - z) / a, vx = (nx - x) / b, vz = (nz - z) / b;
+        places.push([x + (ux + vx) * VIEW.inset, z + (uz + vz) * VIEW.inset], [(x + nx) / 2 + vz * VIEW.inset, (z + nz) / 2 - vx * VIEW.inset], [(x + nx) / 2 - vz * VIEW.inset, (z + nz) / 2 + vx * VIEW.inset]);
+    });
+    places.push([outline.reduce((s, p) => s + p[0], 0) / outline.length, outline.reduce((s, p) => s + p[1], 0) / outline.length]);
+    let best = null;
+    for (const [x, z] of places) {
+        if (!contains(outline, x, z) || blocked.some(b => contains(b, x, z))) continue;
+        for (let k = 0; k < VIEW.turns; k++) {
+            const angle = k / VIEW.turns * 2 * Math.PI;
+            let seen = 0;
+            for (let i = 0; i < VIEW.rays; i++) {
+                const at = angle + VIEW.spread * (2 * i / (VIEW.rays - 1) - 1), reach = rayLength(x, z, Math.cos(at), Math.sin(at), polygons);
+                if (reach < Infinity) seen += reach * reach;
+            }
+            if (!best || seen > best.seen + 1e-6) best = { x, z, dx: Math.cos(angle), dz: Math.sin(angle), seen };
+        }
+    }
+    return best && { x: best.x, z: best.z, dx: best.dx, dz: best.dz };
+}
+
 /**
  * Karta pokoju w prostokącie area { x, y, w, h } w mm. card: { name, area, height, picture: { href, ratio }, swatches: [{ place, name, color, href, amount }],
  * items: [{ name, size, count, colors }], lamps: [{ name, count, kelvin, lumen }], notes }.

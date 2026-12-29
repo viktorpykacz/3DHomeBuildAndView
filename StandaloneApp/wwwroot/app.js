@@ -47,6 +47,8 @@ import {
 } from './stairs.js';
 import { rotatePlan, rotateUnderlay } from './plan-rotate.js';
 import { roomSheet, roomSides, sideMark, wallView } from './room-walls.js';
+import { roomCardSvg, roomViewpoint } from './room-card.js';
+import { SHOP_COLUMNS, SHOP_KINDS, SHOP_STATUS, mergeProposals, proposeItems, readShopItem, shopCells, shopRows, shopSummary } from './shopping.js';
 import { ZONE_TRIMS, floorLines, layingMark, trimLength, trimOf, zoneAt, zoneSurface, zoneTrims } from './floor-zones.js';
 import { floorRooms, keepRenamed, labelPlace, polygonContains, recognizeRooms } from './rooms.js';
 import { clearSpan, dimensionDrawing, dimensionOffset, formatLength, insideWall, lockToAxis, measureBetween, measureText, snapToGeometry, wallCorners } from './measure.js';
@@ -3244,6 +3246,7 @@ function rebuildEntireScene() {
     currentKnees = collectKneeWindows();
     currentRoofFaces = roofFaces(expandRoofs(roofsWithoutMoving()));
     syncFloorUI();
+    if (document.getElementById('cad-shopping-dialog').classList.contains('show')) renderShopping(); // także po cofnięciu przy otwartym oknie
     renderVariants();
     scheduleBrowser();
     queueViewTabs();
@@ -5583,14 +5586,14 @@ function roofCeiling(roof, pieces) {
     return mesh;
 }
 
-/** Powierzchnie materiałów; ściany i podłogi tylko w pokojach wliczanych do statystyk. */
-function getMaterialReport() {
-    const entries = [], add = (place, finish, amount, unit = 'm²') => entries.push({ place, finish, amount, unit });
+/** Pozycje materiałów: { place, finish | label, amount, unit, room? }; ściany i podłogi tylko w pokojach wliczanych do statystyk. */
+function materialEntries() {
+    const entries = [], add = (place, finish, amount, unit = 'm²', room = null) => entries.push({ place, finish, amount, unit, room });
     const addWall = (wall, miter, shape, paint, inGround = false) => wallPieces(wall, miter, shape, paint).forEach(({ points, finish, place }) => {
         if (!place || place.kind === 'INNER' || place.room?.unlisted || (inGround && place.kind === 'FACADE')) return; // pas nad ziemią jest w cokole
         const normal = new THREE.Vector3(), v = p => new THREE.Vector3(p.x, p.y, p.z), origin = v(points[0]);
         for (let i = 1; i + 1 < points.length; i++) normal.add(v(points[i]).sub(origin).cross(v(points[i + 1]).sub(origin)));
-        add(place.kind === 'ROOM' ? 'walls' : 'facade', finish, normal.length() / 2);
+        add(place.kind === 'ROOM' ? 'walls' : 'facade', finish, normal.length() / 2, 'm²', place.room);
     });
     const base = currentPlinth();
     if (base.height) add('plinth', houseFinish('plinth'), plinthArea(storeyOutline(projectData.floors[base.index]).edges, base));
@@ -5625,15 +5628,15 @@ function getMaterialReport() {
         }
         for (const room of listedRooms(floorIdx)) {
             const zones = roomZones(floorIdx, room);
-            add('floors', roomFinish(floorIdx, room, 'floors'), Math.max(0, room.area - zones.reduce((s, z) => s + z.area, 0)));
-            for (const { zone, area } of zones) add('floors', zoneFinish(zone), area);
-            for (const t of roomTrims(floorIdx, room)) entries.push({ place: 'floorTrims', label: `Listwa ${ZONE_TRIMS[t.kind].name}`, amount: trimLength([t]), unit: 'm' });
+            add('floors', roomFinish(floorIdx, room, 'floors'), Math.max(0, room.area - zones.reduce((s, z) => s + z.area, 0)), 'm²', room);
+            for (const { zone, area } of zones) add('floors', zoneFinish(zone), area, 'm²', room);
+            for (const t of roomTrims(floorIdx, room)) entries.push({ place: 'floorTrims', label: `Listwa ${ZONE_TRIMS[t.kind].name}`, amount: trimLength([t]), unit: 'm', room });
         }
         for (const m of roomMouldings(floorIdx)) {
-            for (const p of m.parts) if (p.part !== 'WAINSCOT') entries.push({ place: 'mouldings', label: `${p.part === 'BASE' ? 'Przypodłogowa' : 'Sufitowa'} ${formatCm(p.height)} cm`, amount: p.r.length, unit: 'm' });
+            for (const p of m.parts) if (p.part !== 'WAINSCOT') entries.push({ place: 'mouldings', label: `${p.part === 'BASE' ? 'Przypodłogowa' : 'Sufitowa'} ${formatCm(p.height)} cm`, amount: p.r.length, unit: 'm', room: m.room, color: p.color });
             for (const p of m.parts.filter(p => p.part === 'WAINSCOT')) { // pole ściany pod listwą, bez okien; ramki tak samo jak pełna
                 const area = mouldingItems({ ...p, panel: 'BOARD' }, m, 0).filter(i => i.depth === 0.012).reduce((s, i) => s + i.r.length * (i.y1 - i.y0), 0);
-                entries.push({ place: 'wainscot', label: `${p.panel === 'BOARD' ? 'Pełna' : 'Z ramkami'}, do ${formatCm(p.height)} cm`, amount: area, unit: 'm²' });
+                entries.push({ place: 'wainscot', label: `${p.panel === 'BOARD' ? 'Pełna' : 'Z ramkami'}, do ${formatCm(p.height)} cm`, amount: area, unit: 'm²', room: m.room, color: p.color });
             }
         }
         const { layout, leds, beams } = floorCeilings(floorIdx);
@@ -5670,16 +5673,33 @@ function getMaterialReport() {
         addWall(front.wall, miter, computeWallShape(front.wall, miter, { elevationY: front.base }, currentRoofFaces, true), dormerPaint(roof, front.wall, front.base));
         add('frames', houseFinish('frames'), front.wall.openings.length, 'szt.');
     }
+    return entries;
+}
+
+/** Powierzchnie materiałów całego domu w grupach. */
+function getMaterialReport() {
+    const entries = materialEntries();
     return withTileCounts(materialReport(entries), entries);
+}
+
+/** Rozmiar płytki '60x60' (cm) albo null, gdy materiału nie liczy się na sztuki. */
+function tileOf({ place, unit, finish }) {
+    if (unit !== 'm²' || !finish || place === 'fronts') return null;
+    const spec = MATERIALS[finish.id], size = spec?.layouts ? finish.size || spec.size : spec?.custom ? `${spec.tile.width * 100}x${spec.tile.height * 100}` : null;
+    return size && /^\d+(\.\d+)?x\d+(\.\d+)?$/.test(size) ? size : null;
+}
+
+function tileCount({ size, finish, area, perimeter }) {
+    const [w, h] = size.split('x').map(v => parseFloat(v) / 100);
+    return tileEstimate({ area, perimeter, width: w, height: h, joint: finish.joint ?? 2, layout: finish.layout || 'GRID', packArea: packFor(size) });
 }
 
 /** Dopisuje do płytek przybliżoną liczbę sztuk i paczek (z zapasem na docinki). Obwód każdego kawałka szacowany jak dla kwadratu. */
 function withTileCounts(report, entries) {
     const byName = new Map();
     for (const e of entries) {
-        if (e.unit !== 'm²' || !e.finish || e.place === 'fronts') continue;
-        const spec = MATERIALS[e.finish.id], size = spec?.layouts ? e.finish.size || spec.size : spec?.custom ? `${spec.tile.width * 100}x${spec.tile.height * 100}` : null;
-        if (!size || !/^\d+(\.\d+)?x\d+(\.\d+)?$/.test(size)) continue;
+        const size = tileOf(e);
+        if (!size) continue;
         const key = `${e.place}|${finishName(e.finish)}`, sum = byName.get(key) || { size, finish: e.finish, area: 0, perimeter: 0 };
         sum.area += e.amount;
         sum.perimeter += 4 * Math.sqrt(Math.max(0, e.amount));
@@ -5688,9 +5708,8 @@ function withTileCounts(report, entries) {
     for (const group of report) for (const row of group.rows) {
         const sum = byName.get(`${group.place}|${row.name}`);
         if (!sum) continue;
-        const [w, h] = sum.size.split('x').map(v => parseFloat(v) / 100);
         const joint = MATERIALS[sum.finish.id].custom ? customDefinitions.get(sum.finish.id)?.joint || 0 : sum.finish.joint ?? 2;
-        const est = tileEstimate({ area: sum.area, perimeter: sum.perimeter, width: w, height: h, joint: sum.finish.joint ?? 2, layout: sum.finish.layout || 'GRID', packArea: packFor(sum.size) });
+        const est = tileCount(sum);
         if (est.tiles) row.name += ` — ok. ${est.tiles} szt.${est.packs ? `, ${countOf(est.packs, ['paczka', 'paczki', 'paczek'])}` : ''} (zapas ${est.wastePercent}%)${joint > 0 ? `, fuga ok. ${Math.ceil(est.jointLength)} mb` : ''}`;
     }
     return report;
@@ -10961,6 +10980,7 @@ function renderMaterialLibrary(materials) {
     initSavedViews();
     initVariants();
     initJournal();
+    initShopping();
     ['material-close', 'material-cancel'].forEach(id => document.getElementById(id).addEventListener('click', closeMaterialDialog));
     document.getElementById('material-save').addEventListener('click', saveCustomMaterial);
     document.getElementById('material-new').addEventListener('click', () => { clearMaterialEditor(); materialStatus('Nowy materiał: wklej zrzut strony produktu (Ctrl+V) albo wybierz plik.'); });
@@ -14676,7 +14696,8 @@ function withWholeHouse(read, isPlain = false, isOutside = false) {
     showAllFloorsInCad = isReadingHouse = true;
     isPlainScene = isPlain;
     if (isOutside) {
-        is2DOrthoMode = isWallElevation2DMode = isWalkthroughFPP = false;
+        is2DOrthoMode = isWallElevation2DMode = false;
+        isWalkthroughFPP = isOutside === 'ROOM';
         selectedItem = null;
     }
     try {
@@ -16505,6 +16526,256 @@ function renderToImage(camera, width, height, type = 'image/png', quality = unde
     }
 }
 
+// ---- Karta pokoju (room-card.js): obraz 3D, próbki, meble i lampy; nic nie jest zapisywane ----
+const CARD_VIEW = { fov: 58, aspect: 1.5, width: 1350, eye: 1.55, tilt: 0.16, tall: 1.2 }; // tall: od tej wysokości mebel zasłania widok
+
+/** Rzut mebla na podłogę jako cztery narożniki [x, z]. */
+function furnitureCorners(f) {
+    const { x: w, z: d } = furnitureSize(f), a = f.rotY || 0, cos = Math.cos(a), sin = Math.sin(a);
+    return [[-w / 2, 0], [w / 2, 0], [w / 2, d], [-w / 2, d]].map(([u, v]) => [f.pos.x + cos * u + sin * v, f.pos.z - sin * u + cos * v]);
+}
+
+/** Obrazy pokoi z ich wnętrza, wszystkie za jednym razem: przebudowa domu trwa dłużej niż kilka rysunków. */
+function measureRooms() {
+    if (printSections.has('rooms')) return printSections.get('rooms');
+    const pictures = withWholeHouse(() => {
+        const out = new Map(), used = activeCamera, lights = [hemiLight, sunLight, interiorLight, interiorSideLight].map(l => [l, l.intensity]);
+        const day = Math.max(0.7, daylight), lamps = isRoomLightingOn && lampRefs.size ? 1 : 0; // karta ma pokazać kolory także po zmroku
+        hemiLight.intensity = 0.05 + 0.22 * day + 0.15 * lamps;
+        sunLight.intensity = daylight > 0 ? 0.3 + 1.5 * daylight : 0.12;
+        interiorLight.intensity = 0.08 + 0.5 * day + 0.25 * lamps;
+        interiorSideLight.intensity = 0.05 + 0.6 * day + 0.1 * lamps;
+        renderer.shadowMap.needsUpdate = true;
+        try {
+            for (const { floor, floorIdx, room } of wallSheetRooms()) {
+                const saved = (projectData.views || []).find(v => v.mode === 'WALK' && (v.floor || 0) === floorIdx && polygonContains(room.outline, v.x, v.z));
+                const tall = (floor.furnitures || []).filter(f => !isGardenAsset(f.assetId) && furnitureY(floor, f) + drawnSize(f, floor).y > CARD_VIEW.tall && !CATALOG_ITEMS[f.assetId]?.fitWindow).map(furnitureCorners);
+                const at = saved || roomViewpoint(room.outline, tall) || roomViewpoint(room.outline);
+                if (!at) continue;
+                const y = floor.elevationY + floorDrop(floor, at.x, at.z), camera = new THREE.PerspectiveCamera(CARD_VIEW.fov, CARD_VIEW.aspect, 0.05, 300);
+                camera.position.set(at.x, y + Math.min(CARD_VIEW.eye, eyeHeightAt({ x: at.x, y, z: at.z })), at.z);
+                if (saved) camera.rotation.set(saved.pitch, saved.yaw, 0, 'YXZ');
+                else camera.lookAt(at.x + at.dx, camera.position.y - CARD_VIEW.tilt, at.z + at.dz);
+                camera.updateMatrixWorld();
+                activeCamera = camera; // limitLamps zapala lampy najbliższe kamerze
+                out.set(`${floorIdx}|${ceilingId(room)}`, { ratio: CARD_VIEW.aspect, href: renderToImage(camera, CARD_VIEW.width, Math.round(CARD_VIEW.width / CARD_VIEW.aspect), 'image/jpeg', 0.9) });
+            }
+        } finally {
+            activeCamera = used;
+            lights.forEach(([light, value]) => { light.intensity = value; });
+        }
+        return out;
+    }, false, 'ROOM');
+    printSections.set('rooms', pictures);
+    return pictures;
+}
+
+const roomEntries = () => { if (!printSections.has('entries')) printSections.set('entries', materialEntries()); return printSections.get('entries'); };
+
+/** Materiały jednego pokoju zsumowane według miejsca i wykończenia: [{ place, finish | label, amount, unit, color }]. */
+function roomMaterials(entries, room) {
+    const sums = new Map();
+    for (const e of entries) {
+        if (e.room !== room || !(e.amount > 0)) continue;
+        const key = `${e.place}|${e.label ?? finishKey(e.finish)}`, sum = sums.get(key);
+        if (sum) { sum.amount += e.amount; sum.perimeter += 4 * Math.sqrt(e.amount); } else sums.set(key, { ...e, key, perimeter: 4 * Math.sqrt(e.amount) });
+    }
+    const order = Object.keys(REPORT_NAMES);
+    return [...sums.values()].filter(s => s.amount >= 0.05).sort((a, b) => order.indexOf(a.place) - order.indexOf(b.place) || b.amount - a.amount);
+}
+
+function swatchImage(finish) {
+    const spec = MATERIALS[finish.id];
+    return spec.custom ? spec.image : patternCanvas(finish, 128, 384)?.toDataURL('image/jpeg', 0.88);
+}
+
+const amountOf = ({ amount, unit }) => `${amount.toFixed(1).replace('.', ',')} ${unit}`;
+const cmSize = ({ x, y, z }) => `${[x, z, y].map(v => Math.round(v * 100)).join(' × ')} cm`;
+
+/** Kolory mebla do pokazania: własne kolory części i front. */
+function furnitureTints(f) {
+    const plain = v => readSurface(v)?.color || (MATERIALS[v]?.custom ? readFinish({ id: v })?.color : null);
+    return [...new Set([...Object.values(cleanColors(f.assetId, f.colors) || {}), f.front, f.body, f.top].map(plain).filter(Boolean))];
+}
+
+const inRoom = (room, x, z) => polygonContains(room.outline, x, z);
+const lampRoom = (floorIdx, mep) => listedRooms(floorIdx).find(r => inRoom(r, mep.worldPos.x + (mep.normal?.x || 0) * 0.1, mep.worldPos.z + (mep.normal?.z || 0) * 0.1));
+const floorLamps = floorIdx => floorPoints(projectData.floors[floorIdx]).map(p => p.mep).filter(m => ['CEILING_LIGHT', 'WALL_LIGHT'].includes(m.category) && m.mount !== 'GROUND');
+
+/** Równe rzeczy w jednym wierszu z liczbą sztuk. */
+function counted(list, keyOf) {
+    const out = new Map();
+    for (const item of list) { const key = keyOf(item), known = out.get(key); if (known) known.count++; else out.set(key, { ...item, count: 1 }); }
+    return [...out.values()];
+}
+
+function roomCardDrawing(floorIdx, room, name) {
+    const floor = projectData.floors[floorIdx], { layout, leds } = floorCeilings(floorIdx), { drops, led } = ceilingSummary(layout, leds, room.outline);
+    const swatches = roomMaterials(roomEntries(), room).map(m => ({
+        place: REPORT_NAMES[m.place], amount: amountOf(m), name: m.label ?? finishName(m.finish), color: m.color || m.finish?.color || '#a3a6a8', ...(m.finish && { href: swatchImage(m.finish) })
+    }));
+    const items = counted((floor.furnitures || []).filter(f => !isGardenAsset(f.assetId) && !['kitchen_filler', 'kitchen_upstand'].includes(f.assetId) && inRoom(room, ...furnitureCentre(f)))
+        .map(f => ({ name: CATALOG_ITEMS[f.assetId]?.name || 'Mebel', size: cmSize(drawnSize(f, floor)), colors: furnitureTints(f) })), i => JSON.stringify(i));
+    const lamps = counted(floorLamps(floorIdx).filter(m => lampRoom(floorIdx, m) === room).map(m => { const { fixture, kelvin, lumen } = readLamp(m); return { name: FIXTURES[fixture].name, kelvin, lumen }; }), i => JSON.stringify(i));
+    const style = readDeviceStyle(roomEntry(floorIdx, room)?.devices, projectData.devices), text = [
+        drops.length && `Sufit podwieszany: ${drops.map(d => `niżej o ${formatCm(d.drop)} cm, ${formatArea(d.area)}`).join('; ')}`, led >= 0.05 && `Taśmy LED: ${led.toFixed(1).replace('.', ',')} m`,
+        `Gniazda i włączniki: ${DEVICE_SERIES[style.series].name}, ${DEVICE_COLORS[style.color].name.toLowerCase()}`
+    ].filter(Boolean);
+    const card = { name, area: room.area, height: isUnderSlopes(floorIdx) ? null : floor.defaultHeight - roomDrop(floor, room), picture: measureRooms().get(`${floorIdx}|${ceilingId(room)}`), swatches, items, lamps, notes: text };
+    return { title: `Karta pokoju: ${name}`, items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, figure: ({ x, y, w, h }) => roomCardSvg({ x: x + 4, y: y + 3, w: w - 8, h: h - 6 }, card) };
+}
+
+// ---- Lista zakupów (shopping.js): zapisana w projectData.shopping, wspólna dla wariantów ----
+const SHOP_PLACES = ['floors', 'walls', 'floorTrims', 'mouldings', 'wainscot', 'led', 'kitchenLight', 'handles'];
+const APPLIANCE_ITEMS = ['kitchen_dishwasher', 'kitchen_fridge', 'kitchen_hood', 'kitchen_hob', 'kitchen_gas_hob', 'appliance_dishwasher_60', 'appliance_fridge_60', 'washer'];
+const NOT_BOUGHT = ['block', 'wc_frame', 'wall_niche', 'wardrobe_built', 'cabinet_base_60', 'cabinet_sink_80', 'cabinet_wall_60']; // robota stolarza albo na budowie
+const shopFilter = { status: '', room: '', kind: '', text: '' };
+let shopCheck = { changed: new Map(), orphaned: new Set() }; // po „Pobierz z projektu”: co się różni od listy, nie jest zapisywane
+
+const shopList = () => (projectData.shopping || []).map(readShopItem).filter(Boolean);
+
+/** Rzeczy do kupienia wynikające z projektu; zabudowę stolarską opisują listy dla stolarza. */
+function projectPurchases() {
+    const entries = materialEntries().filter(e => SHOP_PLACES.includes(e.place)), rooms = wallSheetRooms();
+    const materials = [...rooms.map(r => [r.room, r.name]), [null, '']].flatMap(([room, name]) => roomMaterials(entries.map(e => ({ ...e, room: e.room || null })), room).map(m => {
+        const size = tileOf(m), packs = size && tileCount({ ...m, size, area: m.amount }).packs;
+        return { key: m.key, name: `${REPORT_NAMES[m.place]}: ${m.label ?? finishName(m.finish)}`, room: name, amount: m.amount, unit: m.unit, packs };
+    }));
+    const roomName = room => rooms.find(r => r.room === room)?.name || '', { frames, inserts } = deviceRows(projectData.floors.flatMap((_, i) => deviceFrames(devicePoints(i))));
+    const look = r => `${DEVICE_SERIES[r.series].name}, ${DEVICE_COLORS[r.color].name.toLowerCase()}`, device = (text, r) => ({ key: `${text}|${r.series}|${r.color}`, name: `${text}, ${look(r)}`, count: r.count });
+    const lamps = projectData.floors.flatMap((_, i) => floorLamps(i).map(m => {
+        const { fixture, kelvin, lumen, length } = readLamp(m);
+        return { key: [fixture, kelvin, lumen, length].filter(Boolean).join('|'), room: roomName(lampRoom(i, m)), count: 1, name: `${FIXTURES[fixture].name}${length ? ` ${String(length).replace('.', ',')} m` : ''}, ${kelvin} K, ${lumen} lm` };
+    }));
+    const furniture = projectData.floors.flatMap((floor, i) => (floor.furnitures || []).filter(f => !isGardenAsset(f.assetId)).flatMap(f => {
+        const at = furnitureCentre(f), spec = CATALOG_ITEMS[f.assetId], size = cmSize(furnitureSize(f)), room = roomName(listedRooms(i).find(r => inRoom(r, ...at))), out = [];
+        const put = (key, name, kind, count = 1) => out.push({ key, name, kind, room, count });
+        for (const d of cabinetDevices(f.assetId, furnitureSize(f), f.cabinet)) put(d.kind, `${DEVICE_NAMES[d.kind][0].toUpperCase()}${DEVICE_NAMES[d.kind].slice(1)} do zabudowy`, 'APPLIANCE');
+        if (f.assetId === 'bath_vanity') {
+            const bath = readBath(f.cabinet?.bath, furnitureSize(f), true), basins = bath.count;
+            put(`basin|${bath.basin}`, `Umywalka: ${BASINS[bath.basin].toLowerCase()}`, 'BATH', basins);
+            put(`tap|${bath.tap}`, `Bateria umywalkowa: ${TAPS[bath.tap].toLowerCase()}`, 'BATH', basins);
+        }
+        const isAppliance = APPLIANCE_ITEMS.includes(f.assetId), isJoinery = NOT_BOUGHT.includes(f.assetId) || isCabinet(f.assetId) || (/^kitchen_/.test(f.assetId) && f.assetId !== 'kitchen_sink');
+        if (isAppliance || !isJoinery) put(`${f.assetId}|${size}`, `${spec?.name || 'Mebel'}, ${size}`, isAppliance ? 'APPLIANCE' : spec?.group === 'BATH' ? 'BATH' : 'FURNITURE');
+        return out;
+    }));
+    return proposeItems({ materials, frames: [...frames.map(r => device(r.gangs === 1 ? 'Ramka pojedyncza' : `Ramka ${r.gangs}-krotna`, r)), ...inserts.map(r => device(r.name, r))], lamps, furniture });
+}
+
+function takeFromProject() {
+    const merged = mergeProposals(shopList(), projectPurchases()), hasChanged = JSON.stringify(merged.items) !== JSON.stringify(shopList());
+    shopCheck = { changed: new Map(merged.changed.map(c => [c.id, c.to])), orphaned: new Set(merged.orphaned.map(i => i.id)) };
+    if (hasChanged) executeWithUndo('Lista zakupów z projektu', () => { projectData.shopping = merged.items; });
+    const parts = [`nowe: ${merged.added.length}`, merged.changed.length && `inna ilość niż zamówiona: ${merged.changed.length}`, merged.orphaned.length && `nie ma już w projekcie: ${merged.orphaned.length}`].filter(Boolean);
+    renderShopping(`Pobrano z projektu (${parts.join(', ')}).`);
+}
+
+/** Zapisuje listę jako jeden krok cofania. */
+function changeShopping(description, change) {
+    executeWithUndo(description, () => { setOrDelete(projectData, 'shopping', change(shopList())); if (!projectData.shopping?.length) delete projectData.shopping; });
+    renderShopping();
+}
+
+async function editShopItem(item = null) {
+    const rooms = [...new Set(['', ...wallSheetRooms().map(r => r.name), item?.room || ''])];
+    const values = await askValues(item ? 'Pozycja na liście zakupów' : 'Nowa pozycja na liście zakupów', [
+        { id: 'name', label: 'Nazwa', value: item?.name || '', type: 'text' },
+        { id: 'kind', label: 'Rodzaj', value: item?.kind || 'OTHER', options: Object.entries(SHOP_KINDS) },
+        { id: 'room', label: 'Pomieszczenie', value: item?.room || '', options: rooms.map(r => [r, r || 'cały dom']) },
+        { id: 'qty', label: 'Ilość', value: String(item?.qty ?? 1).replace('.', ','), type: 'text' },
+        { id: 'unit', label: 'Jednostka', value: item?.unit || 'szt.', type: 'text' },
+        { id: 'status', label: 'Stan', value: item?.status || 'TO_BUY', options: Object.entries(SHOP_STATUS) },
+        { id: 'shop', label: 'Sklep', value: item?.shop || '', type: 'text' },
+        { id: 'code', label: 'Symbol produktu', value: item?.code || '', type: 'text' },
+        { id: 'url', label: 'Link (https://…)', value: item?.url || '', type: 'text' },
+        { id: 'note', label: 'Uwagi', value: item?.note || '', type: 'text' }
+    ]);
+    if (!values) return;
+    const next = readShopItem({ ...values, id: item?.id || nextId('shop'), source: item?.source });
+    if (!next) { renderShopping('Podaj nazwę pozycji.', true); return; }
+    changeShopping(item ? 'Zmień pozycję na liście zakupów' : 'Nowa pozycja na liście zakupów', list => item ? list.map(i => i.id === item.id ? next : i) : [...list, next]);
+    if (values.url.trim() && !next.url) renderShopping('Zapisano bez linku: adres musi zaczynać się od https:// albo http://.', true);
+}
+
+function renderShopping(message = '', isError = false) {
+    const el = (tag, text = '', className = '') => Object.assign(document.createElement(tag), { textContent: text, className });
+    const list = shopList(), counts = shopSummary(list), status = document.getElementById('lbl-shop-status');
+    const fill = (id, key, first, options) => {
+        const select = document.getElementById(id);
+        if (shopFilter[key] && !options.some(([value]) => value === shopFilter[key])) shopFilter[key] = '';
+        select.replaceChildren(new Option(first, ''), ...options.map(([value, text]) => new Option(text, value)));
+        select.value = shopFilter[key];
+    };
+    fill('sel-shop-status', 'status', 'Każdy stan', Object.entries(SHOP_STATUS).map(([k, v]) => [k, `${v} (${counts[k]})`]));
+    fill('sel-shop-room', 'room', 'Cały dom', [...new Set(list.map(i => i.room).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pl')).map(r => [r, r]));
+    fill('sel-shop-kind', 'kind', 'Każdy rodzaj', Object.entries(SHOP_KINDS));
+    status.textContent = message;
+    status.classList.toggle('error', isError);
+    ['btn-shop-csv', 'btn-shop-print'].forEach(id => { document.getElementById(id).disabled = !list.length; });
+
+    const box = document.getElementById('box-shopping'), rows = shopRows(list, shopFilter);
+    if (!rows.length) { box.replaceChildren(el('p', list.length ? 'Żadna pozycja nie pasuje do filtrów.' : 'Lista jest pusta. „Pobierz z projektu” wpisze materiały, osprzęt, lampy, meble i AGD, a „Nowa pozycja” dowolną inną rzecz.')); return; }
+    const table = el('table'), head = el('tr'), body = el('tbody');
+    head.append(...['Stan', 'Pomieszczenie', 'Nazwa', 'Ilość', 'Sklep', ''].map(t => el('th', t)));
+    for (const item of rows) {
+        const row = el('tr'), state = el('select', '', 'ribbon-select'), name = el('td'), shop = el('td'), actions = el('td', '', 'shop-actions');
+        state.append(...Object.entries(SHOP_STATUS).map(([k, v]) => new Option(v, k)));
+        state.value = item.status;
+        state.setAttribute('aria-label', `Stan: ${item.name}`);
+        state.addEventListener('change', () => changeShopping('Zmień stan zakupu', all => all.map(i => i.id === item.id ? { ...i, status: state.value } : i)));
+        const now = shopCheck.changed.get(item.id), remarks = [SHOP_KINDS[item.kind], item.code && `symbol ${item.code}`, item.note].filter(Boolean).join(', ');
+        name.append(el('div', item.name), el('div', remarks, 'shop-note'));
+        if (now !== undefined && now !== item.qty) name.append(el('div', `W projekcie jest teraz ${String(now).replace('.', ',')}`, 'shop-warn'));
+        if (shopCheck.orphaned.has(item.id)) name.append(el('div', 'Nie ma już w projekcie', 'shop-warn'));
+        shop.append(el('div', item.shop || (item.url ? '' : '–')));
+        const button = (text, run, title = '') => { const b = el('button', text, 'cad-btn'); b.title = title; b.addEventListener('click', run); return b; };
+        if (item.url) shop.append(button('Otwórz stronę', () => postToHost({ type: 'OPEN_LINK', url: item.url }), item.url));
+        actions.append(button('Edytuj', () => editShopItem(item)), button('Usuń', () => changeShopping('Usuń pozycję z listy zakupów', all => all.filter(i => i.id !== item.id)), 'Ctrl+Z przywraca'));
+        const cell = el('td');
+        cell.append(state);
+        row.append(cell, el('td', item.room || 'cały dom'), name, el('td', `${String(item.qty).replace('.', ',')} ${item.unit}`, 'shop-qty'), shop, actions);
+        body.append(row);
+    }
+    const thead = el('thead');
+    thead.append(head);
+    table.append(thead, body);
+    box.replaceChildren(table);
+}
+
+const SHOP_PAGE = 38; // wierszy na arkuszu, żeby pismo było czytelne na A4
+/** Arkusze listy zakupów: bez linków, które na papierze nic nie dają. */
+function shoppingDrawing() {
+    const rows = shopCells(shopRows(shopList())).map(([status, room, kind, name, qty, unit, shop, code, , note]) => ['', status, room, kind, name, `${qty} ${unit}`, [shop, code].filter(Boolean).join(', '), note]), pages = Math.ceil(rows.length / SHOP_PAGE);
+    return Array.from({ length: pages }, (_, i) => ({ title: `Lista zakupów${pages > 1 ? ` (${i + 1} z ${pages})` : ''}`, items: [], pad: { left: 0, right: 0, top: 0, bottom: 0 }, tables: [{
+        title: 'Do kupienia, zamówione i dostarczone', rows: rows.slice(i * SHOP_PAGE, (i + 1) * SHOP_PAGE),
+        columns: [{ name: '', width: 0.3 }, { name: 'Stan', width: 1.2 }, { name: 'Pomieszczenie', width: 1.7 }, { name: 'Rodzaj', width: 1.1 }, { name: 'Nazwa', width: 5 }, { name: 'Ilość', width: 1.1 }, { name: 'Sklep, symbol', width: 1.8 }, { name: 'Uwagi', width: 2 }]
+    }] }));
+}
+
+function initShopping() {
+    const dialog = document.getElementById('cad-shopping-dialog'), on = (id, run, event = 'click') => document.getElementById(id).addEventListener(event, run);
+    on('btn-shopping', () => {
+        closeAllDropdownMenus();
+        shopCheck = { changed: new Map(), orphaned: new Set() };
+        renderShopping();
+        dialog.classList.add('show');
+    });
+    on('btn-shop-add', () => editShopItem());
+    on('btn-shop-take', takeFromProject);
+    [['sel-shop-status', 'status', 'change'], ['sel-shop-room', 'room', 'change'], ['sel-shop-kind', 'kind', 'change'], ['inp-shop-text', 'text', 'input']].forEach(([id, key, event]) => on(id, e => { shopFilter[key] = e.target.value; renderShopping(); }, event));
+    on('btn-shop-csv', () => {
+        const name = projectData.name || 'Nowy projekt';
+        postToHost({ type: 'EXPORT_CSV', purpose: 'SHOPPING', name, content: tablesToCsv([[['Projekt', name]], [SHOP_COLUMNS, ...shopCells(shopRows(shopList()))]]) });
+    });
+    on('btn-shop-print', () => {
+        dialog.classList.remove('show');
+        openPrintDialog();
+        tickSheets(/^shopping$/);
+    });
+    ['btn-close-shopping-dialog', 'btn-done-shopping-dialog'].forEach(id => on(id, () => dialog.classList.remove('show')));
+}
+
 // ---- Zapisane widoki (projectData.views) i zrzut w wysokiej jakości ----
 const round3 = v => Math.round(v * 1000) / 1000;
 
@@ -18001,6 +18272,8 @@ const printChoices = () => [
     ] : []),
     ...(projectData.floors.some((f, i) => getRooms(i).length) ? [{ id: 'finishes', name: 'Karta wykończeń', file: 'karta wykończeń', make: finishesDrawing }] : []),
     ...(interiorRows().length ? [{ id: 'interior', name: 'Sufity i boazeria', file: 'sufity i boazeria', make: interiorDrawing }] : []),
+    ...(shopList().length ? [{ id: 'shopping', name: 'Lista zakupów', file: 'lista zakupów', make: shoppingDrawing }] : []),
+    ...wallSheetRooms().map(({ floor, floorIdx, room, name }) => ({ id: `card:${floor.id}:${ceilingId(room)}`, name: `Karta pokoju: ${name}`, file: `karta pokoju ${name}`, make: () => roomCardDrawing(floorIdx, room, name) })),
     ...wallSheetRooms().map(({ floor, floorIdx, room, name }) => ({ id: `walls:${floor.id}:${ceilingId(room)}`, name: `Ściany: ${name}`, file: `ściany ${name}`, make: () => roomWallDrawings(floorIdx, room, name) })),
     ...kitchenWalls().map(g => ({ id: g.key, name: `Ściana kuchni ${g.number}: ${g.floor.name}`, file: `ściana kuchni ${g.number}`, make: () => kitchenWallDrawing(g) })),
     ...joinerChoices(), ...joinerChoices('FITTED')
@@ -22976,10 +23249,12 @@ if (window.chrome && window.chrome.webview) {
         } else if (msg.type === 'IMAGE_SAVED') {
             if (!msg.cancelled) setTelemetry(msg.error || `Zapisano zrzut: ${msg.filePath}`, !!msg.error);
         } else if (msg.type === 'CSV_EXPORTED') {
-            setTelemetry(msg.error || `Zapisano statystyki: ${msg.filePath}`, !!msg.error);
-            const status = document.getElementById('lbl-stats-status');
-            status.textContent = msg.error || `Zapisano: ${msg.filePath}`;
-            status.classList.toggle('error', !!msg.error);
+            setTelemetry(msg.error || `Zapisano: ${msg.filePath}`, !!msg.error);
+            for (const id of ['lbl-stats-status', 'lbl-shop-status']) {
+                const status = document.getElementById(id);
+                status.textContent = msg.error || `Zapisano: ${msg.filePath}`;
+                status.classList.toggle('error', !!msg.error);
+            }
         } else if (msg.type === 'PDF_SAVED') {
             finishPdf(msg);
         } else if (msg.type === 'PROJECT_SAVE_CANCELLED') {

@@ -3,7 +3,7 @@
 // oraz obrazy podkładów i mapy, których kopie nie trzymają (są duże i nie różnią wariantów).
 
 /** Pola projektu wspólne dla wariantów: nazwa, położenie, widoki i ustawienia widoku. */
-export const SHARED_KEYS = ['name', 'variants', 'activeVariant', 'place', 'north', 'sunDate', 'gardenAge', 'views', 'customMaterials', 'journal'];
+export const SHARED_KEYS = ['name', 'variants', 'activeVariant', 'place', 'north', 'sunDate', 'gardenAge', 'views', 'customMaterials', 'journal', 'shopping'];
 
 const clone = value => JSON.parse(JSON.stringify(value));
 

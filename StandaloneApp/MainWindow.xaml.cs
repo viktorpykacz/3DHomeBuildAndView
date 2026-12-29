@@ -291,6 +291,9 @@ namespace HomeBuilderStandalone
                     case "OPEN_LOGS_FOLDER":
                         HandleOpenLogsFolder();
                         break;
+                    case "OPEN_LINK":
+                        HandleOpenLink(root);
+                        break;
                     case "SAVE_PROJECT_JSON":
                         HandleSaveProjectJson(root);
                         break;
@@ -390,6 +393,25 @@ namespace HomeBuilderStandalone
             AppLogger.Write(level, source, message);
         }
 
+        /// <summary>Otwiera stronę produktu z listy zakupów w domyślnej przeglądarce; tylko adresy http i https.</summary>
+        private void HandleOpenLink(JsonElement root)
+        {
+            string? address = root.TryGetProperty("url", out JsonElement u) ? u.GetString() : null;
+            if (!Uri.TryCreate(address, UriKind.Absolute, out Uri? uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                AppLogger.Warn("HOST", "Pominięto link, który nie jest adresem http ani https");
+                return;
+            }
+            try
+            {
+                Process.Start(new ProcessStartInfo { FileName = uri.AbsoluteUri, UseShellExecute = true });
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("HOST", "Nie udało się otworzyć strony w przeglądarce", ex);
+            }
+        }
+
         private void HandleOpenLogsFolder()
         {
             try
@@ -467,10 +489,10 @@ namespace HomeBuilderStandalone
             string name = root.TryGetProperty("name", out JsonElement n) ? (n.GetString() ?? "") : "";
             name = string.Join("_", name.Split(Path.GetInvalidFileNameChars())).Trim();
             string? purpose = root.TryGetProperty("purpose", out JsonElement p) ? p.GetString() : null;
-            string suffix = purpose switch { "KITCHEN" => "kuchnia", "FITTED" => "szafy_i_łazienka", _ => "statystyki" };
+            string suffix = purpose switch { "KITCHEN" => "kuchnia", "FITTED" => "szafy_i_łazienka", "SHOPPING" => "lista_zakupów", _ => "statystyki" };
             var dialog = new SaveFileDialog
             {
-                Title = purpose is "KITCHEN" or "FITTED" ? "Zapisz listę dla stolarza (CSV)" : "Eksportuj statystyki (CSV)",
+                Title = purpose is "KITCHEN" or "FITTED" ? "Zapisz listę dla stolarza (CSV)" : purpose == "SHOPPING" ? "Zapisz listę zakupów (CSV)" : "Eksportuj statystyki (CSV)",
                 Filter = "Arkusz CSV (*.csv)|*.csv",
                 FileName = $"{(name.Length > 0 ? name : "Dom")}_{suffix}.csv",
                 DefaultExt = ".csv"
@@ -481,7 +503,7 @@ namespace HomeBuilderStandalone
             {
                 // Excel rozpoznaje polskie znaki po znaczniku BOM
                 File.WriteAllText(dialog.FileName, content, new System.Text.UTF8Encoding(true));
-                AppLogger.Info("HOST", $"Zapisano statystyki CSV: {dialog.FileName}");
+                AppLogger.Info("HOST", $"Zapisano CSV: {dialog.FileName}");
                 SendToWebView(new { type = "CSV_EXPORTED", filePath = dialog.FileName });
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

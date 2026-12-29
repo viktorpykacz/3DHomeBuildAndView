@@ -1,7 +1,7 @@
 // Drzewo „Przeglądarki projektu”: widoki, przekroje, zestawienia, arkusze i warianty z danych projektu.
 // Czyste funkcje (tests/browser-tree.test.mjs); rysowanie i otwieranie pozycji jest w app.js.
 
-const REPORTS = [['rooms', 'Pomieszczenia'], ['stats', 'Statystyki'], ['energy', 'Energia'], ['journal', 'Dziennik budowy']];
+const REPORTS = [['rooms', 'Pomieszczenia'], ['stats', 'Statystyki'], ['energy', 'Energia'], ['shopping', 'Lista zakupów'], ['journal', 'Dziennik budowy']];
 const OWN = ['rename', 'delete'];
 
 /**

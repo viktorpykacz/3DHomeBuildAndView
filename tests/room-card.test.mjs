@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const source = readFileSync(new URL('../StandaloneApp/wwwroot/room-card.js', import.meta.url), 'utf8');
-const { cardBoxes, roomCardSvg } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+const { cardBoxes, roomCardSvg, roomViewpoint } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 const PNG = 'data:image/png;base64,AAAA';
 const AREAS = [{ x: 10, y: 20, w: 277, h: 170 }, { x: 5, y: 7, w: 190, h: 250 }];
@@ -79,4 +79,18 @@ test('puste i błędne dane nie powodują błędu, a argumenty się nie zmieniaj
     for (const area of [undefined, { x: 0, y: 0, w: 0, h: 0 }, { x: 0, y: 0, w: 20, h: 15 }]) assert.doesNotMatch(roomCardSvg(area, card()), /NaN|undefined/);
     const data = freeze(card());
     assert.equal(roomCardSvg(freeze({ ...AREAS[0] }), data), roomCardSvg(AREAS[0], data));
+});
+
+test('widok pokoju: stoi w środku, patrzy w głąb i omija wysokie meble', () => {
+    const room = [[0, 0], [6, 0], [6, 3], [0, 3]], at = roomViewpoint(room);
+    assert.ok(at.x > 0 && at.x < 6 && at.z > 0 && at.z < 3);
+    assert.ok(Math.abs(at.dx) > 0.7 && (at.x < 3 ? at.dx > 0 : at.dx < 0), 'wzdłuż dłuższego boku');
+    const wardrobes = [[[0, 0], [1, 0], [1, 3], [0, 3]], [[5, 0], [6, 0], [6, 0.6], [5, 0.6]]], beside = roomViewpoint(room, wardrobes);
+    assert.ok(beside.x > 1 && !(beside.x > 5 && beside.z < 0.6));
+    // Obrys w drugą stronę i pokój w kształcie L
+    assert.ok(roomViewpoint([...room].reverse()));
+    const l = roomViewpoint([[0, 0], [5, 0], [5, 2], [2, 2], [2, 5], [0, 5]]);
+    assert.ok(l.x < 2 || l.z < 2);
+    assert.equal(roomViewpoint([[0, 0], [1, 0]]), null);
+    assert.equal(roomViewpoint(room, [[[-1, -1], [7, -1], [7, 4], [-1, 4]]]), null, 'cały pokój zastawiony');
 });

@@ -54,7 +54,7 @@ export function proposeItems({ materials = [], frames = [], lamps = [], furnitur
     for (const f of listOf(furniture)) add('furniture', 'FURNITURE', f, f.count, 'szt.');
     return [...sums.values()].map(({ source, name, room, kind, amount, unit, packs }) => readShopItem({
         id: source, name, kind, room, source, status: 'TO_BUY',
-        ...(packs ? { qty: Math.ceil(packs - 1e-9), unit: 'paczki', note: areaNote(amount, unit) } : { qty: amount, unit })
+        ...(packs ? { qty: Math.ceil(packs - 1e-9), unit: 'opak.', note: areaNote(amount, unit) } : { qty: amount, unit })
     }));
 }
 

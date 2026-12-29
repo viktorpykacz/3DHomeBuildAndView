@@ -32,3 +32,10 @@ test('zmiana nazwy i usuwanie', () => {
     assert.equal(p.variants, undefined);
     assert.equal(p.activeVariant, undefined);
 });
+
+test('lista zakupów jest wspólna dla wariantów', () => {
+    let p = addVariant({ ...base(), shopping: [{ id: 'a', name: 'Lampa' }] }, 'B');
+    assert.ok(!JSON.stringify(p.variants).includes('Lampa'));
+    p.shopping = [...p.shopping, { id: 'b', name: 'Stół' }];
+    assert.equal(switchVariant(p, 'v1').shopping.length, 2);
+});

@@ -21,7 +21,7 @@ test('drzewo: kondygnacje od góry, widoki i spacery osobno, bieżący pogrubion
     assert.deepEqual(names(tree, 'models'), ['Model', 'Od ogrodu']);
     assert.deepEqual(names(tree, 'walks'), ['Salon']);
     assert.deepEqual(names(tree, 'sections'), ['A–A']);
-    assert.deepEqual(names(tree, 'reports'), ['Pomieszczenia', 'Statystyki', 'Energia', 'Dziennik budowy']);
+    assert.deepEqual(names(tree, 'reports'), ['Pomieszczenia', 'Statystyki', 'Energia', 'Lista zakupów', 'Dziennik budowy']);
     assert.equal(names(browserTree({ ...project, hasJoinery: true }), 'reports').at(-1), 'Dla stolarza');
     assert.deepEqual(tree.flatMap(g => g.items).filter(i => i.active).map(i => i.name), ['Parter', 'Wariant 1']);
     assert.deepEqual(group(browserTree({ ...project, current: { kind: 'model' } }), 'models').items.map(i => i.active), [true, false]);
@@ -44,6 +44,6 @@ test('szukanie: bez polskich znaków i wielkości liter, puste gałęzie znikaj�
     const tree = browserTree(project);
     assert.deepEqual(filterTree(tree, 'lazien').map(g => [g.key, g.items.map(i => i.name)]), [['variants', ['Łazienka większa']]]);
     assert.deepEqual(filterTree(tree, 'PARTER').map(g => g.key), ['plans', 'sheets']);
-    assert.equal(filterTree(tree, 'zestawienia')[0].items.length, 4);
+    assert.equal(filterTree(tree, 'zestawienia')[0].items.length, 5);
     assert.equal(filterTree(tree, '  '), tree);
 });
