@@ -62,3 +62,11 @@ test('obwody: kolejność wejścia nie ma znaczenia, argumenty bez zmian', () =>
     assert.equal(JSON.stringify(input), copy);
     assert.deepEqual(planCircuits({ points: [...input.points].reverse(), devices: input.devices }), plan);
 });
+
+test('nowe łączniki, czujnik i sterowniki idą z oświetleniem, a gniazdo z USB z gniazdami', () => {
+    const kinds = ['SWITCH_CROSS', 'DIMMER', 'MOTION_SENSOR', 'BLIND_SWITCH', 'THERMOSTAT'];
+    const plan = planCircuits({ points: [{ id: 'l', category: 'CEILING_LIGHT', floor: 0, room: 'A' }, ...kinds.map(category => ({ id: category, category, floor: 0, room: 'A' })), { id: 'u', category: 'SOCKET_USB', floor: 0, room: 'A' }] });
+    assert.deepEqual(plan.unassigned, []);
+    assert.deepEqual([...byKind(plan, 'LIGHT')[0].points].sort(), ['l', ...kinds].sort());
+    assert.deepEqual(byKind(plan, 'SOCKET')[0].points, ['u']);
+});

@@ -198,7 +198,7 @@ function putHouseSettings(project, values) {
             if (Object.keys(rest).length) r.interior = rest;
             else delete r.interior;
         }
-        floor.finishes.rooms = rooms.filter(r => r.floors || r.walls || r.interior);
+        floor.finishes.rooms = rooms.filter(r => r.floors || r.walls || r.interior || r.devices);
     }
 }
 

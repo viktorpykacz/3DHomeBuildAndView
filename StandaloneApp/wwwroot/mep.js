@@ -25,12 +25,18 @@ const small = { w: 0.082, h: 0.082, d: 0.02 }, pipe = { w: 0.06, h: 0.06, d: 0.0
 export const MEP_TYPES = {
     SOCKET_230: { name: 'Gniazdo 230 V', layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: small },
     SOCKET_230_DOUBLE: { name: 'Gniazdo podwójne 230 V', layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: { w: 0.153, h: 0.082, d: 0.02 } },
+    SOCKET_USB: { name: 'Gniazdo 230 V z USB', layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: small },
     SOCKET_OUTDOOR: { name: 'Gniazdo zewnętrzne', layer: 'POWER', mounts: ['WALL'], elev: 0.5, size: { w: 0.09, h: 0.1, d: 0.06 }, outdoor: true },
     SOCKET_FLOOR: { name: 'Gniazdo podłogowe', layer: 'POWER', mounts: ['FLOOR'], size: { w: 0.12, h: 0.12, d: 0.008 } },
     SOCKET_400: { name: 'Gniazdo siłowe 400 V', layer: 'POWER', mounts: ['WALL'], elev: 0.3, size: { w: 0.095, h: 0.095, d: 0.04 }, color: 0xe03131 },
     SWITCH_SINGLE: { name: 'Włącznik', layer: 'POWER', mounts: ['WALL'], elev: 1.1, size: small, keys: 1 },
     SWITCH_DOUBLE: { name: 'Włącznik podwójny', layer: 'POWER', mounts: ['WALL'], elev: 1.1, size: small, keys: 2 },
     SWITCH_STAIR: { name: 'Włącznik schodowy', layer: 'POWER', mounts: ['WALL'], elev: 1.1, size: small, keys: 1 },
+    SWITCH_CROSS: { name: 'Włącznik krzyżowy', layer: 'POWER', mounts: ['WALL'], elev: 1.1, size: small, keys: 1 },
+    DIMMER: { name: 'Ściemniacz', layer: 'POWER', mounts: ['WALL'], elev: 1.1, size: small, keys: 1 },
+    BLIND_SWITCH: { name: 'Sterownik rolet', layer: 'POWER', mounts: ['WALL'], elev: 1.1, size: small },
+    MOTION_SENSOR: { name: 'Czujnik ruchu', layer: 'POWER', mounts: ['WALL'], elev: 1.1, size: small, keys: 1, isSensor: true },
+    THERMOSTAT: { name: 'Termostat', layer: 'POWER', mounts: ['WALL'], elev: 1.4, size: small },
     CEILING_LIGHT: { name: 'Lampa sufitowa', layer: 'POWER', mounts: ['CEILING'], size: { w: 0.28, h: 0.28, d: 0.04 }, isLamp: true },
     WALL_LIGHT: { name: 'Kinkiet', layer: 'POWER', mounts: ['WALL'], elev: 1.8, size: { w: 0.12, h: 0.2, d: 0.1 }, isLamp: true },
     SWITCHBOARD: { name: 'Rozdzielnica elektryczna', layer: 'POWER', mounts: ['WALL'], elev: 1.2, fromBottom: true, size: { w: 0.45, h: 0.6, d: 0.1 }, resizable: true },
@@ -101,7 +107,7 @@ export const defaultSize = (category, mount) => {
 // ---- Ustawienia urządzeń ----
 
 /** Pola punktu inne niż położenie. Zostają przy nim po przesunięciu. */
-export const POINT_SETTINGS = ['name', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation', 'capacity', 'cooling', 'maxLength', 'maxRise', 'layout', 'diagonal', 'screen', 'channel', 'cable', 'kw', 'minKw', 'functions', 'dhwFlow', 'efficiency', 'heatKind', 'coldKw', 'cop', 'scop', 'heaterKw', 'volume'];
+export const POINT_SETTINGS = ['name', 'style', 'modules', 'units', 'items', 'angle', 'fov', 'range', 'fixture', 'kelvin', 'lumen', 'length', 'turn', 'circuit', 'power', 'section', 'circulation', 'capacity', 'cooling', 'maxLength', 'maxRise', 'layout', 'diagonal', 'screen', 'channel', 'cable', 'kw', 'minKw', 'functions', 'dhwFlow', 'efficiency', 'heatKind', 'coldKw', 'cop', 'scop', 'heaterKw', 'volume'];
 export const pointSettings = mep => Object.fromEntries(POINT_SETTINGS.filter(k => mep?.[k] !== undefined).map(k => [k, mep[k]]));
 export const BOARDS = ['SWITCHBOARD', 'SUBBOARD'];
 /** Rodzaje z oknem ustawień w pasku opcji. */
@@ -260,12 +266,18 @@ const SYMBOLS = {
     CAMERA: EQUIPMENT_SYMBOLS.CAMERA,
     SOCKET_230: () => [stem, cup(0.16), [[-0.1, 0.06], [0.1, 0.06]]],
     SOCKET_230_DOUBLE: () => [stem, cup(0.16), cup(0.24), [[-0.1, 0.06], [0.1, 0.06]]],
+    SOCKET_USB: () => [stem, cup(0.16), [[-0.1, 0.06], [0.1, 0.06]], box(-0.05, 0.19, 0.05, 0.25)],
     SOCKET_OUTDOOR: () => [stem, cup(0.16), [[-0.1, 0.06], [0.1, 0.06]], [[-0.1, 0.16], [0.1, 0.16]]],
     SOCKET_FLOOR: () => [box(-0.13, -0.13, 0.13, 0.13), arc(0, 0.04, 0.08, 180, 360), [[-0.08, -0.04], [0.08, -0.04]]],
     SOCKET_400: () => [stem, cup(0.18, 0.12), [[0, 0.06], [0, 0.18]], [[-0.06, 0.08], [-0.06, 0.18]], [[0.06, 0.08], [0.06, 0.18]]],
     SWITCH_SINGLE: () => [arc(0, 0.06, 0.04), arm(1, 0.06)],
     SWITCH_DOUBLE: () => [arc(0, 0.06, 0.04), arm(1, 0.06), arm(-1, 0.06)],
     SWITCH_STAIR: () => [arc(0, 0.17, 0.04), arm(1, 0.17), arm(-1, 0.17, -1)],
+    SWITCH_CROSS: () => [arc(0, 0.17, 0.04), arm(1, 0.17), arm(-1, 0.17), arm(1, 0.17, -1), arm(-1, 0.17, -1)],
+    DIMMER: () => [arc(0, 0.06, 0.04), arm(1, 0.06), [[-0.15, 0.06], [-0.06, 0.06], [-0.06, 0.15], [-0.15, 0.06]]],
+    BLIND_SWITCH: () => [stem, box(-0.09, 0.06, 0.09, 0.26), ...arrow(0, 0.17, 0, 0.06), ...arrow(0, 0.15, 0, -0.06)],
+    MOTION_SENSOR: () => [stem, arc(0, 0.11, 0.05), ...[-0.08, 0, 0.08].map(u => [[u * 0.7, 0.19], [u * 1.3, 0.26]])],
+    THERMOSTAT: () => [stem, arc(0, 0.15, 0.09), [[0, 0.1], [0, 0.19]], [[-0.04, 0.19], [0.04, 0.19]]],
     CEILING_LIGHT: () => [arc(0, 0, 0.13), ...cross(0, 0, 0.13)],
     WALL_LIGHT: () => [[[-0.1, 0], [0.1, 0]], [[0, 0], [0, 0.05]], arc(0, 0.15, 0.1), ...cross(0, 0.15, 0.1)],
     SWITCHBOARD: ({ w }) => [box(-w / 2, 0, w / 2, 0.14), [[-w / 2, 0], [w / 2, 0.14]], [[-w / 2, 0.07], [0, 0.07]]],

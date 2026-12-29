@@ -99,6 +99,8 @@ import { closeTab, pruneTabs, rememberTab, tabCamera } from './view-tabs.js';
 import { activeVariantId, addVariant, removeVariant, renameVariant, switchVariant, variantList, variantProjects } from './variants.js';
 import { meshesToGlb, meshesToObj } from './model-export.js';
 import { FIXTURES, KELVINS, LED_LENGTH, applyScene, fixtureParts, kelvinColor, lampPower, readLamp } from './luminaires.js';
+import { DEVICE_COLORS, DEVICE_MODULES, DEVICE_SERIES, GANG, deviceFrames, deviceRows, isDefaultStyle, pointParts, readDeviceStyle, snapGang } from './devices-style.js';
+import { mergeGeometries } from './lib/BufferGeometryUtils.js';
 import { CUBE_FACES, equirect } from './panorama.js';
 import { OCCLUSION, OCCLUSION_FRAGMENT, OCCLUSION_VERTEX, hemisphereKernel } from './occlusion.js';
 import { flightPath, orbitPath } from './flythrough.js';
@@ -6299,6 +6301,7 @@ function renderStatsDialog() {
         el('h3', 'Materiały'), Object.assign(table(MATERIAL_COLUMNS, materialCells(getMaterialReport(), REPORT_NAMES)), { className: 'materials-table' }),
         el('p', 'Powierzchnie bez otworów, a dach razem z oknami. Ściany przy schodach należą do pokoju, z którego się na nie wchodzi. Glify okien i wierzchy ścian nie są liczone. Nawierzchnie zachodzące na siebie liczą się raz, bez miejsca pod domem.'),
         el('h3', 'Instalacje'), ...mepSections,
+        ...deviceSection(el, table),
         ...wiringSection(el, table),
         ...pvSection(el, table),
         ...envelopeSection(el, table),
@@ -7793,7 +7796,7 @@ function contextState() {
     if (item.type === 'ROOF') { const roof = selectedRoof(); Object.assign(state, { isPitched: !!roof && isPitched(roof), isGable: roof?.type === 'GABLE' }); }
     if (isMepItem(item)) {
         const category = currentPoint(item.id)?.mep.category || '', type = typeOf(category);
-        Object.assign(state, { name: type?.name, hasRun: getPiping().runs.some(r => r.id === item.id && !r.riser), hasVia: pipeVia(item.id).length > 0, canLink: !!type?.isLamp || category.startsWith('SWITCH_') });
+        Object.assign(state, { name: type?.name, hasRun: getPiping().runs.some(r => r.id === item.id && !r.riser), hasVia: pipeVia(item.id).length > 0, canLink: !!type?.isLamp || !!type?.keys });
     }
     const area = selectedPaving();
     if (area) Object.assign(state, { kind: area.kind, name: pavingName(area), canRaise: !['STRIP', 'COVER'].includes(area.kind) && pavingAreas().filter(a => !isPlotArea(a)).at(-1) !== area });
@@ -12176,7 +12179,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
         }
 
         if (isMepItem(movingObject)) {
-            previewMep(clientX, clientY);
+            previewMep(clientX, clientY, shiftHeld);
             return;
         }
 
@@ -12294,7 +12297,7 @@ function handleToolHoverPreview(clientX, clientY, shiftHeld) {
     }
 
     if (activeTool === 'PLACE_MEP') {
-        previewMep(clientX, clientY);
+        previewMep(clientX, clientY, shiftHeld);
         return;
     }
 
@@ -12704,8 +12707,84 @@ function removePoint(floor, id) {
 
 const mepCylinder = (r, d) => cachedGeometry(`mep walec ${r} ${d}`, () => new THREE.CylinderGeometry(r, r, d, 20).rotateX(Math.PI / 2));
 
+// ---- Osprzęt w ramkach (devices-style.js): styl punktu, pokoju (devices we wpisie finishes.rooms) i domu (projectData.devices) ----
+const isFramed = category => Object.hasOwn(DEVICE_MODULES, category);
+const isInRoom = (room, { worldPos, normal }) => polygonContains(room.outline, worldPos.x + (normal?.x || 0) * 0.1, worldPos.z + (normal?.z || 0) * 0.1);
+const roomOfPoint = (floorIdx, mep) => getRooms(floorIdx).find(r => isInRoom(r, mep));
+const roomDevices = (floorIdx, room) => room && roomEntry(floorIdx, room)?.devices;
+const deviceStyleAt = (floorIdx, mep) => readDeviceStyle(mep.style, roomDevices(floorIdx, roomOfPoint(floorIdx, mep)), projectData.devices);
+const alongFace = ({ x, z }, normal) => x * normal.z - z * normal.x; // w prawo, patrząc na ścianę
+const faceSide = (wall, normal) => { const d = wallDirection(wall); return d.nx * normal.x + d.nz * normal.z >= 0 ? 1 : -1; };
+
+/** Osprzęt piętra w układzie devices-style.js. Punkt, przy którym nie ma już ściany, ma własną ramkę. */
+const devicePoints = (floorIdx, skipId = null) => floorPoints(projectData.floors[floorIdx]).filter(({ mep }) => isFramed(mep.category) && mep.mount === 'WALL' && mep.id !== skipId).map(({ mep, wall }) => ({
+    id: mep.id, category: mep.category, wallId: wall?.id ?? `bez ściany ${mep.id}`, side: wall ? faceSide(wall, mep.normal) : 1,
+    u: alongFace(mep.worldPos, mep.normal), y: mep.worldPos.y, style: deviceStyleAt(floorIdx, mep)
+}));
+
+/** Ramki piętra według punktu: id → { frame, point }. */
+function framesByPoint(floorIdx, skipId = null) {
+    const points = new Map(devicePoints(floorIdx, skipId).map(p => [p.id, p]));
+    return new Map(deviceFrames([...points.values()]).flatMap(frame => frame.ids.map(id => [id, { frame, point: points.get(id) }])));
+}
+
+const deviceMaterials = new Map(); // połysk zależy od koloru, a sam kolor jest w wierzchołkach, więc punkt to jedna albo dwie siatki
+function deviceMaterial(id) {
+    if (!deviceMaterials.has(id)) {
+        const { roughness, metalness } = DEVICE_COLORS[id], material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness, metalness });
+        material.userData.shared = true;
+        deviceMaterials.set(id, material);
+    }
+    return deviceMaterials.get(id);
+}
+
+function deviceTint(style, mat) {
+    const color = new THREE.Color(DEVICE_COLORS[mat === 'frame' ? style.frame : style.color].color);
+    if (mat === 'frame' || mat === 'insert') return color;
+    const isDark = color.r + color.g + color.b < 0.4;
+    if (mat === 'dark') return color.setHex(isDark ? 0x050607 : 0x24282d);
+    return isDark ? color.lerp(new THREE.Color(0xffffff), 0.03) : color.multiplyScalar(0.72); // zagłębienie albo znak na klawiszu
+}
+
+/** Bryły osprzętu w jednej siatce, przesunięte o { x, y, z }. Kolory części są też w userData.tints dla eksportu. */
+function deviceMesh(parts, style, finishId, { x = 0, y = 0, z = 0 } = {}) {
+    const round = v => Math.round(v * 1e4) / 1e4, list = parts.map(p => ({ ...p, x: round(p.x - x), y: round(p.y - y), z: round(p.z - z), w: round(p.w) }));
+    const geometry = cachedGeometry(`osprzęt ${style.color} ${style.frame} ${JSON.stringify(list)}`, () => {
+        const tints = [];
+        let start = 0;
+        const merged = mergeGeometries(list.map(p => {
+            const g = p.shape === 'tube' ? new THREE.CylinderGeometry(p.w / 2, p.w / 2, p.d, 20).rotateX(Math.PI / 2) : new THREE.BoxGeometry(p.w, p.h, p.d);
+            g.translate(p.x, p.y, p.z);
+            const color = deviceTint(style, p.mat), n = g.attributes.position.count;
+            g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(Array.from({ length: n }, () => [color.r, color.g, color.b]).flat()), 3));
+            tints.push({ start, count: g.index.count, color });
+            start += g.index.count;
+            return g;
+        }));
+        merged.userData.tints = tints;
+        return merged;
+    });
+    const mesh = new THREE.Mesh(geometry, deviceMaterial(finishId));
+    mesh.position.set(x, y, z);
+    return mesh;
+}
+
+/** Część wspólnej ramki należąca do punktu; klawisze włączników są osobno, bo się przechylają. */
+function addDevice(solid, mep, floorIdx, { frame, point }) {
+    const { style } = frame, back = 0.0045; // ramka sięga do lica ściany, od którego punkt jest odsunięty o 5 mm
+    const parts = pointParts(frame, point).map(p => p.mat === 'frame' && p.z - p.d / 2 < 1e-6 ? { ...p, z: p.z - back / 2, d: p.d + back } : p);
+    const { keys, isSensor } = typeOf(mep.category), isMoving = p => keys && !isSensor && p.key !== undefined;
+    const still = parts.filter(p => !isMoving(p)), inserts = still.filter(p => p.mat !== 'frame');
+    if (style.frame === style.color) solid.add(deviceMesh(still, style, style.color));
+    else {
+        solid.add(deviceMesh(still.filter(p => p.mat === 'frame'), style, style.frame));
+        if (inserts.length) solid.add(deviceMesh(inserts, style, style.color));
+    }
+    if (keys && !isSensor) addSwitchKeys(solid, mep, floorIdx, keys, parts.filter(isMoving), frame);
+}
+
 /** Bryła punktu. Oś Z wychodzi ze ściany, sufitu lub podłogi. */
-function createMepFixture(mep, floorIdx, isSelected = false) {
+function createMepFixture(mep, floorIdx, isSelected = false, device = null) {
     const { category, mount, worldPos, size: { w, h, d } } = mep, type = typeOf(category);
     const group = new THREE.Group(), solid = new THREE.Group();
     group.position.set(worldPos.x, worldPos.y, worldPos.z);
@@ -12740,17 +12819,12 @@ function createMepFixture(mep, floorIdx, isSelected = false) {
         lampRefs.set(mep.id, ref);
         return group;
     }
-    if (type.keys) {
-        addSwitchKeys(solid, mep, floorIdx, type.keys);
-    } else {
+    if (device) addDevice(solid, mep, floorIdx, device);
+    else {
         add(type.round ? mepCylinder(w / 2, d) : boxGeometry(w, h, d), bodyMat, 0, 0, d / 2);
         const dark = MAT.frameAnthracite, front = d + 0.0015;
-        if (category.startsWith('SOCKET') && mount === 'WALL') {
-            const twin = category === 'SOCKET_230_DOUBLE';
-            for (const x of twin ? [-w / 4, w / 4] : [0]) add(mepCylinder(0.02, 0.003), category === 'SOCKET_400' ? dark : MAT.mepSewage, x, 0, front);
-        } else if (category === 'SOCKET_FLOOR' || category === 'FLOOR_DRAIN') add(boxGeometry(w * 0.7, h * 0.7, 0.003), dark, 0, 0, front);
-        else if (category === 'LAN') add(boxGeometry(0.022, 0.018, 0.003), dark, 0, 0, front);
-        else if (category === 'TV') for (const x of [-0.014, 0.014]) add(mepCylinder(0.007, 0.006), dark, x, 0, front);
+        if (category.startsWith('SOCKET') && mount === 'WALL') add(mepCylinder(0.02, 0.003), category === 'SOCKET_400' ? dark : MAT.mepSewage, 0, 0, front);
+        else if (category === 'SOCKET_FLOOR' || category === 'FLOOR_DRAIN') add(boxGeometry(w * 0.7, h * 0.7, 0.003), dark, 0, 0, front);
         else if (type.layer === 'VENT' && type.round) add(mepCylinder(w * 0.3, 0.012), MAT.mepSewage, 0, 0, d + 0.006);
         else if (category === 'RADIATOR') add(boxGeometry(w - 0.04, 0.004, d - 0.04), MAT.mepSewage, 0, h / 2 + 0.002, d / 2);
         else if (['SWITCHBOARD', 'MANIFOLD', 'WATER_MANIFOLD', 'RECUPERATOR'].includes(category)) add(boxGeometry(w - 0.06, h - 0.06, 0.003), MAT.mepSewage, 0, 0, front);
@@ -12870,6 +12944,67 @@ async function editLamp() {
     });
     const set = readLamp({ ...mep, mount, fixture: values.fixture, kelvin: values.kelvin, lumen: values.lumen || undefined });
     setTelemetry(`Oprawa: ${FIXTURES[set.fixture].name}, ${KELVINS[set.kelvin]}, ${set.lumen} lm. Światło widać w spacerze i o zmroku.`);
+}
+
+// ---- Wygląd osprzętu: seria, kolor i ramka ----
+const sameDeviceStyle = (a, b) => ['series', 'color', 'frame'].every(k => a[k] === b[k]);
+const selectedDevices = () => activeTool === 'SELECT' ? selectionList().filter(isMepItem).map(i => currentPoint(i.id)?.mep).filter(m => m && isFramed(m.category)) : [];
+
+/** Okno wyglądu: zaznaczone punkty, ich ramka, pokój albo dom. Bez zaznaczenia cały dom i pokoje aktywnej kondygnacji. */
+async function editDeviceStyle() {
+    const floorIdx = projectData.activeFloorIndex, picked = selectedDevices(), rooms = getRooms(floorIdx);
+    const frames = framesByPoint(floorIdx), frame = picked.length === 1 ? frames.get(picked[0].id)?.frame : null, room = picked[0] && rooms.find(r => isInRoom(r, picked[0]));
+    const current = picked[0] ? deviceStyleAt(floorIdx, picked[0]) : readDeviceStyle(projectData.devices);
+    const scopes = [
+        ...(picked.length ? [['PICKED', picked.length > 1 ? `zaznaczone punkty (${picked.length})` : `tylko ten punkt`]] : []),
+        ...(frame?.ids.length > 1 ? [['FRAME', `cała ramka (${frame.gangs}-krotna)`]] : []),
+        ...(picked.length ? (room ? [room] : []) : rooms).map(r => [`ROOM ${rooms.indexOf(r)}`, `pokój: ${r.name}`]),
+        ['HOUSE', 'cały dom']
+    ];
+    const names = list => Object.entries(list).map(([id, { name }]) => [id, name]);
+    const values = await askValues('Wygląd osprzętu', [
+        { id: 'series', label: 'Seria', value: current.series, options: names(DEVICE_SERIES) },
+        { id: 'color', label: 'Klawisze i wkłady', value: current.color, options: names(DEVICE_COLORS) },
+        { id: 'frame', label: 'Ramka', value: current.frame, options: names(DEVICE_COLORS) },
+        { id: 'scope', label: 'Dotyczy (pokój i dom zastępują wyjątki)', value: frame?.ids.length > 1 ? 'FRAME' : picked.length ? 'PICKED' : 'HOUSE', options: scopes }
+    ]);
+    if (!values) return;
+    const style = { series: values.series, color: values.color, frame: values.frame }, { scope } = values;
+    executeWithUndo('Zmień wygląd osprzętu', () => {
+        const clearPoints = (i, isIn) => { for (const { mep } of floorPoints(projectData.floors[i])) if (mep.style && isFramed(mep.category) && isIn(mep)) delete storedPoint(projectData.floors[i], mep.id).style; };
+        if (scope === 'HOUSE') {
+            projectData.floors.forEach((floor, i) => {
+                clearPoints(i, () => true);
+                for (const entry of floor.finishes?.rooms || []) delete entry.devices;
+                if (floor.finishes?.rooms) dropEmptyRooms(floor.finishes);
+            });
+            setOrDelete(projectData, 'devices', isDefaultStyle(style) ? null : style);
+        } else if (scope.startsWith('ROOM')) {
+            const target = rooms[Number(scope.slice(5))];
+            clearPoints(floorIdx, mep => isInRoom(target, mep));
+            setOrDelete(ensureRoomEntry(floorIdx, target), 'devices', sameDeviceStyle(style, readDeviceStyle(projectData.devices)) ? null : style);
+            dropEmptyRooms(projectData.floors[floorIdx].finishes);
+        } else for (const id of scope === 'FRAME' ? frame.ids : picked.map(m => m.id)) {
+            const { mep } = currentPoint(id), inherited = deviceStyleAt(floorIdx, { ...mep, style: null });
+            setOrDelete(storedPoint(getActiveFloor(), id), 'style', sameDeviceStyle(style, inherited) ? null : { ...style });
+        }
+    });
+    setTelemetry(`Osprzęt: ${DEVICE_SERIES[style.series].name}, ${DEVICE_COLORS[style.color].name.toLowerCase()}, ramka: ${DEVICE_COLORS[style.frame].name.toLowerCase()} (${scopes.find(([id]) => id === scope)[1]}).`);
+}
+
+/** Tabele osprzętu do kupienia: ramki i wkłady całego domu. */
+function deviceTables() {
+    const { frames, inserts } = deviceRows(projectData.floors.flatMap((_, i) => deviceFrames(devicePoints(i)))), look = r => [DEVICE_SERIES[r.series].name, DEVICE_COLORS[r.color].name];
+    if (!frames.length) return [];
+    return [
+        [['Ramka', 'Seria', 'Kolor', 'Sztuk'], ...frames.map(r => [r.gangs === 1 ? 'Ramka pojedyncza' : `Ramka ${r.gangs}-krotna`, ...look(r), String(r.count)])],
+        [['Wkład', 'Seria', 'Kolor', 'Sztuk'], ...inserts.map(r => [r.name, ...look(r), String(r.count)])]
+    ];
+}
+
+function deviceSection(el, table) {
+    const tables = deviceTables();
+    return tables.length ? [el('h3', 'Gniazda i włączniki'), ...tables.map(([head, ...rows]) => table(head, rows)), el('p', 'Gniazdo podwójne to dwa wkłady w ramce 2-krotnej. Punkty zewnętrzne, podłogowe i siłowe są w zestawieniu instalacji.')] : [];
 }
 
 // ---- Ustawienia urządzeń: nazwa rozdzielnicy, moduły magazynu, szafa rack, kamera ----
@@ -13051,24 +13186,20 @@ function limitLamps() {
 }
 
 /** Klawisze włącznika. Włącznik bez połączeń obsługuje wszystkie lampy piętra, a schodowy działa z każdego miejsca. */
-function addSwitchKeys(solid, mep, floorIdx, count) {
-    const { w, h } = mep.size;
-    const frame = new THREE.Mesh(boxGeometry(w, h, 0.012), MAT.mepWhite);
-    frame.position.z = 0.006;
-    solid.add(frame);
+function addSwitchKeys(solid, mep, floorIdx, count, parts, frame) {
+    // Niewidoczne pole większe od klawisza, żeby dało się w niego trafić; w ramce wielokrotnej nie zachodzi na sąsiada
+    const reach = frame.gangs > 1 ? GANG : 0.32;
     for (let key = 0; key < count; key++) {
-        const keyW = (w - 0.022) / count, x = (key - (count - 1) / 2) * (keyW + 0.002);
-        const rocker = new THREE.Mesh(boxGeometry(keyW, h - 0.022, 0.012), MAT.mepWhite);
-        rocker.position.set(x, 0, 0.014);
-        // Niewidoczne pole większe od klawisza, żeby dało się w niego trafić
-        const hitBox = new THREE.Mesh(boxGeometry(0.32 / count, 0.32, 0.16), new THREE.MeshBasicMaterial({ visible: false }));
-        hitBox.position.set((key - (count - 1) / 2) * 0.32 / count, 0, 0.05);
+        const own = parts.filter(p => p.key === key), pivot = own.find(p => p.mat === 'insert');
+        const rocker = pivot && deviceMesh(own, frame.style, frame.style.color, pivot); // ściemniacz ma pokrętło, nie klawisz
+        const hitBox = new THREE.Mesh(boxGeometry(reach / count, 0.32, 0.16), new THREE.MeshBasicMaterial({ visible: false }));
+        hitBox.position.set((key - (count - 1) / 2) * reach / count, 0, 0.05);
         const linked = () => {
             const links = switchLightMap.get(mep.id) || [];
             return links.length ? links.filter(l => l.key === key).map(l => l.ref) : [...lampRefs.values()].filter(r => r.floorIdx === floorIdx);
         };
         const isLit = () => lampRefs.size ? linked().some(l => l.on) : isRoomLightingOn;
-        const tilt = () => { rocker.rotation.x = isLit() ? 0.12 : -0.12; };
+        const tilt = () => { if (rocker) rocker.rotation.x = isLit() ? 0.12 : -0.12; };
         switchTilts.push(tilt);
         const which = count > 1 ? (key ? ' (prawy klawisz)' : ' (lewy klawisz)') : '';
         const interactable = {
@@ -13082,7 +13213,7 @@ function addSwitchKeys(solid, mep, floorIdx, count) {
                 setTelemetry(lamps.length || !lampRefs.size ? `Włącznik${which}: ${on ? 'światło zapalone' : 'światło zgaszone'}. Lampy: ${lamps.length}.` : `Ten klawisz${which} nie ma połączonej lampy. Połączysz go narzędziem „Łącz obwód”.`);
             }
         };
-        for (const mesh of [hitBox, rocker]) {
+        for (const mesh of [hitBox, rocker].filter(Boolean)) {
             mesh.userData.interactable = interactable;
             walkthroughInteractables.push(mesh);
             solid.add(mesh);
@@ -13179,10 +13310,11 @@ const heatingDrop = (floor, r) => floorDrop(floor, (r.x0 + r.x1) / 2, (r.z0 + r.
 
 function addMepFixtures(floor, floorIdx, floorGroup) {
     const isActive = floorIdx === projectData.activeFloorIndex, isMoved = id => activeTool === 'MOVE_OBJECT' && movingObject?.id === id;
+    const devices = framesByPoint(floorIdx, activeTool === 'MOVE_OBJECT' ? movingObject?.id : null);
     for (const { kind, wall, mep } of floorPoints(floor)) {
         if (isMoved(mep.id)) continue;
         const low = hangsLow(mep) ? ceilingDrop(floorIdx, mep.worldPos.x, mep.worldPos.z) : 0; // zapisana wysokość to strop
-        const fixture = createMepFixture(low ? { ...mep, worldPos: { ...mep.worldPos, y: mep.worldPos.y - low } } : mep, floorIdx, isActive && selectedItem?.id === mep.id);
+        const fixture = createMepFixture(low ? { ...mep, worldPos: { ...mep.worldPos, y: mep.worldPos.y - low } } : mep, floorIdx, isActive && selectedItem?.id === mep.id, devices.get(mep.id));
         fixture.userData = { kind, floorIdx, wall, mep };
         floorGroup.add(fixture);
         if (isActive) selectableObjects.push(fixture);
@@ -13256,7 +13388,7 @@ const numberIn = (input, min, max, fallback) => {
 };
 
 /** Miejsce pod kursorem dla wybranego rodzaju: { point, wall, problem, warning, label, guides } albo null. */
-function computeMepSnap(clientX, clientY) {
+function computeMepSnap(clientX, clientY, isFree = false) {
     const floor = getActiveFloor(), type = typeOf(activeMepCategory), mount = mountSelect.value;
     const settings = movingObject ? pointSettings(storedPoint(floor, movingObject.id)) : mepPresets[activeMepCategory];
     const size = pointSize({ ...settings, category: activeMepCategory, mount, size: defaultSize(activeMepCategory, mount) });
@@ -13309,7 +13441,11 @@ function computeMepSnap(clientX, clientY) {
         if (hit) face = facePosition(hit.object.userData.wall, hit.point);
     }
     if (!face) return null;
-    const elev = numberIn(mepInputs.elev, 0, floor.defaultHeight, type.elev), { wall, normal, x, z } = face;
+    let elev = numberIn(mepInputs.elev, 0, floor.defaultHeight, type.elev);
+    const gang = isFree ? null : gangSnap(face, elev, point);
+    if (gang) ({ face, elev } = gang);
+    if (gang?.style) point.style = gang.style;
+    const { wall, normal, x, z } = face;
     Object.assign(point, { elev, dist: Math.min(face.along, dist2D(wall.start, wall.end) - face.along), worldPos: { x, y: elev, z }, normal: { x: normal.x, y: 0, z: normal.z } });
     snap.wall = wall;
 
@@ -13320,16 +13456,32 @@ function computeMepSnap(clientX, clientY) {
     const room = roomAt(projectData.activeFloorIndex, x + normal.x * 0.1, z + normal.z * 0.1);
     if (category230(activeMepCategory) && elev <= 0.85 && (floor.furnitures || []).some(f => f.hazard && dist2D({ x, z }, f.pos) < 0.42)) snap.warning = 'blisko zlewu albo zmywarki';
     const corner = cornerDistance({ x, z, normal, wall }, room?.outline);
-    snap.label = `${Math.round(corner.distance * 100)} cm od narożnika, wysokość ${Math.round(elev * 100)} cm`;
+    snap.label = `${Math.round(corner.distance * 100)} cm od narożnika, wysokość ${Math.round(elev * 100)} cm${gang ? `, wspólna ramka ${gang.gangs}-krotna` : ''}`;
     const sign = corner.side === 'prawego' ? 1 : -1, y = floor.elevationY + snap.drop + elev, at = new THREE.Vector3(x, y, z);
     snap.guides = [[at, new THREE.Vector3(x + normal.z * sign * corner.distance, y, z - normal.x * sign * corner.distance)], [at, new THREE.Vector3(x, floor.elevationY + snap.drop, z)]];
     return snap;
 }
 
-const category230 = category => ['SOCKET_230', 'SOCKET_230_DOUBLE', 'SOCKET_400'].includes(category);
+/** Wolne pole obok istniejącej ramki przy miejscu `face`: { face, elev, gangs, style? } albo null. Punkt bez własnego stylu przejmuje styl ramki. */
+function gangSnap(face, elev, point) {
+    if (!isFramed(point.category)) return null;
+    const floor = getActiveFloor(), floorIdx = projectData.activeFloorIndex, { wall, normal } = face, u = alongFace(face, normal), drop = faceDrop(floor, face);
+    const at = place => ({ worldPos: place, normal }), side = faceSide(wall, normal);
+    const own = { id: '', category: point.category, wallId: wall.id, side, u, y: elev + drop, ...(point.style && { style: deviceStyleAt(floorIdx, { ...at(face), style: point.style }) }) };
+    const others = devicePoints(floorIdx, movingObject?.id).filter(p => p.wallId === wall.id && p.side === side), spot = snapGang(own, others);
+    if (!spot) return null;
+    const moved = facePosition(wall, { x: face.x + normal.z * (spot.u - u), z: face.z - normal.x * (spot.u - u) }, normal);
+    if (Math.abs(alongFace(moved, normal) - spot.u) > 1e-3) return null; // za końcem ściany
+    const reach = p => Math.hypot(p.u - spot.u, p.y - spot.y), style = own.style || others.reduce((a, b) => reach(b) < reach(a) ? b : a).style;
+    const frame = deviceFrames([...others, { ...own, ...spot, style }]).find(f => f.ids.includes(''));
+    const inherited = deviceStyleAt(floorIdx, at(moved)), isOwn = !point.style && !sameDeviceStyle(style, inherited);
+    return { face: moved, elev: spot.y - drop, gangs: frame.gangs, ...(isOwn && { style: { ...style } }) };
+}
 
-function previewMep(clientX, clientY) {
-    const snap = computeMepSnap(clientX, clientY), floor = getActiveFloor();
+const category230 = category => ['SOCKET_230', 'SOCKET_230_DOUBLE', 'SOCKET_USB', 'SOCKET_400'].includes(category);
+
+function previewMep(clientX, clientY, isFree) {
+    const snap = computeMepSnap(clientX, clientY, isFree), floor = getActiveFloor();
     if (movingObject) movingObject.snap = snap;
     if (!snap) return;
     if (snap.wall) lastHoveredWallInfo = { wall: snap.wall, normal: new THREE.Vector3(snap.point.normal.x, 0, snap.point.normal.z) };
@@ -13371,8 +13523,8 @@ function storePoint(floor, snap, id) {
     else (floor.mepPoints ||= []).push({ id, mount, ...point });
 }
 
-function commitMep(clientX, clientY) {
-    const snap = computeMepSnap(clientX, clientY);
+function commitMep(clientX, clientY, isFree) {
+    const snap = computeMepSnap(clientX, clientY, isFree);
     if (!snap) return;
     if (snap.problem) {
         setTelemetry(`Nie można wstawić: ${snap.problem}.`, true);
@@ -13519,6 +13671,7 @@ function syncMepOptions() {
     show('fld-mep-width', isPoint && !!type.resizable && activeMepCategory !== 'RACK');
     show('fld-mep-height', isPoint && !!type.resizable && activeMepCategory !== 'RACK');
     show('btn-mep-config', isPoint && CONFIGURABLE.includes(activeMepCategory) && (isEditing || activeTool === 'PLACE_MEP'));
+    show('btn-mep-style', isPoint && isEditing && isFramed(activeMepCategory));
     show('btn-mep-lamp', isEditing && !!type.isLamp && mountSelect.value !== 'GROUND');
     syncCircuitFields(isEditing && isPoint);
     syncPipeFields(isEditing && isPoint);
@@ -13530,6 +13683,7 @@ function syncMepOptions() {
     else if (isLinking) hint.textContent = 'Wskaż włącznik, potem lampy. Ponowne wskazanie lampy ją rozłącza';
     else if (isField) hint.textContent = isEditing || selectedItem ? 'Klawisz M: przesuń | Del: usuń' : 'Wskaż dwa przeciwległe narożniki. Pole samo kończy się na ścianach pokoju';
     else hint.textContent = isEditing ? 'Klawisz M: przesuń | Del: usuń' : `Wskaż miejsce: ${MOUNTS[mountSelect.value]} | ${canRotatePoint(activeMepCategory, mountSelect.value) ? 'Klawisz R: obróć' : 'Klawisz V: widok 2D ściany'}`;
+    if (!isEditing && isPoint && isFramed(activeMepCategory)) hint.textContent += ' | Obok gniazda albo włącznika: wspólna ramka (Shift: bez przyciągania)';
     if (isEditing && canRotatePoint(activeMepCategory, mountSelect.value)) hint.textContent += ' | R: obróć';
 }
 
@@ -13634,6 +13788,12 @@ function buildMepRibbon() {
             item.setAttribute('role', 'menuitem');
             item.innerHTML = `${symbolSvg(category)}<span>${label}</span><small>${height}</small>`;
             item.addEventListener('click', () => { closeAllDropdownMenus(); chooseMepType(category, elev); });
+            menu.append(item);
+        }
+        if (layer === 'POWER') {
+            const item = Object.assign(document.createElement('button'), { className: 'mep-menu-item', innerHTML: '<svg class="ico" aria-hidden="true"><use href="#i-zap"/></svg><span>Wygląd osprzętu…</span><small>seria i kolory</small>' });
+            item.setAttribute('role', 'menuitem');
+            item.addEventListener('click', () => { closeAllDropdownMenus(); editDeviceStyle(); });
             menu.append(item);
         }
         if (layer === 'VENT') {
@@ -15510,12 +15670,12 @@ const short = (text, max) => text.length > max ? `${text.slice(0, max - 1)}…` 
 function electricSheet(kind) {
     const all = wiringItems(getElectrical()), sheetById = new Map(all.flatMap(item => item.points.map(id => [id, sheetOfItem(item)])));
     const shows = m => {
-        const { layer, isLamp } = typeOf(m.category);
+        const { layer, isLamp, keys } = typeOf(m.category);
         if (BOARDS.includes(m.category)) return kind !== 'DATA';
         if (m.category === 'RACK' && kind === 'DATA') return true; // z szafy wychodzą przewody, choć zasila ją obwód z gniazd
         if (sheetById.has(m.id)) return sheetById.get(m.id) === kind;
         if (layer === 'DATA') return kind === 'DATA';
-        return layer === 'POWER' && kind === (isLamp || m.category.includes('SWITCH') ? 'LIGHT' : 'POWER');
+        return layer === 'POWER' && kind === (isLamp || keys || ['BLIND_SWITCH', 'THERMOSTAT'].includes(m.category) ? 'LIGHT' : 'POWER');
     };
     return { items: all.filter(item => sheetOfItem(item) === kind), shows };
 }
@@ -16276,6 +16436,7 @@ function initSavedViews() {
     document.getElementById('btn-light-scenes').addEventListener('click', lightScenes);
     document.getElementById('btn-mep-lamp').addEventListener('click', editLamp);
     document.getElementById('btn-mep-config').addEventListener('click', editDevice);
+    document.getElementById('btn-mep-style').addEventListener('click', editDeviceStyle);
     document.getElementById('btn-export-dxf').addEventListener('click', exportDxf);
     document.getElementById('btn-export-glb').addEventListener('click', () => exportModel('glb'));
     document.getElementById('btn-export-usdz').addEventListener('click', exportUsdz);
@@ -16314,7 +16475,7 @@ function collectModelMeshes() {
         if (!obj.isMesh || sheets.includes(obj) || !isShown(obj) || !obj.layers.test(perspCamera.layers) || !obj.geometry?.attributes?.position) return;
         const geometry = obj.geometry, pos = geometry.attributes.position, nor = geometry.attributes.normal, index = geometry.index;
         const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
-        const groups = Array.isArray(obj.material) && geometry.groups.length ? geometry.groups : [{ start: 0, count: index ? index.count : pos.count, materialIndex: 0 }];
+        const groups = geometry.userData.tints ? geometry.userData.tints : Array.isArray(obj.material) && geometry.groups.length ? geometry.groups : [{ start: 0, count: index ? index.count : pos.count, materialIndex: 0 }];
         const instances = obj.isInstancedMesh ? obj.count : 1;
         for (let k = 0; k < instances; k++) {
             if (obj.isInstancedMesh) { obj.getMatrixAt(k, m); m.premultiply(obj.matrixWorld); } else m.copy(obj.matrixWorld);
@@ -16332,7 +16493,7 @@ function collectModelMeshes() {
                     if (uvs) uvs.set([uv.getX(src) * material.map.repeat.x, uv.getY(src) * material.map.repeat.y], i * 2);
                     if (normals) v.fromBufferAttribute(nor, src).applyMatrix3(normalMatrix).normalize().toArray(normals, i * 3);
                 }
-                const tint = (material.map && material.userData.plainColor) || material.color;
+                const tint = g.color || (material.map && material.userData.plainColor) || material.color;
                 const color = tint ? [tint.r, tint.g, tint.b].map(c => Math.max(0, Math.min(1, c))) : [0.7, 0.7, 0.7];
                 out.push({ name: obj.userData?.kind || obj.name || 'element', kind: ownerValue(obj, 'kind'), storey: ownerValue(obj, 'storey'), positions, normals, ...(texture && { texture, uvs }), color, opacity: material.transparent ? material.opacity : 1 });
             }
@@ -17413,11 +17574,13 @@ function ensureRoomEntry(floorIdx, room) {
     return entry;
 }
 
+const dropEmptyRooms = finishes => { finishes.rooms = finishes.rooms.filter(r => r.floors || r.walls || r.interior || r.devices); };
+
 function setRoomFinish(floorIdx, room, place, finish) {
     const entry = ensureRoomEntry(floorIdx, room), { finishes } = projectData.floors[floorIdx];
     setOrDelete(entry, place, finish);
     if (!entry.floors) delete entry.floorStart;
-    finishes.rooms = finishes.rooms.filter(r => r.floors || r.walls || r.interior);
+    dropEmptyRooms(finishes);
 }
 
 /** Usuwa wykończenia pojedynczych stron ścian w danym pokoju albo na elewacji piętra; prostokąty zostają. */
@@ -18395,7 +18558,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
     }
 
     if (activeTool === 'MOVE_OBJECT') {
-        commitMovingObject(clientX, clientY);
+        commitMovingObject(clientX, clientY, shiftHeld);
         return;
     }
 
@@ -18511,7 +18674,7 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
     }
 
     if (activeTool === 'PLACE_MEP') {
-        commitMep(clientX, clientY);
+        commitMep(clientX, clientY, shiftHeld);
         return;
     }
 
@@ -18968,7 +19131,7 @@ function cancelMovingObject() {
     setTelemetry('Anulowano przesuwanie obiektu.');
 }
 
-function commitMovingObject(clientX, clientY) {
+function commitMovingObject(clientX, clientY, shiftHeld) {
     if (!movingObject) return;
     const fl = getActiveFloor();
 
@@ -18977,7 +19140,7 @@ function commitMovingObject(clientX, clientY) {
         return;
     }
     if (isMepItem(movingObject)) {
-        commitMep(clientX, clientY);
+        commitMep(clientX, clientY, shiftHeld);
         return;
     }
     if (movingObject.type === 'HEATING_FIELD') {
@@ -20817,6 +20980,7 @@ document.getElementById('btn-stats').addEventListener('click', () => {
 document.getElementById('btn-export-stats').addEventListener('click', () => {
     const name = projectData.name || 'Nowy projekt', truss = hasTruss() && trussReport();
     const tables = truss ? [[TRUSS_COLUMNS, ...truss.rows, [TRUSS_NOTE]], [LAYER_COLUMNS, ...truss.layers]] : [];
+    tables.push(...deviceTables());
     const wiring = wiringTables();
     if (wiring.length) tables.push(...wiring, wiringNotes().map(n => [n]));
     const pv = pvTable();

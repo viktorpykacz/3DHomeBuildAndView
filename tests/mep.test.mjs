@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { DEVICE_MODULES } from '../StandaloneApp/wwwroot/devices-style.js';
 import {
     MEP_LAYERS, MEP_TYPES, MOUNTS, cornerDistance, defaultSize, facePosition, groundParts, hatch, heatingField, lightHeight, mepReport, nearestFace, openingUnder, reattachPoints, symbolBox, symbolLines, symbolShifts,
     cameraCone, canRotatePoint, facingOf, pointSettings, pointSize
@@ -234,4 +235,14 @@ test('skrzynka gazowa i złącze prądowe w gruncie obracają się, na ścianie 
         near(facingOf({ category, mount: 'GROUND' }).z, 1);
         near(facingOf({ category, mount: 'GROUND', angle: 90 }).x, 1);
     }
+});
+
+test('każdy rodzaj osprzętu z ramką ma typ, wymiary pola i własny symbol', () => {
+    const symbols = Object.keys(DEVICE_MODULES).map(category => {
+        const type = MEP_TYPES[category];
+        assert.ok(type, category);
+        assert.equal(type.size.w, DEVICE_MODULES[category].gangs === 2 ? 0.153 : 0.082, category);
+        return JSON.stringify(symbolLines(category));
+    });
+    assert.equal(new Set(symbols).size, symbols.length);
 });

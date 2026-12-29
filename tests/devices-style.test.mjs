@@ -10,13 +10,14 @@ import {
     deviceRows,
     frameParts,
     isDefaultStyle,
+    pointParts,
     readDeviceStyle,
     snapGang
 } from '../StandaloneApp/wwwroot/devices-style.js';
 
 const ALL_INSERTS = ['SOCKET', 'USB', 'KEY', 'KEY2', 'KEY_CROSS', 'DIMMER', 'BLIND', 'MOTION', 'LAN', 'TV', 'THERMOSTAT'];
 const ALLOWED_SHAPES = new Set(['box', 'tube']);
-const ALLOWED_MATS = new Set(['frame', 'insert', 'detail']);
+const ALLOWED_MATS = new Set(['frame', 'insert', 'detail', 'dark']);
 
 const near = (a, b, eps = 1e-6) => assert.ok(Math.abs(a - b) <= eps, `${a} zamiast ${b}`);
 
@@ -228,6 +229,11 @@ test('snapGang: przyciąga z lewej i z prawej, obsługuje gniazdo podwójne, odr
     assert.equal(snapGang(pt('new', 'DIMMER', 1 + 2 * GANG + 0.035, 1.1), base), null);
     assert.equal(snapGang(pt('new', 'DIMMER', 1 + 2 * GANG, 1.1, { side: -1 }), base), null);
 
+    // Kliknięty tak blisko, że zaszedłby na ramkę: też się dosuwa, ale nie ze środka sąsiada
+    near(snapGang(pt('new', 'DIMMER', 1 + 2 * GANG - 0.034, 1.1), base).u, 1 + 2 * GANG);
+    near(snapGang(pt('dbl', 'SOCKET_230_DOUBLE', 1 - 1.5 * GANG + 0.06, 1.1), base).u, 1 - 1.5 * GANG);
+    assert.equal(snapGang(pt('new', 'DIMMER', 1 + GANG, 1.1), base), null);
+
     // Miejsce zajęte przez punkt innego stylu (także dla wstawianego punktu bez id i bez style)
     const occupied = [...base, pt('c', 'SWITCH_SINGLE', 1 + 2 * GANG, 1.1, { style: { color: 'black' } })];
     assert.equal(snapGang(pt('new', 'SWITCH_SINGLE', 1 + 2 * GANG + 0.005, 1.1, { style: { color: 'white' } }), occupied), null);
@@ -281,7 +287,7 @@ test('frameParts: bryły mieszczą się w obrysie ramki dla każdej serii i każ
             const frameW = 0.082, frameH = 0.082;
             assert.ok(parts.some(p => p.mat === 'frame'), `${series}/${insert}: brak ramki`);
             assert.ok(parts.some(p => p.mat === 'insert'), `${series}/${insert}: brak wkładu`);
-            assert.ok(parts.some(p => p.mat === 'detail'), `${series}/${insert}: brak szczegółu`);
+            assert.ok(parts.some(p => p.mat === 'detail' || p.mat === 'dark'), `${series}/${insert}: brak szczegółu`);
 
             for (const p of parts) {
                 assert.ok(ALLOWED_SHAPES.has(p.shape), `${series}/${insert}: kształt ${p.shape}`);
@@ -326,6 +332,30 @@ test('frameParts: bryły mieszczą się w obrysie ramki dla każdej serii i każ
     assert.equal(byInsert.size, ALL_INSERTS.length);
     const bySeries = new Set(Object.keys(DEVICE_SERIES).map(series => JSON.stringify(frameParts({ gangs: 1, style: { series }, modules: [{ insert: 'SOCKET' }] }))));
     assert.equal(bySeries.size, Object.keys(DEVICE_SERIES).length);
+});
+
+test('pointParts: części punktów składają się na całą ramkę i nie zachodzą na siebie', () => {
+    const points = [pt('s', 'SWITCH_DOUBLE', 1), pt('d', 'SOCKET_230_DOUBLE', 1 + 1.5 * GANG + 0.002, 0.302), pt('l', 'LAN', 1 + 3 * GANG)];
+    const [frame] = deviceFrames(points), all = frameParts(frame);
+    assert.equal(frame.gangs, 4);
+    const placed = points.map(p => pointParts(frame, p).map(q => ({ ...q, x: q.x + p.u - frame.u, y: q.y + p.y - frame.y })));
+    assertClean(placed);
+    const sum = (list, mat) => list.filter(p => p.mat === mat).reduce((s, p) => s + p.w * p.h, 0);
+    near(sum(placed.flat(), 'frame'), sum(all, 'frame'), 1e-6);
+    assert.equal(placed.flat().filter(p => p.mat !== 'frame').length, all.filter(p => p.mat !== 'frame').length);
+    const range = list => list.filter(p => p.mat === 'frame').map(p => [p.x - p.w / 2, p.x + p.w / 2]);
+    assert.ok(Math.max(...range(placed[0]).map(r => r[1])) <= Math.min(...range(placed[1]).map(r => r[0])) + 1e-5);
+    assert.ok(placed.flat().every(p => Math.abs(p.y) < 0.041), 'jedna wysokość ramki');
+    assert.deepEqual([...new Set(placed[0].flatMap(p => p.key ?? []))], [0, 1], 'dwa klawisze');
+    assert.deepEqual(pointParts(frame, pt('x', 'LAN', 1)), []);
+    assert.deepEqual(pointParts(null, null), []);
+    const single = pt('a', 'SOCKET_230', 2), [own] = deviceFrames([single]);
+    assert.deepEqual(pointParts(own, single), frameParts(own));
+});
+
+test('deviceRows: włącznik schodowy i pojedynczy to osobne pozycje', () => {
+    const rows = deviceRows(deviceFrames([pt('a', 'SWITCH_SINGLE', 1), pt('b', 'SWITCH_STAIR', 2), pt('c', 'SWITCH_STAIR', 3)]));
+    assert.deepEqual(rows.inserts.map(r => [r.name, r.count]), [['Włącznik pojedynczy', 1], ['Włącznik schodowy', 2]]);
 });
 
 test('deviceRows: stała kolejność i zgodna suma sztuk ramek oraz wkładów', () => {

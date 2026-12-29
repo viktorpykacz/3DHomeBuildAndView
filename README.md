@@ -66,6 +66,7 @@
 * **Podłogówka:** pole rysowane dwoma narożnikami, samo kończy się na ścianach pokoju i podaje powierzchnię.
 * **Warstwy na planie:** każda instalacja ma własny kolor i symbole, włączane osobno.
 * **Zestawienie:** w „Statystykach” liczba punktów na kondygnację oraz lista według pokoju z wysokością i odległością od narożnika, także w CSV.
+* **Gniazda i włączniki:** cztery serie, siedem kolorów klawiszy i ramek (*Wygląd…* dla punktu, całej ramki, pokoju albo domu). Punkt postawiony obok istniejącego dosuwa się do wspólnej ramki (Shift wyłącza). Są też gniazdo z USB, włącznik krzyżowy, ściemniacz, sterownik rolet, czujnik ruchu i termostat; liczba ramek i wkładów do kupienia jest w *Statystykach* i CSV.
 * **Łączenie lamp:** *Łącz obwód* łączy włącznik z lampami, działa w spacerze. Włącznik podwójny ma dwa osobne klawisze.
 * **Oprawy i światło:** plafon, lampa wisząca, oczko, profil i taśma LED, kinkiet i kinkiet góra-dół, z barwą (2700–5000 K) i jasnością w lumenach; *Sceny światła* zapamiętują, które lampy są zapalone.
 * **Obwody i przewody:** podział na obwody, rozdzielnica ze schematem, trasy i długości przewodów, z możliwością zmiany obwodu punktu.

@@ -32,9 +32,9 @@ export const DEVICE_COLORS = {
 export const INSERT_NAMES = {
     SOCKET: 'Gniazdo 230 V',
     USB: 'Gniazdo z USB',
-    KEY: 'Łącznik pojedynczy',
-    KEY2: 'Łącznik podwójny',
-    KEY_CROSS: 'Łącznik krzyżowy',
+    KEY: 'Włącznik pojedynczy',
+    KEY2: 'Włącznik podwójny',
+    KEY_CROSS: 'Włącznik krzyżowy',
     DIMMER: 'Ściemniacz',
     BLIND: 'Sterownik rolet',
     MOTION: 'Czujnik ruchu',
@@ -42,6 +42,9 @@ export const INSERT_NAMES = {
     TV: 'Gniazdo antenowe',
     THERMOSTAT: 'Termostat'
 };
+
+/** Ten sam klawisz, inny mechanizm: w zestawieniu do zakupu to osobne pozycje. */
+const CATEGORY_NAMES = { SWITCH_STAIR: 'Włącznik schodowy' };
 
 /** Rodzaje punktów instalacji wchodzące do ramek: wkład i liczba zajmowanych pól. */
 export const DEVICE_MODULES = {
@@ -221,7 +224,7 @@ export function deviceFrames(points = [], styleOf = null) {
 }
 
 /**
- * Przyciąga wstawiany lub przesuwany punkt do wolnego pola obok istniejącej ramki (< 3 cm) na tej samej ścianie i stronie.
+ * Przyciąga wstawiany lub przesuwany punkt do wolnego pola obok istniejącej ramki (< 3 cm, a gdy zachodziłby na nią, z większej odległości) na tej samej ścianie i stronie.
  * Nie proponuje miejsca zajętego ani szóstego pola; dla gniazda podwójnego wymaga dwóch wolnych pól i zwraca środek pary.
  */
 export function snapGang(point, points = []) {
@@ -258,7 +261,10 @@ export function snapGang(point, points = []) {
         ];
 
         for (const cand of candidates) {
-            const dist = Math.hypot(point.u - cand.u, point.y - frame.y);
+            // Od strony ramki sięga dalej (do połowy wstawianego osprzętu), bo tam osobna ramka i tak zaszłaby na sąsiednią
+            const over = (cand.u - point.u) * cand.dir, reach = need * GANG / 2;
+            const along = over > 0 && over < reach ? over * SNAP_REACH / reach : cand.u - point.u;
+            const dist = Math.hypot(along, point.y - frame.y);
             if (!(dist < bestDist)) continue;
 
             if (obstacles.some(o => Math.abs(o.y - frame.y) < FRAME_BASE - 1e-6 && cand.slots.some(s => Math.abs(o.u - s) < FRAME_BASE - 1e-6))) {
@@ -301,6 +307,8 @@ const part = (shape, mat, x, y, z, w, h, d) => ({
 const box = (mat, x, y, z, w, h, d) => part('box', mat, x, y, z, w, h, d);
 const tube = (mat, x, y, z, diameter, d) => part('tube', mat, x, y, z, diameter, diameter, d);
 
+const onKey = (key, p) => ({ ...p, key });
+
 function insertParts(insert, cx, s, fd) {
     const insD = 0.002, z1 = fd + insD;
     const plate = () => box('insert', cx, 0, fd + insD / 2, s, s, insD);
@@ -309,26 +317,26 @@ function insertParts(insert, cx, s, fd) {
         return [
             plate(),
             tube('detail', cx, 0, z1 + 0.0008, 0.038, 0.0016),
-            tube('detail', cx - 0.0095, 0, z1 + 0.0022, 0.0045, 0.0012),
-            tube('detail', cx + 0.0095, 0, z1 + 0.0022, 0.0045, 0.0012)
+            tube('dark', cx - 0.0095, 0, z1 + 0.0022, 0.0045, 0.0012),
+            tube('dark', cx + 0.0095, 0, z1 + 0.0022, 0.0045, 0.0012)
         ];
     }
     if (insert === 'USB') {
         return [
             plate(),
             tube('detail', cx, 0.005, z1 + 0.0008, 0.032, 0.0016),
-            tube('detail', cx - 0.008, 0.005, z1 + 0.0022, 0.004, 0.0012),
-            tube('detail', cx + 0.008, 0.005, z1 + 0.0022, 0.004, 0.0012),
-            box('detail', cx - 0.008, -0.018, z1 + 0.001, 0.010, 0.003, 0.002),
-            box('detail', cx + 0.008, -0.018, z1 + 0.001, 0.010, 0.003, 0.002)
+            tube('dark', cx - 0.008, 0.005, z1 + 0.0022, 0.004, 0.0012),
+            tube('dark', cx + 0.008, 0.005, z1 + 0.0022, 0.004, 0.0012),
+            box('dark', cx - 0.008, -0.018, z1 + 0.001, 0.010, 0.003, 0.002),
+            box('dark', cx + 0.008, -0.018, z1 + 0.001, 0.010, 0.003, 0.002)
         ];
     }
     if (insert === 'KEY2') {
         const gap = 0.003, kw = (s - gap) / 2, off = (kw + gap) / 2;
         return [
-            box('insert', cx - off, 0, fd + 0.0025, kw, s, 0.005),
-            box('insert', cx + off, 0, fd + 0.0025, kw, s, 0.005),
-            box('detail', cx, 0, fd + 0.0015, 0.0022, s - 0.002, 0.003)
+            onKey(0, box('insert', cx - off, 0, fd + 0.0025, kw, s, 0.005)),
+            onKey(1, box('insert', cx + off, 0, fd + 0.0025, kw, s, 0.005)),
+            box('dark', cx, 0, fd + 0.0015, 0.0022, s - 0.002, 0.003)
         ];
     }
     if (insert === 'KEY_CROSS') {
@@ -337,7 +345,7 @@ function insertParts(insert, cx, s, fd) {
             box('detail', cx, 0, fd + 0.0055, 0.012, 0.0024, 0.001),
             box('detail', cx, 0.0036, fd + 0.0055, 0.0024, 0.0048, 0.001),
             box('detail', cx, -0.0036, fd + 0.0055, 0.0024, 0.0048, 0.001)
-        ];
+        ].map(p => onKey(0, p));
     }
     if (insert === 'DIMMER') {
         return [
@@ -351,7 +359,7 @@ function insertParts(insert, cx, s, fd) {
         return [
             box('insert', cx, off, fd + 0.0025, s, kh, 0.005),
             box('insert', cx, -off, fd + 0.0025, s, kh, 0.005),
-            box('detail', cx, 0, fd + 0.0015, s - 0.002, 0.0022, 0.003),
+            box('dark', cx, 0, fd + 0.0015, s - 0.002, 0.0022, 0.003),
             box('detail', cx, off, fd + 0.0055, 0.008, 0.003, 0.001),
             box('detail', cx, -off, fd + 0.0055, 0.008, 0.003, 0.001)
         ];
@@ -360,13 +368,13 @@ function insertParts(insert, cx, s, fd) {
         return [
             plate(),
             tube('detail', cx, 0, z1 + 0.0015, 0.030, 0.003),
-            tube('detail', cx, 0, z1 + 0.00425, 0.020, 0.0025)
+            tube('dark', cx, 0, z1 + 0.00425, 0.020, 0.0025)
         ];
     }
     if (insert === 'THERMOSTAT') {
         return [
             plate(),
-            box('detail', cx, 0.004, z1 + 0.001, s * 0.72, s * 0.48, 0.002),
+            box('dark', cx, 0.004, z1 + 0.001, s * 0.72, s * 0.48, 0.002),
             box('detail', cx - 0.009, -0.017, z1 + 0.001, 0.007, 0.0035, 0.002),
             box('detail', cx + 0.009, -0.017, z1 + 0.001, 0.007, 0.0035, 0.002)
         ];
@@ -374,25 +382,25 @@ function insertParts(insert, cx, s, fd) {
     if (insert === 'LAN') {
         return [
             plate(),
-            box('detail', cx, 0, z1 + 0.0015, 0.022, 0.018, 0.003)
+            box('dark', cx, 0, z1 + 0.0015, 0.022, 0.018, 0.003)
         ];
     }
     if (insert === 'TV') {
         return [
             plate(),
-            tube('detail', cx - 0.014, 0, z1 + 0.003, 0.014, 0.006),
-            tube('detail', cx + 0.014, 0, z1 + 0.003, 0.014, 0.006)
+            tube('dark', cx - 0.014, 0, z1 + 0.003, 0.014, 0.006),
+            tube('dark', cx + 0.014, 0, z1 + 0.003, 0.014, 0.006)
         ];
     }
     // Domyślnie pojedynczy klawisz (KEY)
     return [
         box('insert', cx, 0, fd + 0.0025, s, s, 0.005),
         box('detail', cx, -0.015, fd + 0.0055, 0.014, 0.0025, 0.001)
-    ];
+    ].map(p => onKey(0, p));
 }
 
 /**
- * Bryły 3D ramki z wkładami: [{ shape: 'box' | 'tube', mat: 'frame' | 'insert' | 'detail', x, y, z, w, h, d }].
+ * Bryły 3D ramki z wkładami: [{ shape: 'box' | 'tube', mat: 'frame' | 'insert' | 'detail' | 'dark', x, y, z, w, h, d, key? }], key to numer przechylanego klawisza.
  * Początek układu w środku ramki na licu ściany, oś Z do wnętrza pokoju, oś walca `tube` wzdłuż Z.
  */
 export function frameParts(frame) {
@@ -432,6 +440,26 @@ export function frameParts(frame) {
 }
 
 /**
+ * Część wspólnej ramki należąca do jednego punktu, w układzie tego punktu (środek w jego u, y): jego pola z kawałkiem ramki,
+ * skrajne razem z brzegiem. Dzięki temu każdy punkt można osobno zaznaczyć, ukryć i przesunąć, a razem wyglądają jak jedna ramka.
+ */
+export function pointParts(frame, point) {
+    const own = frame?.modules?.flatMap((m, i) => m.id === point?.id ? [i] : []) || [];
+    if (!own.length) return [];
+    const last = frame.modules.length - 1, half = GANG / 2, slot = i => (i - last / 2) * GANG;
+    const x0 = own[0] === 0 ? -Infinity : slot(own[0]) - half, x1 = own.at(-1) === last ? Infinity : slot(own.at(-1)) + half;
+    const dx = frame.u - point.u, dy = frame.y - point.y;
+    return frameParts(frame).flatMap(p => {
+        let { x, w } = p;
+        if (p.mat === 'frame') {
+            const from = Math.max(x0, x - w / 2), to = Math.min(x1, x + w / 2);
+            [x, w] = [(from + to) / 2, to - from];
+        } else if (x < x0 || x > x1) return [];
+        return [{ ...p, x: clean(x + dx), y: clean(p.y + dy), w: clean(w) }];
+    });
+}
+
+/**
  * Zestawienie ramek i wkładów według serii, koloru i liczby pól (stała kolejność).
  * Ramki zliczają się w kolorze `style.frame`, a wkłady i klawisze w kolorze `style.color`.
  */
@@ -454,11 +482,12 @@ export function deviceRows(frames = []) {
 
         for (const m of modules) {
             if (!m || !Object.hasOwn(INSERT_NAMES, m.insert)) continue;
-            const iKey = `${style.series}|${style.color}|${m.insert}`;
+            const name = CATEGORY_NAMES[m.category] || INSERT_NAMES[m.insert];
+            const iKey = `${style.series}|${style.color}|${m.insert}|${name}`;
             if (!insertCounts.has(iKey)) {
                 insertCounts.set(iKey, {
                     insert: m.insert,
-                    name: INSERT_NAMES[m.insert],
+                    name,
                     series: style.series,
                     color: style.color,
                     count: 0
@@ -477,6 +506,7 @@ export function deviceRows(frames = []) {
         rankOf(SERIES_ORDER, a.series) - rankOf(SERIES_ORDER, b.series)
         || rankOf(COLOR_ORDER, a.color) - rankOf(COLOR_ORDER, b.color)
         || rankOf(INSERT_ORDER, a.insert) - rankOf(INSERT_ORDER, b.insert)
+        || cmpStr(a.name, b.name)
     );
 
     return { frames: sortedFrames, inserts: sortedInserts };

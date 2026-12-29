@@ -91,7 +91,7 @@ const isNearWall = b => b > -0.2 && b < 0.3; // punkt na ścianie za szafkami
 export function checkKitchenPoints({ units = [], tops = [], sinks = [], hobs = [], points = [] }) {
     const out = [], add = (p, message) => out.push({ kind: 'KITCHEN_POINT', key: `mep:${p.id}`, message: `${p.name} ${message}` });
     for (const p of points) {
-        const isSocket = /^SOCKET_(230|400)/.test(p.category), isWater = /^WATER_(COLD|HOT)$/.test(p.category), isElectric = isSocket || /^(SWITCH_|LAN$|TV$)/.test(p.category);
+        const isSocket = /^SOCKET_(230|400|USB)/.test(p.category), isWater = /^WATER_(COLD|HOT)$/.test(p.category), isElectric = isSocket || /^(SWITCH_|LAN$|TV$|DIMMER$|BLIND_SWITCH$|MOTION_SENSOR$|THERMOSTAT$)/.test(p.category);
         if (!isSocket && !isWater && !isElectric) continue;
         const place = u => { const [a, b] = frameOf(u).local(p.x, p.z); return { a, b }; };
         const behind = units.find(u => { const { a, b } = place(u); return Math.abs(a) < u.size.x / 2 && isNearWall(b) && p.y > u.y && p.y < u.y + u.size.y; });

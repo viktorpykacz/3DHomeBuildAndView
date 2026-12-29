@@ -31,8 +31,8 @@ const WET_RE = /[łl]az|\bwc\b|toalet|natrysk|prysznic|ubikacj/i;
 
 const HOME_LIGHTS = new Set(['CEILING_LIGHT', 'WALL_LIGHT']);
 const OUTDOOR_LIGHTS = new Set(['GARDEN_LIGHT', 'DRIVE_LIGHT']);
-const SWITCHES = new Set(['SWITCH_SINGLE', 'SWITCH_DOUBLE', 'SWITCH_STAIR']);
-const HOME_SOCKETS = new Set(['SOCKET_230', 'SOCKET_230_DOUBLE', 'SOCKET_FLOOR']);
+const SWITCHES = new Set(['SWITCH_SINGLE', 'SWITCH_DOUBLE', 'SWITCH_STAIR', 'SWITCH_CROSS', 'DIMMER', 'MOTION_SENSOR', 'BLIND_SWITCH', 'THERMOSTAT']); // sterowniki i czujniki zasila obwód oświetlenia
+const HOME_SOCKETS = new Set(['SOCKET_230', 'SOCKET_230_DOUBLE', 'SOCKET_USB', 'SOCKET_FLOOR']);
 const OUTDOOR_SOCKETS = new Set(['SOCKET_OUTDOOR', 'SOCKET_POST']);
 const IGNORED_POINTS = new Set(['SWITCHBOARD', 'SUBBOARD', 'BATTERY']);
 const SKIPPED_LAYERS = new Set(['WATER', 'SEWAGE', 'HEATING', 'VENT', 'AIRCON', 'AUDIO']); // jednostki wewnętrzne zasila zewnętrzna, głośniki amplituner
