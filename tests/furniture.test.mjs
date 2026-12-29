@@ -1,7 +1,7 @@
 // Uruchomienie z katalogu głównego: node --test "tests/*.test.mjs"
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FURNITURE, FURNITURE_GROUPS, furnitureParts } from '../StandaloneApp/wwwroot/furniture.js';
+import { FURNITURE, FURNITURE_GROUPS, furnitureParts, SHOWERS, showerSupply } from '../StandaloneApp/wwwroot/furniture.js';
 
 const bounds = parts => ({
     x: [Math.min(...parts.map(p => p.x - p.w / 2)), Math.max(...parts.map(p => p.x + p.w / 2))],
@@ -42,7 +42,7 @@ test('nowe wyposażenie łazienki: właściwości katalogowe, materiały i detal
 
     assert.deepEqual(FURNITURE.shower_sliding.size, { x: 1.20, y: 2.00, z: 0.90 });
     const sliding = furnitureParts('shower_sliding', FURNITURE.shower_sliding.size);
-    assert.deepEqual(new Set(sliding.map(p => p.mat)), new Set(['ceramic', 'glass', 'metal']));
+    assert.deepEqual(new Set(sliding.map(p => p.mat)), new Set(['ceramic', 'glass', 'metal', 'inox']));
     const frontPanes = sliding.filter(p => p.mat === 'glass' && p.w > p.d);
     assert.equal(frontPanes.length, 2);
     near(Math.abs(frontPanes[0].z - frontPanes[1].z), 0.02, 1e-6, 'przesunięcie tafli o 2 cm');
@@ -117,4 +117,14 @@ test('zlew podwieszany: misa pod powierzchnią blatu, bez kołnierza', () => {
     assert.ok(parts.some(p => p.mat === 'inox' && p.y < -0.03 && p.w > 0.3), 'dno misy');
     assert.ok(!parts.some(p => p.w > size.x - 0.01), 'bez blachy na całym blacie');
     assert.ok(furnitureParts('kitchen_sink', size).some(p => p.w === size.x), 'zwykły zlew bez zmian');
+});
+
+test('prysznic i kabina przesuwna mają baterię przy tylnej ścianie, a woda ciepła jest z lewej', () => {
+    for (const id of SHOWERS) {
+        const parts = furnitureParts(id, FURNITURE[id].size);
+        assert.ok(parts.some(p => p.mat === 'inox' && Math.abs(p.y - 1.07) < 0.01), id);
+    }
+    const [hot, cold] = showerSupply();
+    assert.equal(hot.category, 'WATER_HOT');
+    assert.ok(hot.x < cold.x);
 });

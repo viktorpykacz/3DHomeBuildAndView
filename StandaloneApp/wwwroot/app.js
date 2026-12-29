@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
 import { recognizePlan } from './bim-recognition.js';
 import { findFurnitureLayer, recognizeFurniture } from './furniture-recognition.js';
-import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, fitToWindow, frontHandles, furnitureParts, hasHandles, isWardrobe } from './furniture.js';
+import { FURNITURE, FURNITURE_GROUPS, HANDLES, HANDLE_COLORS, fitToWindow, frontHandles, furnitureParts, hasHandles, isWardrobe, SHOWERS, showerSupply } from './furniture.js';
 import { WARDROBE_DOORS, WARDROBE_GAP, WARDROBE_MIRRORS, WARDROBE_PRESETS, WARDROBE_ZONES, alignToSlope, closedWardrobe, flatWidth, fullWardrobe, isDesigned, leafCount, lineOver, newCloset, newHallway, newUnderSlope, newWardrobe, packWardrobe, slidingRun, slopeColumn, trimFall, wardrobeFronts, wardrobeHull, wardrobeModel, wardrobeNotes, wardrobeProfile, wardrobeSides, wardrobeZones } from './wardrobe.js';
 import { WC, cabinetOverWc, loftGeometry, packWc, readWc, wcSupply } from './wc.js';
 import { BASINS, BASIN_PLACES, BATH_MOUNTS, TAPS, basinParts, basinsOf, bathRegion, readBath, refitColumns, rimHeight, vanityNotes, vanityPoints } from './vanity.js';
@@ -9089,12 +9089,12 @@ function wallPointBehind(floor, frame, u, y, category) {
 // ---- WC na stelażu (wc.js) ----
 
 /** Brakujące przyłącza w ścianie za WC: { points: [{ wall, point }], noWall }. */
-function missingWcPoints(floor, furn) {
+function missingWcPoints(floor, furn, supply = wcSupply()) {
     const own = faceFrame(furn.rotY || 0, 0), frame = faceFrame(furn.rotY || 0, own.v(furn.pos)), centre = frame.u(furn.pos);
     const here = floorPoints(floor).map(({ mep }) => ({ category: mep.category, u: frame.u(mep.worldPos), v: frame.v(mep.worldPos) }));
     const points = [];
     let noWall = false;
-    for (const p of wcSupply()) {
+    for (const p of supply) {
         if (here.some(h => h.category === p.category && Math.abs(h.u - centre - p.x) < 0.4 && Math.abs(h.v) < 0.3)) continue;
         const found = wallPointBehind(floor, frame, centre + p.x, p.y, p.category);
         if (found) points.push(found);
@@ -9104,6 +9104,24 @@ function missingWcPoints(floor, furn) {
 }
 
 const addWallPoints = (floor, points) => { for (const { wall, point } of points) (floor.walls.find(w => w.id === wall.id).mep ||= []).push({ id: nextId('mep'), ...point }); };
+
+/** Brakująca woda w ścianie za prysznicem i odpływ w podłodze pod nim: { points, drain, noWall }. */
+function missingShowerPoints(floor, furn) {
+    const found = missingWcPoints(floor, furn, showerSupply()), size = furnitureSize(furn), a = furn.rotY || 0;
+    const x = furn.pos.x + Math.sin(a) * size.z / 2, z = furn.pos.z + Math.cos(a) * size.z / 2;
+    const near = p => Math.hypot(p.x - x, p.z - z) < Math.max(size.x, size.z) / 2;
+    const hasDrain = floorPoints(floor).some(({ mep }) => /^(FLOOR_DRAIN|SEWAGE_)/.test(mep.category) && near(mep.worldPos))
+        || floor.furnitures.some(f => f.assetId === 'linear_drain' && near(f.pos));
+    const drain = hasDrain ? null : { mount: 'FLOOR', category: 'FLOOR_DRAIN', worldPos: { x, y: 0, z }, normal: { x: 0, y: 1, z: 0 }, elev: 0 };
+    return { ...found, drain };
+}
+
+/** Dopisek o przyłączach dodanych razem z prysznicem; włącza ich warstwy na planie. */
+function showerPointsNote({ points, drain, noWall }) {
+    const names = [...points.map(p => MEP_TYPES[p.point.category].name.toLowerCase()), ...(drain ? ['odpływ w podłodze'] : [])];
+    if (names.length) { showMepLayer('WATER'); showMepLayer('SEWAGE'); }
+    return `${names.length ? ` Dodano: ${names.join(', ')}.` : ''}${noWall ? ' W miejscu baterii nie ma ściany albo jest tam okno czy drzwi, więc brakuje wody.' : ''}`;
+}
 
 /** Dopisek o przyłączach dodanych razem z WC; włącza ich warstwy na planie. */
 function wcPointsNote({ points, noWall }) {
@@ -18463,8 +18481,13 @@ function handleLeftClickToolAction(clientX, clientY, shiftHeld) {
             });
             if (supply) (getActiveFloor().mepPoints ||= []).push(supply);
             if (activeCatalogId === 'wc_hung') { added = missingWcPoints(getActiveFloor(), getActiveFloor().furnitures.at(-1)); addWallPoints(getActiveFloor(), added.points); }
+            if (SHOWERS.includes(activeCatalogId)) {
+                added = missingShowerPoints(getActiveFloor(), getActiveFloor().furnitures.at(-1));
+                addWallPoints(getActiveFloor(), added.points);
+                if (added.drain) (getActiveFloor().mepPoints ||= []).push({ id: nextId('mep'), ...added.drain });
+            }
         });
-        if (added) { const note = wcPointsNote(added); setTelemetry(`Wstawiono: ${cat.name}.${note}`); }
+        if (added) { const note = SHOWERS.includes(activeCatalogId) ? showerPointsNote(added) : wcPointsNote(added); setTelemetry(`Wstawiono: ${cat.name}.${note}`); }
         if (supply) { showMepLayer('POWER'); setTelemetry(`Wstawiono: ${cat.name} razem z punktem „${typeOf(supply.category).name}” za nim. Można go przesunąć albo usunąć.`); }
         return;
     }

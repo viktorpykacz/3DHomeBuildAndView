@@ -124,6 +124,18 @@ function cabinet(w, h, d, { y = 0, module = 0.6, plinth = 0, rows = 1, front = '
     ];
 }
 
+/** Prysznice z baterią na tylnej ścianie: przy wstawieniu dostają wodę i odpływ. */
+export const SHOWERS = ['shower', 'shower_sliding'];
+const MIXER_Y = 1.1;
+const showerMixer = h => h < MIXER_Y + 0.2 ? [] : [
+    box('inox', 0, MIXER_Y - 0.03, 0.04, 0.22, 0.06, 0.06), box('inox', 0, MIXER_Y - 0.01, 0.09, 0.03, 0.02, 0.05)
+];
+/** Przyłącza w ścianie za prysznicem (x od środka, y od podłogi); patrząc na baterię ciepła woda jest z lewej. */
+export const showerSupply = () => [
+    { category: 'WATER_HOT', x: -0.075, y: MIXER_Y },
+    { category: 'WATER_COLD', x: 0.075, y: MIXER_Y }
+];
+
 const MODELS = {
     kitchen_countertop: (w, h, d, options) => topParts({ x: w, y: h, z: d }, options?.holes),
     kitchen_hood: (w, h, d) => {
@@ -244,6 +256,7 @@ const MODELS = {
         ];
     },
     shower: (w, h, d) => [
+        ...showerMixer(h),
         box('ceramic', 0, 0, d / 2, w, 0.04, d), box('metal', 0, 0.04, d * 0.5, w * 0.12, 0.004, w * 0.12),
         box('glass', 0, 0.04, d - 0.006, w, h - 0.04, 0.008),
         box('inox', 0, 0.9, 0.02, 0.025, h - 0.9, 0.025), box('inox', 0, h - 0.03, 0.17, 0.02, 0.02, 0.3), tube('inox', 0, h - 0.05, Math.min(0.32, d / 2), 0.1, 0.02)
@@ -266,6 +279,8 @@ const MODELS = {
         const shift = Math.min(0.02, railD * 0.6), zFront = d - (railD - shift) / 2, zBack = zFront - shift;
         const sideX = w / 2 - prof / 2, sideD = d - railD - prof;
         return [
+            ...showerMixer(h),
+            box('inox', 0, 0.9, 0.02, 0.025, h - 0.98, 0.025), box('inox', 0, h - 0.08, Math.min(0.14, d * 0.3), 0.02, 0.02, Math.min(0.24, d * 0.55)), tube('inox', 0, h - 0.1, Math.min(0.24, d * 0.55), 0.09, 0.02),
             box('ceramic', 0, 0, d / 2, w, tray, d),
             box('metal', 0, tray, d - railD / 2, w, prof, railD),
             box('metal', 0, h - prof, d - railD / 2, w, prof, railD),
